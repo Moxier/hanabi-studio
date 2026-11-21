@@ -354,6 +354,37 @@ impl Motion {
         false
     }
 
+    /// Copy a key to another frame on the same track (overwrites what is there). Returns true
+    /// when there was a key to copy.
+    pub fn copy_key(&mut self, track: &TrackId, from: u32, to: u32) -> bool {
+        if from == to {
+            return false;
+        }
+        match track {
+            TrackId::Bone(n) => {
+                let Some(mut k) = self.bones.get(n).and_then(|v| v.iter().find(|k| k.frame == from)).cloned() else { return false };
+                k.frame = to;
+                self.set_bone_key(n, k);
+            }
+            TrackId::Morph(n) => {
+                let Some(mut k) = self.morphs.get(n).and_then(|v| v.iter().find(|k| k.frame == from)).cloned() else { return false };
+                k.frame = to;
+                self.set_morph_key(n, k);
+            }
+            TrackId::Camera => {
+                let Some(mut k) = self.camera.iter().find(|k| k.frame == from).cloned() else { return false };
+                k.frame = to;
+                self.set_camera_key(k);
+            }
+            TrackId::Light => {
+                let Some(mut k) = self.light.iter().find(|k| k.frame == from).cloned() else { return false };
+                k.frame = to;
+                self.set_light_key(k);
+            }
+        }
+        true
+    }
+
     /// Move a key from one frame to another (overwrites what is there).
     pub fn move_key(&mut self, track: &TrackId, from: u32, to: u32) {
         if from == to {

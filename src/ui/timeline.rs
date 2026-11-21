@@ -243,6 +243,8 @@ impl App {
         let mut drag_end: Option<i32> = None;
         let mut select_track: Option<TrackId> = None;
         let mut menu_act: Option<MenuAct> = None;
+        // Holding Alt while dragging keys duplicates them instead of moving (checked live).
+        let dup_drag = ui.input(|i| i.modifiers.alt);
         // Only the keys in view are fetched and drawn; selection lookups use a set.
         let vis_from = xf(keys_left - 8.0).floor().max(0.0) as u32;
         let vis_to = xf(full.right() + 8.0).ceil() as u32 + 1;
@@ -300,15 +302,24 @@ impl App {
                         continue;
                     }
                     last_x = x;
-                    let shift = if is_sel && self.tl.drag_from.is_some() { self.tl.drag_delta as f32 * ppf } else { 0.0 };
-                    let c = pos2(x + shift, rect.center().y);
+                    let dragging = is_sel && self.tl.drag_from.is_some();
+                    let shift = if dragging { self.tl.drag_delta as f32 * ppf } else { 0.0 };
                     let s = if is_group { 4.0 } else { 5.0 };
+                    let diamond = |c: egui::Pos2| vec![c + vec2(0.0, -s), c + vec2(s, 0.0), c + vec2(0.0, s), c + vec2(-s, 0.0)];
+                    if dragging && dup_drag {
+                        // Alt+drag: the original stays put and a copy follows the mouse.
+                        let c = pos2(x, rect.center().y);
+                        pk.add(egui::Shape::convex_polygon(diamond(c), theme::KEY, Stroke::new(1.0, Color32::from_black_alpha(160))));
+                        let g = pos2(x + shift, rect.center().y);
+                        pk.add(egui::Shape::convex_polygon(diamond(g), theme::ACCENT.linear_multiply(0.55), Stroke::new(1.5, theme::ACCENT)));
+                        if shift != 0.0 {
+                            pk.text(g + vec2(s + 2.0, -s - 1.0), egui::Align2::LEFT_BOTTOM, "+", egui::FontId::proportional(11.0), theme::ACCENT);
+                        }
+                        continue;
+                    }
+                    let c = pos2(x + shift, rect.center().y);
                     let col = if is_sel { theme::ACCENT } else if is_group { theme::KEY.linear_multiply(0.6) } else { theme::KEY };
-                    pk.add(egui::Shape::convex_polygon(
-                        vec![c + vec2(0.0, -s), c + vec2(s, 0.0), c + vec2(0.0, s), c + vec2(-s, 0.0)],
-                        col,
-                        Stroke::new(1.0, Color32::from_black_alpha(160)),
-                    ));
+                    pk.add(egui::Shape::convex_polygon(diamond(c), col, Stroke::new(1.0, Color32::from_black_alpha(160))));
                 }
                 // interaction
                 let mp = resp.interact_pointer_pos();
@@ -563,24 +574,44 @@ impl App {
                 self.checkpoint();
                 let mut keys = self.sel_keys.clone();
                 keys.sort_by_key(|k| k.1);
+                // Work from the far end so no key is overwritten before it has been handled.
                 if delta > 0 {
                     keys.reverse();
                 }
                 let mut moved = Vec::new();
                 for (t, f) in keys {
                     let to = (f as i64 + delta as i64).max(0) as u32;
+                    if to == f {
+                        moved.push((t, f));
+                        continue;
+                    }
                     match &t {
-                        TrackId::Camera | TrackId::Light => self.scene.camera_motion.move_key(&t, f, to),
+                        TrackId::Camera | TrackId::Light => {
+                            if dup_drag {
+                                self.scene.camera_motion.copy_key(&t, f, to);
+                            } else {
+                                self.scene.camera_motion.move_key(&t, f, to)
+                            }
+                        }
                         _ => {
                             if let Some(mi) = self.scene.selected {
-                                self.scene.models[mi].motion.move_key(&t, f, to);
+                                if dup_drag {
+                                    self.scene.models[mi].motion.copy_key(&t, f, to);
+                                } else {
+                                    self.scene.models[mi].motion.move_key(&t, f, to);
+                                }
                             }
                         }
                     }
                     moved.push((t, to));
                 }
+                let n = moved.len();
                 self.sel_keys = moved;
-                self.set_status(format!("Moved keys by {delta} frame(s)"));
+                if dup_drag {
+                    self.set_status(format!("Duplicated {n} key(s), {delta:+} frame(s) away"));
+                } else {
+                    self.set_status(format!("Moved keys by {delta} frame(s)"));
+                }
             }
         }
     }
