@@ -90,6 +90,14 @@ pub struct TimelineState {
     /// Timeline filters: only the selected bones' (or camera's) tracks / only tracks with keys.
     pub only_selected: bool,
     pub only_keyed: bool,
+    /// Marker being renamed: (index, text being typed).
+    pub marker_edit: Option<(usize, String)>,
+    /// The "Beat grid" box is open.
+    pub beats_open: bool,
+    /// Dragged keys snap to markers and beats (hold Shift to turn it off for one drag).
+    pub snap: bool,
+    /// The marker or beat the dragged keys are snapped to (drawn as a line).
+    pub snap_line: Option<u32>,
 }
 
 impl Default for TimelineState {
@@ -110,6 +118,10 @@ impl Default for TimelineState {
             scale_drag: None,
             only_selected: false,
             only_keyed: false,
+            marker_edit: None,
+            beats_open: false,
+            snap: true,
+            snap_line: None,
         }
     }
 }
@@ -135,6 +147,9 @@ pub struct NodeUi {
 pub struct Snapshot {
     pub motions: Vec<(u64, Motion)>,
     pub camera: Motion,
+    pub markers: Vec<crate::scene::Marker>,
+    /// Beat grid (BPM, first-beat frame).
+    pub beats: (f32, f32),
 }
 
 pub enum KeyClip {
@@ -531,6 +546,8 @@ impl App {
         let snap = Snapshot {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
             camera: self.scene.camera_motion.clone(),
+            markers: self.scene.markers.clone(),
+            beats: (self.scene.bpm, self.scene.beat_offset),
         };
         self.undo.push(snap);
         // Each step copies every key; with dense captured motions (thousands of keys per bone)
@@ -549,10 +566,12 @@ impl App {
             }
         }
         self.scene.camera_motion = s.camera;
+        self.scene.markers = s.markers;
+        (self.scene.bpm, self.scene.beat_offset) = s.beats;
     }
 
     fn current_snapshot(&self) -> Snapshot {
-        Snapshot { motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(), camera: self.scene.camera_motion.clone() }
+        Snapshot { motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(), camera: self.scene.camera_motion.clone(), markers: self.scene.markers.clone(), beats: (self.scene.bpm, self.scene.beat_offset) }
     }
 
     pub fn do_undo(&mut self) {
@@ -846,6 +865,10 @@ impl App {
         }
         scene.sync_groups();
         scene.audio_scrub = p.audio_scrub;
+        scene.markers = p.markers.clone();
+        scene.markers.sort_by_key(|m| m.frame);
+        scene.bpm = if p.bpm.is_finite() { p.bpm.clamp(0.0, 400.0) } else { 0.0 };
+        scene.beat_offset = if p.beat_offset.is_finite() { p.beat_offset } else { 0.0 };
         if let Some((a, off)) = p.audio {
             if scene.load_path(&a).is_ok() {
                 if let Some(t) = scene.audio.as_mut() {
@@ -1164,6 +1187,7 @@ impl App {
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
                 Key::K => self.auto_key = !self.auto_key,
+                Key::M if !cmd && !m.alt && self.ws == Workspace::Animation => self.add_marker(),
                 Key::F1 => self.ws = Workspace::Animation,
                 Key::F2 => self.ws = Workspace::Effects,
                 Key::F3 => self.ws = Workspace::Color,
@@ -1406,6 +1430,8 @@ impl App {
                         ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
                         ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),
                         ("Delete", "Delete selected keys (or node in Effects)"),
+                        ("M", "Add a marker at the playhead (double-click it on the ruler to rename)"),
+                        ("Shift while dragging keys", "Don't snap to markers and beats"),
                         ("Alt+S", "Scale the selected keys' timing around the playhead"),
                         ("Drag selection edge", "The bar over the selected keys (ruler): drag an end to scale them"),
                         ("Alt+drag keys","Duplicate the selected keys instead of moving them"),

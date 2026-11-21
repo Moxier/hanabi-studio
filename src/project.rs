@@ -69,6 +69,12 @@ pub struct Project {
     /// Where the playhead was.
     #[serde(default)]
     pub frame: f32,
+    #[serde(default)]
+    pub markers: Vec<crate::scene::Marker>,
+    #[serde(default)]
+    pub bpm: f32,
+    #[serde(default)]
+    pub beat_offset: f32,
 }
 
 fn one() -> f32 {
@@ -121,6 +127,9 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade) -> Result<
         audio_muted: scene.audio.as_ref().map(|a| a.muted).unwrap_or(false),
         audio_scrub: scene.audio_scrub,
         frame: scene.frame,
+        markers: scene.markers.clone(),
+        bpm: scene.bpm,
+        beat_offset: scene.beat_offset,
     };
     serde_json::to_string(&p).map_err(|e| e.to_string())
 }
@@ -142,6 +151,8 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade) -> 
         physics: &'a crate::physics::PhysicsCfg,
         groups: Vec<(String, Option<u64>, bool)>,
         membership: Vec<Option<u64>>,
+        markers: &'a [crate::scene::Marker],
+        beats: (f32, f32),
     }
     let l = Light {
         models: scene
@@ -160,6 +171,8 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade) -> 
         physics: &scene.physics_cfg,
         groups: scene.groups.iter().map(|g| (g.name.clone(), g.parent, g.visible)).collect(),
         membership: scene.models.iter().map(|m| m.group).collect(),
+        markers: &scene.markers,
+        beats: (scene.bpm, scene.beat_offset),
     };
     serde_json::to_string(&l).unwrap_or_default()
 }

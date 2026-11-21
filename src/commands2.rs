@@ -46,8 +46,10 @@ pub fn tools_more() -> Vec<Value> {
         // ── Audio and timeline
         tool("set_audio", "Song settings: volume (0..2, 1 = as recorded), muted, offset_frames (the song starts at this frame), play_with_frame (hear the song's slice when moving frames while stopped), remove=true to take the song out.",
             json!({"volume": n("0..2"), "muted": b("mute"), "offset_frames": n("start frame of the song"), "play_with_frame": b("Play WAV with frame"), "remove": b("remove the song")}), &[]),
-        tool("set_timeline", "Timeline: play range start/end (frames), animation frame rate fps (24/30/60; VMD motions are 30), loop playback, follow (keep playhead in view).",
-            json!({"start": n("first frame"), "end": n("last frame"), "fps": n("animation frames per second"), "loop": b("loop playback"), "follow": b("keep playhead in view")}), &[]),
+        tool("set_timeline", "Timeline: play range start/end (frames), animation frame rate fps (24/30/60; VMD motions are 30), loop playback, follow (keep playhead in view), beat grid bpm (0 = off) and beat_offset (frame of a beat), snap (dragged keys snap to markers and beats).",
+            json!({"start": n("first frame"), "end": n("last frame"), "fps": n("animation frames per second"), "loop": b("loop playback"), "follow": b("keep playhead in view"), "bpm": n("beats per minute, 0 = off"), "beat_offset": n("frame where a beat falls"), "snap": b("snap dragged keys")}), &[]),
+        tool("markers", "Timeline markers (named frames, saved in the project). action: list | add (frame, name; frame defaults to the playhead) | rename (frame, name) | delete (frame) | clear (needs confirm=true).",
+            json!({"action": s("list | add | rename | delete | clear"), "frame": n("marker frame"), "name": s("marker name"), "confirm": b("for clear")}), &["action"]),
         // ── Animation tools
         tool("select_bones", "Select bones on the selected model: names (list) and/or op all | none | invert | mirror | children | parent | group | keyed. add=true keeps the current selection. Returns the selection.",
             json!({"names": sarr("bone names"), "op": s("selection operation"), "add": b("add to the selection")}), &[]),
@@ -347,8 +349,61 @@ impl App {
                 if let Some(v) = ob("follow") {
                     self.tl.follow = v;
                 }
-                Ok(json!({"start": self.scene.play_start, "end": self.scene.play_end, "fps": self.scene.fps, "loop": self.scene.loop_play}))
+                if n("bpm").is_some() || n("beat_offset").is_some() {
+                    self.checkpoint();
+                }
+                if let Some(v) = n("bpm").filter(|v| v.is_finite()) {
+                    self.scene.bpm = v.clamp(0.0, 400.0);
+                }
+                if let Some(v) = n("beat_offset").filter(|v| v.is_finite()) {
+                    self.scene.beat_offset = v;
+                }
+                if let Some(v) = ob("snap") {
+                    self.tl.snap = v;
+                }
+                Ok(json!({"start": self.scene.play_start, "end": self.scene.play_end, "fps": self.scene.fps, "loop": self.scene.loop_play, "bpm": self.scene.bpm, "beat_offset": self.scene.beat_offset, "snap": self.tl.snap}))
             }
+            "markers" => (|| {
+                let act = s("action").unwrap_or_default();
+                let at = n("frame").map(|v| v.max(0.0).round() as u32);
+                let find = |me: &Self, f: Option<u32>| -> Result<usize, String> {
+                    let f = f.ok_or("give the marker's frame")?;
+                    me.scene.markers.iter().position(|m| m.frame == f).ok_or_else(|| format!("no marker at frame {f}"))
+                };
+                match act.as_str() {
+                    "list" => {}
+                    "add" => {
+                        let f = at.unwrap_or(self.scene.frame.round().max(0.0) as u32);
+                        if self.scene.markers.iter().any(|m| m.frame == f) {
+                            return Err(format!("there is already a marker at frame {f} (use rename)"));
+                        }
+                        self.checkpoint();
+                        let name = s("name").filter(|x| !x.trim().is_empty()).unwrap_or_else(|| format!("Marker {}", self.scene.markers.len() + 1));
+                        let i = self.scene.markers.partition_point(|m| m.frame < f);
+                        self.scene.markers.insert(i, crate::scene::Marker { frame: f, name });
+                    }
+                    "rename" => {
+                        let i = find(self, at)?;
+                        let name = s("name").filter(|x| !x.trim().is_empty()).ok_or("give the new name")?;
+                        self.checkpoint();
+                        self.scene.markers[i].name = name.trim().to_string();
+                    }
+                    "delete" => {
+                        let i = find(self, at)?;
+                        self.checkpoint();
+                        self.scene.markers.remove(i);
+                    }
+                    "clear" => {
+                        if !b("confirm") {
+                            return Err("pass confirm=true to delete every marker".into());
+                        }
+                        self.checkpoint();
+                        self.scene.markers.clear();
+                    }
+                    _ => return Err("action must be list, add, rename, delete or clear".into()),
+                }
+                Ok(json!(self.scene.markers.iter().map(|m| json!({"frame": m.frame, "name": m.name})).collect::<Vec<_>>()))
+            })(),
             "select_bones" => (|| {
                 let mi = self.sel_model()?;
                 let has_names = a.get("names").and_then(|v| v.as_array()).map(|l| !l.is_empty()).unwrap_or(false);

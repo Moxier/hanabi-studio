@@ -483,6 +483,13 @@ impl Default for StageSettings {
     }
 }
 
+/// A named spot on the timeline (saved in the project).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Marker {
+    pub frame: u32,
+    pub name: String,
+}
+
 pub struct AudioTrack {
     pub path: PathBuf,
     pub info: formats::wav::Audio,
@@ -531,6 +538,11 @@ pub struct Scene {
     /// Motion, pose and song files used in this scene (for the credits list).
     pub sources: Vec<PathBuf>,
     pub physics_cfg: crate::physics::PhysicsCfg,
+    /// Timeline markers, sorted by frame.
+    pub markers: Vec<Marker>,
+    /// Beat grid: beats per minute (0 = off) and the frame of the first beat.
+    pub bpm: f32,
+    pub beat_offset: f32,
 }
 
 impl Scene {
@@ -560,6 +572,9 @@ impl Scene {
             log: Vec::new(),
             sources: Vec::new(),
             physics_cfg: Default::default(),
+            markers: Vec::new(),
+            bpm: 0.0,
+            beat_offset: 0.0,
         }
     }
 

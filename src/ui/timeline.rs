@@ -7,6 +7,8 @@ use egui::{pos2, vec2, Color32, Rect, RichText, Sense, Stroke};
 
 const LABEL_W: f32 = 200.0;
 const ROW_H: f32 = 19.0;
+/// Height of the marker strip at the top of the ruler.
+const LANE_H: f32 = 14.0;
 
 enum Row {
     Group { id: String, label: String, tracks: Vec<TrackId> },
@@ -227,10 +229,13 @@ impl App {
         let xf = move |x: f32| ((x - keys_left) / ppf + scroll).max(0.0);
 
         // Ruler
-        let (ruler, rresp) = ui.allocate_exact_size(vec2(full.width(), 22.0), Sense::click_and_drag());
+        let (ruler, rresp) = ui.allocate_exact_size(vec2(full.width(), 22.0 + LANE_H), Sense::click_and_drag());
         let p = ui.painter_at(ruler);
         p.rect_filled(ruler, 0.0, theme::BG0);
+        // The top strip of the ruler holds the markers; frame numbers sit below it.
+        let lane = Rect::from_min_max(ruler.min, pos2(ruler.right(), ruler.top() + LANE_H));
         let ruler_keys = Rect::from_min_max(pos2(keys_left, ruler.top()), ruler.max);
+        p.line_segment([pos2(keys_left, lane.bottom()), pos2(ruler.right(), lane.bottom())], Stroke::new(1.0, theme::BG2));
         let step = if ppf >= 12.0 { 5 } else if ppf >= 5.0 { 10 } else if ppf >= 2.0 { 30 } else { 60 };
         let first = (scroll as i32 / step) * step;
         let mut f = first;
@@ -238,19 +243,124 @@ impl App {
             let x = fx(f as f32);
             if x >= keys_left {
                 p.line_segment([pos2(x, ruler.bottom() - 7.0), pos2(x, ruler.bottom())], Stroke::new(1.0, theme::TEXT_DIM));
-                p.text(pos2(x + 2.0, ruler.top() + 3.0), egui::Align2::LEFT_TOP, f.to_string(), egui::FontId::monospace(10.0), theme::TEXT_DIM);
+                p.text(pos2(x + 2.0, lane.bottom() + 3.0), egui::Align2::LEFT_TOP, f.to_string(), egui::FontId::monospace(10.0), theme::TEXT_DIM);
             }
             f += step;
+        }
+        // Beat grid: (x, is a bar line) for every beat in view, drawn on the ruler and the rows.
+        let mut grid: Vec<(f32, bool)> = Vec::new();
+        if let Some(len) = self.beat_len() {
+            let show_beats = len * ppf >= 5.0;
+            let show_bars = len * 4.0 * ppf >= 6.0;
+            if show_bars {
+                let off = self.scene.beat_offset;
+                let mut k = ((scroll - off) / len).floor() as i64 - 1;
+                loop {
+                    let fr = off + k as f32 * len;
+                    let x = fx(fr);
+                    if x > ruler.right() {
+                        break;
+                    }
+                    let bar = k.rem_euclid(4) == 0;
+                    if x >= keys_left && fr >= 0.0 && (bar || show_beats) {
+                        grid.push((x, bar));
+                    }
+                    k += 1;
+                }
+            }
+            for &(x, bar) in &grid {
+                let h = if bar { 9.0 } else { 5.0 };
+                p.line_segment([pos2(x, ruler.bottom() - h), pos2(x, ruler.bottom())], Stroke::new(1.0, theme::ACCENT2.linear_multiply(if bar { 0.9 } else { 0.5 })));
+            }
         }
         // play range shading
         let (rs, re) = (fx(self.scene.play_start as f32).max(keys_left), fx(self.scene.play_end as f32).max(keys_left));
         p.rect_filled(Rect::from_min_max(pos2(rs, ruler.bottom() - 3.0), pos2(re, ruler.bottom())), 0.0, theme::ACCENT2.linear_multiply(0.5));
-        // Track filters, in the corner above the track names.
+        // Markers: a flag and its name in the top strip. Click jumps there, double-click renames,
+        // right-click for more.
+        let mut marker_lines: Vec<f32> = Vec::new();
         {
-            let y0 = ruler.top() + 2.0;
-            p.text(pos2(full.left() + 8.0, ruler.center().y), egui::Align2::LEFT_CENTER, "Show", egui::FontId::proportional(11.0), theme::TEXT_DIM);
-            let r1 = Rect::from_min_size(pos2(full.left() + 42.0, y0), vec2(74.0, ruler.height() - 4.0));
-            let r2 = Rect::from_min_size(pos2(r1.right() + 4.0, y0), vec2(72.0, ruler.height() - 4.0));
+            let n = self.scene.markers.len();
+            let mut jump: Option<u32> = None;
+            let mut delete: Option<usize> = None;
+            for i in 0..n {
+                let (mf, name) = (self.scene.markers[i].frame, self.scene.markers[i].name.clone());
+                let x = fx(mf as f32);
+                let next_x = self.scene.markers.get(i + 1).map(|m| fx(m.frame as f32)).unwrap_or(f32::MAX);
+                if x > ruler.right() || next_x < keys_left {
+                    continue;
+                }
+                marker_lines.push(x);
+                let col = theme::KEY;
+                if x >= keys_left {
+                    p.add(egui::Shape::convex_polygon(vec![pos2(x, lane.top() + 1.0), pos2(x + 8.0, lane.top() + 4.5), pos2(x, lane.top() + 8.0)], col, Stroke::NONE));
+                    p.line_segment([pos2(x, lane.top() + 1.0), pos2(x, ruler.bottom())], Stroke::new(1.0, col));
+                }
+                // The name gets the room up to the next marker.
+                let room = Rect::from_min_max(pos2((x + 10.0).max(keys_left), lane.top()), pos2((next_x - 3.0).min(ruler.right()), lane.bottom()));
+                let mut tw = 0.0;
+                if room.width() > 8.0 {
+                    let g = ui.painter().layout_no_wrap(name.clone(), egui::FontId::proportional(10.5), col);
+                    tw = g.size().x.min(room.width());
+                    ui.painter_at(room).galley(pos2(x + 10.0, lane.center().y - g.size().y * 0.5), g, col);
+                }
+                let hit = Rect::from_min_max(pos2(x - 3.0, lane.top()), pos2(x + 10.0 + tw, lane.bottom())).intersect(ruler_keys);
+                if hit.width() <= 0.0 {
+                    continue;
+                }
+                let r = ui
+                    .interact(hit, ui.scope_id().with(("tl_marker", i)), Sense::click())
+                    .on_hover_text(format!("Marker “{name}” at frame {mf}\nClick: jump here · double-click: rename · right-click: more"));
+                if r.double_clicked() {
+                    self.tl.marker_edit = Some((i, name.clone()));
+                } else if r.clicked() {
+                    jump = Some(mf);
+                }
+                r.context_menu(|ui| {
+                    if ui.button("Go to marker").on_hover_text("Move the playhead here (click the flag)").clicked() {
+                        jump = Some(mf);
+                    }
+                    if ui.button("Rename…").on_hover_text("Change the name (double-click the flag)").clicked() {
+                        self.tl.marker_edit = Some((i, name.clone()));
+                    }
+                    if ui.button("Delete marker").on_hover_text("Remove it (no shortcut; Ctrl+Z brings it back)").clicked() {
+                        delete = Some(i);
+                    }
+                });
+            }
+            if let Some(f) = jump {
+                self.scene.set_frame(f as f32);
+            }
+            if let Some(i) = delete {
+                self.checkpoint();
+                let m = self.scene.markers.remove(i);
+                self.set_status(format!("Deleted marker “{}”", m.name));
+            }
+        }
+        // Corner above the track names: marker / beat controls, then the track filters.
+        {
+            let br = Rect::from_min_size(pos2(full.left() + 4.0, lane.top() + 1.0), vec2(LABEL_W - 8.0, LANE_H - 2.0));
+            let small = |s: String| RichText::new(s).size(10.5);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(br).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                ui.spacing_mut().button_padding = vec2(4.0, 0.0);
+                if ui.add(egui::Button::new(small("⚑ Marker".into())).small()).on_hover_text("Add a marker at the playhead (M)").clicked() {
+                    self.add_marker();
+                }
+                let beats = if self.scene.bpm > 0.5 {
+                    let v = format!("{:.2}", self.scene.bpm);
+                    format!("♩ {} BPM", v.trim_end_matches('0').trim_end_matches('.'))
+                } else {
+                    "♩ Beats".to_string()
+                };
+                if ui.add(egui::Button::selectable(self.tl.beats_open, small(beats)).frame_when_inactive(true).small()).on_hover_text("Beat grid: tempo, first beat and snapping (no shortcut)").clicked() {
+                    self.tl.beats_open = !self.tl.beats_open;
+                }
+            });
+            let y0 = lane.bottom() + 2.0;
+            let hgt = ruler.bottom() - y0 - 2.0;
+            p.text(pos2(full.left() + 8.0, y0 + hgt * 0.5), egui::Align2::LEFT_CENTER, "Show", egui::FontId::proportional(11.0), theme::TEXT_DIM);
+            let r1 = Rect::from_min_size(pos2(full.left() + 42.0, y0), vec2(74.0, hgt));
+            let r2 = Rect::from_min_size(pos2(r1.right() + 4.0, y0), vec2(72.0, hgt));
             let t = |s: &str| RichText::new(s).size(11.0);
             if ui
                 .put(r1, egui::Button::selectable(self.tl.only_selected, t("Selected")).frame_when_inactive(true))
@@ -291,7 +401,7 @@ impl App {
                 p.rect_filled(band, 2.0, theme::ACCENT.linear_multiply(0.45));
             }
             for (right, x, edge) in [(false, x0, lo), (true, x1, hi)] {
-                let hr = Rect::from_min_max(pos2(if right { x } else { x - 7.0 }, ruler.top() + 2.0), pos2(if right { x + 7.0 } else { x }, ruler.bottom()));
+                let hr = Rect::from_min_max(pos2(if right { x } else { x - 7.0 }, lane.bottom() + 1.0), pos2(if right { x + 7.0 } else { x }, ruler.bottom()));
                 if !ruler_keys.intersects(hr) {
                     continue;
                 }
@@ -312,7 +422,7 @@ impl App {
                         let span = e0 - pivot as f32;
                         let factor = if span.abs() < 0.5 { 1.0 } else { ((xf(mp.x) - pivot as f32) / span).max(0.02) };
                         self.tl.scale_drag = Some((pivot, e0, factor));
-                        p.text(pos2(mp.x, ruler.top()), egui::Align2::CENTER_BOTTOM, format!("{:.0} %", factor * 100.0), egui::FontId::proportional(11.0), Color32::WHITE);
+                        p.text(pos2(mp.x, ruler.top()), egui::Align2::CENTER_TOP, format!("{:.0} %", factor * 100.0), egui::FontId::proportional(11.0), Color32::WHITE);
                     }
                 }
                 if resp.drag_stopped() {
@@ -369,6 +479,16 @@ impl App {
                 p.rect_filled(rect, 0.0, bg);
                 let label_rect = Rect::from_min_max(rect.min, pos2(keys_left, rect.bottom()));
                 let key_rect = Rect::from_min_max(pos2(keys_left, rect.top()), rect.max);
+                // beat lines and markers behind the keys
+                {
+                    let pg = ui.painter_at(key_rect);
+                    for &(x, bar) in &grid {
+                        pg.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, theme::ACCENT2.linear_multiply(if bar { 0.22 } else { 0.09 })));
+                    }
+                    for &x in &marker_lines {
+                        pg.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, theme::KEY.linear_multiply(0.35)));
+                    }
+                }
                 let (label, tracks, selected_row) = match row {
                     Row::Group { id, label, tracks } => {
                         let col = if self.tl.collapsed.contains(id) { "+" } else { "−" };
@@ -502,8 +622,17 @@ impl App {
                     }
                 }
                 if resp.dragged() {
-                    if let (Some((x0, _)), Some(mp)) = (self.tl.drag_from, ui.input(|i| i.pointer.hover_pos())) {
-                        self.tl.drag_delta = ((mp.x - x0) / ppf).round() as i32;
+                    if let (Some((x0, f0)), Some(mp)) = (self.tl.drag_from, ui.input(|i| i.pointer.hover_pos())) {
+                        let raw = (mp.x - x0) / ppf;
+                        self.tl.drag_delta = raw.round() as i32;
+                        // Snap the grabbed key to a nearby marker or beat (Shift turns it off).
+                        self.tl.snap_line = None;
+                        if self.tl.snap && !ui.input(|i| i.modifiers.shift) {
+                            if let Some(s) = self.snap_frame(f0 as f32 + raw, (8.0 / ppf).max(0.5)) {
+                                self.tl.drag_delta = s as i32 - f0 as i32;
+                                self.tl.snap_line = Some(s);
+                            }
+                        }
                     }
                     if let (Some(b0), Some(mp)) = (self.tl.box_start, ui.input(|i| i.pointer.hover_pos())) {
                         let r = Rect::from_two_pos(pos2(b0.x, rect.top()), pos2(mp.x, rect.bottom()));
@@ -514,6 +643,7 @@ impl App {
                     if self.tl.drag_from.is_some() {
                         drag_end = Some(self.tl.drag_delta);
                     }
+                    self.tl.snap_line = None;
                     if let (Some(b0), Some(mp)) = (self.tl.box_start.take(), ui.input(|i| i.pointer.hover_pos())) {
                         let (a, b) = (xf(b0.x.min(mp.x)), xf(b0.x.max(mp.x)));
                         let picked: Vec<(TrackId, u32)> = tracks
@@ -530,14 +660,24 @@ impl App {
             if x >= keys_left {
                 ui.painter_at(clip).line_segment([pos2(x, clip.top()), pos2(x, clip.bottom())], Stroke::new(1.5, theme::ACCENT));
             }
+            // the marker or beat the dragged keys snapped to
+            if let (Some(s), Some(_)) = (self.tl.snap_line, self.tl.drag_from) {
+                let x = fx(s as f32);
+                if x >= keys_left {
+                    ui.painter_at(clip).line_segment([pos2(x, clip.top()), pos2(x, clip.bottom())], Stroke::new(2.0, theme::KEY));
+                }
+            }
         });
         // playhead on ruler
         let x = fx(self.scene.frame);
         if x >= keys_left {
             let p = ui.painter_at(ruler);
-            p.add(egui::Shape::convex_polygon(vec![pos2(x - 6.0, ruler.top()), pos2(x + 6.0, ruler.top()), pos2(x, ruler.top() + 9.0)], theme::ACCENT, Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(vec![pos2(x - 6.0, lane.bottom()), pos2(x + 6.0, lane.bottom()), pos2(x, lane.bottom() + 9.0)], theme::ACCENT, Stroke::NONE));
             p.line_segment([pos2(x, ruler.top()), pos2(x, ruler.bottom())], Stroke::new(1.5, theme::ACCENT));
-            p.text(pos2(x + 8.0, ruler.top() + 3.0), egui::Align2::LEFT_TOP, format!("{cur}"), egui::FontId::monospace(10.5), theme::ACCENT);
+            let g = p.layout_no_wrap(format!("{cur}"), egui::FontId::monospace(10.5), theme::ACCENT);
+            let tp = pos2(x + 4.0, lane.bottom() + 2.0);
+            p.rect_filled(Rect::from_min_size(tp, g.size() + vec2(6.0, 1.0)), 2.0, theme::BG0);
+            p.galley(tp + vec2(3.0, 0.5), g, theme::ACCENT);
         }
         // audio waveform
         if let Some(a) = &self.scene.audio {
@@ -730,6 +870,143 @@ impl App {
             }
         }
         self.scale_keys_window(&ui.ctx().clone(), pos2(full.center().x, full.top() - 34.0));
+        self.marker_windows(&ui.ctx().clone(), pos2(full.center().x, full.top() - 34.0));
+    }
+
+    /// M: add a marker at the playhead (or rename the one already there).
+    pub fn add_marker(&mut self) {
+        let f = self.scene.frame.round().max(0.0) as u32;
+        if let Some(i) = self.scene.markers.iter().position(|m| m.frame == f) {
+            self.tl.marker_edit = Some((i, self.scene.markers[i].name.clone()));
+            return;
+        }
+        self.checkpoint();
+        let name = format!("Marker {}", self.scene.markers.len() + 1);
+        let i = self.scene.markers.partition_point(|m| m.frame < f);
+        self.scene.markers.insert(i, crate::scene::Marker { frame: f, name: name.clone() });
+        self.set_status(format!("Added “{name}” at frame {f}. Double-click it on the ruler to rename it."));
+    }
+
+    /// Frames between two beats, when the beat grid is on.
+    fn beat_len(&self) -> Option<f32> {
+        (self.scene.bpm > 0.5).then(|| self.scene.fps * 60.0 / self.scene.bpm)
+    }
+
+    /// The marker or beat nearest to `target` (in frames), if it is within `tol` frames.
+    fn snap_frame(&self, target: f32, tol: f32) -> Option<u32> {
+        let mut best: Option<(f32, u32)> = None;
+        let mut consider = |f: f32| {
+            let d = (f - target).abs();
+            if d <= tol && f >= 0.0 && best.map(|b| d < b.0).unwrap_or(true) {
+                best = Some((d, f.round() as u32));
+            }
+        };
+        for m in &self.scene.markers {
+            consider(m.frame as f32);
+        }
+        if let Some(len) = self.beat_len() {
+            let k = ((target - self.scene.beat_offset) / len).round();
+            consider(self.scene.beat_offset + k * len);
+        }
+        best.map(|b| b.1)
+    }
+
+    /// The "Rename marker" and "Beat grid" boxes.
+    fn marker_windows(&mut self, ctx: &egui::Context, anchor: egui::Pos2) {
+        if let Some((i, mut text)) = self.tl.marker_edit.take() {
+            if i < self.scene.markers.len() {
+                let mut keep = true;
+                let mut apply = false;
+                let mut delete = false;
+                let frame = self.scene.markers[i].frame;
+                egui::Window::new("Rename marker").collapsible(false).resizable(false).pivot(egui::Align2::CENTER_BOTTOM).default_pos(anchor).show(ctx, |ui| {
+                    ui.label(RichText::new(format!("Marker at frame {frame}")).color(theme::TEXT_DIM));
+                    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(220.0));
+                    if !r.has_focus() && !r.lost_focus() {
+                        r.request_focus();
+                    }
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        apply = true;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Button::new(RichText::new("OK").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Save the name (Enter)").clicked() {
+                            apply = true;
+                        }
+                        if ui.button("Cancel").on_hover_text("Keep the old name (Esc)").clicked() {
+                            keep = false;
+                        }
+                        if ui.button("Delete marker").on_hover_text("Remove this marker (no shortcut; Ctrl+Z brings it back)").clicked() {
+                            delete = true;
+                        }
+                    });
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        keep = false;
+                    }
+                });
+                if apply {
+                    let name = text.trim().to_string();
+                    if !name.is_empty() && name != self.scene.markers[i].name {
+                        self.checkpoint();
+                        self.scene.markers[i].name = name.clone();
+                        self.set_status(format!("Renamed the marker to “{name}”"));
+                    }
+                } else if delete {
+                    self.checkpoint();
+                    let m = self.scene.markers.remove(i);
+                    self.set_status(format!("Deleted marker “{}”", m.name));
+                } else if keep {
+                    self.tl.marker_edit = Some((i, text));
+                }
+            }
+        }
+        if self.tl.beats_open {
+            let mut open = true;
+            let has_song = self.scene.audio.is_some();
+            egui::Window::new("Beat grid").open(&mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_BOTTOM).default_pos(anchor).show(ctx, |ui| {
+                ui.label(RichText::new("Draws a line on every beat of the song, so keys can be placed on the beat.").size(11.0).color(theme::TEXT_DIM));
+                egui::Grid::new("beats").num_columns(2).spacing(vec2(8.0, 6.0)).show(ui, |ui| {
+                    ui.label("Tempo");
+                    let mut bpm = self.scene.bpm;
+                    let r = ui.add(egui::DragValue::new(&mut bpm).range(0.0..=400.0).speed(0.1).max_decimals(2).suffix(" BPM")).on_hover_text("Beats per minute of the song; 0 turns the grid off. Double-click to reset.");
+                    if r.drag_started() || r.gained_focus() {
+                        self.checkpoint();
+                    }
+                    if r.changed() {
+                        self.scene.bpm = bpm;
+                    }
+                    ui.end_row();
+                    ui.label("First beat at");
+                    let mut off = self.scene.beat_offset;
+                    let r = ui.add(egui::DragValue::new(&mut off).range(-100_000.0..=100_000.0).speed(0.1).max_decimals(2).prefix("frame ")).on_hover_text("The frame where a beat falls, for example the first drum hit. Double-click to reset.");
+                    if r.drag_started() || r.gained_focus() {
+                        self.checkpoint();
+                    }
+                    if r.changed() {
+                        self.scene.beat_offset = off;
+                    }
+                    ui.end_row();
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Beat here").on_hover_text("A beat falls on the playhead's frame (no shortcut)").clicked() {
+                        self.checkpoint();
+                        self.scene.beat_offset = self.scene.frame.round();
+                    }
+                    if ui.add_enabled(has_song, egui::Button::new("At song start")).on_hover_text("The first beat is where the song starts (no shortcut)").clicked() {
+                        self.checkpoint();
+                        self.scene.beat_offset = self.scene.audio.as_ref().map(|a| a.offset_frames as f32).unwrap_or(0.0);
+                    }
+                    if ui.add_enabled(self.scene.bpm > 0.0, egui::Button::new("Turn off")).on_hover_text("Hide the beat lines (BPM 0)").clicked() {
+                        self.checkpoint();
+                        self.scene.bpm = 0.0;
+                    }
+                });
+                ui.checkbox(&mut self.tl.snap, "Snap dragged keys to markers and beats").on_hover_text("Hold Shift while dragging to turn snapping off for that drag");
+                if let Some(len) = self.beat_len() {
+                    ui.label(RichText::new(format!("One beat = {len:.2} frames · one bar (4 beats) = {:.1} frames", len * 4.0)).size(11.0).color(theme::TEXT_DIM));
+                }
+            });
+            self.tl.beats_open = open;
+        }
     }
 
     /// The small "Scale keys" box opened with Alt+S or the ↔ button.
