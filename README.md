@@ -36,9 +36,9 @@ With Claude Code, run once: `claude mcp add hanabi-studio -- /path/to/hanabi-stu
 (or `claude mcp add --transport http hanabi-studio http://127.0.0.1:7860/mcp` for an app that's already open).
 Help → AI connection shows these with the real path and a Copy button.
 
-The 61 tools cover what the app can do:
+The 62 tools cover what the app can do:
 
-* **Project & app:** `get_status`, `get_scene`, `set_workspace`, `new_project`, `load_file`, `save_project`, `get_credits`, `undo` / `redo`.
+* **Project & app:** `get_status`, `get_scene`, `set_workspace`, `new_project`, `load_file`, `save_project`, `get_credits`, `undo` / `redo`, `undo_history`.
 * **Scene:** `list_objects`, `select_model`, `set_object` (visibility, rename, physics, outline, group, prop placement and attachment), `duplicate_object`, `delete_object`, `object_group`.
 * **Song & timeline:** `set_audio` (volume, mute, start frame, play WAV with frame), `set_timeline` (range, fps, loop, beat grid, snapping), `markers`, `set_frame`, `playback` (play / pause / stop, preview speed), `view_aids` (onion skin, motion path, timeline Curves mode).
 * **Animation:** `list_bones`, `list_morphs`, `pose_bone`, `set_morph`, `select_bones`, `key_bones`, `reset_bones`, `transform_bones` (multiply / offset pose or keys), `retime` (insert / delete frames, stretch, reverse), `pose_tools` (mirror, copy, paste, smooth, auto-key), `delete_keys`, `set_camera`, `set_light`, `key_camera_light`, `save_motion`, `generate_motion`.

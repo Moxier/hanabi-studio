@@ -177,6 +177,11 @@ pub struct Snapshot {
     pub markers: Vec<crate::scene::Marker>,
     /// Beat grid (BPM, first-beat frame).
     pub beats: (f32, f32),
+    /// For the history list: what the edit next to this state was (in the undo list: the edit
+    /// made after it; in the redo list: the edit that produced it), the frame and the time.
+    pub label: String,
+    pub frame: u32,
+    pub at: std::time::Instant,
 }
 
 pub enum KeyClip {
@@ -238,6 +243,10 @@ pub struct App {
     pub default_curve: Curve,
     pub curve_all_channels: bool,
     pub undo: Vec<Snapshot>,
+    /// A checkpoint was just made and still needs its name for the history list.
+    pub label_pending: bool,
+    /// The "Undo history" window (Ctrl+H).
+    pub show_history: bool,
     pub redo: Vec<Snapshot>,
     pub nodes: NodeUi,
     pub render_settings: RenderSettings,
@@ -444,6 +453,8 @@ impl App {
             histogram: Vec::new(),
             hist_tick: 0,
             show_help: false,
+            label_pending: false,
+            show_history: false,
             show_mcp: false,
             show_video_help: false,
             audio_seek_rev: 0,
@@ -575,6 +586,12 @@ impl App {
     pub fn set_status(&mut self, s: impl Into<String>) {
         self.status = s.into();
         self.status_err = false;
+        if self.label_pending {
+            self.label_pending = false;
+            if let Some(last) = self.undo.last_mut() {
+                last.label = self.status.clone();
+            }
+        }
     }
     pub fn set_error(&mut self, s: impl Into<String>) {
         self.status = s.into();
@@ -588,8 +605,13 @@ impl App {
             camera: self.scene.camera_motion.clone(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
+            label: String::new(),
+            frame: self.scene.frame.round().max(0.0) as u32,
+            at: std::time::Instant::now(),
         };
         self.undo.push(snap);
+        // the status message the edit shows next names it in the history
+        self.label_pending = true;
         // Each step copies every key; with dense captured motions (thousands of keys per bone)
         // 80 steps would take gigabytes, so keep as many as fit in about two million keys.
         let keys = |s: &Snapshot| s.motions.iter().map(|(_, m)| m.key_count()).sum::<usize>() + s.camera.key_count();
@@ -611,13 +633,82 @@ impl App {
     }
 
     fn current_snapshot(&self) -> Snapshot {
-        Snapshot { motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(), camera: self.scene.camera_motion.clone(), markers: self.scene.markers.clone(), beats: (self.scene.bpm, self.scene.beat_offset) }
+        Snapshot {
+            motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
+            camera: self.scene.camera_motion.clone(),
+            markers: self.scene.markers.clone(),
+            beats: (self.scene.bpm, self.scene.beat_offset),
+            label: String::new(),
+            frame: self.scene.frame.round().max(0.0) as u32,
+            at: std::time::Instant::now(),
+        }
+    }
+
+    /// "Undo history": every kept step; clicking one undoes or redoes until that step.
+    fn history_window(&mut self, ctx: &egui::Context) {
+        if !self.show_history {
+            return;
+        }
+        let mut open = true;
+        let mut target: Option<usize> = None;
+        let (nu, nr) = (self.undo.len(), self.redo.len());
+        egui::Window::new("Undo history").open(&mut open).default_width(300.0).default_height(360.0).show(ctx, |ui| {
+            ui.label(RichText::new("Click a step to go back or forward to it. Animation edits only (keys, markers, beat grid); physics tweaks have their own undo in the Physics window.").size(11.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new(format!("{} step(s){}", nu + nr, if nr > 0 { format!(" · {nr} undone (grey)") } else { String::new() })).size(11.0));
+            ui.separator();
+            let ago = |t: std::time::Instant| {
+                let s = t.elapsed().as_secs();
+                if s < 60 { "just now".to_string() } else if s < 3600 { format!("{} min ago", s / 60) } else { format!("{} h ago", s / 3600) }
+            };
+            let name = |l: &str, f: u32| if l.is_empty() { format!("Edit at frame {f}") } else { l.to_string() };
+            egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+                // state 0 = the oldest kept; state k = after k steps; the current state is nu
+                let first = if nu > 0 || nr > 0 { "Start (oldest step kept)" } else { "Nothing to undo yet" };
+                if ui.selectable_label(nu == 0, RichText::new(first).italics()).on_hover_text("Go back before every step in this list").clicked() {
+                    target = Some(0);
+                }
+                for i in 0..nu {
+                    let s = &self.undo[i];
+                    let cur = i + 1 == nu;
+                    let txt = format!("{}  ·  {}", name(&s.label, s.frame), ago(s.at));
+                    let rt = if cur { RichText::new(format!("▶ {txt}")).strong() } else { RichText::new(txt) };
+                    if ui.selectable_label(cur, rt).on_hover_text("Go to the state right after this step (Ctrl+Z / Ctrl+Y move one step)").clicked() {
+                        target = Some(i + 1);
+                    }
+                }
+                for j in (0..nr).rev() {
+                    let s = &self.redo[j];
+                    let txt = format!("{}  ·  {}", name(&s.label, s.frame), ago(s.at));
+                    if ui.selectable_label(false, RichText::new(txt).color(theme::TEXT_DIM)).on_hover_text("Undone: click to redo up to here (Ctrl+Y redoes one step)").clicked() {
+                        target = Some(nu + (nr - j));
+                    }
+                }
+            });
+        });
+        if let Some(t) = target {
+            let mut moved = 0i64;
+            while self.undo.len() > t {
+                self.do_undo();
+                moved -= 1;
+            }
+            while self.undo.len() < t && !self.redo.is_empty() {
+                self.do_redo();
+                moved += 1;
+            }
+            match moved {
+                0 => {}
+                m if m < 0 => self.set_status(format!("Went back {} step(s)", -m)),
+                m => self.set_status(format!("Went forward {m} step(s)")),
+            }
+        }
+        self.show_history = open && self.show_history;
     }
 
     pub fn do_undo(&mut self) {
         self.edit_rev += 1;
         if let Some(s) = self.undo.pop() {
-            let cur = self.current_snapshot();
+            let mut cur = self.current_snapshot();
+            (cur.label, cur.frame, cur.at) = (s.label.clone(), s.frame, s.at);
             self.redo.push(cur);
             self.restore(s);
             self.set_status("Undo");
@@ -626,7 +717,8 @@ impl App {
     pub fn do_redo(&mut self) {
         self.edit_rev += 1;
         if let Some(s) = self.redo.pop() {
-            let cur = self.current_snapshot();
+            let mut cur = self.current_snapshot();
+            (cur.label, cur.frame, cur.at) = (s.label.clone(), s.frame, s.at);
             self.undo.push(cur);
             self.restore(s);
             self.set_status("Redo");
@@ -1258,6 +1350,7 @@ impl App {
                 Key::Z if cmd => self.do_undo(),
                 Key::Y if cmd => self.do_redo(),
                 Key::S if cmd => self.save_project_dialog(m.shift),
+                Key::H if cmd => self.show_history = !self.show_history,
                 Key::S if m.alt && self.ws == Workspace::Animation => self.tl.scale_open = true,
                 Key::O if cmd => self.guard_unsaved(crate::ui::home::ConfirmAction::OpenProjectDialog, "Open another project"),
                 Key::C if cmd => self.copy_keys_or_pose(),
@@ -1446,6 +1539,10 @@ impl App {
                 ui.close();
                 self.do_redo();
             }
+            if ui.button("Undo history…  (Ctrl+H)").on_hover_text("Every animation edit you can go back to (Ctrl+H)").clicked() {
+                ui.close();
+                self.show_history = !self.show_history;
+            }
             ui.separator();
             if ui.button("Copy keys / pose  (Ctrl+C)").clicked() {
                 ui.close();
@@ -1528,6 +1625,7 @@ impl App {
         self.physics_window(ctx);
         self.video_help_window(ctx);
         self.credits_window(ctx);
+        self.history_window(ctx);
         if self.show_help {
             let mut open = true;
             egui::Window::new("Shortcuts & tips").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
@@ -1556,6 +1654,7 @@ impl App {
                         ("Alt+drag keys","Duplicate the selected keys instead of moving them"),
                         ("Right-click timeline","Key menu: copy, paste, delete, curve, select row / frame"),
                         ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+                        ("Ctrl+H", "Undo history: click a step to go back or forward to it"),
                         ("F1–F4", "Animation / Effects / Color / Render"),
                         ("Right drag", "Orbit camera"),
                         ("Middle drag / Shift+right", "Pan camera"),
@@ -1660,6 +1759,7 @@ impl eframe::App for App {
         for p in dropped {
             self.open_path(&p);
         }
+        self.label_pending = false;
         self.handle_shortcuts(&ctx);
 
         if self.job.is_some() {

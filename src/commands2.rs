@@ -66,6 +66,8 @@ pub fn tools_more() -> Vec<Value> {
             json!({"action": s("mirror | copy | paste | paste_mirrored | smooth | delete_keys_here | auto_key_on | auto_key_off")}), &["action"]),
         tool("key_camera_light", "Register a camera key and/or a light key at the current frame (camera/light true).", json!({"camera": b("key the camera"), "light": b("key the light")}), &[]),
         tool("redo", "Redo the last undone animation edit.", json!({}), &[]),
+        tool("undo_history", "The animation undo history: every kept step with its name and frame, and which step is current. go_to=N undoes or redoes until N steps are applied (0 = before all of them).",
+            json!({"go_to": n("number of steps to have applied")}), &[]),
         // ── Physics
         tool("get_physics", "Physics settings (gravity, time step, sub-steps, damping and spring multipliers, wind, stability), per-model state (on, tweaked parts, blow-ups) and physics undo steps.", json!({}), &[]),
         tool("set_physics", "Change scene physics (live; undoable with physics_undo). Fields: enabled, gravity, gravity_dir [x,y,z], time_step ('frame' or 60/120/240 for fixed 1/N s), substeps, damping_multiplier, spring_multiplier, wind_strength, wind_dir (degrees), wind_gusts, air_drag, max_speed, big_move (snap|carry|off), big_move_distance, settle_steps, show_rigid_bodies, show_joints, show_physics_bones, defaults=true resets all.",
@@ -601,6 +603,22 @@ impl App {
                     self.key_light();
                 }
                 Ok(json!(format!("keyed {}{}{} at frame {}", if c { "camera" } else { "" }, if c && l { " and " } else { "" }, if l { "light" } else { "" }, self.scene.frame.round())))
+            }
+            "undo_history" => {
+                if let Some(t) = n("go_to") {
+                    let t = t.max(0.0).round() as usize;
+                    while self.undo.len() > t {
+                        self.do_undo();
+                    }
+                    while self.undo.len() < t && !self.redo.is_empty() {
+                        self.do_redo();
+                    }
+                }
+                let name = |l: &str, f: u32| if l.is_empty() { format!("Edit at frame {f}") } else { l.to_string() };
+                let mut steps: Vec<Value> = self.undo.iter().enumerate().map(|(i, s)| json!({"step": i + 1, "name": name(&s.label, s.frame), "undone": false})).collect();
+                let nu = self.undo.len();
+                steps.extend(self.redo.iter().rev().enumerate().map(|(j, s)| json!({"step": nu + j + 1, "name": name(&s.label, s.frame), "undone": true})));
+                Ok(json!({"current": nu, "steps": steps}))
             }
             "redo" => {
                 self.do_redo();
