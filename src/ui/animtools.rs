@@ -303,6 +303,56 @@ impl App {
         self.set_status(format!("Deleted {n} key(s) at frame {frame}"));
     }
 
+    /// Scale the timing of the selected timeline keys by `s` around frame `pivot` (the playhead):
+    /// 2.0 spreads them twice as far apart, 0.5 squeezes them together. Uses the same remapping as
+    /// the Stretch tool; a scaled key that lands on an unselected key replaces it.
+    pub fn scale_selected_keys(&mut self, pivot: u32, s: f32) {
+        if self.sel_keys.is_empty() || !s.is_finite() || s <= 0.0 || (s - 1.0).abs() < 1e-4 {
+            return;
+        }
+        let p = pivot as f32;
+        let map = move |f: u32| (p + (f as f32 - p) * s).round().max(0.0) as u32;
+        let mut per: std::collections::HashMap<TrackId, std::collections::HashSet<u32>> = Default::default();
+        for (t, f) in &self.sel_keys {
+            per.entry(t.clone()).or_default().insert(*f);
+        }
+        self.checkpoint();
+        let mi = self.scene.selected.filter(|&i| i < self.scene.models.len());
+        for (t, frames) in &per {
+            let targets: std::collections::HashSet<u32> = frames.iter().map(|&f| map(f)).collect();
+            let f = |fr: u32| {
+                if frames.contains(&fr) {
+                    Some(map(fr))
+                } else if targets.contains(&fr) {
+                    None
+                } else {
+                    Some(fr)
+                }
+            };
+            match t {
+                TrackId::Bone(n) => {
+                    if let Some(v) = mi.and_then(|mi| self.scene.models[mi].motion.bones.get_mut(n)) {
+                        remap(v, |k| k.frame, |k, x| k.frame = x, &f);
+                    }
+                }
+                TrackId::Morph(n) => {
+                    if let Some(v) = mi.and_then(|mi| self.scene.models[mi].motion.morphs.get_mut(n)) {
+                        remap(v, |k| k.frame, |k, x| k.frame = x, &f);
+                    }
+                }
+                TrackId::Camera => remap(&mut self.scene.camera_motion.camera, |k| k.frame, |k, x| k.frame = x, &f),
+                TrackId::Light => remap(&mut self.scene.camera_motion.light, |k| k.frame, |k, x| k.frame = x, &f),
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let keys: Vec<(TrackId, u32)> = self.sel_keys.iter().map(|(t, f)| (t.clone(), map(*f))).filter(|k| seen.insert(k.clone())).collect();
+        let merged = self.sel_keys.len() - keys.len();
+        self.sel_keys = keys;
+        self.scene.force_reset_physics();
+        let extra = if merged > 0 { format!(" ({merged} landed on the same frame and merged)") } else { String::new() };
+        self.set_status(format!("Scaled {} key(s) to {:.0} % around frame {pivot}{extra}", self.sel_keys.len(), s * 100.0));
+    }
+
     /// Apply a frame remapping to the tracks the timing tools work on.
     pub fn retime(&mut self, label: &str, f: impl Fn(u32) -> Option<u32>) {
         let Some(mi) = self.anim_model() else { return };

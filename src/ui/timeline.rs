@@ -228,6 +228,65 @@ impl App {
             }
         }
 
+        // Selection bar on the ruler: spans the selected keys; drag either end to scale their
+        // timing around the playhead (or around the other end when the playhead sits on this one).
+        let cur = self.scene.frame.round() as u32;
+        let sel_span = {
+            let lo = self.sel_keys.iter().map(|k| k.1).min();
+            let hi = self.sel_keys.iter().map(|k| k.1).max();
+            lo.zip(hi).filter(|(a, b)| b > a)
+        };
+        if let Some((lo, hi)) = sel_span {
+            let factor = self.tl.scale_drag.map(|d| d.2).unwrap_or(1.0);
+            let piv = self.tl.scale_drag.map(|d| d.0 as f32).unwrap_or(0.0);
+            let sc = |f: u32| if self.tl.scale_drag.is_some() { (piv + (f as f32 - piv) * factor).round().max(0.0) } else { f as f32 };
+            let (x0, x1) = (fx(sc(lo)), fx(sc(hi)));
+            let band = Rect::from_min_max(pos2(x0, ruler.bottom() - 6.0), pos2(x1, ruler.bottom() - 1.0)).intersect(ruler_keys);
+            if band.width() > 0.0 {
+                p.rect_filled(band, 2.0, theme::ACCENT.linear_multiply(0.45));
+            }
+            for (right, x, edge) in [(false, x0, lo), (true, x1, hi)] {
+                let hr = Rect::from_min_max(pos2(if right { x } else { x - 7.0 }, ruler.top() + 2.0), pos2(if right { x + 7.0 } else { x }, ruler.bottom()));
+                if !ruler_keys.intersects(hr) {
+                    continue;
+                }
+                let resp = ui
+                    .interact(hr, ui.scope_id().with(("tl_scale_edge", right)), Sense::drag())
+                    .on_hover_text("Drag to scale the selected keys' timing around the playhead (Alt+S for an exact amount)")
+                    .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+                let hot = resp.hovered() || resp.dragged();
+                p.rect_filled(hr, 2.0, if hot { theme::ACCENT } else { theme::ACCENT.linear_multiply(0.7) });
+                if resp.drag_started() {
+                    // Pivot: the playhead, unless it sits on this edge; then the other end.
+                    let other = if right { lo } else { hi };
+                    let pivot = if (cur as f32 - edge as f32).abs() < 1.0 { other } else { cur };
+                    self.tl.scale_drag = Some((pivot, edge as f32, 1.0));
+                }
+                if resp.dragged() {
+                    if let (Some((pivot, e0, _)), Some(mp)) = (self.tl.scale_drag, ui.input(|i| i.pointer.hover_pos())) {
+                        let span = e0 - pivot as f32;
+                        let factor = if span.abs() < 0.5 { 1.0 } else { ((xf(mp.x) - pivot as f32) / span).max(0.02) };
+                        self.tl.scale_drag = Some((pivot, e0, factor));
+                        p.text(pos2(mp.x, ruler.top()), egui::Align2::CENTER_BOTTOM, format!("{:.0} %", factor * 100.0), egui::FontId::proportional(11.0), Color32::WHITE);
+                    }
+                }
+                if resp.drag_stopped() {
+                    if let Some((pivot, _, factor)) = self.tl.scale_drag.take() {
+                        self.scale_selected_keys(pivot, factor);
+                    }
+                }
+            }
+            if let Some((pivot, _, _)) = self.tl.scale_drag {
+                let x = fx(pivot as f32);
+                if x >= keys_left {
+                    p.line_segment([pos2(x, ruler.top()), pos2(x, ruler.bottom())], Stroke::new(1.0, Color32::WHITE));
+                }
+            }
+        } else {
+            self.tl.scale_drag = None;
+        }
+        let scale_preview = self.tl.scale_drag.map(|(piv, _, s)| move |f: u32| (piv as f32 + (f as f32 - piv as f32) * s).round().max(0.0));
+
         // Rows
         let rows = self.build_rows();
         let audio_h = if self.scene.audio.is_some() { 34.0 } else { 0.0 };
@@ -236,7 +295,6 @@ impl App {
         let audio_total = if self.scene.audio.is_some() { audio_h - 4.0 + sp } else { 0.0 };
         const BAR_H: f32 = 12.0;
         let rows_h = (ui.available_height() - audio_total - (BAR_H + sp) - 1.0).max(20.0);
-        let cur = self.scene.frame.round() as u32;
         let mut click_frame: Option<f32> = None;
         let mut toggle_group: Option<String> = None;
         let mut select: Option<(Vec<(TrackId, u32)>, bool)> = None;
@@ -292,11 +350,15 @@ impl App {
                 let pk = ui.painter_at(key_rect);
                 let mut last_x = f32::MIN;
                 for &f in &frames {
-                    let x = fx(f as f32);
+                    let is_sel = !sel_set.is_empty() && tracks.iter().any(|t| sel_set.contains(&(t.clone(), f)));
+                    // While an edge of the selection is dragged, selected keys preview their new place.
+                    let x = match (&scale_preview, is_sel) {
+                        (Some(sc), true) => fx(sc(f)),
+                        _ => fx(f as f32),
+                    };
                     if x < keys_left - 6.0 || x > rect.right() + 6.0 {
                         continue;
                     }
-                    let is_sel = !sel_set.is_empty() && tracks.iter().any(|t| sel_set.contains(&(t.clone(), f)));
                     // when zoomed out, keys closer than a few pixels are drawn once
                     if !is_sel && x - last_x < 3.0 {
                         continue;
@@ -614,6 +676,59 @@ impl App {
                 }
             }
         }
+        self.scale_keys_window(&ui.ctx().clone(), pos2(full.center().x, full.top() - 34.0));
+    }
+
+    /// The small "Scale keys" box opened with Alt+S or the ↔ button.
+    fn scale_keys_window(&mut self, ctx: &egui::Context, anchor: egui::Pos2) {
+        if !self.tl.scale_open {
+            return;
+        }
+        let mut open = true;
+        let mut apply = false;
+        let cur = self.scene.frame.round() as u32;
+        let n = self.sel_keys.len();
+        egui::Window::new("Scale keys")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .default_pos(anchor)
+            .show(ctx, |ui| {
+                if n == 0 {
+                    ui.label(RichText::new("Select keys in the timeline first (click, Shift+click or drag a box).").color(theme::TEXT_DIM));
+                    return;
+                }
+                ui.label(format!("{n} selected key(s), around the playhead (frame {cur})"));
+                ui.horizontal(|ui| {
+                    ui.label("Amount");
+                    ui.add(egui::DragValue::new(&mut self.tl.scale_pct).range(2.0..=1000.0).speed(1.0).suffix(" %"))
+                        .on_hover_text("100 % = unchanged · 200 % = twice as long (slower) · 50 % = half as long (faster). Double-click to reset.");
+                    for v in [50.0, 200.0] {
+                        if ui.small_button(format!("{v:.0} %")).on_hover_text(format!("Set the amount to {v:.0} % (no shortcut)")).clicked() {
+                            self.tl.scale_pct = v;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new(RichText::new("Scale").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Apply (Enter while this box is open)").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Cancel").on_hover_text("Close without changes (Esc)").clicked() {
+                        self.tl.scale_open = false;
+                    }
+                });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.tl.scale_open = false;
+                }
+            });
+        if apply {
+            self.scale_selected_keys(cur, self.tl.scale_pct / 100.0);
+            self.tl.scale_open = false;
+        }
+        if !open {
+            self.tl.scale_open = false;
+        }
     }
 
     fn transport(&mut self, ui: &mut egui::Ui) {
@@ -688,6 +803,9 @@ impl App {
             }
             if ui.button("⇋").on_hover_text("Paste mirrored (Ctrl+Shift+V)").clicked() {
                 self.paste_keys_or_pose(true);
+            }
+            if ui.add_enabled(!self.sel_keys.is_empty(), egui::Button::new("↔")).on_hover_text("Scale the selected keys' timing around the playhead (Alt+S). You can also drag the ends of the bar above the selected keys.").clicked() {
+                self.tl.scale_open = true;
             }
             ui.separator();
             ui.label(RichText::new("New key curve").color(theme::TEXT_DIM));

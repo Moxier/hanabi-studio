@@ -82,6 +82,11 @@ pub struct TimelineState {
     pub bar_drag: Option<(f32, f32)>,
     /// Row tracks and frame under the pointer when the right-click menu opened.
     pub ctx_target: Option<(Vec<TrackId>, u32)>,
+    /// The "Scale keys" box (Alt+S) and its amount in percent.
+    pub scale_open: bool,
+    pub scale_pct: f32,
+    /// Dragging an edge of the selection: (pivot frame, edge frame it started at, current factor).
+    pub scale_drag: Option<(u32, f32, f32)>,
 }
 
 impl Default for TimelineState {
@@ -97,6 +102,9 @@ impl Default for TimelineState {
             last_frame: -1.0,
             bar_drag: None,
             ctx_target: None,
+            scale_open: false,
+            scale_pct: 200.0,
+            scale_drag: None,
         }
     }
 }
@@ -1093,6 +1101,13 @@ impl App {
                 Key::ArrowDown => self.jump_key(false),
                 Key::Home => self.scene.set_frame(self.scene.play_start as f32),
                 Key::End => self.scene.set_frame(self.scene.end_frame() as f32),
+                Key::Enter if self.tl.scale_open => {
+                    if !self.sel_keys.is_empty() {
+                        let cur = self.scene.frame.round() as u32;
+                        self.scale_selected_keys(cur, self.tl.scale_pct / 100.0);
+                    }
+                    self.tl.scale_open = false;
+                }
                 Key::Enter => self.register_selected(),
                 // Over the Physics window, undo / redo apply to physics edits.
                 Key::Z if cmd && self.phys_hovered(ctx) => {
@@ -1107,6 +1122,7 @@ impl App {
                 Key::Z if cmd => self.do_undo(),
                 Key::Y if cmd => self.do_redo(),
                 Key::S if cmd => self.save_project_dialog(m.shift),
+                Key::S if m.alt && self.ws == Workspace::Animation => self.tl.scale_open = true,
                 Key::O if cmd => self.guard_unsaved(crate::ui::home::ConfirmAction::OpenProjectDialog, "Open another project"),
                 Key::C if cmd => self.copy_keys_or_pose(),
                 Key::V if cmd => self.paste_keys_or_pose(m.shift),
@@ -1385,7 +1401,9 @@ impl App {
                         ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
                         ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),
                         ("Delete", "Delete selected keys (or node in Effects)"),
-                        ("Alt+drag keys", "Duplicate the selected keys instead of moving them"),
+                        ("Alt+S", "Scale the selected keys' timing around the playhead"),
+                        ("Drag selection edge", "The bar over the selected keys (ruler): drag an end to scale them"),
+                        ("Alt+drag keys","Duplicate the selected keys instead of moving them"),
                         ("Right-click timeline","Key menu: copy, paste, delete, curve, select row / frame"),
                         ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
                         ("F1–F4", "Animation / Effects / Color / Render"),
