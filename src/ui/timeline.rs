@@ -123,26 +123,50 @@ impl App {
 
     fn build_rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
+        let (only_sel, only_keyed) = (self.tl.only_selected, self.tl.only_keyed);
+        let cm = &self.scene.camera_motion;
+        let stage: Vec<(TrackId, &str)> = [(TrackId::Camera, "Camera", !cm.camera.is_empty()), (TrackId::Light, "Light", !cm.light.is_empty())]
+            .into_iter()
+            .filter(|(_, _, keyed)| !only_keyed || *keyed)
+            .filter(|_| !only_sel || self.sel_camera)
+            .map(|(t, l, _)| (t, l))
+            .collect();
         let cam_id = "stage".to_string();
-        rows.push(Row::Group { id: cam_id.clone(), label: "Camera & light".into(), tracks: vec![TrackId::Camera, TrackId::Light] });
-        if !self.tl.collapsed.contains(&cam_id) {
-            rows.push(Row::Track { id: TrackId::Camera, label: "Camera".into() });
-            rows.push(Row::Track { id: TrackId::Light, label: "Light".into() });
+        if !stage.is_empty() {
+            rows.push(Row::Group { id: cam_id.clone(), label: "Camera & light".into(), tracks: stage.iter().map(|t| t.0.clone()).collect() });
+            if !self.tl.collapsed.contains(&cam_id) {
+                for (t, l) in stage {
+                    rows.push(Row::Track { id: t, label: l.into() });
+                }
+            }
         }
-        if let Some(m) = self.scene.selected.and_then(|i| self.scene.models.get(i)).filter(|m| !m.is_accessory()) {
+        if let Some((mi, m)) = self.scene.selected.and_then(|i| self.scene.models.get(i).map(|m| (i, m))).filter(|(_, m)| !m.is_accessory()) {
             for (fi, fr) in m.data.frames.iter().enumerate() {
                 let tracks: Vec<(TrackId, String)> = fr
                     .items
                     .iter()
                     .filter(|(_, i)| *i >= 0)
                     .filter_map(|&(is_morph, i)| {
+                        let i = i as usize;
                         if is_morph {
-                            m.data.morphs.get(i as usize).map(|mo| (TrackId::Morph(mo.name.clone()), mo.name.clone()))
-                        } else {
-                            if !self.scene.stage.show_physics_bones && m.physics_bones.get(i as usize).copied().unwrap_or(false) && !m.motion.bones.contains_key(&m.data.bones[i as usize].name) {
+                            let mo = m.data.morphs.get(i)?;
+                            if only_sel && self.sel_morph != Some(i) {
                                 return None;
                             }
-                            m.data.bones.get(i as usize).map(|b| (TrackId::Bone(b.name.clone()), b.name.clone()))
+                            if only_keyed && m.motion.morphs.get(&mo.name).is_none_or(|v| v.is_empty()) {
+                                return None;
+                            }
+                            Some((TrackId::Morph(mo.name.clone()), mo.name.clone()))
+                        } else {
+                            let b = m.data.bones.get(i)?;
+                            let keyed = m.motion.bones.get(&b.name).is_some_and(|v| !v.is_empty());
+                            if !self.scene.stage.show_physics_bones && m.physics_bones.get(i).copied().unwrap_or(false) && !m.motion.bones.contains_key(&b.name) {
+                                return None;
+                            }
+                            if (only_sel && !self.is_bone_selected(mi, i)) || (only_keyed && !keyed) {
+                                return None;
+                            }
+                            Some((TrackId::Bone(b.name.clone()), b.name.clone()))
                         }
                     })
                     .collect();
@@ -221,7 +245,28 @@ impl App {
         // play range shading
         let (rs, re) = (fx(self.scene.play_start as f32).max(keys_left), fx(self.scene.play_end as f32).max(keys_left));
         p.rect_filled(Rect::from_min_max(pos2(rs, ruler.bottom() - 3.0), pos2(re, ruler.bottom())), 0.0, theme::ACCENT2.linear_multiply(0.5));
-        p.text(pos2(full.left() + 8.0, ruler.center().y), egui::Align2::LEFT_CENTER, format!("{} selected", self.sel_keys.len()), egui::FontId::proportional(11.0), theme::TEXT_DIM);
+        // Track filters, in the corner above the track names.
+        {
+            let y0 = ruler.top() + 2.0;
+            p.text(pos2(full.left() + 8.0, ruler.center().y), egui::Align2::LEFT_CENTER, "Show", egui::FontId::proportional(11.0), theme::TEXT_DIM);
+            let r1 = Rect::from_min_size(pos2(full.left() + 42.0, y0), vec2(74.0, ruler.height() - 4.0));
+            let r2 = Rect::from_min_size(pos2(r1.right() + 4.0, y0), vec2(72.0, ruler.height() - 4.0));
+            let t = |s: &str| RichText::new(s).size(11.0);
+            if ui
+                .put(r1, egui::Button::selectable(self.tl.only_selected, t("Selected")).frame_when_inactive(true))
+                .on_hover_text("Show only the tracks of the selected bones, expression or camera (no shortcut). Click again to show every track.")
+                .clicked()
+            {
+                self.tl.only_selected = !self.tl.only_selected;
+            }
+            if ui
+                .put(r2, egui::Button::selectable(self.tl.only_keyed, t("Keyed")).frame_when_inactive(true))
+                .on_hover_text("Show only tracks that have keys (no shortcut). Click again to show every track.")
+                .clicked()
+            {
+                self.tl.only_keyed = !self.tl.only_keyed;
+            }
+        }
         if (rresp.clicked() || rresp.dragged()) && rresp.interact_pointer_pos().map(|p| ruler_keys.contains(p)).unwrap_or(false) {
             if let Some(mp) = rresp.interact_pointer_pos() {
                 self.scene.set_frame(xf(mp.x).round());
@@ -308,6 +353,14 @@ impl App {
         let vis_to = xf(full.right() + 8.0).ceil() as u32 + 1;
         let sel_set: std::collections::HashSet<(TrackId, u32)> = self.sel_keys.iter().cloned().collect();
         egui::ScrollArea::vertical().id_salt("tl_rows").max_height(rows_h).auto_shrink([false, false]).show(ui, |ui| {
+            if rows.is_empty() {
+                let why = if self.tl.only_selected { "Nothing selected has a track here. Pick a bone, or turn off “Selected” above." } else { "No track has keys yet. Turn off “Keyed” above to see every track." };
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(why).color(theme::TEXT_DIM));
+                });
+            }
             for (ri, row) in rows.iter().enumerate() {
                 let (rect, resp) = ui.allocate_exact_size(vec2(full.width(), ROW_H), Sense::click_and_drag());
                 let p = ui.painter_at(rect);
@@ -529,7 +582,7 @@ impl App {
             // playhead marker on the bar
             let px = track.left() + self.scene.frame / total * tw;
             p.line_segment([pos2(px, track.top()), pos2(px, track.bottom())], Stroke::new(2.0, theme::ACCENT));
-            p.text(pos2(full.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, format!("frames {:.0}–{:.0}", self.tl.scroll, self.tl.scroll + visible), egui::FontId::proportional(10.0), theme::TEXT_DIM);
+            p.text(pos2(full.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, format!("frames {:.0}–{:.0} · {} key(s) selected", self.tl.scroll, self.tl.scroll + visible, self.sel_keys.len()), egui::FontId::proportional(10.0), theme::TEXT_DIM);
             let per_px = (total - visible).max(1.0) / (tw - thumb_w).max(1.0);
             if bresp.drag_started() {
                 if let Some(mp) = bresp.interact_pointer_pos() {

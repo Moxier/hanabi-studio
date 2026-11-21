@@ -87,6 +87,9 @@ pub struct TimelineState {
     pub scale_pct: f32,
     /// Dragging an edge of the selection: (pivot frame, edge frame it started at, current factor).
     pub scale_drag: Option<(u32, f32, f32)>,
+    /// Timeline filters: only the selected bones' (or camera's) tracks / only tracks with keys.
+    pub only_selected: bool,
+    pub only_keyed: bool,
 }
 
 impl Default for TimelineState {
@@ -105,6 +108,8 @@ impl Default for TimelineState {
             scale_open: false,
             scale_pct: 200.0,
             scale_drag: None,
+            only_selected: false,
+            only_keyed: false,
         }
     }
 }
