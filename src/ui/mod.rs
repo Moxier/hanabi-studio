@@ -17,3 +17,4 @@ pub mod videohelp;
 pub mod welcome;
 pub mod links;
 pub mod credits;
+pub mod curves;

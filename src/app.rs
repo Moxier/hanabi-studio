@@ -69,6 +69,21 @@ pub struct GizmoDrag {
     pub last: egui::Pos2,
 }
 
+/// A key being dragged in the timeline's Curves mode.
+pub struct CurveDrag {
+    pub bone: String,
+    /// 0..2 rotation X/Y/Z (degrees), 3..5 position X/Y/Z.
+    pub ch: usize,
+    /// The key as it was when the drag started.
+    pub orig: crate::motion::BoneKey,
+    pub start: egui::Pos2,
+    pub units_per_px: f32,
+    pub df: i32,
+    pub dv: f32,
+    /// An undo step was made (only once something actually moved).
+    pub checkpointed: bool,
+}
+
 pub struct TimelineState {
     pub px_per_frame: f32,
     pub scroll: f32,
@@ -98,6 +113,13 @@ pub struct TimelineState {
     pub snap: bool,
     /// The marker or beat the dragged keys are snapped to (drawn as a line).
     pub snap_line: Option<u32>,
+    /// Curves mode instead of the dope sheet, and which channels it shows.
+    pub curves: bool,
+    pub curve_ch: [bool; 6],
+    pub curve_drag: Option<CurveDrag>,
+    /// Value ranges held still while a key is dragged.
+    pub curve_frozen: Option<Vec<(f32, f32)>>,
+    pub curve_scrub: bool,
 }
 
 impl Default for TimelineState {
@@ -122,6 +144,11 @@ impl Default for TimelineState {
             beats_open: false,
             snap: true,
             snap_line: None,
+            curves: false,
+            curve_ch: [true; 6],
+            curve_drag: None,
+            curve_frozen: None,
+            curve_scrub: false,
         }
     }
 }
@@ -1525,6 +1552,7 @@ impl App {
                         ("Shift while dragging keys", "Don't snap to markers and beats"),
                         ("Alt+S", "Scale the selected keys' timing around the playhead"),
                         ("Drag selection edge", "The bar over the selected keys (ruler): drag an end to scale them"),
+                        ("Curves (timeline)", "Drag a key: sideways = frame, up / down = value"),
                         ("Alt+drag keys","Duplicate the selected keys instead of moving them"),
                         ("Right-click timeline","Key menu: copy, paste, delete, curve, select row / frame"),
                         ("Ctrl+Z / Ctrl+Y", "Undo / redo"),

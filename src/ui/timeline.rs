@@ -355,6 +355,16 @@ impl App {
                 if ui.add(egui::Button::selectable(self.tl.beats_open, small(beats)).frame_when_inactive(true).small()).on_hover_text("Beat grid: tempo, first beat and snapping (no shortcut)").clicked() {
                     self.tl.beats_open = !self.tl.beats_open;
                 }
+                let curves = self.tl.curves;
+                if ui
+                    .add(egui::Button::selectable(curves, small("〰 Curves".into())).frame_when_inactive(true).small())
+                    .on_hover_text("Switch between the dope sheet (keys per track) and Curves (the selected bones' values over time, keys can be dragged) (no shortcut)")
+                    .clicked()
+                {
+                    self.tl.curves = !curves;
+                    self.tl.curve_drag = None;
+                    self.tl.curve_frozen = None;
+                }
             });
             let y0 = lane.bottom() + 2.0;
             let hgt = ruler.bottom() - y0 - 2.0;
@@ -462,6 +472,9 @@ impl App {
         let vis_from = xf(keys_left - 8.0).floor().max(0.0) as u32;
         let vis_to = xf(full.right() + 8.0).ceil() as u32 + 1;
         let sel_set: std::collections::HashSet<(TrackId, u32)> = self.sel_keys.iter().cloned().collect();
+        if self.tl.curves {
+            self.curves_view(ui, rows_h, full, keys_left, ppf, scroll, &grid, &marker_lines);
+        } else {
         egui::ScrollArea::vertical().id_salt("tl_rows").max_height(rows_h).auto_shrink([false, false]).show(ui, |ui| {
             if rows.is_empty() {
                 let why = if self.tl.only_selected { "Nothing selected has a track here. Pick a bone, or turn off “Selected” above." } else { "No track has keys yet. Turn off “Keyed” above to see every track." };
@@ -668,6 +681,7 @@ impl App {
                 }
             }
         });
+        }
         // playhead on ruler
         let x = fx(self.scene.frame);
         if x >= keys_left {
@@ -893,7 +907,7 @@ impl App {
     }
 
     /// The marker or beat nearest to `target` (in frames), if it is within `tol` frames.
-    fn snap_frame(&self, target: f32, tol: f32) -> Option<u32> {
+    pub fn snap_frame(&self, target: f32, tol: f32) -> Option<u32> {
         let mut best: Option<(f32, u32)> = None;
         let mut consider = |f: f32| {
             let d = (f - target).abs();
