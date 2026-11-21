@@ -359,6 +359,37 @@ impl ModelInstance {
         self.skel.skin_matrices(&d, &mut self.skin);
     }
 
+    /// Pose `skel` (a copy of this model's skeleton) by the keys at `frame` alone: no physics, no
+    /// unregistered edits, hair and skirts follow their bones stiffly. For onion skins and
+    /// motion paths; the live skeleton is not touched.
+    pub fn skeleton_at(&self, frame: f32, skel: &mut Skeleton) {
+        let d = &self.data;
+        skel.reset_anim();
+        for (i, b) in d.bones.iter().enumerate() {
+            if let Some((p, r)) = self.motion.eval_bone(&b.name, frame) {
+                skel.states[i].anim_pos = p;
+                skel.states[i].anim_rot = r;
+            }
+        }
+        let (_, iks) = self.motion.eval_visible(frame);
+        for (n, on) in iks {
+            if let Some(i) = d.bone_index(&n) {
+                skel.ik_enabled[i] = on;
+            }
+        }
+        skel.update(d, false);
+        skel.update(d, true);
+    }
+
+    /// Skinning matrices for the keyed pose at `frame` (see `skeleton_at`).
+    pub fn skin_at(&self, frame: f32) -> Vec<Mat4> {
+        let mut skel = self.skel.clone();
+        self.skeleton_at(frame, &mut skel);
+        let mut out = Vec::new();
+        skel.skin_matrices(&self.data, &mut out);
+        out
+    }
+
     pub fn bone_world(&self, i: usize) -> Mat4 {
         self.world * self.skel.states[i].global
     }

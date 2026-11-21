@@ -274,6 +274,9 @@ impl App {
                 if ui.add(ak).on_hover_text("Every pose edit becomes a keyframe (K)").clicked() {
                     self.auto_key = !self.auto_key;
                 }
+                if ui.toggle_value(&mut self.onion, "Onion skin").on_hover_text("See-through poses at the previous (blue) and next (orange) keys of the selected bones, or of all bones when none is selected (O)").changed() {
+                    self.onion_cache = None;
+                }
                 if ui.button("Physics…").on_hover_text("Gravity, wind, sudden-move protection").clicked() {
                     self.show_physics = !self.show_physics;
                 }

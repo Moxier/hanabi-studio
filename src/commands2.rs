@@ -48,6 +48,8 @@ pub fn tools_more() -> Vec<Value> {
             json!({"volume": n("0..2"), "muted": b("mute"), "offset_frames": n("start frame of the song"), "play_with_frame": b("Play WAV with frame"), "remove": b("remove the song")}), &[]),
         tool("set_timeline", "Timeline: play range start/end (frames), animation frame rate fps (24/30/60; VMD motions are 30), loop playback, follow (keep playhead in view), beat grid bpm (0 = off) and beat_offset (frame of a beat), snap (dragged keys snap to markers and beats).",
             json!({"start": n("first frame"), "end": n("last frame"), "fps": n("animation frames per second"), "loop": b("loop playback"), "follow": b("keep playhead in view"), "bpm": n("beats per minute, 0 = off"), "beat_offset": n("frame where a beat falls"), "snap": b("snap dragged keys")}), &[]),
+        tool("view_aids", "Animation helpers in the 3D view: onion (see-through poses at the previous and next keys). Returns the current settings.",
+            json!({"onion": b("onion skin on/off")}), &[]),
         tool("markers", "Timeline markers (named frames, saved in the project). action: list | add (frame, name; frame defaults to the playhead) | rename (frame, name) | delete (frame) | clear (needs confirm=true).",
             json!({"action": s("list | add | rename | delete | clear"), "frame": n("marker frame"), "name": s("marker name"), "confirm": b("for clear")}), &["action"]),
         // ── Animation tools
@@ -362,6 +364,13 @@ impl App {
                     self.tl.snap = v;
                 }
                 Ok(json!({"start": self.scene.play_start, "end": self.scene.play_end, "fps": self.scene.fps, "loop": self.scene.loop_play, "bpm": self.scene.bpm, "beat_offset": self.scene.beat_offset, "snap": self.tl.snap}))
+            }
+            "view_aids" => {
+                if let Some(v) = ob("onion") {
+                    self.onion = v;
+                    self.onion_cache = None;
+                }
+                Ok(json!({"onion": self.onion}))
             }
             "markers" => (|| {
                 let act = s("action").unwrap_or_default();

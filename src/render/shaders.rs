@@ -232,6 +232,12 @@ void main() {
     o_gbuf = vec4(0.0, 0.0, 0.0, 1.0);
     if (u_mode == 1) { o = u_edge_color; if (o.a < 0.01) discard; return; }
     if (u_mode == 2) { o = vec4(1.0); return; }
+    if (u_mode == 3) {
+        // onion-skin ghost: flat tint, clearer in the middle and stronger at the silhouette
+        float ndv = abs(dot(normalize(v_normal), normalize(u_eye - v_wpos)));
+        o = vec4(u_edge_color.rgb * (0.7 + 0.3 * ndv), u_edge_color.a * (0.35 + 0.65 * (1.0 - ndv)));
+        return;
+    }
     vec3 n = normalize(v_normal);
     if (!gl_FrontFacing) n = -n;
     vec3 v = normalize(u_eye - v_wpos);

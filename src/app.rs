@@ -199,6 +199,10 @@ pub struct App {
     pub gizmo_drag: Option<GizmoDrag>,
     pub gizmo_hover: Option<usize>,
     pub auto_key: bool,
+    /// Onion skin: ghosts of the pose at the previous and next keys (O).
+    pub onion: bool,
+    /// (model id, frame, edit revision, key count) → ghosts and their frames.
+    pub onion_cache: Option<((u64, u32, u64, usize, Vec<usize>), Vec<crate::render::Ghost>, Option<u32>, Option<u32>)>,
     pub default_curve: Curve,
     pub curve_all_channels: bool,
     pub undo: Vec<Snapshot>,
@@ -439,6 +443,8 @@ impl App {
             saved_state: String::new(),
             dirty: false,
             edit_rev: 0,
+            onion: false,
+            onion_cache: None,
             saved_rev: 0,
             allow_close: false,
             ctx_close: false,
@@ -963,8 +969,51 @@ impl App {
         self.scene.frame / self.scene.fps + self.wall_extra
     }
 
+    /// Onion skin: pose the selected model at the previous and next keyed frames (of the
+    /// selected bones, or of every bone when none is selected). Cached until something changes.
+    fn update_onion(&mut self) {
+        if !self.onion || self.ws != Workspace::Animation {
+            return;
+        }
+        let Some(mi) = self.anim_model() else {
+            self.onion_cache = None;
+            return;
+        };
+        let m = &self.scene.models[mi];
+        let cur = self.scene.frame.round().max(0.0) as u32;
+        let sel = self.selected_bones();
+        let key = (m.id, cur, self.edit_rev, m.motion.key_count(), sel.clone());
+        if self.onion_cache.as_ref().map(|c| c.0 == key).unwrap_or(false) {
+            return;
+        }
+        let names: Vec<String> = sel.iter().map(|&b| m.data.bones[b].name.clone()).collect();
+        let (mut prev, mut next): (Option<u32>, Option<u32>) = (None, None);
+        for (name, v) in &m.motion.bones {
+            if !names.is_empty() && !names.contains(name) {
+                continue;
+            }
+            let i = v.partition_point(|k| k.frame < cur);
+            if i > 0 {
+                prev = Some(prev.map_or(v[i - 1].frame, |p| p.max(v[i - 1].frame)));
+            }
+            let j = v.partition_point(|k| k.frame <= cur);
+            if j < v.len() {
+                next = Some(next.map_or(v[j].frame, |n| n.min(v[j].frame)));
+            }
+        }
+        let mut ghosts = Vec::new();
+        if let Some(f) = prev {
+            ghosts.push(crate::render::Ghost { model_id: m.id, skin: m.skin_at(f as f32), color: glam::Vec4::new(0.35, 0.65, 1.0, 0.5) });
+        }
+        if let Some(f) = next {
+            ghosts.push(crate::render::Ghost { model_id: m.id, skin: m.skin_at(f as f32), color: glam::Vec4::new(1.0, 0.62, 0.25, 0.5) });
+        }
+        self.onion_cache = Some((key, ghosts, prev, next));
+    }
+
     /// Render the stage into the viewport texture at the given pixel size.
     pub fn render_viewport(&mut self, frame: &mut eframe::Frame, w: i32, h: i32) -> Option<egui::TextureId> {
+        self.update_onion();
         let gl = frame.gl()?.clone();
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
@@ -979,6 +1028,7 @@ impl App {
             show_floor: self.scene.stage.show_floor,
             slot: 0,
             proj: self.view_proj,
+            ghosts: self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]),
         };
         let tex = r.render(&gl, &fp);
         for m in &mut self.scene.models {
@@ -1014,6 +1064,7 @@ impl App {
             show_floor: self.scene.stage.show_floor,
             slot: 1,
             proj: None,
+            ghosts: &[],
         };
         r.render(gl, &fp);
         for m in &mut self.scene.models {
@@ -1210,6 +1261,10 @@ impl App {
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
                 Key::K => self.auto_key = !self.auto_key,
+                Key::O if !cmd && !m.alt && self.ws == Workspace::Animation => {
+                    self.onion = !self.onion;
+                    self.set_status(if self.onion { "Onion skin on: blue = previous key, orange = next key" } else { "Onion skin off" });
+                }
                 Key::M if !cmd && !m.alt && self.ws == Workspace::Animation => self.add_marker(),
                 Key::F1 => self.ws = Workspace::Animation,
                 Key::F2 => self.ws = Workspace::Effects,
@@ -1450,6 +1505,7 @@ impl App {
                         ("Alt+R / Alt+G", "Reset rotation / position of the selected bones"),
                         ("Double-click", "Reset a slider (or a value's label) to its default"),
                         ("K", "Toggle auto-key"),
+                        ("O", "Onion skin: see-through poses at the previous (blue) and next (orange) keys"),
                         ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
                         ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),
                         ("Delete", "Delete selected keys (or node in Effects)"),

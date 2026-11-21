@@ -91,6 +91,16 @@ pub struct FrameParams<'a> {
     pub slot: usize,
     /// Projection to use instead of the camera's own (render-area guide in the viewport).
     pub proj: Option<Mat4>,
+    /// Onion-skin ghosts (viewport only).
+    pub ghosts: &'a [Ghost],
+}
+
+/// A see-through copy of a model in another pose (onion skin).
+pub struct Ghost {
+    pub model_id: u64,
+    pub skin: Vec<Mat4>,
+    /// Tint and strength.
+    pub color: Vec4,
 }
 
 pub struct Renderer {
@@ -543,14 +553,19 @@ impl Renderer {
         if !self.models.contains_key(&m.id) {
             self.upload_model(gl, m);
         }
-        let g = &self.models[&m.id];
+        self.upload_bones(gl, m.id, &m.skin);
+    }
+
+    /// Write skinning matrices into a model's bone texture.
+    fn upload_bones(&mut self, gl: &glow::Context, id: u64, skin: &[Mat4]) {
+        let Some(g) = self.models.get(&id) else { return };
         self.bone_scratch.clear();
-        for mat in &m.skin {
+        for mat in skin {
             self.bone_scratch.extend_from_slice(&mat.to_cols_array());
         }
         unsafe {
             gl.bind_texture(glow::TEXTURE_2D, Some(g.bone_tex));
-            let nb = (m.skin.len() as i32).min(g.nbones);
+            let nb = (skin.len() as i32).min(g.nbones);
             if nb > 0 {
                 gl.tex_sub_image_2d(
                     glow::TEXTURE_2D,
@@ -943,6 +958,78 @@ impl Renderer {
         self.stats.triangles += tris;
     }
 
+    /// Onion skin: each ghost is drawn see-through in its own pose. A depth-only pass first keeps
+    /// only the ghost's nearest surface, so it reads as one clean silhouette.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_ghosts(&mut self, gl: &glow::Context, scene: &Scene, ghosts: &[Ghost], view: &Mat4, proj: &Mat4, light_vp: &Mat4, eye: Vec3, vp: Vec2, style: &Node) {
+        let ctx = DrawCtx {
+            view: *view,
+            proj: *proj,
+            light_vp: *light_vp,
+            eye,
+            vp,
+            mirror: Mat4::IDENTITY,
+            clip: Vec4::new(0.0, 0.0, 0.0, 1.0),
+            style,
+            use_shadow: false,
+            mode: 0,
+            light_dir: scene.light.direction.normalize_or(Vec3::NEG_Y),
+            light_color: scene.light.color,
+        };
+        self.model.use_(gl);
+        self.set_common(gl, &self.model, &ctx);
+        unsafe {
+            gl.disable(glow::CULL_FACE);
+            gl.depth_func(glow::LEQUAL);
+            gl.color_mask_draw_buffer(1, false, false, false, false);
+        }
+        for gh in ghosts {
+            let Some(m) = scene.models.iter().find(|m| m.id == gh.model_id && m.shown()) else { continue };
+            if !self.models.contains_key(&m.id) {
+                continue;
+            }
+            self.upload_bones(gl, m.id, &gh.skin);
+            let g = &self.models[&m.id];
+            let p = &self.model;
+            self.set_model(gl, p, m, g, 0);
+            p.i(gl, "u_mode", 3);
+            p.v4(gl, "u_edge_color", gh.color);
+            unsafe {
+                gl.bind_vertex_array(Some(g.vao));
+            }
+            for pass in 0..2 {
+                unsafe {
+                    if pass == 0 {
+                        gl.color_mask_draw_buffer(0, false, false, false, false);
+                        gl.depth_mask(true);
+                    } else {
+                        gl.color_mask_draw_buffer(0, true, true, true, true);
+                        gl.depth_mask(false);
+                    }
+                }
+                let mut offset = 0u32;
+                for (mi, mat) in m.data.materials.iter().enumerate() {
+                    let count = mat.index_count;
+                    if count > 0 && m.materials[mi].diffuse.w > 0.001 {
+                        unsafe {
+                            gl.draw_elements(glow::TRIANGLES, count as i32, glow::UNSIGNED_INT, (offset * 4) as i32);
+                        }
+                        self.stats.draw_calls += 1;
+                    }
+                    offset += count;
+                }
+            }
+            // back to the live pose for everything drawn after
+            self.upload_bones(gl, m.id, &m.skin);
+        }
+        self.model.i(gl, "u_mode", 0);
+        unsafe {
+            gl.depth_mask(true);
+            gl.color_mask_draw_buffer(0, true, true, true, true);
+            gl.color_mask_draw_buffer(1, true, true, true, true);
+        }
+    }
+
     /// Load a picture file used by a material (normal / height / metal / roughness / node textures).
     fn ensure_file_tex(&mut self, gl: &glow::Context, path: &str) {
         let pb = PathBuf::from(path);
@@ -1312,6 +1399,9 @@ impl Renderer {
             gl.enable(glow::BLEND);
             gl.disable_draw_buffer(glow::BLEND, 1);
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        }
+        if fp.slot == 0 && !fp.ghosts.is_empty() {
+            self.draw_ghosts(gl, scene, fp.ghosts, &view, &proj, &light_vp, eye, vp_size, &style);
         }
         // water
         if let Some(wn) = &water {
