@@ -201,6 +201,11 @@ pub struct App {
     pub auto_key: bool,
     /// Onion skin: ghosts of the pose at the previous and next keys (O).
     pub onion: bool,
+    /// Motion path of the active bone across the play range (P).
+    pub motion_path: bool,
+    /// (model id, bone, range, edit revision, key count) → (frame, world position) samples and
+    /// the keyed frames among them.
+    pub path_cache: Option<((u64, usize, u32, u32, u64, usize), Vec<(u32, glam::Vec3)>, Vec<u32>)>,
     /// (model id, frame, edit revision, key count) → ghosts and their frames.
     pub onion_cache: Option<((u64, u32, u64, usize, Vec<usize>), Vec<crate::render::Ghost>, Option<u32>, Option<u32>)>,
     pub default_curve: Curve,
@@ -444,6 +449,8 @@ impl App {
             dirty: false,
             edit_rev: 0,
             onion: false,
+            motion_path: false,
+            path_cache: None,
             onion_cache: None,
             saved_rev: 0,
             allow_close: false,
@@ -1261,6 +1268,10 @@ impl App {
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
                 Key::K => self.auto_key = !self.auto_key,
+                Key::P if !cmd && !m.alt && self.ws == Workspace::Animation => {
+                    self.motion_path = !self.motion_path;
+                    self.set_status(if self.motion_path { "Motion path on: the selected bone's path over the play range" } else { "Motion path off" });
+                }
                 Key::O if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.onion = !self.onion;
                     self.set_status(if self.onion { "Onion skin on: blue = previous key, orange = next key" } else { "Onion skin off" });
@@ -1505,6 +1516,7 @@ impl App {
                         ("Alt+R / Alt+G", "Reset rotation / position of the selected bones"),
                         ("Double-click", "Reset a slider (or a value's label) to its default"),
                         ("K", "Toggle auto-key"),
+                        ("P", "Motion path of the selected bone (dots = keys)"),
                         ("O", "Onion skin: see-through poses at the previous (blue) and next (orange) keys"),
                         ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
                         ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),

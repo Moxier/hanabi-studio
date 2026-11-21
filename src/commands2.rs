@@ -48,8 +48,8 @@ pub fn tools_more() -> Vec<Value> {
             json!({"volume": n("0..2"), "muted": b("mute"), "offset_frames": n("start frame of the song"), "play_with_frame": b("Play WAV with frame"), "remove": b("remove the song")}), &[]),
         tool("set_timeline", "Timeline: play range start/end (frames), animation frame rate fps (24/30/60; VMD motions are 30), loop playback, follow (keep playhead in view), beat grid bpm (0 = off) and beat_offset (frame of a beat), snap (dragged keys snap to markers and beats).",
             json!({"start": n("first frame"), "end": n("last frame"), "fps": n("animation frames per second"), "loop": b("loop playback"), "follow": b("keep playhead in view"), "bpm": n("beats per minute, 0 = off"), "beat_offset": n("frame where a beat falls"), "snap": b("snap dragged keys")}), &[]),
-        tool("view_aids", "Animation helpers in the 3D view: onion (see-through poses at the previous and next keys). Returns the current settings.",
-            json!({"onion": b("onion skin on/off")}), &[]),
+        tool("view_aids", "Animation helpers in the 3D view: onion (see-through poses at the previous and next keys), motion_path (the selected bone's path over the play range, dots on keys). Returns the current settings.",
+            json!({"onion": b("onion skin on/off"), "motion_path": b("motion path on/off")}), &[]),
         tool("markers", "Timeline markers (named frames, saved in the project). action: list | add (frame, name; frame defaults to the playhead) | rename (frame, name) | delete (frame) | clear (needs confirm=true).",
             json!({"action": s("list | add | rename | delete | clear"), "frame": n("marker frame"), "name": s("marker name"), "confirm": b("for clear")}), &["action"]),
         // ── Animation tools
@@ -370,7 +370,11 @@ impl App {
                     self.onion = v;
                     self.onion_cache = None;
                 }
-                Ok(json!({"onion": self.onion}))
+                if let Some(v) = ob("motion_path") {
+                    self.motion_path = v;
+                    self.path_cache = None;
+                }
+                Ok(json!({"onion": self.onion, "motion_path": self.motion_path}))
             }
             "markers" => (|| {
                 let act = s("action").unwrap_or_default();

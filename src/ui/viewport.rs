@@ -28,6 +28,64 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 }
 
 impl App {
+    /// Motion path: the active bone's world position over the play range, from the keys alone
+    /// (no physics), with a dot on each key and a ring at the playhead. Cached until the keys,
+    /// bone or range change.
+    fn draw_motion_path(&mut self, proj: &Projector, painter: &egui::Painter) {
+        let Some(mi) = self.anim_model() else { return };
+        let Some(b) = self.sel_bone.filter(|&b| b < self.scene.models[mi].data.bones.len()) else {
+            painter.text(proj.rect.left_top() + vec2(10.0, 40.0), egui::Align2::LEFT_TOP, "Motion path: select a bone", egui::FontId::proportional(12.0), theme::TEXT_DIM);
+            return;
+        };
+        let m = &self.scene.models[mi];
+        let (a, z) = (self.scene.play_start, self.scene.play_end.max(self.scene.play_start));
+        let key = (m.id, b, a, z, self.edit_rev, m.motion.key_count());
+        if self.path_cache.as_ref().map(|c| c.0 != key).unwrap_or(true) {
+            let name = &m.data.bones[b].name;
+            let keyed: Vec<u32> = m.motion.bones.get(name).map(|v| v.iter().map(|k| k.frame).filter(|f| (a..=z).contains(f)).collect()).unwrap_or_default();
+            let step = ((z - a) / 600).max(1);
+            let mut frames: Vec<u32> = (a..=z).step_by(step as usize).collect();
+            frames.push(z);
+            // keys are exact points on the path (up to a few hundred)
+            frames.extend(keyed.iter().copied().take(400));
+            frames.sort_unstable();
+            frames.dedup();
+            let mut skel = m.skel.clone();
+            let pts: Vec<(u32, Vec3)> = frames
+                .iter()
+                .map(|&f| {
+                    m.skeleton_at(f as f32, &mut skel);
+                    (f, m.world.transform_point3(skel.global_pos(b)))
+                })
+                .collect();
+            self.path_cache = Some((key, pts, keyed));
+        }
+        let Some((_, pts, keyed)) = &self.path_cache else { return };
+        let cur = self.scene.frame;
+        let mut prev: Option<(Pos2, u32)> = None;
+        for &(f, p) in pts {
+            let s = proj.project(p).map(|x| x.0);
+            if let (Some(s), Some((ps, pf))) = (s, prev) {
+                // the part already played is dimmer
+                let past = (pf as f32) < cur;
+                painter.line_segment([ps, s], Stroke::new(if past { 1.5 } else { 2.0 }, if past { theme::ACCENT2.linear_multiply(0.45) } else { theme::ACCENT2 }));
+            }
+            prev = s.map(|s| (s, f));
+        }
+        let keyset: std::collections::HashSet<u32> = keyed.iter().copied().collect();
+        for &(f, p) in pts {
+            if keyset.contains(&f) {
+                if let Some((s, _)) = proj.project(p) {
+                    painter.circle(s, 3.5, theme::KEY, Stroke::new(1.0, Color32::from_black_alpha(180)));
+                }
+            }
+        }
+        // the playhead's spot on the path
+        if let Some((s, _)) = proj.project(self.scene.models[mi].bone_world(b).w_axis.truncate()) {
+            painter.circle_stroke(s, 6.0, Stroke::new(2.0, Color32::WHITE));
+        }
+    }
+
     /// Draw the 3D view in `rect`. `tools` enables bone picking and gizmos.
     pub fn viewport(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame, full_rect: Rect, tools: bool) {
         // Output framing: where the final render's picture sits inside the viewport.
@@ -149,6 +207,9 @@ impl App {
         }
 
         // --- overlays
+        if tools && self.motion_path {
+            self.draw_motion_path(&proj, &painter);
+        }
         if tools {
             self.gizmo_and_bones(ui, &resp, &proj, &painter, rect);
         }
