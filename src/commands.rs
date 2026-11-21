@@ -132,7 +132,11 @@ impl App {
                 Ok(json!(format!("Frame {}", self.scene.frame)))
             }
             "playback" => {
+                if let Some(v) = n("speed") {
+                    self.set_speed(v);
+                }
                 match s("action").as_deref() {
+                    None if n("speed").is_some() => {}
                     Some("play") => {
                         if !self.scene.playing {
                             self.toggle_play();
@@ -144,9 +148,9 @@ impl App {
                         }
                     }
                     Some("stop") => self.stop(),
-                    _ => return Err("action must be play, pause or stop".into()),
+                    _ => return Err("action must be play, pause or stop (or give speed)".into()),
                 }
-                Ok(json!("ok"))
+                Ok(json!({"playing": self.scene.playing, "speed": self.scene.speed}))
             }
             "pose_bone" => {
                 let mi = self.model_index()?;

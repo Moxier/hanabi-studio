@@ -922,11 +922,34 @@ impl App {
     pub fn start_audio(&mut self) {
         self.audio_seek_rev = self.scene.seek_rev;
         self.audio_seek_at = None;
+        // The song only plays at normal speed (slowed-down sound would drift and sound wrong).
+        if (self.scene.speed - 1.0).abs() > 1e-3 {
+            self.audio.stop();
+            return;
+        }
         if let Some(a) = &self.scene.audio {
             let t = (self.scene.frame - a.offset_frames as f32) / self.scene.fps;
             let p = a.path.clone();
             self.audio.play(&p, t);
         }
+    }
+
+    /// Preview playback speed: 0.25, 0.5 or 1. The song is muted when it isn't 1.
+    pub fn set_speed(&mut self, s: f32) {
+        let s = if s.is_finite() { s.clamp(0.1, 1.0) } else { 1.0 };
+        if (s - self.scene.speed).abs() < 1e-4 {
+            return;
+        }
+        self.scene.speed = s;
+        if self.scene.playing {
+            if (s - 1.0).abs() < 1e-3 {
+                self.start_audio();
+            } else {
+                self.audio.stop();
+            }
+        }
+        let song = if self.scene.audio.is_some() && (s - 1.0).abs() > 1e-3 { " — the song is muted until 1×" } else { "" };
+        self.set_status(format!("Playback speed {}×{song}", fmt_speed(s)));
     }
 
     pub fn stop(&mut self) {
@@ -1705,4 +1728,10 @@ impl App {
             j.cancel();
         }
     }
+}
+
+/// 0.25 → "0.25", 0.5 → "0.5", 1 → "1".
+pub fn fmt_speed(s: f32) -> String {
+    let t = format!("{s:.2}");
+    t.trim_end_matches('0').trim_end_matches('.').to_string()
 }

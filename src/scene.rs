@@ -543,6 +543,8 @@ pub struct Scene {
     /// Beat grid: beats per minute (0 = off) and the frame of the first beat.
     pub bpm: f32,
     pub beat_offset: f32,
+    /// Preview playback speed (1 = real time). Rendering ignores it.
+    pub speed: f32,
 }
 
 impl Scene {
@@ -575,6 +577,7 @@ impl Scene {
             markers: Vec::new(),
             bpm: 0.0,
             beat_offset: 0.0,
+            speed: 1.0,
         }
     }
 
@@ -750,7 +753,7 @@ impl Scene {
     /// Advance and evaluate everything. `dt` is wall-clock time since last update.
     pub fn update(&mut self, dt: f32) {
         if self.playing {
-            let mut f = self.frame + dt * self.fps;
+            let mut f = self.frame + dt * self.fps * self.speed.clamp(0.05, 4.0);
             if f > self.play_end as f32 {
                 if self.loop_play {
                     f = self.play_start as f32;

@@ -38,7 +38,7 @@ pub fn tools() -> Value {
         tool("list_bones", "List bones of the selected model with whether they rotate/move and whether they have keys.", json!({"filter": s("Optional substring")}), &[]),
         tool("list_morphs", "List morphs (facial expressions) of the selected model.", json!({"filter": s("Optional substring")}), &[]),
         tool("set_frame", "Move the playhead to a frame.", json!({"frame": n("Frame number (30 fps by default)")}), &["frame"]),
-        tool("playback", "Play, pause or stop.", json!({"action": s("play | pause | stop")}), &["action"]),
+        tool("playback", "Play, pause or stop, and/or set the preview speed (0.25, 0.5 or 1; the song is muted when it isn't 1; renders are always full speed).", json!({"action": s("play | pause | stop"), "speed": n("0.25 | 0.5 | 1")}), &[]),
         tool("pose_bone", "Pose a bone on the selected model. Rotation is Euler degrees (x pitch, y yaw, z roll). Set key=true to register a keyframe at the current frame.",
             json!({"bone": s("Bone name"), "rotation": json!({"type":"array","items":{"type":"number"},"description":"[x,y,z] degrees"}), "position": json!({"type":"array","items":{"type":"number"},"description":"[x,y,z] offset"}), "key": b("Register a keyframe"), "curve": s("linear | smooth | ease_in | ease_out | snappy | hold")}), &["bone"]),
         tool("set_morph", "Set a morph weight (0..1) on the selected model; key=true registers a keyframe.", json!({"morph": s("Morph name"), "weight": n("0..1"), "key": b("Register a keyframe")}), &["morph", "weight"]),

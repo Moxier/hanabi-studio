@@ -1104,6 +1104,26 @@ impl App {
             }
             ui.toggle_value(&mut self.scene.loop_play, "🔁");
             ui.toggle_value(&mut self.tl.follow, "Follow").on_hover_text("Keep the playhead in view when the frame changes");
+            let speed = self.scene.speed;
+            let slow = (speed - 1.0).abs() > 1e-3;
+            let label = RichText::new(format!("{}×", crate::app::fmt_speed(speed)));
+            let mut pick: Option<f32> = None;
+            egui::ComboBox::from_id_salt("speed")
+                .width(48.0)
+                .selected_text(if slow { label.color(theme::KEY) } else { label })
+                .show_ui(ui, |ui| {
+                    ui.label(RichText::new("Preview speed. The song is muted when it isn't 1×; videos always render at full speed.").size(11.0).color(theme::TEXT_DIM));
+                    for v in [0.25f32, 0.5, 1.0] {
+                        if ui.selectable_label((speed - v).abs() < 1e-3, format!("{}×", crate::app::fmt_speed(v))).clicked() {
+                            pick = Some(v);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Playback speed: 0.25×, 0.5× or 1× (no shortcut). The song is muted when it isn't 1×.");
+            if let Some(v) = pick {
+                self.set_speed(v);
+            }
             ui.toggle_value(&mut self.scene.audio_scrub, "♪ Frame")
                 .on_hover_text("Play WAV with frame: while stopped, each frame you move to (arrow keys, clicking or dragging the timeline) plays that frame's bit of the song. Handy for lip-sync and beat timing.");
             egui::ComboBox::from_id_salt("fps")
