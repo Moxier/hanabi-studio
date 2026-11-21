@@ -1063,6 +1063,8 @@ impl App {
 
     fn transport(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            // Tighter spacing so everything fits in a 1280-wide window.
+            ui.spacing_mut().item_spacing.x = 4.0;
             let big = |s: &str| RichText::new(s).size(15.0);
             if ui.button(big("⏮")).on_hover_text("Go to start (Home)").clicked() {
                 self.scene.set_frame(self.scene.play_start as f32);
@@ -1145,7 +1147,7 @@ impl App {
             if ui.add_enabled(!self.sel_keys.is_empty(), egui::Button::new("🗑")).on_hover_text("Delete selected keys (Del)").clicked() {
                 self.delete_selected_keys();
             }
-            if ui.button("⧉").on_hover_text("Copy keys / pose (Ctrl+C)").clicked() {
+            if ui.button("🗐").on_hover_text("Copy keys / pose (Ctrl+C)").clicked() {
                 self.copy_keys_or_pose();
             }
             if ui.button("📋").on_hover_text("Paste at playhead (Ctrl+V)").clicked() {
@@ -1158,11 +1160,45 @@ impl App {
                 self.tl.scale_open = true;
             }
             ui.separator();
-            ui.label(RichText::new("New key curve").color(theme::TEXT_DIM));
-            for (n, c) in Curve::presets() {
-                if crate::ui::anim::curve_icon(ui, c, self.default_curve == c, n).clicked() {
-                    self.default_curve = c;
-                }
+            // Curve given to new keys: one dropdown showing each curve's shape and name.
+            let presets = Curve::presets();
+            let cur_name = presets.iter().find(|(_, c)| *c == self.default_curve).map(|(n, _)| *n).unwrap_or("Custom");
+            let tip = "Curve given to new keys: how the motion eases into each key (no shortcut). Change existing keys with right-click → Set curve, or in the inspector.";
+            let mut pick: Option<Curve> = None;
+            egui::ComboBox::from_id_salt("new_key_curve")
+                .width(96.0)
+                .selected_text(cur_name)
+                .icon({
+                    let c = self.default_curve;
+                    move |ui: &egui::Ui, rect: Rect, _visuals: &egui::style::WidgetVisuals, _open: bool| {
+                        // a small drawing of the chosen curve instead of the arrow
+                        let r = Rect::from_center_size(rect.center(), vec2(rect.width().max(12.0), rect.height().max(10.0)));
+                        let pts: Vec<egui::Pos2> = (0..=12).map(|i| {
+                            let x = i as f32 / 12.0;
+                            pos2(r.left() + x * r.width(), r.bottom() - c.eval(x).clamp(-0.1, 1.1) * r.height())
+                        }).collect();
+                        ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6, theme::KEY)));
+                    }
+                })
+                .show_ui(ui, |ui| {
+                    for (n, c) in presets {
+                        let on = self.default_curve == c;
+                        ui.horizontal(|ui| {
+                            let a = crate::ui::anim::curve_icon(ui, c, on, n);
+                            let b = ui.selectable_label(on, n);
+                            if a.clicked() || b.clicked() {
+                                pick = Some(c);
+                                ui.close();
+                            }
+                        });
+                    }
+                })
+                .response
+                .on_hover_text(tip);
+            if let Some(c) = pick {
+                self.default_curve = c;
+                let n = presets.iter().find(|(_, x)| *x == c).map(|(n, _)| *n).unwrap_or("Custom");
+                self.set_status(format!("New keys will use the “{n}” curve"));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() - 30.0).clamp(30.0, 110.0);

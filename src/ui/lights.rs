@@ -73,7 +73,7 @@ impl App {
                             if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Remove").clicked() {
                                 remove = Some(i);
                             }
-                            if ui.add(egui::Button::new("⧉").frame(false)).on_hover_text("Duplicate").clicked() {
+                            if ui.add(egui::Button::new("🗐").frame(false)).on_hover_text("Duplicate").clicked() {
                                 dup = Some(i);
                             }
                         });
