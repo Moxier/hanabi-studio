@@ -80,6 +80,8 @@ pub struct TimelineState {
     pub follow: bool,
     pub last_frame: f32,
     pub bar_drag: Option<(f32, f32)>,
+    /// Row tracks and frame under the pointer when the right-click menu opened.
+    pub ctx_target: Option<(Vec<TrackId>, u32)>,
 }
 
 impl Default for TimelineState {
@@ -94,6 +96,7 @@ impl Default for TimelineState {
             follow: true,
             last_frame: -1.0,
             bar_drag: None,
+            ctx_target: None,
         }
     }
 }
@@ -1382,6 +1385,7 @@ impl App {
                         ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
                         ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),
                         ("Delete", "Delete selected keys (or node in Effects)"),
+                        ("Right-click timeline", "Key menu: copy, paste, delete, curve, select row / frame"),
                         ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
                         ("F1–F4", "Animation / Effects / Color / Render"),
                         ("Right drag", "Orbit camera"),

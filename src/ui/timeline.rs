@@ -13,7 +13,99 @@ enum Row {
     Track { id: TrackId, label: String },
 }
 
+/// What the timeline's right-click menu asked for (applied after the rows are drawn).
+enum MenuAct {
+    Copy,
+    Paste(bool),
+    Delete,
+    Curve(&'static str, Curve),
+    SelectTrack(Vec<TrackId>),
+    SelectFrame(u32),
+}
+
 impl App {
+    /// Set the interpolation curve of every selected key that has one (bone and camera keys).
+    fn set_selected_keys_curve(&mut self, name: &str, c: Curve) {
+        if self.sel_keys.is_empty() {
+            return;
+        }
+        self.checkpoint();
+        let mut n = 0;
+        for (t, f) in self.sel_keys.clone() {
+            match &t {
+                TrackId::Bone(b) => {
+                    if let Some(k) = self.scene.selected.and_then(|mi| self.scene.models[mi].motion.bones.get_mut(b)).and_then(|v| v.iter_mut().find(|k| k.frame == f)) {
+                        k.curves = [c; 4];
+                        n += 1;
+                    }
+                }
+                TrackId::Camera => {
+                    if let Some(k) = self.scene.camera_motion.camera.iter_mut().find(|k| k.frame == f) {
+                        k.curves = [c; 6];
+                        n += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if n == 0 {
+            self.set_status("Expression and light keys have no curve; nothing changed");
+        } else {
+            self.set_status(format!("Curve “{name}” set on {n} key(s)"));
+        }
+    }
+
+    fn timeline_menu(&mut self, ui: &mut egui::Ui, act: &mut Option<MenuAct>) {
+        let Some((tracks, frame)) = self.tl.ctx_target.clone() else {
+            ui.close();
+            return;
+        };
+        let has_sel = !self.sel_keys.is_empty();
+        let can_paste = !self.key_clip.is_empty();
+        ui.label(RichText::new(format!("{} key(s) selected", self.sel_keys.len())).size(11.0).color(theme::TEXT_DIM));
+        if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text("Ctrl+C")).on_hover_text("Copy the selected keys (Ctrl+C)").clicked() {
+            *act = Some(MenuAct::Copy);
+        }
+        let cur = self.scene.frame.round() as u32;
+        if ui.add_enabled(can_paste, egui::Button::new("Paste at playhead").shortcut_text("Ctrl+V")).on_hover_text(format!("Paste the copied keys at frame {cur} (Ctrl+V)")).clicked() {
+            *act = Some(MenuAct::Paste(false));
+        }
+        if ui.add_enabled(can_paste, egui::Button::new("Paste mirrored").shortcut_text("Ctrl+Shift+V")).on_hover_text("Paste with left and right swapped (Ctrl+Shift+V)").clicked() {
+            *act = Some(MenuAct::Paste(true));
+        }
+        if ui.add_enabled(has_sel, egui::Button::new("Delete").shortcut_text("Del")).on_hover_text("Delete the selected keys (Del)").clicked() {
+            *act = Some(MenuAct::Delete);
+        }
+        ui.add_enabled_ui(has_sel, |ui| {
+            ui.menu_button("Set curve", |ui| {
+                ui.label(RichText::new("How the motion eases into the selected keys").size(11.0).color(theme::TEXT_DIM));
+                for (n, c) in Curve::presets() {
+                    let clicked = ui
+                        .horizontal(|ui| {
+                            let a = crate::ui::anim::curve_icon(ui, c, false, n);
+                            let b = ui.add(egui::Button::new(n).frame(false)).on_hover_text(format!("Give the selected keys the “{n}” curve (no shortcut)"));
+                            a.clicked() || b.clicked()
+                        })
+                        .inner;
+                    if clicked {
+                        *act = Some(MenuAct::Curve(n, c));
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Interpolation curve of the selected bone and camera keys (no shortcut)");
+        });
+        ui.separator();
+        let what = if tracks.len() == 1 { "this track" } else { "this group" };
+        if ui.button(format!("Select all keys on {what}")).on_hover_text("Every key in this row (no shortcut; A selects all bones)").clicked() {
+            *act = Some(MenuAct::SelectTrack(tracks));
+        }
+        if ui.button(format!("Select all keys at frame {frame}")).on_hover_text("Every track's key at this frame (no shortcut)").clicked() {
+            *act = Some(MenuAct::SelectFrame(frame));
+        }
+    }
+
     fn track_frames(&self, t: &TrackId) -> Vec<u32> {
         match t {
             TrackId::Camera | TrackId::Light => self.scene.camera_motion.track_frames(t),
@@ -150,6 +242,7 @@ impl App {
         let mut select: Option<(Vec<(TrackId, u32)>, bool)> = None;
         let mut drag_end: Option<i32> = None;
         let mut select_track: Option<TrackId> = None;
+        let mut menu_act: Option<MenuAct> = None;
         // Only the keys in view are fetched and drawn; selection lookups use a set.
         let vis_from = xf(keys_left - 8.0).floor().max(0.0) as u32;
         let vis_to = xf(full.right() + 8.0).ceil() as u32 + 1;
@@ -244,6 +337,21 @@ impl App {
                         }
                     }
                 }
+                // Right-click: a key not yet selected becomes the selection, then the menu opens.
+                if resp.secondary_clicked() {
+                    if let Some(mp) = mp {
+                        let on_keys = key_rect.contains(mp);
+                        let hit = if on_keys { frames.iter().copied().filter(|&f| (fx(f as f32) - mp.x).abs() < 6.0).min_by_key(|&f| ((fx(f as f32) - mp.x).abs() * 10.0) as i32) } else { None };
+                        if let Some(f) = hit {
+                            if !tracks.iter().any(|t| sel_set.contains(&(t.clone(), f))) {
+                                select = Some((tracks.iter().map(|t| (t.clone(), f)).collect(), false));
+                            }
+                        }
+                        let f = hit.unwrap_or(if on_keys { xf(mp.x).round() as u32 } else { cur });
+                        self.tl.ctx_target = Some((tracks.clone(), f));
+                    }
+                }
+                resp.context_menu(|ui| self.timeline_menu(ui, &mut menu_act));
                 if resp.double_clicked() {
                     if let Some(mp) = mp {
                         click_frame = Some(xf(mp.x).round());
@@ -421,6 +529,32 @@ impl App {
         }
         if let Some(f) = click_frame {
             self.scene.set_frame(f);
+        }
+        match menu_act {
+            Some(MenuAct::Copy) => self.copy_keys_or_pose(),
+            Some(MenuAct::Paste(m)) => self.paste_keys_or_pose(m),
+            Some(MenuAct::Delete) => self.delete_selected_keys(),
+            Some(MenuAct::Curve(n, c)) => self.set_selected_keys_curve(n, c),
+            Some(MenuAct::SelectTrack(tracks)) => {
+                self.sel_keys = tracks.iter().flat_map(|t| self.track_frames(t).into_iter().map(move |f| (t.clone(), f))).collect();
+                self.set_status(format!("Selected {} key(s) on the row", self.sel_keys.len()));
+            }
+            Some(MenuAct::SelectFrame(f)) => {
+                let mut seen = std::collections::HashSet::new();
+                let mut keys = Vec::new();
+                for r in self.build_rows() {
+                    if let Row::Group { tracks, .. } = r {
+                        for t in tracks {
+                            if seen.insert(t.clone()) && self.track_frames_in(&t, f, f).contains(&f) {
+                                keys.push((t, f));
+                            }
+                        }
+                    }
+                }
+                self.set_status(format!("Selected {} key(s) at frame {f}", keys.len()));
+                self.sel_keys = keys;
+            }
+            None => {}
         }
         if let Some(delta) = drag_end {
             self.tl.drag_from = None;
