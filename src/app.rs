@@ -1260,6 +1260,13 @@ impl App {
                 if let Some(n) = pm.name.as_ref().filter(|n| !n.trim().is_empty()) {
                     std::sync::Arc::make_mut(&mut m.data).name = n.clone();
                 }
+                // the project's own physics tweaks win over the library preset applied on load
+                if let Some(t) = &pm.physics_tweaks {
+                    if &m.phys_tweaks != t {
+                        m.phys_tweaks = t.clone();
+                        m.rebuild_physics();
+                    }
+                }
             }
         }
         // attachments after all models exist

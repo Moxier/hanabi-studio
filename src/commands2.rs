@@ -74,7 +74,7 @@ pub fn tools_more() -> Vec<Value> {
             json!({"settings": json!({"type": "object"})}), &["settings"]),
         tool("list_rigid_bodies", "Rigid bodies of the selected model (index, name, bone, mode, shape, size, mass, damping, bounce, friction, group, collides_with, changed).", json!({"filter": s("name contains")}), &[]),
         tool("list_joints", "Joints of the selected model (index, name, the two bodies, move/turn limits, springs, changed).", json!({"filter": s("name contains")}), &[]),
-        tool("edit_rigid_body", "Edit a rigid body of the selected model (by index or name); saved to the model's preset file, never the model. Fields: mode (physics | physics_bone_position | follow_bone), mass, linear_damping, angular_damping, restitution, friction, group (1..16), collides_with [groups], no_collision_with [groups], size [x,y,z], shape (sphere|box|capsule). The simulation is rebuilt and stability-checked; a warning is returned if it looks unstable (undo with physics_undo).",
+        tool("edit_rigid_body", "Edit a rigid body of the selected model (by index or name); saved with the project (Save as preset… in the Physics window puts tweaks in the library), never in the model file. Fields: mode (physics | physics_bone_position | follow_bone), mass, linear_damping, angular_damping, restitution, friction, group (1..16), collides_with [groups], no_collision_with [groups], size [x,y,z], shape (sphere|box|capsule). The simulation is rebuilt and stability-checked; a warning is returned if it looks unstable (undo with physics_undo).",
             json!({"index": n("body index"), "name": s("body name"), "mode": s("mode"), "mass": n("> 0"), "linear_damping": n("0..1"), "angular_damping": n("0..1"), "restitution": n("0..1"), "friction": n("0..2"), "group": n("1..16"), "collides_with": arr("group numbers 1..16"), "no_collision_with": arr("group numbers 1..16"), "size": arr("[x,y,z]"), "shape": s("sphere | box | capsule")}), &[]),
         tool("edit_joint", "Edit a joint of the selected model (by index or name): move_min/move_max [x,y,z], turn_min/turn_max [x,y,z] degrees, move_spring/turn_spring [x,y,z]. Equal min and max lock an axis; min > max frees it. Rebuilt and stability-checked like edit_rigid_body.",
             json!({"index": n("joint index"), "name": s("joint name"), "move_min": arr("[x,y,z]"), "move_max": arr("[x,y,z]"), "turn_min": arr("degrees"), "turn_max": arr("degrees"), "move_spring": arr("[x,y,z]"), "turn_spring": arr("[x,y,z]")}), &[]),
@@ -832,9 +832,6 @@ impl App {
                     return Err("give body, joint or all=true".into());
                 }
                 m.rebuild_physics();
-                if let Some(k) = &m.file_key {
-                    let _ = crate::phystune::save(k, &m.phys_tweaks);
-                }
                 self.scene.force_reset_physics();
                 Ok(json!("reverted"))
             })(),

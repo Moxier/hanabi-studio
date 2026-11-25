@@ -80,9 +80,6 @@ impl App {
                 if &m.phys_tweaks != tw {
                     m.phys_tweaks = tw.clone();
                     m.rebuild_physics();
-                    if let Some(k) = &m.file_key {
-                        let _ = crate::phystune::save(k, &m.phys_tweaks);
-                    }
                 }
                 m.physics_frozen = false;
             }
@@ -408,29 +405,70 @@ impl App {
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             if n_tweaks == 0 {
-                ui.label(RichText::new("Using the model's own physics. Changes you make here are saved for this model in its own preset file; the model file is never changed.").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("Using the model's own physics. Changes you make here are saved with the project; the model file is never changed.").size(11.0).color(theme::TEXT_DIM));
             } else {
-                ui.label(RichText::new(format!("{n_tweaks} part(s) changed · saved automatically for this model")).size(11.5).color(theme::KEY));
-                ui.horizontal(|ui| {
-                    if ui.button("Revert all to the model's values").clicked() {
-                        let m = &mut self.scene.models[mi];
-                        m.phys_tweaks = Default::default();
-                        m.rebuild_physics();
-                        if let Some(k) = &key {
-                            let _ = crate::phystune::save(k, &m.phys_tweaks);
-                        }
-                        self.scene.force_reset_physics();
-                        self.set_status("Physics back to the model's own values");
-                    }
-                    if ui.button("Open preset folder").clicked() {
-                        let d = crate::phystune::preset_dir();
-                        let _ = std::fs::create_dir_all(&d);
-                        crate::ui::links::open_external(d.as_os_str());
-                    }
-                });
+                ui.label(RichText::new(format!("{n_tweaks} part(s) changed · saved with the project")).size(11.5).color(theme::KEY));
             }
+            ui.horizontal_wrapped(|ui| {
+                if n_tweaks > 0 && ui.button("Revert all to the model's values").on_hover_text("Undo every part change for this model (no shortcut)").clicked() {
+                    let m = &mut self.scene.models[mi];
+                    m.phys_tweaks = Default::default();
+                    m.rebuild_physics();
+                    self.scene.force_reset_physics();
+                    self.set_status("Physics back to the model's own values");
+                }
+                // the reusable library (physics-presets/): matched to the model file's contents
+                if ui
+                    .add_enabled(key.is_some() && n_tweaks > 0, egui::Button::new("Save as preset…"))
+                    .on_hover_text("Keep these tweaks in your preset library; they're applied when you load this model into another project (no shortcut)")
+                    .clicked()
+                {
+                    if let Some(k) = &key {
+                        match crate::phystune::save(k, &self.scene.models[mi].phys_tweaks) {
+                            Ok(()) => self.set_status("Saved this model's physics tweaks as a preset"),
+                            Err(e) => self.set_error(format!("Couldn't save the preset: {e}")),
+                        }
+                    }
+                }
+                let has_preset = key.as_ref().map(|k| crate::phystune::preset_path(k).is_file()).unwrap_or(false);
+                if ui
+                    .button("Load preset…")
+                    .on_hover_text(if has_preset { "Use this model's preset from your library, or pick another preset file (no shortcut)" } else { "Pick a preset file (this model has none in your library yet) (no shortcut)" })
+                    .clicked()
+                {
+                    let picked = if has_preset {
+                        key.as_ref().and_then(|k| crate::phystune::load(k)).map(|t| (t, "your library".to_string()))
+                    } else {
+                        rfd::FileDialog::new()
+                            .set_directory(crate::phystune::preset_dir())
+                            .add_filter("Physics preset", &["json"])
+                            .pick_file()
+                            .and_then(|p| std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<crate::phystune::PhysicsTweaks>(&t).ok()).map(|t| (t, p.display().to_string())))
+                    };
+                    match picked {
+                        Some((t, from)) => {
+                            self.phys_push_undo("Load physics preset");
+                            let m = &mut self.scene.models[mi];
+                            m.phys_tweaks = t;
+                            m.rebuild_physics();
+                            self.scene.force_reset_physics();
+                            self.set_status(format!("Loaded physics tweaks from {from} (Undo in this window takes them back)"));
+                        }
+                        None => {
+                            if has_preset {
+                                self.set_error("That preset couldn't be read");
+                            }
+                        }
+                    }
+                }
+                if ui.button("Open preset folder").on_hover_text("The library of saved physics presets (no shortcut)").clicked() {
+                    let d = crate::phystune::preset_dir();
+                    let _ = std::fs::create_dir_all(&d);
+                    crate::ui::links::open_external(d.as_os_str());
+                }
+            });
             if key.is_none() {
-                ui.label(RichText::new("This model wasn't loaded from a file, so tweaks can't be saved.").size(10.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new("This model wasn't loaded from a file, so it can't have a library preset (its tweaks are still saved with the project).").size(10.5).color(theme::TEXT_DIM));
             }
         });
         // List
@@ -549,10 +587,8 @@ impl App {
         };
         m.phys_base_score = Some(base);
         let unstable = if base_broke { false } else { broke || score > (base * 3.0).max(0.35) };
-        let saved = match &m.file_key {
-            Some(k) => crate::phystune::save(k, &m.phys_tweaks),
-            None => Ok(()),
-        };
+        // kept with the project (Save as preset… puts them in the reusable library)
+        let saved: Result<(), String> = Ok(());
         let id = m.id;
         self.scene.force_reset_physics();
         if unstable {

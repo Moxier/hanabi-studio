@@ -29,6 +29,10 @@ pub struct ProjModel {
     /// The name shown in the scene, when it was renamed (the model file keeps its own name).
     #[serde(default)]
     pub name: Option<String>,
+    /// The physics tweaks this project uses for the model (they win over the preset library).
+    /// Missing in older projects, which then use the library as before.
+    #[serde(default)]
+    pub physics_tweaks: Option<crate::phystune::PhysicsTweaks>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -183,6 +187,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             acc_opacity: m.acc_opacity,
             group: m.group.and_then(|g| scene.group_index(g)),
             name: (m.data.name != m.orig_name).then(|| m.data.name.clone()),
+            physics_tweaks: (!m.is_accessory()).then(|| m.phys_tweaks.clone()),
         })
         .collect();
     let p = Project {
@@ -239,6 +244,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         physics_cfg: &'a crate::physics::PhysicsCfg,
         groups: Vec<(String, Option<u64>, bool)>,
         membership: Vec<Option<u64>>,
+        tweaks: Vec<&'a crate::phystune::PhysicsTweaks>,
         markers: &'a [crate::scene::Marker],
         beats: (f32, f32),
     }
@@ -261,6 +267,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         physics_cfg: &scene.physics_cfg,
         groups: scene.groups.iter().map(|g| (g.name.clone(), g.parent, g.visible)).collect(),
         membership: scene.models.iter().map(|m| m.group).collect(),
+        tweaks: scene.models.iter().map(|m| &m.phys_tweaks).collect(),
         markers: &scene.markers,
         beats: (scene.bpm, scene.beat_offset),
     };
