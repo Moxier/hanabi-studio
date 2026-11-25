@@ -245,7 +245,10 @@ impl App {
         let target = (ui.available_height() * 0.27).clamp(170.0, 330.0);
         let tl_panel = egui::Panel::bottom("timeline").resizable(true).default_size(target).size_range(120.0..=700.0);
         // Full height: the right panel is laid out first, so the timeline stops at its edge.
-        if self.inspector_full {
+        // Read once: the switch inside the panel may flip it mid-frame, which would draw the
+        // panel a second time (a flash of "ID clash" warnings).
+        let full = self.inspector_full;
+        if full {
             self.inspector_panel(ui);
         }
         tl_panel.show(ui, |ui| {
@@ -254,7 +257,7 @@ impl App {
         egui::Panel::left("outliner").resizable(true).default_size(230.0).size_range(180.0..=420.0).show(ui, |ui| {
             self.outliner(ui);
         });
-        if !self.inspector_full {
+        if !full {
             self.inspector_panel(ui);
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
