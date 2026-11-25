@@ -244,15 +244,19 @@ impl App {
     pub fn animation_ws(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let target = (ui.available_height() * 0.27).clamp(170.0, 330.0);
         let tl_panel = egui::Panel::bottom("timeline").resizable(true).default_size(target).size_range(120.0..=700.0);
+        // Full height: the right panel is laid out first, so the timeline stops at its edge.
+        if self.inspector_full {
+            self.inspector_panel(ui);
+        }
         tl_panel.show(ui, |ui| {
             self.timeline(ui);
         });
         egui::Panel::left("outliner").resizable(true).default_size(230.0).size_range(180.0..=420.0).show(ui, |ui| {
             self.outliner(ui);
         });
-        egui::Panel::right("inspector").resizable(true).default_size(310.0).size_range(260.0..=480.0).show(ui, |ui| {
-            self.inspector(ui);
-        });
+        if !self.inspector_full {
+            self.inspector_panel(ui);
+        }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
             let rect = ui.max_rect();
             self.viewport_toolbar(ui, rect);
@@ -453,6 +457,34 @@ impl App {
             self.click_bone(b, mods);
             self.insp_tab = 0;
         }
+    }
+
+    pub fn set_inspector_full(&mut self, on: bool) {
+        self.inspector_full = on;
+        let mut l = crate::ui::home::load_layout();
+        l.inspector_full = on;
+        crate::ui::home::save_layout(&l);
+        self.set_status(if on { "Right panel: full height" } else { "Right panel: above the timeline" });
+    }
+
+    /// The right panel with a slim footer holding the full-height switch.
+    fn inspector_panel(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::right("inspector").resizable(true).default_size(310.0).size_range(260.0..=480.0).show(ui, |ui| {
+            egui::Panel::bottom("inspector_footer").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 3))).show(ui, |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let on = self.inspector_full;
+                    let label = RichText::new("⬍ Full height").size(11.0).color(if on { Color32::WHITE } else { theme::TEXT_DIM });
+                    if ui
+                        .add(egui::Button::selectable(on, label).frame_when_inactive(true))
+                        .on_hover_text("Let this panel use the whole right side, next to the timeline, or put it back above the timeline (no shortcut; also in View)")
+                        .clicked()
+                    {
+                        self.set_inspector_full(!on);
+                    }
+                });
+            });
+            self.inspector(ui);
+        });
     }
 
     fn inspector(&mut self, ui: &mut egui::Ui) {

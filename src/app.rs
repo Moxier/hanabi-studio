@@ -249,6 +249,8 @@ pub struct App {
     pub show_history: bool,
     /// Animation page, left panel: share of the height the scene list may use (drag the line).
     pub outliner_split: f32,
+    /// Animation page: the right panel uses the whole right side, beside the timeline.
+    pub inspector_full: bool,
     pub redo: Vec<Snapshot>,
     pub nodes: NodeUi,
     pub render_settings: RenderSettings,
@@ -458,6 +460,7 @@ impl App {
             label_pending: false,
             show_history: false,
             outliner_split: 0.55,
+            inspector_full: crate::ui::home::load_layout().inspector_full,
             show_mcp: false,
             show_video_help: false,
             audio_seek_rev: 0,
@@ -1575,6 +1578,10 @@ impl App {
             ui.checkbox(&mut st.ground_shadow, "Ground shadow");
             ui.checkbox(&mut st.msaa, "Anti-aliasing (4×)");
             ui.separator();
+            let mut full = self.inspector_full;
+            if ui.checkbox(&mut full, "Right panel full height").on_hover_text("Animation page: the right panel uses the whole right side, next to the timeline (no shortcut)").changed() {
+                self.set_inspector_full(full);
+            }
             if let Some(r) = self.renderer.as_mut() {
                 ui.checkbox(&mut r.front_ccw, "Front faces counter-clockwise");
             }

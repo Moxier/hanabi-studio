@@ -1071,7 +1071,8 @@ impl App {
     }
 
     fn transport(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        // Wraps onto a second line when the timeline is narrow (e.g. right panel full height).
+        ui.horizontal_wrapped(|ui| {
             // Tighter spacing so everything fits in a 1280-wide window.
             ui.spacing_mut().item_spacing.x = 4.0;
             let big = |s: &str| RichText::new(s).size(15.0);

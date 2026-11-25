@@ -25,6 +25,26 @@ pub fn config_dir() -> PathBuf {
     crate::material::presets_path().parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Window layout choices remembered between sessions.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+pub struct Layout {
+    /// Animation page: the right panel runs the full height, beside the timeline.
+    #[serde(default)]
+    pub inspector_full: bool,
+}
+
+pub fn load_layout() -> Layout {
+    std::fs::read_to_string(config_dir().join("layout.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+pub fn save_layout(l: &Layout) {
+    let d = config_dir();
+    let _ = std::fs::create_dir_all(&d);
+    if let Ok(s) = serde_json::to_string_pretty(l) {
+        let _ = std::fs::write(d.join("layout.json"), s);
+    }
+}
+
 pub fn load_recent() -> Vec<RecentProject> {
     std::fs::read_to_string(config_dir().join("recent.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
