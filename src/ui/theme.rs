@@ -14,8 +14,19 @@ pub const KEY: Color32 = Color32::from_rgb(255, 196, 84);
 pub const AXIS_X: Color32 = Color32::from_rgb(235, 80, 90);
 pub const AXIS_Y: Color32 = Color32::from_rgb(120, 210, 90);
 pub const AXIS_Z: Color32 = Color32::from_rgb(80, 140, 245);
+/// Corner radius of buttons (cards use 8).
+pub const RADIUS: f32 = 6.0;
+
+/// Separator between groups inside a toolbar: a 1 px BG3 line, 16 px high, 6 px space each side.
+pub fn toolbar_sep(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(13.0, 16.0), egui::Sense::hover());
+    let x = r.center().x.round() + 0.5;
+    ui.painter().line_segment([egui::pos2(x, r.top()), egui::pos2(x, r.bottom())], Stroke::new(1.0, BG3));
+}
 
 pub fn apply(ctx: &egui::Context) {
+    // SVG icons (ui::icons) are decoded by egui_extras' loaders.
+    egui_extras::install_image_loaders(ctx);
     let mut v = Visuals::dark();
     v.panel_fill = BG1;
     v.window_fill = BG1;

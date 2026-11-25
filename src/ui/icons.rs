@@ -1,0 +1,177 @@
+//! The app's icons: 24×24 white-stroke SVGs drawn for this project (assets/icons), compiled
+//! into the binary. They are tinted when drawn, so one file serves every colour. Every icon-only
+//! button must have a tooltip naming it and its shortcut.
+
+use crate::ui::theme;
+use egui::{pos2, vec2, Color32, ImageSource, Rect, Response, Sense, Stroke};
+
+pub const AUDIO: ImageSource<'static> = egui::include_image!("../../assets/icons/audio.svg");
+pub const AUDIO_SCRUB: ImageSource<'static> = egui::include_image!("../../assets/icons/audio-scrub.svg");
+pub const AUTO_KEY: ImageSource<'static> = egui::include_image!("../../assets/icons/auto-key.svg");
+pub const BEATS: ImageSource<'static> = egui::include_image!("../../assets/icons/beats.svg");
+pub const BONE: ImageSource<'static> = egui::include_image!("../../assets/icons/bone.svg");
+pub const CAMERA: ImageSource<'static> = egui::include_image!("../../assets/icons/camera.svg");
+pub const CHEVRON_DOWN: ImageSource<'static> = egui::include_image!("../../assets/icons/chevron-down.svg");
+pub const CHEVRON_RIGHT: ImageSource<'static> = egui::include_image!("../../assets/icons/chevron-right.svg");
+pub const CLOSE: ImageSource<'static> = egui::include_image!("../../assets/icons/close.svg");
+pub const COPY: ImageSource<'static> = egui::include_image!("../../assets/icons/copy.svg");
+pub const CURVE_EASE: ImageSource<'static> = egui::include_image!("../../assets/icons/curve-ease.svg");
+pub const CURVE_LINEAR: ImageSource<'static> = egui::include_image!("../../assets/icons/curve-linear.svg");
+pub const DISPLAY: ImageSource<'static> = egui::include_image!("../../assets/icons/display.svg");
+pub const EYE_OFF: ImageSource<'static> = egui::include_image!("../../assets/icons/eye-off.svg");
+pub const FILTER_KEYED: ImageSource<'static> = egui::include_image!("../../assets/icons/filter-keyed.svg");
+pub const FILTER_SELECTED: ImageSource<'static> = egui::include_image!("../../assets/icons/filter-selected.svg");
+pub const FIT_RANGE: ImageSource<'static> = egui::include_image!("../../assets/icons/fit-range.svg");
+pub const FOLDER_OPEN: ImageSource<'static> = egui::include_image!("../../assets/icons/folder-open.svg");
+pub const FOLLOW: ImageSource<'static> = egui::include_image!("../../assets/icons/follow.svg");
+pub const FPS: ImageSource<'static> = egui::include_image!("../../assets/icons/fps.svg");
+pub const FRAME_FULL: ImageSource<'static> = egui::include_image!("../../assets/icons/frame-full.svg");
+pub const FRAME_GUIDE: ImageSource<'static> = egui::include_image!("../../assets/icons/frame-guide.svg");
+pub const FRAME_ONLY: ImageSource<'static> = egui::include_image!("../../assets/icons/frame-only.svg");
+pub const FULL_HEIGHT: ImageSource<'static> = egui::include_image!("../../assets/icons/full-height.svg");
+pub const GRIP: ImageSource<'static> = egui::include_image!("../../assets/icons/grip.svg");
+pub const HELP: ImageSource<'static> = egui::include_image!("../../assets/icons/help.svg");
+pub const HISTORY: ImageSource<'static> = egui::include_image!("../../assets/icons/history.svg");
+pub const IMPORT: ImageSource<'static> = egui::include_image!("../../assets/icons/import.svg");
+pub const KEY: ImageSource<'static> = egui::include_image!("../../assets/icons/key.svg");
+pub const KEY_ADD: ImageSource<'static> = egui::include_image!("../../assets/icons/key-add.svg");
+pub const KEY_OUTLINE: ImageSource<'static> = egui::include_image!("../../assets/icons/key-outline.svg");
+pub const LIGHT: ImageSource<'static> = egui::include_image!("../../assets/icons/light.svg");
+pub const LOCAL_AXES: ImageSource<'static> = egui::include_image!("../../assets/icons/local-axes.svg");
+pub const LOCK: ImageSource<'static> = egui::include_image!("../../assets/icons/lock.svg");
+pub const LOOP: ImageSource<'static> = egui::include_image!("../../assets/icons/loop.svg");
+pub const MARKER: ImageSource<'static> = egui::include_image!("../../assets/icons/marker.svg");
+pub const MARKER_ADD: ImageSource<'static> = egui::include_image!("../../assets/icons/marker-add.svg");
+pub const MCP: ImageSource<'static> = egui::include_image!("../../assets/icons/mcp.svg");
+pub const MODE_CURVES: ImageSource<'static> = egui::include_image!("../../assets/icons/mode-curves.svg");
+pub const MODE_DOPESHEET: ImageSource<'static> = egui::include_image!("../../assets/icons/mode-dopesheet.svg");
+pub const MODEL: ImageSource<'static> = egui::include_image!("../../assets/icons/model.svg");
+pub const MORE: ImageSource<'static> = egui::include_image!("../../assets/icons/more.svg");
+pub const MORPH: ImageSource<'static> = egui::include_image!("../../assets/icons/morph.svg");
+pub const MOTION_PATH: ImageSource<'static> = egui::include_image!("../../assets/icons/motion-path.svg");
+pub const MOVE: ImageSource<'static> = egui::include_image!("../../assets/icons/move.svg");
+pub const NEXT_KEY: ImageSource<'static> = egui::include_image!("../../assets/icons/next-key.svg");
+pub const ONION_SKIN: ImageSource<'static> = egui::include_image!("../../assets/icons/onion-skin.svg");
+pub const PASTE: ImageSource<'static> = egui::include_image!("../../assets/icons/paste.svg");
+pub const PASTE_MIRROR: ImageSource<'static> = egui::include_image!("../../assets/icons/paste-mirror.svg");
+pub const PAUSE: ImageSource<'static> = egui::include_image!("../../assets/icons/pause.svg");
+pub const PHYSICS: ImageSource<'static> = egui::include_image!("../../assets/icons/physics.svg");
+pub const PLAY: ImageSource<'static> = egui::include_image!("../../assets/icons/play.svg");
+pub const PLUS: ImageSource<'static> = egui::include_image!("../../assets/icons/plus.svg");
+pub const PREV_KEY: ImageSource<'static> = egui::include_image!("../../assets/icons/prev-key.svg");
+pub const REDO: ImageSource<'static> = egui::include_image!("../../assets/icons/redo.svg");
+pub const RESET_VIEW: ImageSource<'static> = egui::include_image!("../../assets/icons/reset-view.svg");
+pub const ROTATE: ImageSource<'static> = egui::include_image!("../../assets/icons/rotate.svg");
+pub const SCALE_TIME: ImageSource<'static> = egui::include_image!("../../assets/icons/scale-time.svg");
+pub const SETTINGS: ImageSource<'static> = egui::include_image!("../../assets/icons/settings.svg");
+pub const SKIP_END: ImageSource<'static> = egui::include_image!("../../assets/icons/skip-end.svg");
+pub const SKIP_START: ImageSource<'static> = egui::include_image!("../../assets/icons/skip-start.svg");
+pub const SNAP: ImageSource<'static> = egui::include_image!("../../assets/icons/snap.svg");
+pub const SPEED: ImageSource<'static> = egui::include_image!("../../assets/icons/speed.svg");
+pub const STAGE: ImageSource<'static> = egui::include_image!("../../assets/icons/stage.svg");
+pub const STOP: ImageSource<'static> = egui::include_image!("../../assets/icons/stop.svg");
+pub const TRASH: ImageSource<'static> = egui::include_image!("../../assets/icons/trash.svg");
+pub const UNDO: ImageSource<'static> = egui::include_image!("../../assets/icons/undo.svg");
+pub const WS_ANIMATION: ImageSource<'static> = egui::include_image!("../../assets/icons/ws-animation.svg");
+pub const WS_COLOR: ImageSource<'static> = egui::include_image!("../../assets/icons/ws-color.svg");
+pub const WS_EFFECTS: ImageSource<'static> = egui::include_image!("../../assets/icons/ws-effects.svg");
+pub const WS_GRAPH: ImageSource<'static> = egui::include_image!("../../assets/icons/ws-graph.svg");
+pub const WS_RENDER: ImageSource<'static> = egui::include_image!("../../assets/icons/ws-render.svg");
+pub const ZOOM: ImageSource<'static> = egui::include_image!("../../assets/icons/zoom.svg");
+
+/// Side of an icon button.
+pub const BUTTON: f32 = 26.0;
+/// Icon size inside buttons.
+pub const ICON: f32 = 16.0;
+
+/// The icon fitted to exactly `size` and tinted with the current text colour.
+pub fn icon(ui: &egui::Ui, src: ImageSource<'static>, size: f32) -> egui::Image<'static> {
+    egui::Image::new(src).fit_to_exact_size(vec2(size, size)).tint(ui.visuals().text_color())
+}
+
+/// Paint an icon centred in `rect` with a colour.
+pub fn paint(ui: &egui::Ui, src: ImageSource<'static>, rect: Rect, size: f32, color: Color32) {
+    let r = Rect::from_center_size(rect.center(), vec2(size, size));
+    egui::Image::new(src).tint(color).paint_at(ui, r);
+}
+
+fn icon_color(ui: &egui::Ui, selected: bool, hovered: bool) -> Color32 {
+    if !ui.is_enabled() {
+        theme::TEXT_DIM.linear_multiply(0.55)
+    } else if selected {
+        theme::ACCENT
+    } else if hovered {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(214, 218, 228)
+    }
+}
+
+/// Background of a button in the shared look: none when idle, BG3 on hover, a light accent
+/// when selected.
+fn paint_bg(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool) {
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, theme::RADIUS, theme::ACCENT.linear_multiply(0.25));
+    } else if hovered && ui.is_enabled() {
+        p.rect_filled(rect, theme::RADIUS, theme::BG3);
+    }
+}
+
+/// A 26×26 icon button with a 16 px icon. Frameless when idle.
+pub fn icon_button(ui: &mut egui::Ui, src: ImageSource<'static>, tooltip: &str, selected: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), Sense::click());
+    let hovered = resp.hovered();
+    paint_bg(ui, rect, selected, hovered);
+    paint(ui, src, rect, ICON, icon_color(ui, selected, hovered));
+    resp.on_hover_text(tooltip)
+}
+
+/// An icon button that switches `on` when clicked.
+pub fn icon_toggle(ui: &mut egui::Ui, on: &mut bool, src: ImageSource<'static>, tooltip: &str) -> Response {
+    let mut r = icon_button(ui, src, tooltip, *on);
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    r
+}
+
+/// An icon with a text label in the shared button look (for the few buttons that keep text).
+pub fn icon_text_button(ui: &mut egui::Ui, src: ImageSource<'static>, text: &str, tooltip: &str) -> Response {
+    icon_text_button_sel(ui, src, text, tooltip, false)
+}
+
+/// `icon_text_button` that can show the selected look.
+pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: &str, tooltip: &str, selected: bool) -> Response {
+    let font = egui::FontId::proportional(13.0);
+    let g = ui.painter().layout_no_wrap(text.to_string(), font, Color32::WHITE);
+    let w = 8.0 + ICON + 6.0 + g.size().x + 10.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, BUTTON), Sense::click());
+    let hovered = resp.hovered();
+    paint_bg(ui, rect, selected, hovered);
+    let col = icon_color(ui, selected, hovered);
+    paint(ui, src, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(ICON, BUTTON)), ICON, col);
+    let tc = if selected { theme::ACCENT } else { col };
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + 8.0 + ICON + 6.0, rect.center().y - g.size().y * 0.5), g, tc);
+    resp.on_hover_text(tooltip)
+}
+
+/// Segmented control: icons side by side in one rounded frame; returns the index clicked.
+pub fn segmented(ui: &mut egui::Ui, items: &[(ImageSource<'static>, &str)], selected: usize) -> Option<usize> {
+    let mut picked = None;
+    let w = BUTTON * items.len() as f32 + 4.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(w, BUTTON), Sense::hover());
+    ui.painter().rect_stroke(rect, theme::RADIUS, Stroke::new(1.0, theme::BG3), egui::StrokeKind::Inside);
+    for (i, (src, tip)) in items.iter().enumerate() {
+        let r = Rect::from_min_size(rect.min + vec2(2.0 + i as f32 * BUTTON, 0.0), vec2(BUTTON, BUTTON)).shrink(1.0);
+        let resp = ui.interact(r, ui.scope_id().with(("seg", tip)), Sense::click()).on_hover_text(*tip);
+        let sel = i == selected;
+        paint_bg(ui, r, sel, resp.hovered());
+        paint(ui, src.clone(), r, ICON, icon_color(ui, sel, resp.hovered()));
+        if resp.clicked() {
+            picked = Some(i);
+        }
+    }
+    picked
+}
