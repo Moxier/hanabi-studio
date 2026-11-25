@@ -31,7 +31,11 @@ pub struct ColorGrade {
     pub highlights: f32,
     pub look: usize,
     pub look_strength: f32,
+    /// Before/after view: remembered in ui-state.json, never written to or read from a
+    /// project (old files that still have it open fine).
+    #[serde(skip)]
     pub split_compare: bool,
+    #[serde(skip, default = "half")]
     pub split_pos: f32,
     /// A colour look-up table (.cube) applied after the grade.
     #[serde(default)]
@@ -42,6 +46,10 @@ pub struct ColorGrade {
 
 fn one() -> f32 {
     1.0
+}
+
+fn half() -> f32 {
+    0.5
 }
 
 impl Default for ColorGrade {

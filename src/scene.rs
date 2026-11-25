@@ -415,7 +415,7 @@ impl ModelInstance {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CameraState {
     pub target: Vec3,
     pub rot: Vec3,

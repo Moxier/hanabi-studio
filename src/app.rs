@@ -1169,7 +1169,7 @@ impl App {
     }
 
     pub fn save_project_to(&mut self, path: &std::path::Path) -> Result<String, String> {
-        let s = crate::project::save(&self.scene, &self.graph, &self.grade)?;
+        let s = crate::project::save(&self.scene, &self.graph, &self.grade, &self.render_settings, Some(path))?;
         crate::project::write_safely(path, &s, true)?;
         // The project is saved, so its automatic backup is no longer needed.
         let _ = std::fs::remove_file(crate::project::autosave_path(Some(path)));
@@ -1190,8 +1190,8 @@ impl App {
             return;
         }
         self.last_autosave = std::time::Instant::now();
-        let Ok(text) = crate::project::save(&self.scene, &self.graph, &self.grade) else { return };
         let path = crate::project::autosave_path(self.project_path.as_deref());
+        let Ok(text) = crate::project::save(&self.scene, &self.graph, &self.grade, &self.render_settings, Some(&path)) else { return };
         let busy = self.autosave_busy.clone();
         busy.store(true, std::sync::atomic::Ordering::SeqCst);
         std::thread::spawn(move || {
@@ -1295,8 +1295,32 @@ impl App {
             }
         }
         scene.sync_groups();
-        scene.audio_scrub = p.audio_scrub;
         scene.markers = p.markers.clone();
+        // settings added later; older projects keep the defaults
+        if let Some(c) = &p.camera {
+            scene.camera = c.clone();
+        }
+        if let Some(pic) = &p.picture {
+            pic.apply(&mut scene.stage);
+        }
+        if let Some(v) = p.physics_on {
+            scene.stage.physics = v;
+        }
+        if let Some(v) = p.physics_substeps {
+            scene.stage.physics_substeps = v.clamp(1, 8);
+        }
+        if let Some(v) = p.camera_follows_motion {
+            scene.camera_follows_motion = v;
+        }
+        let mut render_note = None;
+        let render = match &p.render {
+            Some(r) => {
+                let (rp, note) = crate::project::render_path_on_load(&r.path, path);
+                render_note = note;
+                crate::export::RenderSettings { path: rp, ..r.clone() }
+            }
+            None => crate::export::RenderSettings { path: self.prefs.render_folder_or_home().join("hanabi_render.mp4"), ..Default::default() },
+        };
         scene.markers.sort_by_key(|m| m.frame);
         scene.bpm = if p.bpm.is_finite() { p.bpm.clamp(0.0, 400.0) } else { 0.0 };
         scene.beat_offset = if p.beat_offset.is_finite() { p.beat_offset } else { 0.0 };
@@ -1319,6 +1343,7 @@ impl App {
         self.graph = p.effects;
         self.grade = p.grade;
         self.apply_scene_view(&view);
+        self.render_settings = render;
         self.project_path = Some(path.to_path_buf());
         self.undo.clear();
         self.redo.clear();
@@ -1331,12 +1356,13 @@ impl App {
             (Ok(x), Ok(y)) => x > y,
             _ => false,
         };
+        let note = render_note.map(|n| format!(" {n}")).unwrap_or_default();
         if problems.is_empty() && auto != path && newer(&auto, path) {
-            Ok(format!("Opened project {}. There's a newer autosave: File → Open last autosave.", path.display()))
+            Ok(format!("Opened project {}. There's a newer autosave: File → Open last autosave.{note}", path.display()))
         } else if problems.is_empty() {
-            Ok(format!("Opened project {}", path.display()))
+            Ok(format!("Opened project {}{note}", path.display()))
         } else {
-            Err(format!("Opened with problems: {}", problems.join("; ")))
+            Err(format!("Opened with problems: {}{note}", problems.join("; ")))
         }
     }
 

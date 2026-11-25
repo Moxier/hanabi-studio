@@ -241,12 +241,12 @@ impl App {
         }
         // Settings are compared through a small fingerprint (no keyframes); keyframe edits are
         // counted through undo steps. Serialising a dense dance every second made the app stutter.
-        let cur = crate::project::fingerprint(&self.scene, &self.graph, &self.grade);
+        let cur = crate::project::fingerprint(&self.scene, &self.graph, &self.grade, &self.render_settings);
         self.dirty = cur != self.saved_state || self.edit_rev != self.saved_rev;
     }
 
     pub fn mark_saved(&mut self) {
-        self.saved_state = crate::project::fingerprint(&self.scene, &self.graph, &self.grade);
+        self.saved_state = crate::project::fingerprint(&self.scene, &self.graph, &self.grade, &self.render_settings);
         self.saved_rev = self.edit_rev;
         self.dirty = false;
     }

@@ -39,6 +39,37 @@ pub struct ProjGroup {
     pub open: bool,
 }
 
+/// Picture settings that change the rendered image.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Picture {
+    pub self_shadow: bool,
+    pub ground_shadow: bool,
+    pub shadow_distance: f32,
+    pub edges: bool,
+    pub msaa: bool,
+}
+
+impl Default for Picture {
+    fn default() -> Self {
+        let s = crate::scene::StageSettings::default();
+        Self { self_shadow: s.self_shadow, ground_shadow: s.ground_shadow, shadow_distance: s.shadow_distance, edges: s.edges, msaa: s.msaa }
+    }
+}
+
+impl Picture {
+    pub fn of(s: &crate::scene::StageSettings) -> Self {
+        Self { self_shadow: s.self_shadow, ground_shadow: s.ground_shadow, shadow_distance: s.shadow_distance, edges: s.edges, msaa: s.msaa }
+    }
+    pub fn apply(&self, s: &mut crate::scene::StageSettings) {
+        s.self_shadow = self.self_shadow;
+        s.ground_shadow = self.ground_shadow;
+        s.shadow_distance = if self.shadow_distance.is_finite() { self.shadow_distance.clamp(10.0, 300.0) } else { 60.0 };
+        s.edges = self.edges;
+        s.msaa = self.msaa;
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Project {
     pub format: String,
@@ -64,8 +95,6 @@ pub struct Project {
     pub audio_volume: f32,
     #[serde(default)]
     pub audio_muted: bool,
-    #[serde(default)]
-    pub audio_scrub: bool,
     /// Where the playhead was.
     #[serde(default)]
     pub frame: f32,
@@ -75,13 +104,65 @@ pub struct Project {
     pub bpm: f32,
     #[serde(default)]
     pub beat_offset: f32,
+    // Added later: missing in older projects, which then open with the defaults.
+    /// Render settings; the save location is relative to the project (with "/") when it's
+    /// inside the project's folder.
+    #[serde(default)]
+    pub render: Option<crate::export::RenderSettings>,
+    /// The camera view when it isn't keyed.
+    #[serde(default)]
+    pub camera: Option<crate::scene::CameraState>,
+    #[serde(default)]
+    pub picture: Option<Picture>,
+    #[serde(default)]
+    pub physics_on: Option<bool>,
+    #[serde(default)]
+    pub physics_substeps: Option<u32>,
+    #[serde(default)]
+    pub camera_follows_motion: Option<bool>,
+}
+
+/// The render save location as stored in a project: relative (with "/") when it's inside
+/// the project's folder, otherwise as it is.
+pub fn render_path_for_save(p: &std::path::Path, project_file: Option<&std::path::Path>) -> PathBuf {
+    if let Some(dir) = project_file.and_then(|f| f.parent()).filter(|d| !d.as_os_str().is_empty()) {
+        if let Ok(rel) = p.strip_prefix(dir) {
+            let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+            if !parts.is_empty() {
+                return PathBuf::from(parts.join("/"));
+            }
+        }
+    }
+    p.to_path_buf()
+}
+
+/// Where a project's video goes on this computer: a relative location is taken from the
+/// project's folder; an absolute one whose folder doesn't exist here falls back to the project
+/// folder (with a note for the status line).
+pub fn render_path_on_load(stored: &std::path::Path, project_file: &std::path::Path) -> (PathBuf, Option<String>) {
+    let dir = project_file.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    let text = stored.to_string_lossy().to_string();
+    let looks_absolute = stored.is_absolute() || text.starts_with('/') || text.starts_with('\\') || text.chars().nth(1) == Some(':');
+    if !looks_absolute {
+        let mut p = dir.clone();
+        for part in text.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".") {
+            p.push(part);
+        }
+        return (p, None);
+    }
+    if stored.parent().map(|d| d.is_dir()).unwrap_or(false) {
+        return (stored.to_path_buf(), None);
+    }
+    let name = text.rsplit(['/', '\\']).next().filter(|s| !s.is_empty()).unwrap_or("hanabi_render.mp4").to_string();
+    let parent = text.rsplit_once(['/', '\\']).map(|(a, _)| a.to_string()).unwrap_or_default();
+    (dir.join(&name), Some(format!("The video's save folder ({parent}) isn't on this computer, so it will be saved in the project's folder.")))
 }
 
 fn one() -> f32 {
     1.0
 }
 
-pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade) -> Result<String, String> {
+pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &crate::export::RenderSettings, project_file: Option<&std::path::Path>) -> Result<String, String> {
     let models = scene
         .models
         .iter()
@@ -125,30 +206,37 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade) -> Result<
             .collect(),
         audio_volume: scene.audio.as_ref().map(|a| a.volume).unwrap_or(1.0),
         audio_muted: scene.audio.as_ref().map(|a| a.muted).unwrap_or(false),
-        audio_scrub: scene.audio_scrub,
         frame: scene.frame,
         markers: scene.markers.clone(),
         bpm: scene.bpm,
         beat_offset: scene.beat_offset,
+        render: Some(crate::export::RenderSettings { path: render_path_for_save(&render.path, project_file), ..render.clone() }),
+        camera: Some(scene.camera.clone()),
+        picture: Some(Picture::of(&scene.stage)),
+        physics_on: Some(scene.stage.physics),
+        physics_substeps: Some(scene.stage.physics_substeps),
+        camera_follows_motion: Some(scene.camera_follows_motion),
     };
     serde_json::to_string(&p).map_err(|e| e.to_string())
 }
 
 /// A small fingerprint of everything except keyframes, for the unsaved-changes dot.
 /// Keyframe edits are counted separately (every key edit makes an undo step).
-pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade) -> String {
+pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &crate::export::RenderSettings) -> String {
     #[derive(Serialize)]
     struct Light<'a> {
         models: Vec<(Option<&'a std::path::Path>, bool, bool, f32, Vec3, Vec3, f32, f32, &'a str, usize)>,
         effects: &'a EffectGraph,
         grade: &'a ColorGrade,
         audio: Option<(&'a std::path::Path, i32, f32, bool)>,
-        audio_scrub: bool,
+        render: &'a crate::export::RenderSettings,
+        picture: Picture,
+        physics: (bool, u32, bool),
         fps: f32,
         range: (u32, u32),
         background: [f32; 3],
         light: (Vec3, Vec3),
-        physics: &'a crate::physics::PhysicsCfg,
+        physics_cfg: &'a crate::physics::PhysicsCfg,
         groups: Vec<(String, Option<u64>, bool)>,
         membership: Vec<Option<u64>>,
         markers: &'a [crate::scene::Marker],
@@ -163,12 +251,14 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade) -> 
         effects,
         grade,
         audio: scene.audio.as_ref().map(|a| (a.path.as_path(), a.offset_frames, a.volume, a.muted)),
-        audio_scrub: scene.audio_scrub,
+        render,
+        picture: Picture::of(&scene.stage),
+        physics: (scene.stage.physics, scene.stage.physics_substeps, scene.camera_follows_motion),
         fps: scene.fps,
         range: (scene.play_start, scene.play_end),
         background: scene.stage.background,
         light: (scene.light.color, scene.light.direction),
-        physics: &scene.physics_cfg,
+        physics_cfg: &scene.physics_cfg,
         groups: scene.groups.iter().map(|g| (g.name.clone(), g.parent, g.visible)).collect(),
         membership: scene.models.iter().map(|m| m.group).collect(),
         markers: &scene.markers,
