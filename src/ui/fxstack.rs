@@ -59,14 +59,15 @@ impl App {
         egui::Panel::left("fx_side").resizable(true).default_size(360.0).size_range(290.0..=560.0).show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                for (t, l, tip) in [
-                    (FxTab::Lights, "💡 Lights", "Lighting style, sky and light sources"),
-                    (FxTab::Materials, "🎨 Materials", "What each part of a model is made of"),
-                    (FxTab::Stage, "✨ Stage", "Particles, beams, water, mirror floor"),
-                    (FxTab::Screen, "🎥 Camera & Screen", "Depth of field, bloom, colour and other effects on the picture"),
+                for (t, icon, l, tip) in [
+                    (FxTab::Lights, crate::ui::icons::LIGHT, "Lights", "Lighting style, sky and light sources"),
+                    (FxTab::Materials, crate::ui::icons::WS_COLOR, "Materials", "What each part of a model is made of"),
+                    (FxTab::Stage, crate::ui::icons::WS_EFFECTS, "Stage", "Particles, beams, water, mirror floor"),
+                    (FxTab::Screen, crate::ui::icons::CAMERA, "Camera & Screen", "Depth of field, bloom, colour and other effects on the picture"),
                 ] {
                     let sel = self.fx_tab == t;
-                    let b = egui::Button::new(RichText::new(l).size(12.5).color(if sel { Color32::WHITE } else { theme::TEXT_DIM }))
+                    let col = if sel { Color32::WHITE } else { theme::TEXT_DIM };
+                    let b = egui::Button::new((crate::ui::icons::img(icon, 14.0, col), RichText::new(l).size(12.5).color(col)))
                         .fill(if sel { theme::ACCENT.linear_multiply(0.4) } else { theme::BG2 });
                     if ui.add(b).on_hover_text(tip).clicked() {
                         self.fx_tab = t;
@@ -107,7 +108,7 @@ impl App {
 
     pub fn fx_view_switch(&mut self, ui: &mut egui::Ui) {
         ui.selectable_value(&mut self.fx_simple, true, "Simple panels");
-        if ui.button("🔗 Project graph").on_hover_text("See and edit the whole project as nodes (F5)").clicked() {
+        if ui.button((crate::ui::icons::img(crate::ui::icons::WS_GRAPH, 14.0, ui.visuals().text_color()), "Project graph")).on_hover_text("See and edit the whole project as nodes (F5)").clicked() {
             self.ws = crate::app::Workspace::Graph;
             self.fx_simple = true;
         }
@@ -170,7 +171,7 @@ impl App {
             }
             ui.add_space(2.0);
         }
-        if self.graph.fx_of(NodeKind::Sky).is_none() && ui.button("＋ Sky gradient (background and sky light colour)").clicked() {
+        if self.graph.fx_of(NodeKind::Sky).is_none() && ui.button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), "Sky gradient (background and sky light colour)")).clicked() {
             self.graph.append_before_output(NodeKind::Sky);
         }
         self.apply_fx_actions(actions, &[]);
@@ -232,8 +233,8 @@ impl App {
             .inner_margin(egui::Margin::symmetric(6, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let arrow = if state.is_open() { "▼" } else { "▶" };
-                    if ui.add(egui::Button::new(RichText::new(arrow).size(10.0)).frame(false)).clicked() {
+                    let open = state.is_open();
+                    if crate::ui::icons::icon_button(ui, if open { crate::ui::icons::CHEVRON_DOWN } else { crate::ui::icons::CHEVRON_RIGHT }, if open { "Fold (no shortcut)" } else { "Unfold (no shortcut)" }, false).clicked() {
                         state.toggle(ui);
                     }
                     ui.checkbox(&mut node.enabled, "");
@@ -242,7 +243,7 @@ impl App {
                         state.toggle(ui);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Remove").clicked() {
+                        if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove this effect (no shortcut)", false).clicked() {
                             action = Some(FxAction::Remove(id));
                         }
                         if let Some((i, n)) = pos {
@@ -277,7 +278,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 for k in stage_kinds {
                     let info = k.info();
-                    if ui.button(format!("＋ {}", info.title)).on_hover_text(info.about).clicked() {
+                    if ui.button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), info.title)).on_hover_text(info.about).clicked() {
                         self.graph.append_before_output(k);
                         self.graph.preset_name = "Custom".into();
                     }
@@ -301,7 +302,7 @@ impl App {
         } else {
             theme::section(ui, "Camera & screen effects (top runs first)");
             ui.horizontal(|ui| {
-                ui.menu_button("＋ Add effect", |ui| {
+                ui.menu_button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), "Add effect"), |ui| {
                     let mut cats: Vec<&str> = Vec::new();
                     for k in NodeKind::ALL.iter().filter(|k| k.info().output == Some(Socket::Image) && **k != NodeKind::SceneRender) {
                         let c = k.info().category;
@@ -403,7 +404,7 @@ impl App {
                 }
             });
             if chain.is_empty() {
-                ui.label(RichText::new("None — add depth of field, bloom, tone map, reflections… with ＋ Add effect.").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("None — add depth of field, bloom, tone map, reflections… with Add effect.").size(11.0).color(theme::TEXT_DIM));
             }
             let n = chain.len();
             for (i, id) in chain.iter().enumerate() {

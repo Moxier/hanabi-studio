@@ -276,7 +276,7 @@ impl App {
         self.home = false;
         self.ws = Workspace::Animation;
         self.mark_saved();
-        self.set_status("New project. Load a model with ＋ Model, then a motion and a song.");
+        self.set_status("New project. Load a model with Add (Scene panel), then a motion and a song.");
     }
 
     /// The built-in sample: the demo mannequin with its dance.

@@ -319,14 +319,17 @@ impl App {
             painter.text(end, egui::Align2::CENTER_CENTER, name, egui::FontId::proportional(10.0), col);
         }
         // HUD
-        let mut hud = format!("Frame {:.0}", self.scene.frame);
+        let hud = format!("Frame {:.0}", self.scene.frame);
+        let hr = painter.text(rect.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(12.5), Color32::from_white_alpha(200));
+        let mut x = hr.right() + 6.0;
         if self.scene.playing {
-            hud.push_str("  ▶");
+            let ir = Rect::from_min_size(pos2(x, hr.top()), vec2(14.0, hr.height()));
+            crate::ui::icons::paint(ui, crate::ui::icons::PLAY, ir, 12.0, Color32::from_white_alpha(200));
+            x = ir.right() + 6.0;
         }
         if self.scene.models.iter().any(|m| !m.pose_edit.is_empty() || !m.morph_edit.is_empty()) {
-            hud.push_str("   ● unregistered pose — press Enter to key");
+            painter.text(pos2(x + 6.0, hr.top()), egui::Align2::LEFT_TOP, "● unregistered pose — press Enter to key", egui::FontId::proportional(12.5), Color32::from_white_alpha(200));
         }
-        painter.text(rect.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(12.5), Color32::from_white_alpha(200));
         if self.scene.camera_edited {
             painter.text(full_rect.right_top() + vec2(-10.0, 38.0), egui::Align2::RIGHT_TOP, "camera moved (not keyed)", egui::FontId::proportional(11.5), theme::KEY);
         }

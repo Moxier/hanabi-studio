@@ -37,7 +37,7 @@ enum Act {
 }
 
 /// A big clickable start card.
-fn start_card(ui: &mut egui::Ui, icon: &str, text: &str, sub: &str) -> bool {
+fn start_card(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, text: &str, sub: &str) -> bool {
     let resp = egui::Frame::new()
         .fill(theme::BG2)
         .stroke(Stroke::new(1.0, theme::BG3))
@@ -46,7 +46,7 @@ fn start_card(ui: &mut egui::Ui, icon: &str, text: &str, sub: &str) -> bool {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(icon).size(18.0).color(theme::ACCENT));
+                ui.add(crate::ui::icons::img(icon, 20.0, theme::ACCENT));
                 ui.vertical(|ui| {
                     ui.label(RichText::new(text).size(14.0).strong().color(Color32::WHITE));
                     ui.label(RichText::new(sub).size(11.0).color(theme::TEXT_DIM));
@@ -99,17 +99,17 @@ impl App {
                 ui.label(RichText::new("3D dance animation, effects and rendering").size(12.0).color(theme::TEXT_DIM));
                 ui.add_space(18.0);
                 theme::section(ui, "Start");
-                if start_card(ui, "＋", "New project", "An empty stage for your model, motion and song") {
+                if start_card(ui, crate::ui::icons::PLUS, "New project", "An empty stage for your model, motion and song") {
                     self.new_project();
                 }
-                if start_card(ui, "📂", "Open project…", "Continue a saved .hproj project") {
+                if start_card(ui, crate::ui::icons::FOLDER_OPEN, "Open project…", "Continue a saved .hproj project") {
                     self.run_confirmed(ConfirmAction::OpenProjectDialog);
                 }
-                if start_card(ui, "◆", "Start from a model…", "New project, then pick a .pmx / .pmd model") {
+                if start_card(ui, crate::ui::icons::MODEL, "Start from a model…", "New project, then pick a .pmx / .pmd model") {
                     self.new_project();
                     self.load_dialog("model");
                 }
-                if start_card(ui, "✨", "Sample project", "The demo mannequin with a short dance") {
+                if start_card(ui, crate::ui::icons::WS_EFFECTS, "Sample project", "The demo mannequin with a short dance") {
                     self.open_sample();
                 }
                 ui.label(RichText::new("Tip: drop model, motion, pose and song files onto the window to open them.").size(10.5).color(theme::TEXT_DIM));
@@ -152,7 +152,7 @@ impl App {
                         ui.selectable_value(&mut h.sort_by_name, false, "Last opened");
                         ui.selectable_value(&mut h.sort_by_name, true, "Name");
                     });
-                    ui.add(egui::TextEdit::singleline(&mut h.search).hint_text("🔍 Search projects").desired_width(200.0));
+                    crate::ui::icons::search_field(ui, &mut h.search, "Search projects", 200.0);
                 });
             });
             if missing > 0 {
@@ -173,7 +173,7 @@ impl App {
                         ui.label(RichText::new("No projects yet").size(16.0).strong().color(Color32::WHITE));
                         ui.label(RichText::new("Projects you save or open appear here with a picture of the scene.").color(theme::TEXT_DIM));
                         ui.add_space(10.0);
-                        if ui.add(egui::Button::new(RichText::new("＋ New project").color(Color32::WHITE)).fill(theme::ACCENT).min_size(vec2(160.0, 30.0))).clicked() {
+                        if ui.add(egui::Button::new((crate::ui::icons::img(crate::ui::icons::PLUS, 15.0, Color32::WHITE), RichText::new("New project").color(Color32::WHITE))).fill(theme::ACCENT).min_size(vec2(160.0, 30.0))).clicked() {
                             self.new_project();
                         }
                         if ui.button("Try the sample project").clicked() {

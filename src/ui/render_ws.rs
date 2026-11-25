@@ -326,13 +326,13 @@ impl App {
         ui.add_space(6.0);
         let can_render = !busy && self.renderer.is_some() && (s.format == OutFormat::PngSequence || has_ff);
         ui.add_enabled_ui(can_render, |ui| {
-            let b = egui::Button::new(RichText::new("🎬  Render animation").size(15.0).color(Color32::WHITE)).fill(theme::ACCENT).min_size(vec2(ui.available_width(), 36.0));
+            let b = egui::Button::new((crate::ui::icons::img(crate::ui::icons::WS_RENDER, 18.0, Color32::WHITE), RichText::new("Render animation").size(15.0).color(Color32::WHITE))).fill(theme::ACCENT).min_size(vec2(ui.available_width(), 36.0));
             if ui.add(b).clicked() {
                 self.start_render_job();
             }
         });
         ui.add_enabled_ui(!busy && self.renderer.is_some(), |ui| {
-            if ui.add(egui::Button::new("📷  Save current frame as image…").min_size(vec2(ui.available_width(), 26.0))).clicked() {
+            if ui.add(egui::Button::new((crate::ui::icons::img(crate::ui::icons::CAMERA, 15.0, ui.visuals().text_color()), "Save current frame as image…")).min_size(vec2(ui.available_width(), 26.0))).clicked() {
                 self.render_still_dialog(frame);
             }
         });

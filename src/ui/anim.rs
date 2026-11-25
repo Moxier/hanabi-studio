@@ -378,7 +378,7 @@ impl App {
         ui.horizontal(|ui| {
             theme::section(ui, "Bones & expressions");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button("Select ⏷", |ui| {
+                ui.menu_button(("Select", crate::ui::icons::img(crate::ui::icons::CHEVRON_DOWN, 12.0, theme::TEXT_DIM)), |ui| {
                     for (op, label) in [
                         (crate::ui::animtools::SelOp::All, "All  (A)"),
                         (crate::ui::animtools::SelOp::None, "None  (Alt+A)"),
@@ -397,7 +397,7 @@ impl App {
                 });
             });
         });
-        ui.add(egui::TextEdit::singleline(&mut self.bone_search).hint_text("🔍 Find bone or expression").desired_width(f32::INFINITY));
+        crate::ui::icons::search_field(ui, &mut self.bone_search, "Find bone or expression", f32::INFINITY);
         let q = self.bone_search.trim().to_lowercase();
         let frame = self.scene.frame.round() as u32;
         let mods = ui.input(|i| i.modifiers);
@@ -437,8 +437,8 @@ impl App {
                                     continue;
                                 }
                                 let keyed = self.scene.models[mi].motion.morph_key_at(&mo.name, frame);
-                                let label = format!("{} {}", if keyed { "◆" } else { "◇" }, mo.name);
-                                if ui.selectable_label(self.sel_morph == Some(idx) && self.sel_bone.is_none(), label).clicked() {
+                                let mark = if keyed { crate::ui::icons::img(crate::ui::icons::KEY, 11.0, theme::KEY) } else { crate::ui::icons::img(crate::ui::icons::KEY_OUTLINE, 11.0, theme::TEXT_DIM) };
+                                if ui.add(egui::Button::selectable(self.sel_morph == Some(idx) && self.sel_bone.is_none(), (mark, RichText::new(&mo.name)))).clicked() {
                                     self.sel_morph = Some(idx);
                                     self.sel_bone = None;
                                     self.insp_tab = 1;
@@ -453,7 +453,12 @@ impl App {
                                 }
                                 let has = self.scene.models[mi].motion.bones.get(&b.name);
                                 let keyed = has.map(|v| v.binary_search_by_key(&frame, |k| k.frame).is_ok()).unwrap_or(false);
-                                let mark = if keyed { "◆" } else if has.is_some() { "◇" } else { "  " };
+                                // key icon: keyed here (filled) / has keys elsewhere (outline) / none (blank)
+                                let mark = if keyed {
+                                    crate::ui::icons::img(crate::ui::icons::KEY, 11.0, theme::KEY)
+                                } else {
+                                    crate::ui::icons::img(crate::ui::icons::KEY_OUTLINE, 11.0, if has.is_some() { theme::TEXT_DIM } else { Color32::TRANSPARENT })
+                                };
                                 let tag = if b.ik.is_some() { " (IK)" } else { "" };
                                 let col = if keyed {
                                     theme::KEY
@@ -465,9 +470,9 @@ impl App {
                                     Color32::from_gray(215)
                                 };
                                 let active = self.sel_bone == Some(idx);
-                                let label = RichText::new(format!("{mark}  {}{tag}", b.name)).color(col);
+                                let label = RichText::new(format!("{}{tag}", b.name)).color(col);
                                 let label = if active { label.strong() } else { label };
-                                if ui.selectable_label(self.is_bone_selected(mi, idx), label).on_hover_text("Ctrl+click: add/remove · Shift+click: add").clicked() {
+                                if ui.add(egui::Button::selectable(self.is_bone_selected(mi, idx), (mark, label))).on_hover_text("Ctrl+click: add/remove · Shift+click: add").clicked() {
                                     clicked_bone = Some(idx);
                                 }
                             }
@@ -667,13 +672,13 @@ impl App {
 
     fn morph_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
         let frame = self.scene.frame.round() as u32;
-        ui.add(egui::TextEdit::singleline(&mut self.morph_search).hint_text("🔍 Find expression").desired_width(f32::INFINITY));
+        crate::ui::icons::search_field(ui, &mut self.morph_search, "Find expression", f32::INFINITY);
         let q = self.morph_search.trim().to_lowercase();
         let data = self.scene.models[mi].data.clone();
         if data.morphs.is_empty() {
             ui.label(RichText::new("This model has no expressions (morphs)").color(theme::TEXT_DIM));
         }
-        ui.label(RichText::new("◇ = click to key · double-click a slider to reset it to 0").size(10.0).color(theme::TEXT_DIM));
+        ui.label(RichText::new("Click the key icon to key · double-click a slider to reset it to 0").size(10.0).color(theme::TEXT_DIM));
         for (panel, title) in [(1u8, "Eyebrows"), (2, "Eyes"), (3, "Mouth"), (4, "Other"), (0, "System")] {
             let list: Vec<usize> = (0..data.morphs.len()).filter(|&i| data.morphs[i].panel == panel && (q.is_empty() || data.morphs[i].name.to_lowercase().contains(&q) || data.morphs[i].name_en.to_lowercase().contains(&q))).collect();
             if list.is_empty() {
@@ -684,8 +689,12 @@ impl App {
                     let name = data.morphs[i].name.clone();
                     ui.horizontal(|ui| {
                         let keyed = self.scene.models[mi].motion.morph_key_at(&name, frame);
-                        let diamond = egui::Button::new(RichText::new(if keyed { "◆" } else { "◇" }).color(if keyed { theme::KEY } else { theme::TEXT_DIM })).frame(false);
-                        if ui.add(diamond).on_hover_text("Register key").clicked() {
+                        let (src, tip) = if keyed { (crate::ui::icons::KEY, "Keyed at this frame: click to key again (no shortcut)") } else { (crate::ui::icons::KEY_OUTLINE, "Register a key for this expression (no shortcut)") };
+                        let r = crate::ui::icons::icon_button(ui, src, tip, false);
+                        if keyed {
+                            crate::ui::icons::paint(ui, crate::ui::icons::KEY, r.rect, 13.0, theme::KEY);
+                        }
+                        if r.clicked() {
                             self.checkpoint();
                             self.scene.models[mi].register_morph_key(i, frame);
                         }

@@ -192,7 +192,7 @@ impl App {
                         ui.label(RichText::new("▦").color(theme::ACCENT2));
                         ui.add(egui::Label::new(RichText::new(&name).strong()).truncate()).on_hover_text(path.display().to_string());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Remove the LUT").clicked() {
+                            if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove the LUT (no shortcut)", false).clicked() {
                                 self.grade.lut = None;
                             }
                         });

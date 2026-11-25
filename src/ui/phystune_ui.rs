@@ -407,7 +407,7 @@ impl App {
             if ui.selectable_label(self.phys_list_joints, format!("Joints ({})", self.scene.models[mi].data.joints.len())).clicked() {
                 self.phys_list_joints = true;
             }
-            ui.add(egui::TextEdit::singleline(&mut self.phys_search).hint_text("🔍 Find").desired_width(120.0));
+            crate::ui::icons::search_field(ui, &mut self.phys_search, "Find", 120.0);
         });
         let q = self.phys_search.trim().to_lowercase();
         let joints = self.phys_list_joints;

@@ -139,7 +139,7 @@ impl App {
                     let text = slot.as_deref().map(short).unwrap_or_else(|| "none".into());
                     ui.label(RichText::new(text).size(11.0).color(if slot.is_some() { Color32::WHITE } else { theme::TEXT_DIM }));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if slot.is_some() && ui.small_button("×").clicked() {
+                        if slot.is_some() && crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Clear this picture (no shortcut)", false).clicked() {
                             *slot = None;
                         }
                         if ui.small_button("Pick…").clicked() {

@@ -693,8 +693,9 @@ impl App {
                     let s = &self.undo[i];
                     let cur = i + 1 == nu;
                     let txt = format!("{}  ·  {}", name(&s.label, s.frame), ago(s.at));
-                    let rt = if cur { RichText::new(format!("▶ {txt}")).strong() } else { RichText::new(txt) };
-                    if ui.selectable_label(cur, rt).on_hover_text("Go to the state right after this step (Ctrl+Z / Ctrl+Y move one step)").clicked() {
+                    let mark = crate::ui::icons::img(crate::ui::icons::CHEVRON_RIGHT, 12.0, if cur { theme::ACCENT } else { Color32::TRANSPARENT });
+                    let rt = if cur { RichText::new(txt).strong() } else { RichText::new(txt) };
+                    if ui.add(egui::Button::selectable(cur, (mark, rt))).on_hover_text("Go to the state right after this step (Ctrl+Z / Ctrl+Y move one step)").clicked() {
                         target = Some(i + 1);
                     }
                 }

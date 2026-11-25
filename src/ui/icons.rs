@@ -161,6 +161,23 @@ pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: 
     resp.on_hover_text(tooltip)
 }
 
+/// A search box with the zoom icon in front.
+pub fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) -> Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let (r, _) = ui.allocate_exact_size(vec2(16.0, 20.0), Sense::hover());
+        paint(ui, ZOOM, r, 14.0, theme::TEXT_DIM);
+        let w = if width.is_finite() { width } else { ui.available_width() };
+        ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(w))
+    })
+    .inner
+}
+
+/// An image atom for buttons and labels: `src` at `size`, tinted.
+pub fn img(src: ImageSource<'static>, size: f32, tint: Color32) -> egui::Image<'static> {
+    egui::Image::new(src).fit_to_exact_size(vec2(size, size)).tint(tint)
+}
+
 /// The yellow key button: key icon, label, and a dim shortcut hint on the right.
 pub fn key_button(ui: &mut egui::Ui, text: &str, hint: Option<&str>, tooltip: &str) -> Response {
     let font = egui::FontId::proportional(13.0);

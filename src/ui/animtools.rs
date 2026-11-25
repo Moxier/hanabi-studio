@@ -412,7 +412,7 @@ impl App {
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                if ui.add(egui::Button::new(RichText::new("◆ Key selected  ⏎").color(Color32::BLACK)).fill(theme::KEY)).clicked() {
+                if crate::ui::icons::key_button(ui, "Key selected", Some("Enter"), "Register keys for the selected bones at this frame (Enter)").clicked() {
                     self.register_selected();
                 }
                 if ui.button("Key all bones").clicked() {

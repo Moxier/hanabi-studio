@@ -37,7 +37,7 @@ impl App {
         theme::section(ui, "Light sources");
         ui.horizontal(|ui| {
             for k in LightKind::ALL {
-                if ui.button(format!("＋ {}", k.label())).clicked() {
+                if ui.button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), k.label())).clicked() {
                     let mut l = SceneLight::new(k);
                     let n = self.graph.lights.len();
                     l.position = [(n as f32 * 9.0) - 9.0, 16.0, -12.0];
@@ -70,10 +70,10 @@ impl App {
                             self.light_sel = if sel { None } else { Some(i) };
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Remove").clicked() {
+                            if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove this light (no shortcut)", false).clicked() {
                                 remove = Some(i);
                             }
-                            if ui.add(egui::Button::new("🗐").frame(false)).on_hover_text("Duplicate").clicked() {
+                            if crate::ui::icons::icon_button(ui, crate::ui::icons::COPY, "Duplicate this light (no shortcut)", false).clicked() {
                                 dup = Some(i);
                             }
                         });

@@ -253,7 +253,7 @@ impl App {
         if self.graph.node(id).map(|n| n.kind) == Some(NodeKind::RayLighting) {
             self.material_types(ui);
         }
-        if !matches!(self.graph.node(id).map(|n| n.kind), Some(NodeKind::SceneRender) | Some(NodeKind::Output)) && ui.button("🗑 Remove node").clicked() {
+        if !matches!(self.graph.node(id).map(|n| n.kind), Some(NodeKind::SceneRender) | Some(NodeKind::Output)) && ui.button((crate::ui::icons::img(crate::ui::icons::TRASH, 14.0, ui.visuals().text_color()), "Remove node")).clicked() {
             self.graph.remove(id);
             self.nodes.selected = None;
             self.nodes.multi.retain(|x| *x != id);
@@ -436,11 +436,12 @@ impl App {
             painter.rect_filled(frame_rect, 9.0 * z, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 22));
             painter.rect_stroke(frame_rect, 9.0 * z, Stroke::new(if any_sel { 1.6 } else { 1.0 }, col.linear_multiply(if any_sel { 1.0 } else { 0.6 })), egui::StrokeKind::Inside);
             painter.rect_filled(title_rect, CornerRadius { nw: (9.0 * z) as u8, ne: (9.0 * z) as u8, sw: 0, se: 0 }, col.linear_multiply(0.45));
-            let arrow = if grp.collapsed { "▶" } else { "▼" };
+            let chev = Rect::from_min_size(pos2(title_rect.left() + 6.0 * z, title_rect.top()), vec2(14.0 * z, title_rect.height()));
+            crate::ui::icons::paint(ui, if grp.collapsed { crate::ui::icons::CHEVRON_RIGHT } else { crate::ui::icons::CHEVRON_DOWN }, chev, 12.0 * z.max(0.8), Color32::WHITE);
             painter.text(
-                title_rect.left_center() + vec2(8.0 * z, 0.0),
+                title_rect.left_center() + vec2(24.0 * z, 0.0),
                 egui::Align2::LEFT_CENTER,
-                format!("{arrow}  {}  ({})", grp.name, grp.nodes.len()),
+                format!("{}  ({})", grp.name, grp.nodes.len()),
                 egui::FontId::proportional(11.5 * z.max(0.8)),
                 Color32::WHITE,
             );
