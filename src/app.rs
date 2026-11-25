@@ -35,13 +35,24 @@ impl Workspace {
             Workspace::Graph => "Graph",
         }
     }
-    pub fn icon(self) -> &'static str {
+    pub fn icon(self) -> egui::ImageSource<'static> {
+        use crate::ui::icons as i;
         match self {
-            Workspace::Animation => "🎞",
-            Workspace::Effects => "✨",
-            Workspace::Color => "🎨",
-            Workspace::Render => "🎬",
-            Workspace::Graph => "🔗",
+            Workspace::Animation => i::WS_ANIMATION,
+            Workspace::Effects => i::WS_EFFECTS,
+            Workspace::Color => i::WS_COLOR,
+            Workspace::Render => i::WS_RENDER,
+            Workspace::Graph => i::WS_GRAPH,
+        }
+    }
+    /// The function key that opens it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Workspace::Animation => "F1",
+            Workspace::Effects => "F2",
+            Workspace::Color => "F3",
+            Workspace::Render => "F4",
+            Workspace::Graph => "F5",
         }
     }
 }
@@ -1435,28 +1446,60 @@ impl App {
                         .on_hover_text(if self.dirty { "Unsaved changes (Ctrl+S to save)" } else { "All changes saved" });
                     ui.add_space(8.0);
                     self.menus(ui, frame);
-                    ui.add_space(16.0);
+                    // undo / redo / history, right after the menus
+                    {
+                        use crate::ui::icons;
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        theme::toolbar_sep(ui);
+                        if ui.add_enabled_ui(!self.undo.is_empty(), |ui| icons::icon_button(ui, icons::UNDO, "Undo (Ctrl+Z)", false)).inner.clicked() {
+                            self.do_undo();
+                        }
+                        if ui.add_enabled_ui(!self.redo.is_empty(), |ui| icons::icon_button(ui, icons::REDO, "Redo (Ctrl+Y)", false)).inner.clicked() {
+                            self.do_redo();
+                        }
+                        if icons::icon_button(ui, icons::HISTORY, "Undo history (Ctrl+H)", self.show_history).clicked() {
+                            self.show_history = !self.show_history;
+                        }
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                    }
+                    ui.add_space(12.0);
                     // workspace tabs
                     for w in Workspace::ALL {
                         let sel = self.ws == w;
-                        let text = RichText::new(format!("{}  {}", w.icon(), w.label())).size(13.5).color(if sel { Color32::WHITE } else { theme::TEXT_DIM });
-                        let b = egui::Button::new(text)
+                        let col = if sel { Color32::WHITE } else { theme::TEXT_DIM };
+                        let text = RichText::new(w.label()).size(13.5).color(col);
+                        let img = egui::Image::new(w.icon()).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(col);
+                        let b = egui::Button::new((img, text))
                             .fill(if sel { theme::ACCENT.linear_multiply(0.35) } else { Color32::TRANSPARENT })
                             .stroke(if sel { egui::Stroke::new(1.0, theme::ACCENT) } else { egui::Stroke::NONE })
                             .corner_radius(egui::CornerRadius::same(14))
-                            .min_size(egui::vec2(104.0, 26.0));
-                        if ui.add(b).clicked() {
+                            .min_size(egui::vec2(96.0, 26.0));
+                        if ui.add(b).on_hover_text(format!("{} workspace ({})", w.label(), w.key())).clicked() {
                             self.ws = w;
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mcp_on = self.mcp.as_ref().and_then(|m| m.port).is_some();
-                        let mcp_txt = RichText::new(if mcp_on { "● MCP" } else { "○ MCP" }).size(12.0).color(if mcp_on { Color32::from_rgb(110, 220, 140) } else { theme::TEXT_DIM });
-                        if ui.add(egui::Button::new(mcp_txt).frame(false)).on_hover_text("AI assistant connection (Model Context Protocol)").clicked() {
+                        // the mcp icon with a green dot while the AI connection is listening
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(34.0, 24.0), egui::Sense::click());
+                        if resp.hovered() {
+                            ui.painter().rect_filled(r, theme::RADIUS, theme::BG3);
+                        }
+                        let ir = egui::Rect::from_min_size(r.min + egui::vec2(4.0, 4.0), egui::vec2(16.0, 16.0));
+                        crate::ui::icons::paint(ui, crate::ui::icons::MCP, ir, 16.0, if mcp_on { Color32::from_rgb(214, 218, 228) } else { theme::TEXT_DIM });
+                        let dot = egui::pos2(ir.right() + 6.0, r.center().y);
+                        if mcp_on {
+                            ui.painter().circle_filled(dot, 3.5, Color32::from_rgb(110, 220, 140));
+                        } else {
+                            ui.painter().circle_stroke(dot, 3.0, egui::Stroke::new(1.0, theme::TEXT_DIM));
+                        }
+                        let tip = if mcp_on { "AI connection (MCP): listening. Click for details (no shortcut)" } else { "AI connection (MCP): off. Click for details (no shortcut)" };
+                        if resp.on_hover_text(tip).clicked() {
                             self.show_mcp = true;
                         }
                         ui.label(RichText::new(format!("{:.0} fps", self.fps)).size(12.0).color(theme::TEXT_DIM).monospace());
-                        if let Some(r) = &self.renderer {
+                        // the GPU line only when it fits (narrow windows keep the tabs clear)
+                        if let Some(r) = self.renderer.as_ref().filter(|_| ui.available_width() > 250.0) {
                             ui.label(RichText::new(format!("{:.1} ms GPU · {} draws · {}k tris", r.stats.gpu_ms, r.stats.draw_calls, r.stats.triangles / 1000)).size(11.5).color(theme::TEXT_DIM));
                         }
                     });
