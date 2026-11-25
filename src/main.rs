@@ -29,6 +29,7 @@ mod motion;
 mod motionbin;
 mod physics;
 mod phystune;
+mod prefs;
 mod project;
 mod render;
 mod scene;
@@ -40,7 +41,7 @@ mod ui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
-    let mut args = app::Args { screenshot: None, mcp_stdio: false, mcp_port: 7860, workspace: None, files: Vec::new(), preset: None, no_demo: false, sample: false, home: false, frame: None, show: None, quit_after: None, layout_width: None, test_input: None };
+    let mut args = app::Args { screenshot: None, mcp_stdio: false, mcp_port: None, workspace: None, files: Vec::new(), preset: None, no_demo: false, sample: false, home: false, frame: None, show: None, quit_after: None, layout_width: None, test_input: None };
     let mut window: Option<[f32; 2]> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -56,7 +57,7 @@ fn main() -> eframe::Result<()> {
             }
             "--screenshot" => args.screenshot = it.next().map(PathBuf::from),
             "--mcp-stdio" => args.mcp_stdio = true,
-            "--mcp-port" => args.mcp_port = it.next().and_then(|s| s.parse().ok()).unwrap_or(7860),
+            "--mcp-port" => args.mcp_port = Some(it.next().and_then(|s| s.parse().ok()).unwrap_or(7860)),
             "--workspace" => args.workspace = it.next(),
             "--preset" => args.preset = it.next(),
             "--empty" => args.no_demo = true,

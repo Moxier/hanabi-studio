@@ -232,6 +232,26 @@ macro_rules! int_val {
     )*};
 }
 int_val!(i32, u32, usize);
+impl Val for bool {
+    fn text(&self) -> String {
+        if *self { "on".into() } else { "off".into() }
+    }
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "yes" | "1" => Some(true),
+            "off" | "false" | "no" | "0" => Some(false),
+            _ => None,
+        }
+    }
+}
+impl Val for u16 {
+    fn text(&self) -> String {
+        self.to_string()
+    }
+    fn parse(s: &str) -> Option<Self> {
+        nums(s).first().filter(|v| (0.0..=65535.0).contains(*v)).map(|v| v.round() as u16)
+    }
+}
 impl Val for glam::Vec3 {
     fn text(&self) -> String {
         format!("{}, {}, {}", num_text(self.x), num_text(self.y), num_text(self.z))
@@ -261,34 +281,7 @@ impl Val for [f32; 3] {
 /// default and flashes for a moment when reset. `width` > 0 gives it a fixed column.
 /// Returns the new value when it was reset or pasted.
 pub fn value_label<T: Val>(ui: &mut egui::Ui, name: &str, width: f32, cur: T, default: T) -> Option<T> {
-    let font = egui::FontId::proportional(11.5);
-    let g = ui.painter().layout_no_wrap(name.to_string(), font.clone(), Color32::WHITE);
-    let w = width.max(g.size().x + 6.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click());
-    let now = ui.input(|i| i.time);
-    let flash_id = resp.id.with("flash");
-    let flashed: Option<f64> = ui.ctx().data(|d| d.get_temp(flash_id));
-    let flashing = flashed.map(|t| now - t < 0.3).unwrap_or(false);
-    if flashing {
-        ui.ctx().request_repaint();
-    }
-    let changed = !cur.same(&default);
-    let hovered = resp.hovered();
-    let text_rect = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - g.size().y * 0.5), g.size()).expand2(egui::vec2(2.0, 1.0));
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        ui.painter().rect_filled(text_rect, 4.0, BG3);
-    }
-    let col = if flashing {
-        ACCENT
-    } else if changed {
-        if hovered { ACCENT } else { ACCENT.linear_multiply(0.8) }
-    } else if hovered {
-        Color32::from_rgb(225, 228, 236)
-    } else {
-        TEXT_DIM
-    };
-    ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 2.0, rect.center().y - g.size().y * 0.5), g, col);
+    let (resp, flash_id, now) = label_button(ui, name, width, !cur.same(&default));
     let dtext = default.text();
     let resp = resp.on_hover_text(format!("Double-click to reset to {dtext} · right-click for more"));
     let mut out = None;
@@ -318,4 +311,56 @@ pub fn value_label<T: Val>(ui: &mut egui::Ui, name: &str, width: f32, cur: T, de
         ui.ctx().request_repaint();
     }
     out
+}
+
+/// A setting's name that resets it (double-click or right-click → Reset), for settings that
+/// aren't plain values (file locations, …). Returns true when it should be reset.
+pub fn reset_name(ui: &mut egui::Ui, name: &str, width: f32, changed: bool, default_text: &str) -> bool {
+    let (resp, flash_id, now) = label_button(ui, name, width, changed);
+    let resp = resp.on_hover_text(format!("Double-click to reset to {default_text} · right-click for more"));
+    let mut out = resp.double_clicked();
+    resp.context_menu(|ui| {
+        if ui.button(format!("Reset to {default_text}")).clicked() {
+            out = true;
+            ui.close();
+        }
+    });
+    if out {
+        ui.ctx().data_mut(|d| d.insert_temp(flash_id, now));
+        ui.ctx().request_repaint();
+    }
+    out
+}
+
+/// The look shared by value names: pointer and BG3 background on hover, accent tint while
+/// changed, a short accent flash after a reset. Returns the response, the flash key and now.
+fn label_button(ui: &mut egui::Ui, name: &str, width: f32, changed: bool) -> (egui::Response, egui::Id, f64) {
+    let font = egui::FontId::proportional(11.5);
+    let g = ui.painter().layout_no_wrap(name.to_string(), font.clone(), Color32::WHITE);
+    let w = width.max(g.size().x + 6.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click());
+    let now = ui.input(|i| i.time);
+    let flash_id = resp.id.with("flash");
+    let flashed: Option<f64> = ui.ctx().data(|d| d.get_temp(flash_id));
+    let flashing = flashed.map(|t| now - t < 0.3).unwrap_or(false);
+    if flashing {
+        ui.ctx().request_repaint();
+    }
+    let hovered = resp.hovered();
+    let text_rect = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - g.size().y * 0.5), g.size()).expand2(egui::vec2(2.0, 1.0));
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter().rect_filled(text_rect, 4.0, BG3);
+    }
+    let col = if flashing {
+        ACCENT
+    } else if changed {
+        if hovered { ACCENT } else { ACCENT.linear_multiply(0.8) }
+    } else if hovered {
+        Color32::from_rgb(225, 228, 236)
+    } else {
+        TEXT_DIM
+    };
+    ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 2.0, rect.center().y - g.size().y * 0.5), g, col);
+    (resp, flash_id, now)
 }

@@ -53,6 +53,8 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | crossbeam-utils | v0.8.23 | MIT OR Apache-2.0 |
 | cursor-icon | v1.2.0 | MIT OR Apache-2.0 OR Zlib |
 | data-url | v0.3.2 | MIT OR Apache-2.0 |
+| dirs | v6.0.0 | MIT OR Apache-2.0 |
+| dirs-sys | v0.5.0 | MIT OR Apache-2.0 |
 | dispatch | v0.2.0 | MIT |
 | dispatch2 | v0.3.1 | Zlib OR Apache-2.0 OR MIT |
 | dlib | v0.5.3 | MIT |
@@ -167,6 +169,7 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | objc2-ui-kit | v0.2.2 | MIT |
 | objc2-ui-kit | v0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | once_cell | v1.21.4 | MIT OR Apache-2.0 |
+| option-ext | v0.2.0 | MPL-2.0 |
 | orbclient | v0.3.55 | MIT |
 | ordered-float | v5.5.1 | MIT |
 | parking_lot | v0.12.5 | MIT OR Apache-2.0 |
@@ -204,6 +207,7 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | redox_syscall | v0.4.1 | MIT |
 | redox_syscall | v0.5.18 | MIT |
 | redox_syscall | v0.9.5 | MIT |
+| redox_users | v0.5.3 | MIT |
 | resvg | v0.45.1 | Apache-2.0 OR MIT |
 | rfd | v0.17.2 | MIT |
 | rgb | v0.8.53 | MIT |

@@ -21,8 +21,16 @@ pub struct RecentProject {
     pub pinned: bool,
 }
 
+/// The app's settings folder: `<config>/hanabi-studio` (Linux ~/.config, Windows %APPDATA%,
+/// macOS Application Support). Portable mode: with a `portable.txt` next to the program, a
+/// `config` folder beside it is used instead.
 pub fn config_dir() -> PathBuf {
-    crate::material::presets_path().parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
+        if dir.join("portable.txt").is_file() {
+            return dir.join("config");
+        }
+    }
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("hanabi-studio")
 }
 
 /// Window layout choices remembered between sessions.
@@ -266,9 +274,11 @@ impl App {
     pub fn new_project(&mut self) {
         self.audio.stop();
         self.scene = Scene::new();
+        self.scene.fps = self.prefs.new_project_fps;
         self.graph = EffectGraph::empty();
         self.grade = ColorGrade::default();
         self.project_path = None;
+        self.render_settings = crate::export::RenderSettings { path: self.prefs.render_folder_or_home().join("hanabi_render.mp4"), ..Default::default() };
         self.undo.clear();
         self.redo.clear();
         self.sel_bone = None;

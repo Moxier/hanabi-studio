@@ -1,0 +1,229 @@
+//! App preferences: settings that follow the person, not the project (preferences.json in the
+//! config folder). Missing, unknown or wrongly typed fields fall back to their defaults one by
+//! one; a file that isn't JSON at all is kept as preferences.broken.json and the defaults are
+//! used. Files are written atomically (a .tmp file renamed over the old one).
+
+use crate::motion::Curve;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+pub const VERSION: u32 = 1;
+
+/// What the app shows when it starts without files to open.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum StartScreen {
+    Welcome,
+    LastProject,
+    Empty,
+}
+
+impl StartScreen {
+    pub const ALL: [StartScreen; 3] = [StartScreen::Welcome, StartScreen::LastProject, StartScreen::Empty];
+    pub fn label(self) -> &'static str {
+        match self {
+            StartScreen::Welcome => "Welcome screen",
+            StartScreen::LastProject => "Last project",
+            StartScreen::Empty => "Empty stage",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct Preferences {
+    pub version: u32,
+    // ── General
+    pub start_screen: StartScreen,
+    /// Minutes between automatic backups while there are unsaved changes (0 = off).
+    pub autosave_minutes: f32,
+    pub undo_steps: usize,
+    // ── Interface
+    /// 0.9 – 1.5.
+    pub ui_scale: f32,
+    // ── Animation
+    /// Name of the curve preset new keys get.
+    pub new_key_curve: String,
+    pub same_curve_move_rotate: bool,
+    pub new_project_fps: f32,
+    pub snap_default: bool,
+    pub follow_default: bool,
+    // ── Viewport (multipliers of today's feel)
+    pub orbit_speed: f32,
+    pub pan_speed: f32,
+    pub zoom_speed: f32,
+    pub invert_zoom: bool,
+    // ── Rendering
+    /// ffmpeg picked by hand (None = look for it automatically).
+    pub ffmpeg_path: Option<PathBuf>,
+    /// Where NEW projects save their video (None = the home folder).
+    pub render_folder: Option<PathBuf>,
+    // ── Advanced
+    pub mcp_enabled: bool,
+    pub mcp_port: u16,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            start_screen: StartScreen::Welcome,
+            autosave_minutes: 3.0,
+            undo_steps: 80,
+            ui_scale: 1.0,
+            new_key_curve: "Smooth".into(),
+            same_curve_move_rotate: true,
+            new_project_fps: 30.0,
+            snap_default: true,
+            follow_default: true,
+            orbit_speed: 1.0,
+            pan_speed: 1.0,
+            zoom_speed: 1.0,
+            invert_zoom: false,
+            ffmpeg_path: None,
+            render_folder: None,
+            mcp_enabled: true,
+            mcp_port: 7860,
+        }
+    }
+}
+
+impl Preferences {
+    /// The curve new keys get.
+    pub fn curve(&self) -> Curve {
+        Curve::presets().into_iter().find(|(n, _)| n.eq_ignore_ascii_case(&self.new_key_curve)).map(|(_, c)| c).unwrap_or(Curve::EASE_IN_OUT)
+    }
+
+    /// Keep every value in a range the app can use.
+    pub fn sanitize(&mut self) {
+        let fin = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        self.version = VERSION;
+        self.autosave_minutes = fin(self.autosave_minutes, 3.0).clamp(0.0, 120.0);
+        self.undo_steps = self.undo_steps.clamp(2, 1000);
+        self.ui_scale = fin(self.ui_scale, 1.0).clamp(0.9, 1.5);
+        if ![24.0, 30.0, 60.0].contains(&self.new_project_fps) {
+            self.new_project_fps = 30.0;
+        }
+        for s in [&mut self.orbit_speed, &mut self.pan_speed, &mut self.zoom_speed] {
+            *s = fin(*s, 1.0).clamp(0.1, 5.0);
+        }
+        if self.mcp_port == 0 {
+            self.mcp_port = 7860;
+        }
+    }
+
+    /// The folder a new project's video goes to.
+    pub fn render_folder_or_home(&self) -> PathBuf {
+        self.render_folder.clone().filter(|p| p.is_dir()).unwrap_or_else(crate::export::dirs_home)
+    }
+}
+
+pub fn path() -> PathBuf {
+    crate::ui::home::config_dir().join("preferences.json")
+}
+
+/// What happened while loading a settings file.
+pub enum Loaded {
+    /// There was no file yet (first run): create it.
+    Missing,
+    Read,
+    /// The file wasn't JSON: it was kept under this name and the defaults are used.
+    Broken(PathBuf),
+}
+
+/// Build `T` from JSON leniently: start from the defaults and take each field from the file
+/// only if it fits; unknown fields are ignored.
+pub fn lenient<T: Default + Serialize + DeserializeOwned>(file: Value) -> T {
+    let Ok(mut base) = serde_json::to_value(T::default()) else { return T::default() };
+    if let (Value::Object(b), Value::Object(f)) = (&mut base, file) {
+        for (k, v) in f {
+            if !b.contains_key(&k) {
+                continue;
+            }
+            let old = b.insert(k.clone(), v);
+            if serde_json::from_value::<T>(Value::Object(b.clone())).is_err() {
+                if let Some(o) = old {
+                    b.insert(k, o);
+                }
+            }
+        }
+    }
+    serde_json::from_value(base).unwrap_or_default()
+}
+
+/// Read a settings file (see `Loaded`).
+pub fn load_json<T: Default + Serialize + DeserializeOwned>(path: &Path) -> (T, Loaded) {
+    let Ok(text) = std::fs::read_to_string(path) else { return (T::default(), Loaded::Missing) };
+    match serde_json::from_str::<Value>(&text) {
+        Ok(v) => (lenient(v), Loaded::Read),
+        Err(_) => {
+            let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "settings".into());
+            let broken = path.with_file_name(format!("{stem}.broken.json"));
+            // never lose the person's file: move it aside (or copy it when moving fails)
+            if std::fs::rename(path, &broken).is_err() {
+                let _ = std::fs::copy(path, &broken);
+            }
+            (T::default(), Loaded::Broken(broken))
+        }
+    }
+}
+
+/// Write a file atomically: `<name>.tmp` first, then renamed over the old file.
+pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn save_json<T: Serialize>(path: &Path, v: &T) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+    write_atomic(path, &text)
+}
+
+/// Load the preferences, moving the old ffmpeg-path.txt in. Returns the preferences, whether
+/// they should be written now (first run / migration), and a message for the status line.
+pub fn load() -> (Preferences, bool, Option<String>) {
+    let (mut p, how) = load_json::<Preferences>(&path());
+    p.sanitize();
+    let mut save_now = false;
+    let mut msg = None;
+    match how {
+        Loaded::Missing => save_now = true,
+        Loaded::Read => {}
+        Loaded::Broken(b) => {
+            msg = Some(format!("The preferences file was damaged. It was kept as {} and the defaults are used.", b.display()));
+            save_now = true;
+        }
+    }
+    if p.ffmpeg_path.is_none() {
+        if let Ok(s) = std::fs::read_to_string(old_ffmpeg_file()) {
+            let s = s.trim();
+            if !s.is_empty() {
+                p.ffmpeg_path = Some(PathBuf::from(s));
+                save_now = true;
+            }
+        }
+    }
+    (p, save_now, msg)
+}
+
+/// Where older versions kept the ffmpeg location.
+pub fn old_ffmpeg_file() -> PathBuf {
+    crate::ui::home::config_dir().join("ffmpeg-path.txt")
+}
+
+/// Save; after the first successful save the old ffmpeg-path.txt is removed (it's in here now).
+pub fn save(p: &Preferences) -> Result<(), String> {
+    save_json(&path(), p)?;
+    let old = old_ffmpeg_file();
+    if p.ffmpeg_path.is_some() && old.exists() {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
+}

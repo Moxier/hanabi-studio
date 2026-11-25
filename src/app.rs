@@ -260,7 +260,19 @@ pub struct App {
     /// (model id, frame, edit revision, key count) → ghosts and their frames.
     pub onion_cache: Option<((u64, u32, u64, usize, Vec<usize>), Vec<crate::render::Ghost>, Option<u32>, Option<u32>)>,
     pub default_curve: Curve,
-    pub curve_all_channels: bool,
+    /// App preferences (preferences.json); the last saved copy, the copy from the previous
+    /// frame and when it last changed (saved about 1 s after the last change).
+    pub prefs: crate::prefs::Preferences,
+    pub prefs_saved: crate::prefs::Preferences,
+    pub prefs_prev: crate::prefs::Preferences,
+    pub prefs_changed_at: Option<Instant>,
+    /// The UI scale last applied (to notice Ctrl +/- zooming).
+    pub zoom_applied: f32,
+    /// The AI connection as it was started (changing it needs a restart).
+    pub mcp_started: (bool, u16),
+    pub show_prefs: bool,
+    pub prefs_section: usize,
+    pub prefs_search: String,
     pub undo: Vec<Snapshot>,
     /// A checkpoint was just made and still needs its name for the history list.
     pub label_pending: bool,
@@ -377,7 +389,8 @@ pub struct MatNodeUi {
 pub struct Args {
     pub screenshot: Option<PathBuf>,
     pub mcp_stdio: bool,
-    pub mcp_port: u16,
+    /// `--mcp-port N` (overrides the preference; 0 = off).
+    pub mcp_port: Option<u16>,
     pub workspace: Option<String>,
     pub files: Vec<PathBuf>,
     pub preset: Option<String>,
@@ -401,6 +414,8 @@ pub struct Args {
 impl App {
     pub fn new(cc: &eframe::CreationContext, args: Args) -> Self {
         theme::apply(&cc.egui_ctx);
+        let (prefs, prefs_new, prefs_msg) = crate::prefs::load();
+        crate::export::set_preferred_ffmpeg(prefs.ffmpeg_path.clone());
         let (renderer, render_error) = match cc.gl.as_ref() {
             Some(gl) => match Renderer::new(gl) {
                 Ok(r) => (Some(r), None),
@@ -411,8 +426,15 @@ impl App {
         let mut scene = Scene::new();
         // The sample (demo mannequin + dance) opens directly for screenshots and `--sample`;
         // otherwise the app starts on the welcome screen unless files were given.
-        let start_home = (args.screenshot.is_none() && !args.sample && args.files.is_empty()) || args.home;
-        if !args.no_demo && !start_home {
+        // Without files to open, the start screen preference decides (welcome screen, the last
+        // project, or an empty stage).
+        let plain_start = args.screenshot.is_none() && !args.sample && args.files.is_empty() && !args.home;
+        let last_project = (plain_start && prefs.start_screen == crate::prefs::StartScreen::LastProject)
+            .then(|| crate::ui::home::load_recent().into_iter().max_by_key(|r| r.opened_secs).map(|r| r.path).filter(|p| p.is_file()))
+            .flatten();
+        let start_empty = plain_start && (prefs.start_screen == crate::prefs::StartScreen::Empty || last_project.is_some());
+        let start_home = (plain_start && !start_empty) || args.home;
+        if !args.no_demo && !start_home && !start_empty {
             let idx = scene.add_model(crate::demo::mannequin());
             scene.models[idx].motion = crate::demo::dance();
             scene.frame = 42.0;
@@ -435,7 +457,14 @@ impl App {
             Some(s) if s.starts_with("ren") => Workspace::Render,
             _ => Workspace::Animation,
         };
-        let mcp = Some(Mcp::start(args.mcp_port, args.mcp_stdio, cc.egui_ctx.clone()));
+        // The AI connection: the command line wins over the preference.
+        let mcp_port = match args.mcp_port {
+            Some(p) => p,
+            None if prefs.mcp_enabled => prefs.mcp_port,
+            None => 0,
+        };
+        let mcp_started = (prefs.mcp_enabled, prefs.mcp_port);
+        let mcp = Some(Mcp::start(mcp_port, args.mcp_stdio, cc.egui_ctx.clone()));
         let mut app = Self {
             scene,
             graph,
@@ -464,8 +493,16 @@ impl App {
             gizmo_drag: None,
             gizmo_hover: None,
             auto_key: false,
-            default_curve: Curve::EASE_IN_OUT,
-            curve_all_channels: true,
+            default_curve: prefs.curve(),
+            prefs: prefs.clone(),
+            prefs_saved: if prefs_new { crate::prefs::Preferences { version: 0, ..prefs.clone() } } else { prefs.clone() },
+            prefs_prev: prefs.clone(),
+            prefs_changed_at: if prefs_new { Some(Instant::now() - std::time::Duration::from_secs(5)) } else { None },
+            zoom_applied: 0.0,
+            mcp_started,
+            show_prefs: false,
+            prefs_section: 0,
+            prefs_search: String::new(),
             undo: Vec::new(),
             redo: Vec::new(),
             nodes: NodeUi { zoom: 1.0, pan: egui::vec2(260.0, 40.0), fit_pending: true, ..Default::default() },
@@ -552,6 +589,13 @@ impl App {
         for p in extra_presets {
             app.apply_preset(&p, false);
         }
+        // preferences that set up a new session
+        app.tl.snap = app.prefs.snap_default;
+        app.tl.follow = app.prefs.follow_default;
+        app.render_settings.path = app.prefs.render_folder_or_home().join("hanabi_render.mp4");
+        if start_empty || start_home {
+            app.scene.fps = app.prefs.new_project_fps;
+        }
         app.mark_saved();
         // "--workspace effects:materials" opens a section of the Effects workspace.
         if let Some(tab) = args.workspace.as_deref().and_then(|w| w.split_once(':')).map(|(_, t)| t.to_ascii_lowercase()) {
@@ -571,8 +615,15 @@ impl App {
         for f in args.files {
             app.open_path(&f);
         }
+        if let Some(p) = last_project {
+            app.open_path(&p);
+        }
+        if let Some(m) = prefs_msg {
+            app.set_error(m);
+        }
         match args.show.as_deref() {
             Some("credits") => app.show_credits = true,
+            Some("prefs") => app.show_prefs = true,
             Some("video-help") => app.show_video_help = true,
             Some("physics") => app.show_physics = true,
             Some("pose") | Some("tools") | Some("expressions") => {
@@ -651,7 +702,8 @@ impl App {
         // Each step copies every key; with dense captured motions (thousands of keys per bone)
         // 80 steps would take gigabytes, so keep as many as fit in about two million keys.
         let keys = |s: &Snapshot| s.motions.iter().map(|(_, m)| m.key_count()).sum::<usize>() + s.camera.key_count();
-        while self.undo.len() > 2 && (self.undo.len() > 80 || self.undo.iter().map(keys).sum::<usize>() > 2_000_000) {
+        let max_steps = self.prefs.undo_steps.max(2);
+        while self.undo.len() > 2 && (self.undo.len() > max_steps || self.undo.iter().map(keys).sum::<usize>() > 2_000_000) {
             self.undo.remove(0);
         }
         self.redo.clear();
@@ -740,6 +792,47 @@ impl App {
             }
         }
         self.show_history = open && self.show_history;
+    }
+
+    /// Apply the UI scale and save the preferences about 1 s after the last change.
+    fn prefs_tick(&mut self, ctx: &egui::Context) {
+        if self.layout_width.is_none() {
+            let z = ctx.zoom_factor();
+            if self.zoom_applied > 0.0 && (z - self.zoom_applied).abs() > 0.001 {
+                // zoomed with Ctrl +/-: that is the UI scale now
+                self.prefs.ui_scale = z.clamp(0.9, 1.5);
+            }
+            if (self.prefs.ui_scale - z).abs() > 0.001 {
+                ctx.set_zoom_factor(self.prefs.ui_scale);
+            }
+            self.zoom_applied = self.prefs.ui_scale;
+        }
+        if self.prefs != self.prefs_prev {
+            self.prefs.sanitize();
+            self.prefs_prev = self.prefs.clone();
+            self.prefs_changed_at = Some(Instant::now());
+            self.default_curve = self.prefs.curve();
+            crate::export::set_preferred_ffmpeg(self.prefs.ffmpeg_path.clone());
+        }
+        if let Some(t) = self.prefs_changed_at {
+            if t.elapsed().as_secs_f32() >= 1.0 {
+                self.save_prefs_now();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(1100));
+            }
+        }
+    }
+
+    /// Write the preferences if they changed since the last save.
+    pub fn save_prefs_now(&mut self) {
+        self.prefs_changed_at = None;
+        if self.prefs == self.prefs_saved {
+            return;
+        }
+        match crate::prefs::save(&self.prefs) {
+            Ok(()) => self.prefs_saved = self.prefs.clone(),
+            Err(e) => self.set_error(format!("Couldn't save the preferences: {e}")),
+        }
     }
 
     /// Record value resets / pastes from value labels: one undo step each, named by its status.
@@ -946,7 +1039,8 @@ impl App {
         if self.screenshot.is_some() || self.home || !self.dirty {
             return;
         }
-        if self.last_autosave.elapsed().as_secs() < 180 || self.autosave_busy.load(std::sync::atomic::Ordering::SeqCst) {
+        let every = self.prefs.autosave_minutes * 60.0;
+        if every <= 0.0 || self.last_autosave.elapsed().as_secs_f32() < every || self.autosave_busy.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         self.last_autosave = std::time::Instant::now();
@@ -1410,6 +1504,7 @@ impl App {
                 Key::Y if cmd => self.do_redo(),
                 Key::S if cmd => self.save_project_dialog(m.shift),
                 Key::H if cmd => self.show_history = !self.show_history,
+                Key::Comma if cmd => self.show_prefs = !self.show_prefs,
                 Key::S if m.alt && self.ws == Workspace::Animation => self.tl.scale_open = true,
                 Key::O if cmd => self.guard_unsaved(crate::ui::home::ConfirmAction::OpenProjectDialog, "Open another project"),
                 Key::C if cmd => self.copy_keys_or_pose(),
@@ -1506,13 +1601,15 @@ impl App {
                     }
                     ui.add_space(12.0);
                     // workspace tabs
+                    // icons only when the bar is short of room (big UI scale, narrow window)
+                    let compact = ui.available_width() < 5.0 * 100.0 + 120.0;
                     for w in Workspace::ALL {
                         // drawn by hand at a fixed size: egui's button trims its padding by the
                         // hover outline, which made the selected tab 2 px narrower on hover
                         let sel = self.ws == w;
                         let font = egui::FontId::proportional(13.5);
-                        let g = ui.painter().layout_no_wrap(w.label().to_string(), font, Color32::WHITE);
-                        let width = (12.0 + 16.0 + 6.0 + g.size().x + 14.0).max(96.0);
+                        let g = ui.painter().layout_no_wrap(if compact { String::new() } else { w.label().to_string() }, font, Color32::WHITE);
+                        let width = if compact { 40.0 } else { (12.0 + 16.0 + 6.0 + g.size().x + 14.0).max(96.0) };
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
                         let hot = resp.hovered();
                         let p = ui.painter();
@@ -1523,7 +1620,7 @@ impl App {
                             p.rect_filled(r, 13.0, theme::BG3);
                         }
                         let col = if sel || hot { Color32::WHITE } else { theme::TEXT_DIM };
-                        let content = 16.0 + 6.0 + g.size().x;
+                        let content = if compact { 16.0 } else { 16.0 + 6.0 + g.size().x };
                         let x0 = r.center().x - content * 0.5;
                         crate::ui::icons::paint(ui, w.icon(), egui::Rect::from_min_size(egui::pos2(x0, r.top()), egui::vec2(16.0, r.height())), 16.0, col);
                         ui.painter().galley_with_override_text_color(egui::pos2(x0 + 22.0, r.center().y - g.size().y * 0.5), g, col);
@@ -1646,6 +1743,11 @@ impl App {
                 self.show_history = !self.show_history;
             }
             ui.separator();
+            if ui.button("Preferences…  (Ctrl+,)").on_hover_text("App settings that follow you, not the project (Ctrl+,)").clicked() {
+                ui.close();
+                self.show_prefs = true;
+            }
+            ui.separator();
             if ui.button("Copy keys / pose  (Ctrl+C)").clicked() {
                 ui.close();
                 self.copy_keys_or_pose();
@@ -1733,40 +1835,12 @@ impl App {
         self.video_help_window(ctx);
         self.credits_window(ctx);
         self.history_window(ctx);
+        self.preferences_window(ctx);
         if self.show_help {
             let mut open = true;
             egui::Window::new("Shortcuts & tips").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
                 egui::Grid::new("keys").striped(true).show(ui, |ui| {
-                    for (k, d) in [
-                        ("Space", "Play / pause"),
-                        ("← / →", "Previous / next frame"),
-                        ("↑ / ↓", "Next / previous key of the selected bone"),
-                        ("Enter", "Register a key for the selected bone or morph"),
-                        ("R / T", "Rotate / move gizmo"),
-                        ("Ctrl/Shift + click", "Select several bones (view or list)"),
-                        ("A / Alt+A / Ctrl+I", "Select all / none / invert bones"),
-                        ("Alt+R / Alt+G", "Reset rotation / position of the selected bones"),
-                        ("Double-click a value's name", "Reset it to its default (Ctrl+Z undoes it; right-click: copy / paste)"),
-                        ("K", "Toggle auto-key"),
-                        ("P", "Motion path of the selected bone (dots = keys)"),
-                        ("O", "Onion skin: see-through poses at the previous (blue) and next (orange) keys"),
-                        ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
-                        ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),
-                        ("Delete", "Delete selected keys (or node in Effects)"),
-                        ("M", "Add a marker at the playhead (double-click it on the ruler to rename)"),
-                        ("Shift while dragging keys", "Don't snap to markers and beats"),
-                        ("Alt+S", "Scale the selected keys' timing around the playhead"),
-                        ("Drag selection edge", "The bar over the selected keys (ruler): drag an end to scale them"),
-                        ("Curves (timeline)", "Drag a key: sideways = frame, up / down = value"),
-                        ("Alt+drag keys","Duplicate the selected keys instead of moving them"),
-                        ("Right-click timeline","Key menu: copy, paste, delete, curve, select row / frame"),
-                        ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
-                        ("Ctrl+H", "Undo history: click a step to go back or forward to it"),
-                        ("F1–F4", "Animation / Effects / Color / Render"),
-                        ("Right drag", "Orbit camera"),
-                        ("Middle drag / Shift+right", "Pan camera"),
-                        ("Wheel", "Zoom"),
-                    ] {
+                    for &(k, d) in SHORTCUTS {
                         ui.label(RichText::new(k).monospace().color(theme::KEY));
                         ui.label(d);
                         ui.end_row();
@@ -1869,6 +1943,7 @@ impl eframe::App for App {
             self.open_path(&p);
         }
         self.label_pending = false;
+        self.prefs_tick(&ctx);
         self.handle_shortcuts(&ctx);
 
         if self.job.is_some() {
@@ -2018,6 +2093,7 @@ impl App {
         if let Some(t) = self.quit_at {
             ctx.request_repaint();
             if Instant::now() >= t {
+                self.save_prefs_now();
                 std::process::exit(0);
             }
         }
@@ -2046,12 +2122,46 @@ impl App {
     }
 
     pub fn on_exit_impl(&mut self, _gl: Option<&glow::Context>) {
+        self.save_prefs_now();
         self.audio.stop();
         if let Some(j) = self.job.as_mut() {
             j.cancel();
         }
     }
 }
+
+/// Every shortcut, for "Shortcuts & tips" and Preferences → Shortcuts.
+pub const SHORTCUTS: &[(&str, &str)] = &[
+    ("Space", "Play / pause"),
+    ("← / →", "Previous / next frame"),
+    ("↑ / ↓", "Next / previous key of the selected bone"),
+    ("Enter", "Register a key for the selected bone or morph"),
+    ("R / T", "Rotate / move gizmo"),
+    ("Ctrl/Shift + click", "Select several bones (view or list)"),
+    ("A / Alt+A / Ctrl+I", "Select all / none / invert bones"),
+    ("Alt+R / Alt+G", "Reset rotation / position of the selected bones"),
+    ("Double-click a value's name", "Reset it to its default (Ctrl+Z undoes it; right-click: copy / paste)"),
+    ("K", "Toggle auto-key"),
+    ("P", "Motion path of the selected bone (dots = keys)"),
+    ("O", "Onion skin: see-through poses at the previous (blue) and next (orange) keys"),
+    ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
+    ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),
+    ("Delete", "Delete selected keys (or node in Effects)"),
+    ("M", "Add a marker at the playhead (double-click it on the ruler to rename)"),
+    ("Shift while dragging keys", "Don't snap to markers and beats"),
+    ("Alt+S", "Scale the selected keys' timing around the playhead"),
+    ("Drag selection edge", "The bar over the selected keys (ruler): drag an end to scale them"),
+    ("Curves (timeline)", "Drag a key: sideways = frame, up / down = value"),
+    ("Alt+drag keys","Duplicate the selected keys instead of moving them"),
+    ("Right-click timeline","Key menu: copy, paste, delete, curve, select row / frame"),
+    ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+    ("Ctrl+H", "Undo history: click a step to go back or forward to it"),
+    ("Ctrl+,", "Preferences"),
+    ("F1–F4", "Animation / Effects / Color / Render"),
+    ("Right drag", "Orbit camera"),
+    ("Middle drag / Shift+right", "Pan camera"),
+    ("Wheel", "Zoom"),
+];
 
 /// 0.25 → "0.25", 0.5 → "0.5", 1 → "1".
 pub fn fmt_speed(s: f32) -> String {

@@ -495,12 +495,7 @@ pub struct UserPresets {
 }
 
 pub fn presets_path() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("hanabi-studio").join("presets.json")
+    crate::ui::home::config_dir().join("presets.json")
 }
 
 impl UserPresets {

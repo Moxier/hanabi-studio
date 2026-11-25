@@ -1319,6 +1319,7 @@ impl App {
         if let Some(c) = pick {
             self.default_curve = c;
             let n = presets.iter().find(|(_, x)| *x == c).map(|(n, _)| *n).unwrap_or("Custom");
+            self.prefs.new_key_curve = n.to_string();
             self.set_status(format!("New keys will use the “{n}” curve"));
         }
     }

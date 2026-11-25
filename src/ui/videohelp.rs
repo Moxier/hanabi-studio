@@ -93,6 +93,7 @@ impl App {
                 if ui.button(pick_label).clicked() {
                     if let Some(p) = rfd::FileDialog::new().set_title("Where is ffmpeg?").pick_file() {
                         if set_ffmpeg_path(&p) {
+                            self.prefs.ffmpeg_path = Some(p.clone());
                             self.set_status(format!("Using ffmpeg at {}", p.display()));
                         } else {
                             self.set_error(format!("{} didn't run as ffmpeg", p.display()));

@@ -1011,7 +1011,7 @@ impl App {
             }
             let to_s = |x: f32, y: f32| pos2(rect.left() + x * rect.width(), rect.bottom() - y * rect.height());
             let cols = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z, theme::KEY];
-            let shown: Vec<usize> = if self.curve_all_channels { vec![3] } else { vec![0, 1, 2, 3] };
+            let shown: Vec<usize> = if self.prefs.same_curve_move_rotate { vec![3] } else { vec![0, 1, 2, 3] };
             for &ci in &shown {
                 let c = curves[ci];
                 let pts: Vec<egui::Pos2> = (0..=40).map(|i| {
@@ -1042,14 +1042,14 @@ impl App {
                             cc.x2 = xv;
                             cc.y2 = yv;
                         }
-                        if self.curve_all_channels {
+                        if self.prefs.same_curve_move_rotate {
                             curves = [*cc; 4];
                             break;
                         }
                     }
                 }
             }
-            ui.checkbox(&mut self.curve_all_channels, "Same curve for move & rotate");
+            ui.checkbox(&mut self.prefs.same_curve_move_rotate, "Same curve for move & rotate").on_hover_text("Also in Preferences → Animation");
             if curves != before {
                 match key_idx {
                     Some(k) => {

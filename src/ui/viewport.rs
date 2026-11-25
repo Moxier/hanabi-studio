@@ -139,20 +139,22 @@ impl App {
         let alt = ui.input(|i| i.modifiers.alt);
         let mut cam_changed = false;
         if resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Secondary) && shift) {
-            let d = resp.drag_delta();
+            let d = resp.drag_delta() * self.prefs.pan_speed;
             self.scene.camera.target += (-right * d.x + up * d.y) * cam_scale;
             cam_changed = true;
         } else if resp.dragged_by(egui::PointerButton::Secondary) || (resp.dragged_by(egui::PointerButton::Primary) && alt) {
             let d = resp.drag_delta();
-            self.scene.camera.rot.y -= d.x * 0.0075;
-            self.scene.camera.rot.x = (self.scene.camera.rot.x + d.y * 0.0075).clamp(-1.55, 1.55);
+            let k = 0.0075 * self.prefs.orbit_speed;
+            self.scene.camera.rot.y -= d.x * k;
+            self.scene.camera.rot.x = (self.scene.camera.rot.x + d.y * k).clamp(-1.55, 1.55);
             cam_changed = true;
         }
         if resp.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
                 let d = &mut self.scene.camera.distance;
-                *d = (*d * (-scroll * 0.0015).exp()).clamp(-3000.0, -0.5);
+                let dir = if self.prefs.invert_zoom { -1.0 } else { 1.0 };
+                *d = (*d * (-scroll * 0.0015 * self.prefs.zoom_speed * dir).exp()).clamp(-3000.0, -0.5);
                 cam_changed = true;
             }
         }

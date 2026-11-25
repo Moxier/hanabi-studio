@@ -92,8 +92,13 @@ pub fn dirs_home() -> PathBuf {
 /// made the UI lag). ffmpeg is a separate program the person installs; it is never bundled.
 static FFMPEG: std::sync::Mutex<Option<Option<PathBuf>>> = std::sync::Mutex::new(None);
 
-fn ffmpeg_setting_file() -> PathBuf {
-    crate::ui::home::config_dir().join("ffmpeg-path.txt")
+/// ffmpeg picked by hand (from the preferences); tried first.
+static FFMPEG_PICKED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Use this ffmpeg (from the preferences), or look for one again (None).
+pub fn set_preferred_ffmpeg(p: Option<PathBuf>) {
+    *FFMPEG_PICKED.lock().unwrap_or_else(|e| e.into_inner()) = p;
+    *FFMPEG.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 fn runs(p: &std::path::Path) -> bool {
@@ -110,11 +115,8 @@ fn runs(p: &std::path::Path) -> bool {
 fn find_ffmpeg() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     let mut cands: Vec<PathBuf> = Vec::new();
-    if let Ok(s) = std::fs::read_to_string(ffmpeg_setting_file()) {
-        let s = s.trim();
-        if !s.is_empty() {
-            cands.push(PathBuf::from(s));
-        }
+    if let Some(p) = FFMPEG_PICKED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        cands.push(p);
     }
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
         cands.push(dir.join(exe));
@@ -160,16 +162,13 @@ pub fn recheck_ffmpeg() -> bool {
     ffmpeg_available()
 }
 
-/// Remember an ffmpeg program the person picked. Returns false if it doesn't run.
+/// Use an ffmpeg program the person picked (the caller stores it in the preferences).
+/// Returns false if it doesn't run.
 pub fn set_ffmpeg_path(p: &std::path::Path) -> bool {
     if !runs(p) {
         return false;
     }
-    let f = ffmpeg_setting_file();
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(f, p.display().to_string());
+    set_preferred_ffmpeg(Some(p.to_path_buf()));
     recheck_ffmpeg()
 }
 
