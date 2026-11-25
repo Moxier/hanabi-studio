@@ -489,22 +489,9 @@ impl App {
         self.set_status(if on { "Right panel: full height" } else { "Right panel: above the timeline" });
     }
 
-    /// The right panel with a slim footer holding the full-height switch.
+    /// The right panel (its full-height switch is in the timeline header and in View).
     fn inspector_panel(&mut self, ui: &mut egui::Ui) {
         egui::Panel::right("inspector").resizable(true).default_size(310.0).size_range(260.0..=480.0).show(ui, |ui| {
-            egui::Panel::bottom("inspector_footer").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 3))).show(ui, |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let on = self.inspector_full;
-                    let label = RichText::new("⬍ Full height").size(11.0).color(if on { Color32::WHITE } else { theme::TEXT_DIM });
-                    if ui
-                        .add(egui::Button::selectable(on, label))
-                        .on_hover_text("Let this panel use the whole right side, next to the timeline, or put it back above the timeline (no shortcut; also in View)")
-                        .clicked()
-                    {
-                        self.set_inspector_full(!on);
-                    }
-                });
-            });
             self.inspector(ui);
         });
     }

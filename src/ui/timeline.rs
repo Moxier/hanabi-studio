@@ -5,14 +5,19 @@ use crate::motion::{Curve, TrackId};
 use crate::ui::theme;
 use egui::{pos2, vec2, Color32, Rect, RichText, Sense, Stroke};
 
-const LABEL_W: f32 = 200.0;
-const ROW_H: f32 = 19.0;
+const LABEL_W: f32 = 244.0;
+const ROW_H: f32 = 22.0;
 /// Height of the marker strip at the top of the ruler.
 const LANE_H: f32 = 14.0;
 
 enum Row {
     Group { id: String, label: String, tracks: Vec<TrackId> },
     Track { id: TrackId, label: String },
+}
+
+/// "1 key selected" / "2 keys selected".
+fn keys_selected(n: usize) -> String {
+    format!("{n} {} selected", if n == 1 { "key" } else { "keys" })
 }
 
 /// What the timeline's right-click menu asked for (applied after the rows are drawn).
@@ -64,7 +69,7 @@ impl App {
         };
         let has_sel = !self.sel_keys.is_empty();
         let can_paste = !self.key_clip.is_empty();
-        ui.label(RichText::new(format!("{} key(s) selected", self.sel_keys.len())).size(11.0).color(theme::TEXT_DIM));
+        ui.label(RichText::new(keys_selected(self.sel_keys.len())).size(11.0).color(theme::TEXT_DIM));
         if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text("Ctrl+C")).on_hover_text("Copy the selected keys (Ctrl+C)").clicked() {
             *act = Some(MenuAct::Copy);
         }
@@ -332,55 +337,51 @@ impl App {
                 self.set_status(format!("Deleted marker “{}”", m.name));
             }
         }
-        // Corner above the track names: marker / beat controls, then the track filters.
+        // Corner above the track names: one header row of icon buttons.
         {
-            let br = Rect::from_min_size(pos2(full.left() + 4.0, lane.top() + 1.0), vec2(LABEL_W - 8.0, LANE_H - 2.0));
-            let small = |s: String| RichText::new(s).size(10.5);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(br).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                ui.spacing_mut().button_padding = vec2(4.0, 0.0);
-                if ui.add(egui::Button::new(small("⚑ Marker".into())).small()).on_hover_text("Add a marker at the playhead (M)").clicked() {
-                    self.add_marker();
-                }
-                let beats = if self.scene.bpm > 0.5 {
-                    let v = format!("{:.2}", self.scene.bpm);
-                    format!("♩ {} BPM", v.trim_end_matches('0').trim_end_matches('.'))
-                } else {
-                    "♩ Beats".to_string()
-                };
-                if ui.add(egui::Button::selectable(self.tl.beats_open, small(beats)).small()).on_hover_text("Beat grid: tempo, first beat and snapping (no shortcut)").clicked() {
-                    self.tl.beats_open = !self.tl.beats_open;
-                }
-                let curves = self.tl.curves;
-                if ui
-                    .add(egui::Button::selectable(curves, small("〰 Curves".into())).small())
-                    .on_hover_text("Switch between the dope sheet (keys per track) and Curves (the selected bones' values over time, keys can be dragged) (no shortcut)")
-                    .clicked()
-                {
-                    self.tl.curves = !curves;
+            use crate::ui::icons;
+            let hr = Rect::from_min_size(pos2(full.left() + 4.0, ruler.center().y - icons::BUTTON * 0.5), vec2(LABEL_W - 8.0, icons::BUTTON));
+            // a detached child, so it doesn't move the timeline's layout cursor
+            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(hr).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            let ui = &mut c;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if icons::icon_button(ui, icons::MARKER_ADD, "Add a marker at the playhead (M)", false).clicked() {
+                self.add_marker();
+            }
+            let beats_tip = if self.scene.bpm > 0.5 {
+                let v = format!("{:.2}", self.scene.bpm);
+                format!("Beat grid: {} BPM. Tempo, first beat and snapping (no shortcut)", v.trim_end_matches('0').trim_end_matches('.'))
+            } else {
+                "Beat grid: tempo, first beat and snapping (no shortcut)".to_string()
+            };
+            if icons::icon_button(ui, icons::BEATS, &beats_tip, self.tl.beats_open || self.scene.bpm > 0.5).clicked() {
+                self.tl.beats_open = !self.tl.beats_open;
+            }
+            ui.add_space(2.0);
+            let mode = if self.tl.curves { 1 } else { 0 };
+            if let Some(m) = icons::segmented(
+                ui,
+                &[
+                    (icons::MODE_DOPESHEET, "Dope sheet: keys per track (no shortcut)"),
+                    (icons::MODE_CURVES, "Curves: the selected bones' values over time; drag keys to change them (no shortcut)"),
+                ],
+                mode,
+            ) {
+                if m != mode {
+                    self.tl.curves = m == 1;
                     self.tl.curve_drag = None;
                     self.tl.curve_frozen = None;
                 }
+            }
+            ui.add_space(2.0);
+            icons::icon_toggle(ui, &mut self.tl.only_selected, icons::FILTER_SELECTED, "Show only the tracks of the selected bones, expression or camera (no shortcut)");
+            icons::icon_toggle(ui, &mut self.tl.only_keyed, icons::FILTER_KEYED, "Show only tracks that have keys (no shortcut)");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let on = self.inspector_full;
+                if icons::icon_button(ui, icons::FULL_HEIGHT, "Right panel full height: it uses the whole right side, next to the timeline (no shortcut; also in View)", on).clicked() {
+                    self.set_inspector_full(!on);
+                }
             });
-            let y0 = lane.bottom() + 2.0;
-            let hgt = ruler.bottom() - y0 - 2.0;
-            p.text(pos2(full.left() + 8.0, y0 + hgt * 0.5), egui::Align2::LEFT_CENTER, "Show", egui::FontId::proportional(11.0), theme::TEXT_DIM);
-            let r1 = Rect::from_min_size(pos2(full.left() + 42.0, y0), vec2(74.0, hgt));
-            let r2 = Rect::from_min_size(pos2(r1.right() + 4.0, y0), vec2(72.0, hgt));
-            let t = |s: &str| RichText::new(s).size(11.0);
-            if ui
-                .put(r1, egui::Button::selectable(self.tl.only_selected, t("Selected")))
-                .on_hover_text("Show only the tracks of the selected bones, expression or camera (no shortcut). Click again to show every track.")
-                .clicked()
-            {
-                self.tl.only_selected = !self.tl.only_selected;
-            }
-            if ui
-                .put(r2, egui::Button::selectable(self.tl.only_keyed, t("Keyed")))
-                .on_hover_text("Show only tracks that have keys (no shortcut). Click again to show every track.")
-                .clicked()
-            {
-                self.tl.only_keyed = !self.tl.only_keyed;
-            }
         }
         if (rresp.clicked() || rresp.dragged()) && rresp.interact_pointer_pos().map(|p| ruler_keys.contains(p)).unwrap_or(false) {
             if let Some(mp) = rresp.interact_pointer_pos() {
@@ -483,7 +484,7 @@ impl App {
                 let (rect, resp) = ui.allocate_exact_size(vec2(full.width(), ROW_H), Sense::click_and_drag());
                 let p = ui.painter_at(rect);
                 let is_group = matches!(row, Row::Group { .. });
-                let bg = if is_group { theme::BG2 } else if ri % 2 == 0 { theme::BG1 } else { Color32::from_rgb(28, 30, 37) };
+                let bg = if is_group { theme::BG3 } else if ri % 2 == 0 { theme::BG1 } else { theme::BG2 };
                 p.rect_filled(rect, 0.0, bg);
                 let label_rect = Rect::from_min_max(rect.min, pos2(keys_left, rect.bottom()));
                 let key_rect = Rect::from_min_max(pos2(keys_left, rect.top()), rect.max);
@@ -497,10 +498,11 @@ impl App {
                         pg.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, theme::KEY.linear_multiply(0.35)));
                     }
                 }
-                let (label, tracks, selected_row) = match row {
+                // (label, tracks, selected, leading icon, indent)
+                let (label, tracks, selected_row, lead, indent) = match row {
                     Row::Group { id, label, tracks } => {
-                        let col = if self.tl.collapsed.contains(id) { "+" } else { "−" };
-                        (format!("{col} {label}"), tracks.clone(), false)
+                        let ch = if self.tl.collapsed.contains(id) { crate::ui::icons::CHEVRON_RIGHT } else { crate::ui::icons::CHEVRON_DOWN };
+                        (label.clone(), tracks.clone(), false, ch, 0.0)
                     }
                     Row::Track { id, label } => {
                         let sel = match id {
@@ -508,19 +510,32 @@ impl App {
                             TrackId::Camera | TrackId::Light => self.sel_camera,
                             TrackId::Morph(n) => self.sel_morph.and_then(|mo| self.scene.selected.map(|mi| self.scene.models[mi].data.morphs.get(mo).map(|m| &m.name == n).unwrap_or(false))).unwrap_or(false),
                         };
-                        (format!("    {label}"), vec![id.clone()], sel)
+                        let kind = match id {
+                            TrackId::Camera => crate::ui::icons::CAMERA,
+                            TrackId::Light => crate::ui::icons::LIGHT,
+                            TrackId::Bone(_) => crate::ui::icons::BONE,
+                            TrackId::Morph(_) => crate::ui::icons::MORPH,
+                        };
+                        (label.clone(), vec![id.clone()], sel, kind, 14.0)
                     }
                 };
                 if selected_row {
                     p.rect_filled(label_rect, 0.0, theme::ACCENT.linear_multiply(0.25));
                 }
-                p.text(
-                    label_rect.left_center() + vec2(6.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    if is_group { egui::FontId::proportional(12.0) } else { egui::FontId::proportional(11.5) },
-                    if is_group { Color32::WHITE } else { Color32::from_gray(200) },
-                );
+                {
+                    // chevron (groups) or a dim type icon (tracks), then the name; children indented
+                    let ix = label_rect.left() + 6.0 + indent;
+                    let ir = Rect::from_min_size(pos2(ix, rect.top()), vec2(14.0, rect.height()));
+                    crate::ui::icons::paint(ui, lead, ir, 14.0, if is_group { Color32::from_gray(200) } else { theme::TEXT_DIM });
+                    let pl = ui.painter_at(label_rect);
+                    pl.text(
+                        pos2(ir.right() + 6.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        if is_group { egui::FontId::proportional(12.5) } else { egui::FontId::proportional(12.0) },
+                        if is_group { Color32::WHITE } else { Color32::from_gray(200) },
+                    );
+                }
                 p.line_segment([pos2(keys_left, rect.top()), pos2(keys_left, rect.bottom())], Stroke::new(1.0, theme::BG3));
                 // keys
                 let mut frames: Vec<u32> = tracks.iter().flat_map(|t| self.track_frames_in(t, vis_from, vis_to)).collect();
@@ -693,7 +708,8 @@ impl App {
             let (r, aresp) = ui.allocate_exact_size(vec2(full.width(), audio_h - 4.0), Sense::click_and_drag());
             let p = ui.painter_at(r);
             p.rect_filled(r, 0.0, theme::BG0);
-            p.text(r.left_center() + vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, "♪ Audio", egui::FontId::proportional(12.0), theme::ACCENT2);
+            crate::ui::icons::paint(ui, crate::ui::icons::AUDIO, Rect::from_min_size(pos2(r.left() + 6.0, r.top()), vec2(14.0, r.height())), 14.0, theme::ACCENT2);
+            p.text(r.left_center() + vec2(26.0, 0.0), egui::Align2::LEFT_CENTER, "Audio", egui::FontId::proportional(12.0), theme::ACCENT2);
             let fps = self.scene.fps;
             let kr = Rect::from_min_max(pos2(keys_left, r.top()), r.max);
             let pa = ui.painter_at(kr);
@@ -731,7 +747,7 @@ impl App {
             // playhead marker on the bar
             let px = track.left() + self.scene.frame / total * tw;
             p.line_segment([pos2(px, track.top()), pos2(px, track.bottom())], Stroke::new(2.0, theme::ACCENT));
-            p.text(pos2(full.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, format!("frames {:.0}–{:.0} · {} key(s) selected", self.tl.scroll, self.tl.scroll + visible, self.sel_keys.len()), egui::FontId::proportional(10.0), theme::TEXT_DIM);
+            p.text(pos2(full.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, format!("frames {:.0}–{:.0} · {}", self.tl.scroll, self.tl.scroll + visible, keys_selected(self.sel_keys.len())), egui::FontId::proportional(11.0), theme::TEXT_DIM);
             let per_px = (total - visible).max(1.0) / (tw - thumb_w).max(1.0);
             if bresp.drag_started() {
                 if let Some(mp) = bresp.interact_pointer_pos() {
