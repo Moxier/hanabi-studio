@@ -272,25 +272,42 @@ impl App {
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 30.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 3.0))), |ui| {
             ui.horizontal_centered(|ui| {
-                ui.selectable_value(&mut self.gizmo, GizmoMode::Rotate, "Rotate (R)");
-                ui.selectable_value(&mut self.gizmo, GizmoMode::Move, "Move (T)");
-                ui.toggle_value(&mut self.gizmo_local, "Local axes").on_hover_text("Gizmo follows the bone's own axes");
-                ui.separator();
-                let ak = egui::Button::new(RichText::new("● Auto key").color(if self.auto_key { Color32::WHITE } else { theme::TEXT_DIM }))
-                    .fill(if self.auto_key { Color32::from_rgb(190, 40, 60) } else { theme::BG3 });
-                if ui.add(ak).on_hover_text("Every pose edit becomes a keyframe (K)").clicked() {
-                    self.auto_key = !self.auto_key;
+                use crate::ui::icons;
+                ui.spacing_mut().item_spacing.x = 4.0;
+                // Gizmo
+                let cur = if self.gizmo == GizmoMode::Move { 1 } else { 0 };
+                match icons::segmented(ui, &[(icons::ROTATE, "Rotate (R)"), (icons::MOVE, "Move (T)")], cur) {
+                    Some(0) => self.gizmo = GizmoMode::Rotate,
+                    Some(1) => self.gizmo = GizmoMode::Move,
+                    _ => {}
                 }
-                if ui.toggle_value(&mut self.onion, "Onion skin").on_hover_text("See-through poses at the previous (blue) and next (orange) keys of the selected bones, or of all bones when none is selected (O)").changed() {
+                icons::icon_toggle(ui, &mut self.gizmo_local, icons::LOCAL_AXES, "Local axes: the gizmo follows the bone's own axes (no shortcut)");
+                theme::toolbar_sep(ui);
+                // Keying: a record-style red dot while auto-key is on
+                {
+                    let r = icons::icon_button(ui, icons::AUTO_KEY, "Auto key: every pose edit becomes a keyframe (K)", self.auto_key);
+                    if self.auto_key {
+                        icons::paint(ui, icons::AUTO_KEY, r.rect, icons::ICON, theme::RECORD);
+                    }
+                    if r.clicked() {
+                        self.auto_key = !self.auto_key;
+                    }
+                }
+                theme::toolbar_sep(ui);
+                // Overlays
+                if icons::icon_toggle(ui, &mut self.onion, icons::ONION_SKIN, "Onion skin: see-through poses at the previous (blue) and next (orange) keys of the selected bones, or of all bones when none is selected (O)").changed() {
                     self.onion_cache = None;
                 }
-                if ui.toggle_value(&mut self.motion_path, "Path").on_hover_text("Motion path: where the selected bone travels over the play range, with a dot on each key (P)").changed() {
+                if icons::icon_toggle(ui, &mut self.motion_path, icons::MOTION_PATH, "Motion path: where the selected bone travels over the play range, with a dot on each key (P)").changed() {
                     self.path_cache = None;
                 }
-                if ui.button("Physics…").on_hover_text("Gravity, wind, sudden-move protection").clicked() {
+                theme::toolbar_sep(ui);
+                // Settings (menus keep their labels)
+                if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics: gravity, wind, sudden-move protection (no shortcut)", self.show_physics).clicked() {
                     self.show_physics = !self.show_physics;
                 }
-                ui.menu_button("Display…", |ui| {
+                let disp = icons::icon_text_button(ui, icons::DISPLAY, "Display…", "What the view shows: bones, physics shapes, shadows, outlines, floor… (no shortcut)");
+                egui::Popup::menu(&disp).show(|ui| {
                     ui.checkbox(&mut self.scene.stage.show_physics_bones, "Physics bones (hair, skirt…)");
                     ui.checkbox(&mut self.scene.stage.show_bones, "Bones");
                     ui.checkbox(&mut self.scene.stage.show_rigid, "Physics shapes");
@@ -306,14 +323,16 @@ impl App {
                         self.scene.camera_follows_motion = follow;
                     }
                 });
-                if ui.button("Reset view").on_hover_text("Target 0, 10, 0 · angle 0, 0, 0").clicked() {
-                    self.scene.camera = crate::scene::CameraState::default();
-                    self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
-                }
                 let n = self.selected_bones().len();
                 if !self.sel_camera && n > 1 {
                     ui.label(RichText::new(format!("{n} bones selected")).size(11.0).color(theme::KEY));
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::icon_button(ui, icons::RESET_VIEW, "Reset view: target 0, 10, 0 · angle 0, 0, 0 (no shortcut)", false).clicked() {
+                        self.scene.camera = crate::scene::CameraState::default();
+                        self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
+                    }
+                });
             });
         });
     }

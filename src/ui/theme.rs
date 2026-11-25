@@ -14,6 +14,8 @@ pub const KEY: Color32 = Color32::from_rgb(255, 196, 84);
 pub const AXIS_X: Color32 = Color32::from_rgb(235, 80, 90);
 pub const AXIS_Y: Color32 = Color32::from_rgb(120, 210, 90);
 pub const AXIS_Z: Color32 = Color32::from_rgb(80, 140, 245);
+/// Auto-key on: the record-style red dot.
+pub const RECORD: Color32 = Color32::from_rgb(240, 70, 85);
 /// Corner radius of buttons (cards use 8).
 pub const RADIUS: f32 = 6.0;
 

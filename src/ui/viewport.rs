@@ -190,19 +190,29 @@ impl App {
             );
         }
         if !in_render_ws {
-            let labels = [(crate::app::FrameMode::Full, "Full view"), (crate::app::FrameMode::Guide, "Show render area"), (crate::app::FrameMode::Only, "Render area only")];
-            let mut x = full_rect.right() - 8.0;
-            for (m, l) in labels.iter().rev() {
-                let w = 10.0 + l.len() as f32 * 6.4;
-                let r = Rect::from_min_size(pos2(x - w, full_rect.top() + 6.0), vec2(w, 20.0));
-                x -= w + 4.0;
-                let sel = self.frame_mode == *m;
-                let b = egui::Button::new(RichText::new(*l).size(11.0).color(if sel { Color32::WHITE } else { Color32::from_gray(190) }))
-                    .fill(if sel { theme::ACCENT.linear_multiply(0.6) } else { Color32::from_black_alpha(140) })
-                    .corner_radius(egui::CornerRadius::same(10));
-                if ui.put(r, b).on_hover_text("How the view shows the final render's framing (size set in the Render workspace)").clicked() {
-                    self.frame_mode = *m;
-                }
+            // one segmented control of three icons, top right
+            use crate::app::FrameMode;
+            use crate::ui::icons;
+            let modes = [FrameMode::Full, FrameMode::Guide, FrameMode::Only];
+            let w = icons::BUTTON * 3.0 + 4.0;
+            let r = Rect::from_min_size(pos2(full_rect.right() - 8.0 - w, full_rect.top() + 6.0), vec2(w, icons::BUTTON));
+            ui.painter().rect_filled(r, theme::RADIUS, Color32::from_black_alpha(150));
+            let cur = modes.iter().position(|m| *m == self.frame_mode).unwrap_or(0);
+            let picked = ui
+                .scope_builder(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                    icons::segmented(
+                        ui,
+                        &[
+                            (icons::FRAME_FULL, "Full view (the final render's size is set in the Render workspace; no shortcut)"),
+                            (icons::FRAME_GUIDE, "Show render area (no shortcut)"),
+                            (icons::FRAME_ONLY, "Render area only (no shortcut)"),
+                        ],
+                        cur,
+                    )
+                })
+                .inner;
+            if let Some(i) = picked {
+                self.frame_mode = modes[i];
             }
         }
 
@@ -318,7 +328,7 @@ impl App {
         }
         painter.text(rect.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(12.5), Color32::from_white_alpha(200));
         if self.scene.camera_edited {
-            painter.text(full_rect.right_top() + vec2(-10.0, 32.0), egui::Align2::RIGHT_TOP, "camera moved (not keyed)", egui::FontId::proportional(11.5), theme::KEY);
+            painter.text(full_rect.right_top() + vec2(-10.0, 38.0), egui::Align2::RIGHT_TOP, "camera moved (not keyed)", egui::FontId::proportional(11.5), theme::KEY);
         }
         if self.scene.models.is_empty() {
             painter.text(
