@@ -27,6 +27,8 @@ struct GpuModel {
     toon_rows: Vec<f32>,
     /// Per material: centre in bind pose and the bone that carries it (for luminous lights).
     centroids: Vec<(Vec3, usize)>,
+    /// Vertex, index and bone counts of the model it was made from, to catch a mix-up.
+    shape: (usize, usize, usize),
 }
 
 /// Inputs shared by every draw of one pass.
@@ -528,7 +530,7 @@ impl Renderer {
                 centroids.push((c / n, bone));
                 start = end;
             }
-            self.models.insert(m.id, GpuModel { vao, vbo, dyn_vbo, ebo, bone_tex, nbones: nb, textures, toon_rows, centroids });
+            self.models.insert(m.id, GpuModel { vao, vbo, dyn_vbo, ebo, bone_tex, nbones: nb, textures, toon_rows, centroids, shape: Self::shape_of(m) });
         }
     }
 
@@ -549,7 +551,15 @@ impl Renderer {
         }
     }
 
+    fn shape_of(m: &ModelInstance) -> (usize, usize, usize) {
+        (m.data.vertices.len(), m.data.indices.len(), m.data.bones.len())
+    }
+
     fn sync_model(&mut self, gl: &glow::Context, m: &ModelInstance) {
+        // GPU data made for a different model under this id: drop it and upload this one.
+        if self.models.get(&m.id).is_some_and(|g| g.shape != Self::shape_of(m)) {
+            self.invalidate_model(gl, m.id);
+        }
         if !self.models.contains_key(&m.id) {
             self.upload_model(gl, m);
         }

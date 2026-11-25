@@ -556,7 +556,6 @@ pub struct Scene {
     pub camera_follows_motion: bool,
     pub camera_edited: bool,
     pub light_edited: bool,
-    next_id: u64,
     /// Object groups, like collections: models and props can be put in groups, groups can sit
     /// inside other groups, and hiding a group hides everything in it.
     pub groups: Vec<ObjGroup>,
@@ -578,6 +577,15 @@ pub struct Scene {
     pub speed: f32,
 }
 
+/// Ids for models and groups, unique for the whole run of the program, never only within one
+/// scene. The renderer keeps each model's GPU data by id; when a new project started counting
+/// from 1 again, a reopened model got the id of a model from the previous scene (for example the
+/// demo mannequin) and was drawn with that model's vertices, which tore its mesh apart.
+pub fn new_object_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Scene {
     pub fn new() -> Self {
         Self {
@@ -597,7 +605,6 @@ impl Scene {
             camera_follows_motion: true,
             camera_edited: false,
             light_edited: false,
-            next_id: 1,
             groups: Vec::new(),
             seek_rev: 0,
             audio_scrub: false,
@@ -613,8 +620,7 @@ impl Scene {
     }
 
     pub fn add_model(&mut self, data: ModelData) -> usize {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = new_object_id();
         let mut inst = ModelInstance::new(id, data);
         let cfg = self.physics_cfg.clone();
         inst.evaluate(self.frame, None, self.stage.physics, &cfg, self.frame / self.fps);
@@ -638,8 +644,7 @@ impl Scene {
     }
 
     pub fn new_group(&mut self, name: &str, parent: Option<u64>) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = new_object_id();
         let parent = parent.filter(|p| self.group_index(*p).is_some());
         self.groups.push(ObjGroup { id, name: name.to_string(), parent, visible: true, open: true });
         id
