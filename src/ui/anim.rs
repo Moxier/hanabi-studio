@@ -478,7 +478,7 @@ impl App {
                     let on = self.inspector_full;
                     let label = RichText::new("⬍ Full height").size(11.0).color(if on { Color32::WHITE } else { theme::TEXT_DIM });
                     if ui
-                        .add(egui::Button::selectable(on, label).frame_when_inactive(true))
+                        .add(egui::Button::selectable(on, label))
                         .on_hover_text("Let this panel use the whole right side, next to the timeline, or put it back above the timeline (no shortcut; also in View)")
                         .clicked()
                     {

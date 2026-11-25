@@ -80,7 +80,7 @@ impl App {
                         let ch = base + k;
                         let on = self.tl.curve_ch[ch];
                         let txt = RichText::new(["X", "Y", "Z"][k]).size(11.0).strong().color(if on { ch_color(ch) } else { theme::TEXT_DIM });
-                        if ui.add(egui::Button::selectable(on, txt).frame_when_inactive(true).min_size(vec2(22.0, 16.0))).on_hover_text(format!("Show or hide {} (no shortcut)", CH_NAMES[ch])).clicked() {
+                        if ui.add(egui::Button::selectable(on, txt).min_size(vec2(22.0, 16.0))).on_hover_text(format!("Show or hide {} (no shortcut)", CH_NAMES[ch])).clicked() {
                             self.tl.curve_ch[ch] = !on;
                             self.tl.curve_frozen = None;
                         }

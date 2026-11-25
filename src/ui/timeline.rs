@@ -347,12 +347,12 @@ impl App {
                 } else {
                     "♩ Beats".to_string()
                 };
-                if ui.add(egui::Button::selectable(self.tl.beats_open, small(beats)).frame_when_inactive(true).small()).on_hover_text("Beat grid: tempo, first beat and snapping (no shortcut)").clicked() {
+                if ui.add(egui::Button::selectable(self.tl.beats_open, small(beats)).small()).on_hover_text("Beat grid: tempo, first beat and snapping (no shortcut)").clicked() {
                     self.tl.beats_open = !self.tl.beats_open;
                 }
                 let curves = self.tl.curves;
                 if ui
-                    .add(egui::Button::selectable(curves, small("〰 Curves".into())).frame_when_inactive(true).small())
+                    .add(egui::Button::selectable(curves, small("〰 Curves".into())).small())
                     .on_hover_text("Switch between the dope sheet (keys per track) and Curves (the selected bones' values over time, keys can be dragged) (no shortcut)")
                     .clicked()
                 {
@@ -368,14 +368,14 @@ impl App {
             let r2 = Rect::from_min_size(pos2(r1.right() + 4.0, y0), vec2(72.0, hgt));
             let t = |s: &str| RichText::new(s).size(11.0);
             if ui
-                .put(r1, egui::Button::selectable(self.tl.only_selected, t("Selected")).frame_when_inactive(true))
+                .put(r1, egui::Button::selectable(self.tl.only_selected, t("Selected")))
                 .on_hover_text("Show only the tracks of the selected bones, expression or camera (no shortcut). Click again to show every track.")
                 .clicked()
             {
                 self.tl.only_selected = !self.tl.only_selected;
             }
             if ui
-                .put(r2, egui::Button::selectable(self.tl.only_keyed, t("Keyed")).frame_when_inactive(true))
+                .put(r2, egui::Button::selectable(self.tl.only_keyed, t("Keyed")))
                 .on_hover_text("Show only tracks that have keys (no shortcut). Click again to show every track.")
                 .clicked()
             {

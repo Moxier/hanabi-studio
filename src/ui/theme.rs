@@ -34,7 +34,9 @@ pub fn apply(ctx: &egui::Context) {
     v.faint_bg_color = BG2;
     v.code_bg_color = BG0;
     v.window_stroke = Stroke::new(1.0, BG3);
-    v.selection.bg_fill = ACCENT.linear_multiply(0.55);
+    // One look for every toggle and selected option: ON = a light accent background with
+    // accent text; OFF = no background. Solid ACCENT is kept for the one main action of an area.
+    v.selection.bg_fill = ACCENT.linear_multiply(0.25);
     v.selection.stroke = Stroke::new(1.0, ACCENT);
     v.hyperlink_color = ACCENT2;
     v.widgets.noninteractive.bg_fill = BG1;
@@ -47,7 +49,7 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 56, 68);
     v.widgets.active.bg_fill = ACCENT.linear_multiply(0.7);
     v.widgets.active.weak_bg_fill = ACCENT.linear_multiply(0.5);
-    let r = CornerRadius::same(5);
+    let r = CornerRadius::same(RADIUS as u8);
     v.widgets.noninteractive.corner_radius = r;
     v.widgets.inactive.corner_radius = r;
     v.widgets.hovered.corner_radius = r;
@@ -136,7 +138,7 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
         .fill(BG2)
         .stroke(Stroke::new(1.0, BG3))
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::same(8))
         .show(ui, add)
         .inner
