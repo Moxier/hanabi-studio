@@ -7,6 +7,9 @@ use crate::ui::theme;
 use egui::{pos2, vec2, Color32, Rect, RichText, Sense, Stroke};
 use glam::{Quat, Vec3};
 
+/// Height of the viewport toolbar strip above the 3D picture.
+const TOOLBAR_H: f32 = 36.0;
+
 impl App {
     pub fn edit_bone(&mut self, mi: usize, bi: usize, p: Vec3, r: Quat) {
         let frame = self.scene.frame.round() as u32;
@@ -263,14 +266,17 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
             let rect = ui.max_rect();
             self.viewport_toolbar(ui, rect);
-            let vr = Rect::from_min_max(rect.min + vec2(0.0, 30.0), rect.max);
+            let vr = Rect::from_min_max(rect.min + vec2(0.0, TOOLBAR_H), rect.max);
             self.viewport(ui, frame, vr, true);
         });
     }
 
     fn viewport_toolbar(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 30.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 3.0))), |ui| {
+        // its own strip above the picture: panel colour, a line under it, 5 px top and bottom
+        let bar = Rect::from_min_size(rect.min, vec2(rect.width(), TOOLBAR_H));
+        ui.painter().rect_filled(bar, 0.0, theme::BG1);
+        ui.painter().line_segment([pos2(bar.left(), bar.bottom() - 0.5), pos2(bar.right(), bar.bottom() - 0.5)], Stroke::new(1.0, theme::BG3));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 5.0))), |ui| {
             ui.horizontal_centered(|ui| {
                 use crate::ui::icons;
                 ui.spacing_mut().item_spacing.x = 4.0;

@@ -744,6 +744,26 @@ impl App {
             let thumb = Rect::from_min_size(pos2(thumb_x.min(track.right() - thumb_w), track.top()), vec2(thumb_w, track.height()));
             let hot = bresp.hovered() || self.tl.bar_drag.is_some();
             p.rect_filled(thumb, 4.0, if hot { Color32::from_gray(140) } else { Color32::from_gray(95) });
+            // markers on the bar: yellow ticks, the name on hover
+            let hover = bresp.hover_pos();
+            let mut near: Option<(f32, String)> = None;
+            for m in &self.scene.markers {
+                let mx = track.left() + m.frame as f32 / total * tw;
+                if mx < track.left() - 1.0 || mx > track.right() + 1.0 {
+                    continue;
+                }
+                p.line_segment([pos2(mx, bar.top()), pos2(mx, bar.bottom())], Stroke::new(2.0, theme::KEY));
+                if let Some(h) = hover {
+                    let d = (h.x - mx).abs();
+                    if d < 5.0 && near.as_ref().map(|n| d < n.0).unwrap_or(true) {
+                        near = Some((d, format!("Marker “{}” at frame {}", m.name, m.frame)));
+                    }
+                }
+            }
+            let bresp = match near {
+                Some((_, t)) => bresp.on_hover_text(t),
+                None => bresp,
+            };
             // playhead marker on the bar
             let px = track.left() + self.scene.frame / total * tw;
             p.line_segment([pos2(px, track.top()), pos2(px, track.bottom())], Stroke::new(2.0, theme::ACCENT));

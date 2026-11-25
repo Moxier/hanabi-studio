@@ -57,6 +57,10 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.hovered.corner_radius = r;
     v.widgets.active.corner_radius = r;
     v.widgets.open.corner_radius = r;
+    // buttons keep their exact size on hover / press (egui grows them by 1 px by default)
+    v.widgets.hovered.expansion = 0.0;
+    v.widgets.active.expansion = 0.0;
+    v.widgets.open.expansion = 0.0;
     v.window_corner_radius = CornerRadius::same(8);
     ctx.set_visuals(v);
     ctx.all_styles_mut(|s: &mut Style| {

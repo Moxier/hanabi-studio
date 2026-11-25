@@ -148,8 +148,10 @@ impl App {
         ui.style_mut().interaction.selectable_labels = false;
 
         // ── Header and the one Load button
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Scene").size(17.0).strong().color(Color32::WHITE));
+            ui.add_space(4.0);
+            ui.label(RichText::new("Scene").size(15.0).strong().color(Color32::WHITE));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let more = icons::icon_button(ui, icons::MORE, "More: new group, show Camera & Light, load one kind of file (no shortcut)", false);
