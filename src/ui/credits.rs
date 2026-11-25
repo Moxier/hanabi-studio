@@ -123,6 +123,8 @@ impl App {
         let entries = self.credit_entries();
         let mut copy = false;
         egui::Window::new("Credits of loaded files").open(&mut open).collapsible(false).default_width(560.0).default_height(520.0).show(ctx, |ui| {
+                // names, authors and file paths can be selected and copied
+                ui.style_mut().interaction.selectable_labels = true;
             ui.label("Makers put their credits and terms of use in a readme next to each download. Read them before you publish a video; many ask to be credited or set rules for use.");
             ui.horizontal(|ui| {
                 if ui.button("Copy credits list").on_hover_text("A list of every model, stage, motion and song in this scene, to paste under your video").clicked() {

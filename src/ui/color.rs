@@ -11,10 +11,17 @@ fn hsv(h: f32, s: f32, v: f32) -> Color32 {
 }
 
 /// A colour wheel that edits an RGB offset (balanced so the wheel doesn't change brightness).
-fn wheel(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3], range: f32) -> bool {
+fn wheel(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3], range: f32, fixes: &mut Vec<crate::app::ValueFix>, place: fn(&mut App) -> &mut [f32; 3]) -> bool {
     let mut changed = false;
     ui.vertical(|ui| {
-        ui.label(RichText::new(label).strong());
+        // the title resets the wheel (double-click) or copies / pastes it (right-click)
+        if let Some(v) = theme::value_label(ui, label, 0.0, *value, [0.0; 3]) {
+            let mut held = *value;
+            *value = v;
+            changed = true;
+            let status = if v == [0.0; 3] { format!("Reset {label} to 0") } else { format!("Pasted {label} = {}", theme::Val::text(&v)) };
+            fixes.push(crate::app::ValueFix { status, swap: Box::new(move |a: &mut App| std::mem::swap(place(a), &mut held)) });
+        }
         let size = 118.0;
         let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click_and_drag());
         if resp.double_clicked() {
@@ -117,29 +124,56 @@ impl App {
 
     fn grade_wheels(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+        let d = ColorGrade::default();
         ui.horizontal(|ui| {
             let g = &mut self.grade;
-            wheel(ui, "Shadows (lift)", &mut g.lift, 0.5);
+            wheel(ui, "Shadows (lift)", &mut g.lift, 0.5, &mut fixes, |a| &mut a.grade.lift);
             ui.add_space(10.0);
-            wheel(ui, "Midtones (gamma)", &mut g.gamma, 0.5);
+            wheel(ui, "Midtones (gamma)", &mut g.gamma, 0.5, &mut fixes, |a| &mut a.grade.gamma);
             ui.add_space(10.0);
-            wheel(ui, "Highlights (gain)", &mut g.gain, 0.5);
+            wheel(ui, "Highlights (gain)", &mut g.gain, 0.5, &mut fixes, |a| &mut a.grade.gain);
             ui.add_space(18.0);
             ui.separator();
             ui.vertical(|ui| {
                 ui.spacing_mut().slider_width = 190.0;
                 ui.label(RichText::new("Tone").strong());
-                theme::dbl(ui.add(egui::Slider::new(&mut g.exposure, -3.0..=3.0).text("Exposure").suffix(" EV")), &mut g.exposure, 0.0);
-                theme::dbl(ui.add(egui::Slider::new(&mut g.contrast, 0.5..=1.6).text("Contrast")), &mut g.contrast, 1.0);
-                theme::dbl(ui.add(egui::Slider::new(&mut g.highlights, -1.0..=1.0).text("Highlights")), &mut g.highlights, 0.0);
-                theme::dbl(ui.add(egui::Slider::new(&mut g.shadows, -1.0..=1.0).text("Shadows")), &mut g.shadows, 0.0);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.exposure, -3.0..=3.0).suffix(" EV"));
+                    vlabel!(ui, fixes, "Exposure", 0.0, g.exposure, d.exposure, [] |a| Some(&mut a.grade.exposure));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.contrast, 0.5..=1.6));
+                    vlabel!(ui, fixes, "Contrast", 0.0, g.contrast, d.contrast, [] |a| Some(&mut a.grade.contrast));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.highlights, -1.0..=1.0));
+                    vlabel!(ui, fixes, "Highlights", 0.0, g.highlights, d.highlights, [] |a| Some(&mut a.grade.highlights));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.shadows, -1.0..=1.0));
+                    vlabel!(ui, fixes, "Shadows", 0.0, g.shadows, d.shadows, [] |a| Some(&mut a.grade.shadows));
+                });
                 ui.label(RichText::new("Colour").strong());
-                theme::dbl(ui.add(egui::Slider::new(&mut g.temperature, -1.0..=1.0).text("Temperature")), &mut g.temperature, 0.0);
-                theme::dbl(ui.add(egui::Slider::new(&mut g.tint, -1.0..=1.0).text("Tint")), &mut g.tint, 0.0);
-                theme::dbl(ui.add(egui::Slider::new(&mut g.saturation, 0.0..=2.0).text("Saturation")), &mut g.saturation, 1.0);
-                theme::dbl(ui.add(egui::Slider::new(&mut g.vibrance, -1.0..=1.0).text("Vibrance")), &mut g.vibrance, 0.0);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.temperature, -1.0..=1.0));
+                    vlabel!(ui, fixes, "Temperature", 0.0, g.temperature, d.temperature, [] |a| Some(&mut a.grade.temperature));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.tint, -1.0..=1.0));
+                    vlabel!(ui, fixes, "Tint", 0.0, g.tint, d.tint, [] |a| Some(&mut a.grade.tint));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.saturation, 0.0..=2.0));
+                    vlabel!(ui, fixes, "Saturation", 0.0, g.saturation, d.saturation, [] |a| Some(&mut a.grade.saturation));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.vibrance, -1.0..=1.0));
+                    vlabel!(ui, fixes, "Vibrance", 0.0, g.vibrance, d.vibrance, [] |a| Some(&mut a.grade.vibrance));
+                });
             });
         });
+        self.apply_value_fixes(fixes);
     }
 
     fn grade_side(&mut self, ui: &mut egui::Ui) {
@@ -180,7 +214,12 @@ impl App {
                     ui.selectable_value(&mut self.grade.look, i, *l);
                 }
             });
-            theme::dbl(ui.add(egui::Slider::new(&mut self.grade.look_strength, 0.0..=1.0).text("Strength")), &mut self.grade.look_strength, 1.0);
+            let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut self.grade.look_strength, 0.0..=1.0));
+                vlabel!(ui, fixes, "Strength", 0.0, self.grade.look_strength, 1.0, [] |a| Some(&mut a.grade.look_strength));
+            });
+            self.apply_value_fixes(fixes);
         });
         theme::section(ui, "LUT (.cube)");
         theme::card(ui, |ui| {
@@ -190,7 +229,7 @@ impl App {
                     let name = crate::findfile::display_name(path.file_name().unwrap_or_default());
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("▦").color(theme::ACCENT2));
-                        ui.add(egui::Label::new(RichText::new(&name).strong()).truncate()).on_hover_text(path.display().to_string());
+                        ui.add(egui::Label::new(RichText::new(&name).strong()).truncate().selectable(true)).on_hover_text(path.display().to_string());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove the LUT (no shortcut)", false).clicked() {
                                 self.grade.lut = None;
@@ -200,7 +239,7 @@ impl App {
                     let err = self.renderer.as_ref().and_then(|r| r.lut_error.as_ref().filter(|e| e.0 == path).map(|e| e.1.clone()));
                     match err {
                         Some(e) => {
-                            ui.label(RichText::new(format!("Can't use this file: {e}")).size(11.0).color(Color32::from_rgb(255, 140, 120)));
+                            ui.add(egui::Label::new(RichText::new(format!("Can't use this file: {e}")).size(11.0).color(Color32::from_rgb(255, 140, 120))).selectable(true));
                         }
                         None => {
                             let title = self.renderer.as_ref().map(|r| r.lut_title.clone()).unwrap_or_default();
@@ -210,9 +249,14 @@ impl App {
                         }
                     }
                     let mut pct = self.grade.lut_strength * 100.0;
-                    if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%").text("Strength")).changed() {
-                        self.grade.lut_strength = pct / 100.0;
-                    }
+                    let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%")).changed() {
+                            self.grade.lut_strength = pct / 100.0;
+                        }
+                        vlabel!(ui, fixes, "LUT strength", 0.0, self.grade.lut_strength, 1.0, [] |a| Some(&mut a.grade.lut_strength));
+                    });
+                    self.apply_value_fixes(fixes);
                     if ui.button("Choose another LUT…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Colour LUT", &["cube", "CUBE"]).pick_file() {
                             self.grade.lut = Some(p);

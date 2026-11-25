@@ -645,6 +645,7 @@ impl App {
             ui.label(RichText::new("Click a node to edit it here. The other workspaces edit the same things.").color(theme::TEXT_DIM));
             return;
         };
+        let mut pending: Vec<crate::app::ValueFix> = Vec::new();
         let (nodes, _) = self.build_project_graph();
         let Some(nd) = nodes.into_iter().find(|n| n.key == key) else {
             self.pg.selected = None;
@@ -692,8 +693,11 @@ impl App {
             }
             PgKind::Song => {
                 if let Some(a) = self.scene.audio.as_mut() {
-                    ui.label(a.path.display().to_string());
-                    ui.add(egui::DragValue::new(&mut a.offset_frames).prefix("Start offset: ").suffix(" frames"));
+                    ui.add(egui::Label::new(a.path.display().to_string()).selectable(true));
+                    ui.horizontal(|ui| {
+                        vlabel!(ui, pending, "Starts at frame", 0.0, a.offset_frames, 0, [] |b| b.scene.audio.as_mut().map(|t| &mut t.offset_frames));
+                        ui.add(egui::DragValue::new(&mut a.offset_frames).suffix(" frames"));
+                    });
                 }
                 if ui.button("Remove the song…").clicked() {
                     self.pg_delete("song");
@@ -711,7 +715,12 @@ impl App {
                         }
                     });
                     if !is_acc {
-                        ui.add(egui::Slider::new(&mut m.edge_width, 0.0..=3.0).text("Outline width"));
+                        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Slider::new(&mut m.edge_width, 0.0..=3.0));
+                            vlabel!(ui, fixes, "Outline width", 0.0, m.edge_width, 1.0, [id = id] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.edge_width));
+                        });
+                        pending.extend(fixes);
                     }
                     ui.label(RichText::new(format!("{} vertices · {} bones · {} parts", m.data.vertices.len(), m.data.bones.len(), m.data.materials.len())).size(11.0).color(theme::TEXT_DIM));
                 });
@@ -767,16 +776,20 @@ impl App {
             }
             PgKind::Sun => {
                 let l = &mut self.scene.light;
+                let ld = crate::scene::LightState::default();
                 let mut col = l.color.to_array();
                 ui.horizontal(|ui| {
                     if ui.color_edit_button_rgb(&mut col).changed() {
                         self.scene.light_edited = true;
                     }
-                    ui.label("Colour and brightness");
+                    if vlabel!(ui, pending, "Colour and brightness", 0.0, l.color, ld.color, [] |a| Some(&mut a.scene.light.color)) {
+                        col = l.color.to_array();
+                        self.scene.light_edited = true;
+                    }
                 });
                 l.color = glam::Vec3::from(col);
                 ui.horizontal(|ui| {
-                    ui.label("Direction");
+                    vlabel!(ui, pending, "Direction", 0.0, l.direction, ld.direction, [] |a| Some(&mut a.scene.light.direction));
                     ui.add(egui::DragValue::new(&mut l.direction.x).speed(0.01).range(-1.0..=1.0));
                     ui.add(egui::DragValue::new(&mut l.direction.y).speed(0.01).range(-1.0..=1.0));
                     ui.add(egui::DragValue::new(&mut l.direction.z).speed(0.01).range(-1.0..=1.0));
@@ -786,6 +799,8 @@ impl App {
             }
             PgKind::Light(i) => {
                 let Some(l) = self.graph.lights.get_mut(i) else { return };
+                let ld = crate::material::SceneLight::new(l.kind);
+                let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
                 ui.checkbox(&mut l.enabled, "On");
                 ui.horizontal(|ui| {
                     ui.label("Name");
@@ -798,25 +813,44 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.color_edit_button_rgb(&mut l.color);
-                    ui.add(egui::Slider::new(&mut l.intensity, 0.0..=20.0).text("Intensity"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut l.intensity, 0.0..=20.0));
+                        vlabel!(ui, fixes, "Intensity", 0.0, l.intensity, ld.intensity, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.intensity));
+                    });
                 });
                 if l.kind != LightKind::Directional {
                     ui.horizontal(|ui| {
-                        ui.label("Position");
+                        vlabel!(ui, fixes, "Position", 0.0, l.position, ld.position, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.position));
                         for v in l.position.iter_mut() {
                             ui.add(egui::DragValue::new(v).speed(0.1));
                         }
                     });
-                    ui.add(egui::Slider::new(&mut l.range, 2.0..=300.0).text("Reach"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut l.range, 2.0..=300.0));
+                        vlabel!(ui, fixes, "Reach", 0.0, l.range, ld.range, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.range));
+                    });
                 }
                 if l.kind != LightKind::Point {
-                    ui.add(egui::Slider::new(&mut l.pitch, -90.0..=90.0).text("Tilt (°)"));
-                    ui.add(egui::Slider::new(&mut l.yaw, -180.0..=180.0).text("Turn (°)"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut l.pitch, -90.0..=90.0));
+                        vlabel!(ui, fixes, "Tilt (°)", 0.0, l.pitch, ld.pitch, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.pitch));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut l.yaw, -180.0..=180.0));
+                        vlabel!(ui, fixes, "Turn (°)", 0.0, l.yaw, ld.yaw, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.yaw));
+                    });
                 }
                 if l.kind == LightKind::Spot {
-                    ui.add(egui::Slider::new(&mut l.cone, 2.0..=80.0).text("Cone (°)"));
-                    ui.add(egui::Slider::new(&mut l.softness, 0.0..=1.0).text("Edge softness"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut l.cone, 2.0..=80.0));
+                        vlabel!(ui, fixes, "Cone (°)", 0.0, l.cone, ld.cone, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.cone));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut l.softness, 0.0..=1.0));
+                        vlabel!(ui, fixes, "Edge softness", 0.0, l.softness, ld.softness, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.softness));
+                    });
                 }
+                pending.extend(fixes);
                 if ui.button("Remove light").clicked() {
                     self.pg_delete(&key);
                 }
@@ -826,7 +860,7 @@ impl App {
                     let info = node.kind.info();
                     ui.label(RichText::new(info.about).size(11.0).color(theme::TEXT_DIM));
                     ui.checkbox(&mut node.enabled, "On");
-                    if crate::ui::fxstack::node_params(ui, node) {
+                    if crate::ui::fxstack::node_params(ui, node, &mut pending) {
                         self.graph.preset_name = format!("{} (edited)", self.graph.preset_name.trim_end_matches(" (edited)"));
                     }
                 }
@@ -841,19 +875,37 @@ impl App {
                 ui.checkbox(&mut st.show_grid, "Grid");
                 ui.checkbox(&mut st.msaa, "Anti-aliasing");
                 ui.horizontal(|ui| {
-                    ui.label("Background");
+                    vlabel!(ui, pending, "Background", 0.0, st.background, crate::scene::StageSettings::default().background, [] |a| Some(&mut a.scene.stage.background));
                     ui.color_edit_button_rgb(&mut st.background);
                 });
                 ui.label(RichText::new("Plug looks and stage effects into “Looks & stage”; screen effects run from its output.").size(11.0).color(theme::TEXT_DIM));
             }
             PgKind::Grade => {
                 let g = &mut self.grade;
+                let gd = crate::grade::ColorGrade::default();
+                let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
                 ui.checkbox(&mut g.enabled, "On");
-                ui.add(egui::Slider::new(&mut g.exposure, -3.0..=3.0).text("Exposure"));
-                ui.add(egui::Slider::new(&mut g.contrast, 0.5..=1.6).text("Contrast"));
-                ui.add(egui::Slider::new(&mut g.saturation, 0.0..=2.0).text("Saturation"));
-                ui.add(egui::Slider::new(&mut g.temperature, -1.0..=1.0).text("Temperature"));
-                ui.add(egui::Slider::new(&mut g.tint, -1.0..=1.0).text("Tint"));
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.exposure, -3.0..=3.0));
+                    vlabel!(ui, fixes, "Exposure", 0.0, g.exposure, gd.exposure, [] |a| Some(&mut a.grade.exposure));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.contrast, 0.5..=1.6));
+                    vlabel!(ui, fixes, "Contrast", 0.0, g.contrast, gd.contrast, [] |a| Some(&mut a.grade.contrast));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.saturation, 0.0..=2.0));
+                    vlabel!(ui, fixes, "Saturation", 0.0, g.saturation, gd.saturation, [] |a| Some(&mut a.grade.saturation));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.temperature, -1.0..=1.0));
+                    vlabel!(ui, fixes, "Temperature", 0.0, g.temperature, gd.temperature, [] |a| Some(&mut a.grade.temperature));
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut g.tint, -1.0..=1.0));
+                    vlabel!(ui, fixes, "Tint", 0.0, g.tint, gd.tint, [] |a| Some(&mut a.grade.tint));
+                });
+                pending.extend(fixes);
                 egui::ComboBox::from_label("Look").selected_text(crate::grade::LOOKS[g.look.min(crate::grade::LOOKS.len() - 1)]).show_ui(ui, |ui| {
                     for (i, l) in crate::grade::LOOKS.iter().enumerate() {
                         ui.selectable_value(&mut g.look, i, *l);
@@ -876,5 +928,6 @@ impl App {
                 }
             }
         }
+        self.apply_value_fixes(pending);
     }
 }

@@ -547,33 +547,39 @@ impl App {
     }
 
     fn model_header(&mut self, ui: &mut egui::Ui, mi: usize) {
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let m = &mut self.scene.models[mi];
+            let mid = m.id;
             ui.horizontal(|ui| {
-                ui.add(egui::Label::new(RichText::new(m.name()).strong().size(14.0)).truncate());
+                ui.add(egui::Label::new(RichText::new(m.name()).strong().size(14.0)).truncate().selectable(true));
             });
             egui::CollapsingHeader::new(RichText::new("Model settings").size(11.5)).id_salt(("model_settings", m.id)).show(ui, |ui| {
+                // model info can be selected and copied (author, notes, counts)
                 if !m.data.comment.is_empty() {
-                    ui.label(RichText::new(m.data.comment.lines().next().unwrap_or("")).size(11.0).color(theme::TEXT_DIM));
+                    ui.add(egui::Label::new(RichText::new(m.data.comment.lines().next().unwrap_or("")).size(11.0).color(theme::TEXT_DIM)).selectable(true));
                 }
-                ui.label(RichText::new(format!(
+                ui.add(egui::Label::new(RichText::new(format!(
                     "{} vertices · {} bones · {} morphs · {} bodies",
                     m.data.vertices.len(),
                     m.data.bones.len(),
                     m.data.morphs.len(),
                     m.data.rigid_bodies.len()
-                )).size(11.0).color(theme::TEXT_DIM));
+                )).size(11.0).color(theme::TEXT_DIM)).selectable(true));
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut m.visible, "Visible");
                     ui.checkbox(&mut m.physics_enabled, "Physics");
                 });
                 if !m.is_accessory() {
-                    let r = ui.add(egui::Slider::new(&mut m.edge_width, 0.0..=3.0).text("Outline width"));
-                    theme::dbl(r, &mut m.edge_width, 1.0);
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut m.edge_width, 0.0..=3.0));
+                        vlabel!(ui, fixes, "Outline width", 0.0, m.edge_width, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.edge_width));
+                    });
                 }
             });
         });
+        self.apply_value_fixes(fixes);
     }
 
     fn pose_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
@@ -588,6 +594,7 @@ impl App {
             return;
         };
         let mut changed = None;
+        let mut pose_reset: Option<String> = None;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let m = &self.scene.models[mi];
@@ -606,16 +613,14 @@ impl App {
             let mut pp = p;
             egui::Grid::new(("bone_vals", bi)).num_columns(4).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
                 if b.rotatable {
-                    if theme::field_label(ui, RichText::new("Rotation °").size(11.5).color(theme::TEXT_DIM)) {
-                        changed = Some((pp, Quat::IDENTITY));
+                    if let Some(v) = theme::value_label(ui, "Rotation °", theme::LABEL_COL, e, Vec3::ZERO) {
+                        changed = Some((pp, quat_from_euler_deg(v)));
+                        pose_reset = Some(format!("{} rotation", b.name));
                     }
                     let mut ch = false;
                     for (k, c) in [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z].into_iter().enumerate() {
                         ui.horizontal(|ui| {
-                            if theme::reset_label(ui, RichText::new(["X", "Y", "Z"][k]).color(c).strong()) {
-                                e[k] = 0.0;
-                                ch = true;
-                            }
+                            ui.label(RichText::new(["X", "Y", "Z"][k]).color(c).strong());
                             ch |= theme::num(ui, egui::DragValue::new(&mut e[k]).speed(0.5).fixed_decimals(1)).changed();
                         });
                     }
@@ -625,16 +630,14 @@ impl App {
                     ui.end_row();
                 }
                 if b.movable {
-                    if theme::field_label(ui, RichText::new("Position").size(11.5).color(theme::TEXT_DIM)) {
-                        changed = Some((Vec3::ZERO, r));
+                    if let Some(v) = theme::value_label(ui, "Position", theme::LABEL_COL, pp, Vec3::ZERO) {
+                        changed = Some((v, r));
+                        pose_reset = Some(format!("{} position", b.name));
                     }
                     let mut ch = false;
                     for (k, c) in [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z].into_iter().enumerate() {
                         ui.horizontal(|ui| {
-                            if theme::reset_label(ui, RichText::new(["X", "Y", "Z"][k]).color(c).strong()) {
-                                pp[k] = 0.0;
-                                ch = true;
-                            }
+                            ui.label(RichText::new(["X", "Y", "Z"][k]).color(c).strong());
                             ch |= theme::num(ui, egui::DragValue::new(&mut pp[k]).speed(0.02).fixed_decimals(2)).changed();
                         });
                     }
@@ -644,7 +647,7 @@ impl App {
                     ui.end_row();
                 }
             });
-            ui.label(RichText::new("Double-click a label to reset it to 0.").size(10.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Double-click a row's name to reset it to 0 (right-click: copy / paste).").size(10.0).color(theme::TEXT_DIM));
             if b.ik.is_some() {
                 let mut on = m.skel.ik_enabled[bi];
                 if ui.checkbox(&mut on, "IK enabled").changed() {
@@ -653,6 +656,24 @@ impl App {
                 }
             }
         });
+        if let Some(what) = pose_reset {
+            // undo step first (auto-key may write a key), holding the pose from before
+            let m = &self.scene.models[mi];
+            let (id, mut held) = (m.id, m.bone_pose(bi));
+            let status = format!("Reset {what}");
+            self.apply_value_fixes(vec![crate::app::ValueFix {
+                status,
+                swap: Box::new(move |a: &mut crate::app::App| {
+                    if let Some(m) = a.scene.models.iter_mut().find(|m| m.id == id) {
+                        let now = m.bone_pose(bi);
+                        m.pose_edit.insert(bi, held);
+                        m.skel.states[bi].anim_pos = held.0;
+                        m.skel.states[bi].anim_rot = held.1;
+                        held = now;
+                    }
+                }),
+            }]);
+        }
         if let Some((p, r)) = changed {
             self.edit_bone(mi, bi, p, r);
         }
@@ -705,9 +726,28 @@ impl App {
                             self.scene.models[mi].register_morph_key(i, frame);
                         }
                         let mut w = self.scene.models[mi].morph_weights[i];
-                        let resp = ui.add(egui::Slider::new(&mut w, 0.0..=1.0).text(&name).fixed_decimals(2));
-                        let resp = theme::dbl(resp, &mut w, 0.0);
-                        if resp.changed() {
+                        let old = w;
+                        let mut ch = ui.add(egui::Slider::new(&mut w, 0.0..=1.0).fixed_decimals(2)).changed();
+                        if let Some(v) = theme::value_label(ui, &name, 0.0, w, 0.0) {
+                            w = v;
+                            ch = true;
+                            let id = self.scene.models[mi].id;
+                            let mut held = old;
+                            self.apply_value_fixes(vec![crate::app::ValueFix {
+                                status: format!("Reset {name} to 0"),
+                                swap: Box::new(move |a: &mut crate::app::App| {
+                                    if let Some(m) = a.scene.models.iter_mut().find(|m| m.id == id) {
+                                        let now = m.morph_weights.get(i).copied().unwrap_or(0.0);
+                                        m.morph_edit.insert(i, held);
+                                        if let Some(x) = m.morph_weights.get_mut(i) {
+                                            *x = held;
+                                        }
+                                        held = now;
+                                    }
+                                }),
+                            }]);
+                        }
+                        if ch {
                             self.sel_morph = Some(i);
                             self.scene.models[mi].morph_edit.insert(i, w);
                             if self.auto_key {
@@ -745,8 +785,10 @@ impl App {
             .filter(|m| !m.is_accessory())
             .map(|m| (m.id, m.name().to_string(), m.data.bones.iter().map(|b| b.name.clone()).collect()))
             .collect();
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             let m = &mut self.scene.models[mi];
+            let mid = m.id;
             let cur = m.attach;
             let label = match cur {
                 Some((pid, bi)) => parents.iter().find(|p| p.0 == pid).map(|p| format!("{} → {}", p.1, p.2.get(bi).cloned().unwrap_or_default())).unwrap_or("Ground".into()),
@@ -770,24 +812,27 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                if theme::field_label(ui, RichText::new("Position").color(theme::TEXT_DIM)) {
-                    m.acc_pos = Vec3::ZERO;
-                }
+                vlabel!(ui, fixes, "Position", theme::LABEL_COL, m.acc_pos, Vec3::ZERO, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_pos));
                 theme::num(ui, egui::DragValue::new(&mut m.acc_pos.x).speed(0.05));
                 theme::num(ui, egui::DragValue::new(&mut m.acc_pos.y).speed(0.05));
                 theme::num(ui, egui::DragValue::new(&mut m.acc_pos.z).speed(0.05));
             });
             ui.horizontal(|ui| {
-                if theme::field_label(ui, RichText::new("Rotation").color(theme::TEXT_DIM)) {
-                    m.acc_rot = Vec3::ZERO;
-                }
+                vlabel!(ui, fixes, "Rotation", theme::LABEL_COL, m.acc_rot, Vec3::ZERO, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_rot));
                 theme::num(ui, egui::DragValue::new(&mut m.acc_rot.x).speed(0.5).suffix("°"));
                 theme::num(ui, egui::DragValue::new(&mut m.acc_rot.y).speed(0.5).suffix("°"));
                 theme::num(ui, egui::DragValue::new(&mut m.acc_rot.z).speed(0.5).suffix("°"));
             });
-            theme::dbl(ui.add(egui::Slider::new(&mut m.acc_scale, 0.01..=50.0).logarithmic(true).text("Scale")), &mut m.acc_scale, 10.0);
-            theme::dbl(ui.add(egui::Slider::new(&mut m.acc_opacity, 0.0..=1.0).text("Opacity")), &mut m.acc_opacity, 1.0);
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut m.acc_scale, 0.01..=50.0).logarithmic(true));
+                vlabel!(ui, fixes, "Scale", 0.0, m.acc_scale, 10.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_scale));
+            });
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut m.acc_opacity, 0.0..=1.0));
+                vlabel!(ui, fixes, "Opacity", 0.0, m.acc_opacity, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_opacity));
+            });
         });
+        self.apply_value_fixes(fixes);
     }
 
     pub fn key_camera(&mut self) {
@@ -816,21 +861,24 @@ impl App {
         // ── Camera
         theme::section_with_note(ui, "Camera", self.scene.camera_edited.then_some(("● moved, not keyed", theme::KEY)));
         let mut edited = false;
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let c = &mut self.scene.camera;
             let mut rot = c.rot * (180.0 / std::f32::consts::PI);
             egui::Grid::new("cam").num_columns(4).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
-                if theme::field_label(ui, RichText::new("Target").color(theme::TEXT_DIM)) {
-                    c.target = d.target;
-                    edited = true;
-                }
+                edited |= vlabel!(ui, fixes, "Target", theme::LABEL_COL, c.target, d.target, [] |a| Some(&mut a.scene.camera.target));
                 for k in 0..3 {
                     edited |= theme::num(ui, egui::DragValue::new(&mut c.target[k]).speed(0.1).max_decimals(2)).changed();
                 }
                 ui.end_row();
-                if theme::field_label(ui, RichText::new("Angle °").color(theme::TEXT_DIM)) {
-                    rot = d.rot * (180.0 / std::f32::consts::PI);
+                // shown in degrees, kept in radians: its undo step swaps the radians
+                let drot = d.rot * (180.0 / std::f32::consts::PI);
+                if let Some(v) = theme::value_label(ui, "Angle °", theme::LABEL_COL, rot, drot) {
+                    let mut held = c.rot;
+                    let status = if crate::ui::theme::Val::same(&v, &drot) { format!("Reset Angle ° to {}", crate::ui::theme::Val::text(&drot)) } else { format!("Pasted Angle ° = {}", crate::ui::theme::Val::text(&v)) };
+                    fixes.push(crate::app::ValueFix { status, swap: Box::new(move |a: &mut crate::app::App| std::mem::swap(&mut a.scene.camera.rot, &mut held)) });
+                    rot = v;
                     edited = true;
                 }
                 for k in 0..3 {
@@ -839,11 +887,22 @@ impl App {
                 ui.end_row();
             });
             c.rot = rot * (std::f32::consts::PI / 180.0);
-            edited |= theme::dbl(ui.add(egui::Slider::new(&mut c.distance, -400.0..=-1.0).text("Distance")), &mut c.distance, d.distance).changed();
-            edited |= theme::dbl(ui.add(egui::Slider::new(&mut c.fov, 5.0..=120.0).text("Field of view")), &mut c.fov, d.fov).changed();
+            edited |= ui
+                .horizontal(|ui| {
+                    let a = ui.add(egui::Slider::new(&mut c.distance, -400.0..=-1.0)).changed();
+                    a | vlabel!(ui, fixes, "Distance", 0.0, c.distance, d.distance, [] |a| Some(&mut a.scene.camera.distance))
+                })
+                .inner;
+            edited |= ui
+                .horizontal(|ui| {
+                    let a = ui.add(egui::Slider::new(&mut c.fov, 5.0..=120.0)).changed();
+                    a | vlabel!(ui, fixes, "Field of view", 0.0, c.fov, d.fov, [] |a| Some(&mut a.scene.camera.fov))
+                })
+                .inner;
             edited |= ui.checkbox(&mut c.ortho, "Orthographic").changed();
-            ui.label(RichText::new("Double-click a label or slider to reset it.").size(10.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Double-click a value's name to reset it (right-click: copy / paste).").size(10.0).color(theme::TEXT_DIM));
         });
+        self.apply_value_fixes(fixes);
         if edited {
             self.scene.camera_edited = true;
         }
@@ -860,24 +919,21 @@ impl App {
         // ── Light
         let ld = crate::scene::LightState::default();
         theme::section_with_note(ui, "Light", self.scene.light_edited.then_some(("● changed, not keyed", theme::KEY)));
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let l = &mut self.scene.light;
-            let mut col = l.color.to_array();
             let mut ch = false;
             ui.horizontal(|ui| {
-                if theme::field_label(ui, RichText::new("Colour").color(theme::TEXT_DIM)) {
-                    col = ld.color.to_array();
+                ch |= vlabel!(ui, fixes, "Colour", theme::LABEL_COL, l.color, ld.color, [] |a| Some(&mut a.scene.light.color));
+                let mut col = l.color.to_array();
+                if ui.color_edit_button_rgb(&mut col).changed() {
+                    l.color = Vec3::from(col);
                     ch = true;
                 }
-                ch |= ui.color_edit_button_rgb(&mut col).changed();
             });
-            l.color = Vec3::from(col);
             ui.horizontal(|ui| {
-                if theme::field_label(ui, RichText::new("Direction").color(theme::TEXT_DIM)) {
-                    l.direction = ld.direction;
-                    ch = true;
-                }
+                ch |= vlabel!(ui, fixes, "Direction", theme::LABEL_COL, l.direction, ld.direction, [] |a| Some(&mut a.scene.light.direction));
                 for k in 0..3 {
                     ch |= theme::num(ui, egui::DragValue::new(&mut l.direction[k]).speed(0.01).range(-1.0..=1.0)).changed();
                 }
@@ -886,6 +942,7 @@ impl App {
                 self.scene.light_edited = true;
             }
         });
+        self.apply_value_fixes(fixes);
         ui.horizontal(|ui| {
             if crate::ui::icons::key_button(ui, "Key light", Some("Enter"), "Register a light key at this frame (Enter keys it too when you changed the light)").clicked() {
                 self.key_light();
@@ -898,16 +955,21 @@ impl App {
         });
         // ── Stage
         theme::section(ui, "Stage");
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let st = &mut self.scene.stage;
+            let sdef = crate::scene::StageSettings::default();
             ui.horizontal(|ui| {
-                ui.label("Background");
+                vlabel!(ui, fixes, "Background", theme::LABEL_COL, st.background, sdef.background, [] |a| Some(&mut a.scene.stage.background));
                 ui.color_edit_button_rgb(&mut st.background);
             });
-            let sd = crate::scene::StageSettings::default().shadow_distance;
-            theme::dbl(ui.add(egui::Slider::new(&mut st.shadow_distance, 10.0..=300.0).text("Shadow range")), &mut st.shadow_distance, sd);
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut st.shadow_distance, 10.0..=300.0));
+                vlabel!(ui, fixes, "Shadow range", 0.0, st.shadow_distance, sdef.shadow_distance, [] |a| Some(&mut a.scene.stage.shadow_distance));
+            });
         });
+        self.apply_value_fixes(fixes);
         ui.label(RichText::new("Enter keys the camera (and the light too if you changed it). Keys are saved with the camera motion (File → Export camera & light motion).").size(10.5).color(theme::TEXT_DIM));
     }
 

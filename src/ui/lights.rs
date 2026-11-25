@@ -11,6 +11,8 @@ impl App {
         self.lighting_style(ui);
 
         theme::section(ui, "Main light (sun)");
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+        let ld = crate::scene::LightState::default();
         theme::card(ui, |ui| {
             let l = &mut self.scene.light;
             let mut col = l.color.to_array();
@@ -18,12 +20,14 @@ impl App {
                 if ui.color_edit_button_rgb(&mut col).changed() {
                     self.scene.light_edited = true;
                 }
-                ui.label("Colour and brightness");
+                if vlabel!(ui, fixes, "Colour and brightness", 0.0, l.color, ld.color, [] |a| Some(&mut a.scene.light.color)) {
+                        col = l.color.to_array();
+                    self.scene.light_edited = true;
+                }
             });
             l.color = Vec3::from(col);
             ui.horizontal(|ui| {
-                ui.label("Direction");
-                let mut ch = false;
+                let mut ch = vlabel!(ui, fixes, "Direction", 0.0, l.direction, ld.direction, [] |a| Some(&mut a.scene.light.direction));
                 ch |= ui.add(egui::DragValue::new(&mut l.direction.x).speed(0.01).range(-1.0..=1.0)).changed();
                 ch |= ui.add(egui::DragValue::new(&mut l.direction.y).speed(0.01).range(-1.0..=1.0)).changed();
                 ch |= ui.add(egui::DragValue::new(&mut l.direction.z).speed(0.01).range(-1.0..=1.0)).changed();
@@ -33,6 +37,7 @@ impl App {
             });
             ui.label(RichText::new("The sun casts the shadows. Key it in Animation → Camera & Light.").size(10.5).color(theme::TEXT_DIM));
         });
+        self.apply_value_fixes(fixes);
 
         theme::section(ui, "Light sources");
         ui.horizontal(|ui| {
@@ -53,6 +58,7 @@ impl App {
         let mut remove = None;
         let mut dup = None;
         let nl = self.graph.lights.len();
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         for i in 0..nl {
             let sel = self.light_sel == Some(i);
             let l = &mut self.graph.lights[i];
@@ -79,6 +85,7 @@ impl App {
                         });
                     });
                     if sel {
+                        let ld = crate::material::SceneLight::new(l.kind);
                         ui.horizontal(|ui| {
                             ui.label("Name");
                             ui.text_edit_singleline(&mut l.name);
@@ -90,30 +97,49 @@ impl App {
                         });
                         ui.horizontal(|ui| {
                             ui.color_edit_button_rgb(&mut l.color);
-                            ui.add(egui::Slider::new(&mut l.intensity, 0.0..=20.0).text("Intensity"));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Slider::new(&mut l.intensity, 0.0..=20.0));
+                                vlabel!(ui, fixes, "Intensity", 0.0, l.intensity, ld.intensity, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.intensity));
+                            });
                         });
                         if l.kind != LightKind::Directional {
                             ui.horizontal(|ui| {
-                                ui.label("Position");
+                                vlabel!(ui, fixes, "Position", 0.0, l.position, ld.position, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.position));
                                 for v in l.position.iter_mut() {
                                     ui.add(egui::DragValue::new(v).speed(0.1));
                                 }
                             });
-                            ui.add(egui::Slider::new(&mut l.range, 2.0..=300.0).text("Reach"));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Slider::new(&mut l.range, 2.0..=300.0));
+                                vlabel!(ui, fixes, "Reach", 0.0, l.range, ld.range, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.range));
+                            });
                         }
                         if l.kind != LightKind::Point {
-                            ui.add(egui::Slider::new(&mut l.pitch, -90.0..=90.0).text("Tilt (°)"));
-                            ui.add(egui::Slider::new(&mut l.yaw, -180.0..=180.0).text("Turn (°)"));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Slider::new(&mut l.pitch, -90.0..=90.0));
+                                vlabel!(ui, fixes, "Tilt (°)", 0.0, l.pitch, ld.pitch, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.pitch));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Slider::new(&mut l.yaw, -180.0..=180.0));
+                                vlabel!(ui, fixes, "Turn (°)", 0.0, l.yaw, ld.yaw, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.yaw));
+                            });
                         }
                         if l.kind == LightKind::Spot {
-                            ui.add(egui::Slider::new(&mut l.cone, 2.0..=80.0).text("Cone (°)"));
-                            ui.add(egui::Slider::new(&mut l.softness, 0.0..=1.0).text("Edge softness"));
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Slider::new(&mut l.cone, 2.0..=80.0));
+                                vlabel!(ui, fixes, "Cone (°)", 0.0, l.cone, ld.cone, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.cone));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Slider::new(&mut l.softness, 0.0..=1.0));
+                                vlabel!(ui, fixes, "Edge softness", 0.0, l.softness, ld.softness, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.softness));
+                            });
                         }
                         ui.label(RichText::new("Drag the light's icon in the view to move it. Extra lights don't cast shadows.").size(10.5).color(theme::TEXT_DIM));
                     }
                 });
             ui.add_space(2.0);
         }
+        self.apply_value_fixes(fixes);
         if let Some(i) = dup {
             let mut l = self.graph.lights[i].clone();
             l.name.push_str(" copy");

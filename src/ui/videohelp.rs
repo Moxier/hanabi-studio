@@ -35,6 +35,8 @@ impl App {
         }
         let mut open = true;
         egui::Window::new("Set up video export").open(&mut open).collapsible(false).resizable(false).default_width(520.0).show(ctx, |ui| {
+            // install commands, paths and ffmpeg messages can be selected and copied
+            ui.style_mut().interaction.selectable_labels = true;
             match ffmpeg_path() {
                 Some(p) => {
                     ui.label(RichText::new("● Video export is ready").color(Color32::from_rgb(110, 220, 140)).strong());

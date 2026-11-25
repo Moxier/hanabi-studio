@@ -5,7 +5,7 @@
 use crate::app::App;
 use crate::motion::*;
 use crate::ui::theme;
-use egui::{vec2, Color32, RichText};
+use egui::{vec2, RichText};
 use glam::{Quat, Vec3};
 use std::collections::BTreeSet;
 
@@ -460,38 +460,36 @@ impl App {
                 ui.selectable_value(&mut t.scope, Scope::Range, "Keys in range").on_hover_text(format!("Their keys from frame {} to {}", self.scene.play_start, self.scene.play_end));
                 ui.selectable_value(&mut t.scope, Scope::All, "All keys");
             });
+            let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
             let t = &mut self.tool;
+            // the row names reset their row (double-click) and copy / paste it (right-click)
             egui::Grid::new("xform").num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
-                ui.label("Position ×").on_hover_text("Scale how far bones move (e.g. 0.5 = half the travel). Double-click a value to reset it.");
+                vlabel!(ui, fixes, "Position ×", theme::LABEL_COL, t.pos_mul, Vec3::ONE, [] |a| Some(&mut a.tool.pos_mul));
                 ui.horizontal(|ui| {
-                    for (k, c) in [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z].into_iter().enumerate() {
-                        let r = ui.add(egui::DragValue::new(&mut t.pos_mul[k]).speed(0.01).range(-10.0..=10.0).max_decimals(3)).on_hover_text(["X", "Y", "Z"][k]);
-                        theme::dbl(r, &mut t.pos_mul[k], 1.0);
-                        let _ = c;
+                    for k in 0..3 {
+                        theme::num(ui, egui::DragValue::new(&mut t.pos_mul[k]).speed(0.01).range(-10.0..=10.0).max_decimals(3)).on_hover_text(format!("{}: scale how far bones move (e.g. 0.5 = half the travel)", ["X", "Y", "Z"][k]));
                     }
                 });
                 ui.end_row();
-                ui.label("Rotation ×").on_hover_text("Scale how far bones turn (e.g. 1.2 = 20% bigger moves)");
-                let r = ui.add(egui::DragValue::new(&mut t.rot_mul).speed(0.01).range(-5.0..=5.0).max_decimals(3));
-                theme::dbl(r, &mut t.rot_mul, 1.0);
+                vlabel!(ui, fixes, "Rotation ×", theme::LABEL_COL, t.rot_mul, 1.0, [] |a| Some(&mut a.tool.rot_mul));
+                theme::num(ui, egui::DragValue::new(&mut t.rot_mul).speed(0.01).range(-5.0..=5.0).max_decimals(3)).on_hover_text("Scale how far bones turn (e.g. 1.2 = 20% bigger moves)");
                 ui.end_row();
-                ui.label("Position +");
+                vlabel!(ui, fixes, "Position +", theme::LABEL_COL, t.pos_add, Vec3::ZERO, [] |a| Some(&mut a.tool.pos_add));
                 ui.horizontal(|ui| {
                     for k in 0..3 {
-                        let r = ui.add(egui::DragValue::new(&mut t.pos_add[k]).speed(0.02).max_decimals(3));
-                        theme::dbl(r, &mut t.pos_add[k], 0.0);
+                        theme::num(ui, egui::DragValue::new(&mut t.pos_add[k]).speed(0.02).max_decimals(3));
                     }
                 });
                 ui.end_row();
-                ui.label("Rotation + (°)");
+                vlabel!(ui, fixes, "Rotation + (°)", theme::LABEL_COL, t.rot_add, Vec3::ZERO, [] |a| Some(&mut a.tool.rot_add));
                 ui.horizontal(|ui| {
                     for k in 0..3 {
-                        let r = ui.add(egui::DragValue::new(&mut t.rot_add[k]).speed(0.5).max_decimals(2));
-                        theme::dbl(r, &mut t.rot_add[k], 0.0);
+                        theme::num(ui, egui::DragValue::new(&mut t.rot_add[k]).speed(0.5).max_decimals(2));
                     }
                 });
                 ui.end_row();
             });
+            self.apply_value_fixes(fixes);
             ui.horizontal(|ui| {
                 if ui.add_enabled(nsel > 0, egui::Button::new("Apply to selected bones")).clicked() {
                     self.transform_selected();
@@ -523,9 +521,10 @@ impl App {
                     self.retime(&format!("Deleted {n} frames at {ph}"), move |f| if f < ph { Some(f) } else if f < ph + n { None } else { Some(f - n) });
                 }
             });
+            let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
             ui.horizontal_wrapped(|ui| {
-                let r = ui.add(egui::DragValue::new(&mut self.tool.stretch).speed(0.01).range(0.05..=20.0).prefix("× ").max_decimals(3));
-                theme::dbl(r, &mut self.tool.stretch, 1.0);
+                vlabel!(ui, fixes, "Stretch", 0.0, self.tool.stretch, 1.0, [] |a| Some(&mut a.tool.stretch));
+                ui.add(egui::DragValue::new(&mut self.tool.stretch).speed(0.01).range(0.05..=20.0).prefix("× ").max_decimals(3));
                 let s = self.tool.stretch;
                 if ui.button(format!("Stretch range {a}–{b}")).on_hover_text("Make the play range slower (>1) or faster (<1); later keys move to follow").clicked() && b > a {
                     let shift = ((b - a) as f32 * (s - 1.0)).round() as i64;
@@ -541,6 +540,7 @@ impl App {
                     });
                 }
             });
+            self.apply_value_fixes(fixes);
             if ui.button(format!("Reverse range {a}–{b}")).on_hover_text("Play the keys in the range backwards").clicked() && b > a {
                 self.retime(&format!("Reversed frames {a}–{b}"), move |f| Some(if f >= a && f <= b { a + b - f } else { f }));
             }

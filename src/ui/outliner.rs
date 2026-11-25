@@ -346,9 +346,11 @@ impl App {
             return;
         };
         let name = crate::findfile::display_name(t.path.file_name().unwrap_or_default());
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(RichText::new(&name).strong()).truncate()).on_hover_text(t.path.display().to_string());
+            // the song's file name and path can be copied
+            ui.add(egui::Label::new(RichText::new(&name).strong()).truncate().selectable(true)).on_hover_text(t.path.display().to_string());
             ui.label(RichText::new(format!("{:.1} s · {} Hz · {} channel(s) · plays frames {} – {}", t.info.duration, t.info.sample_rate, t.info.channels, t.offset_frames, t.offset_frames + (t.info.duration * fps).round() as i32)).size(10.5).color(theme::TEXT_DIM));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -357,20 +359,16 @@ impl App {
                     t.muted = !t.muted;
                 }
                 let mut pct = t.volume * 100.0;
-                ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(60.0);
+                ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(60.0);
                 let r = ui.add_enabled(!t.muted, egui::Slider::new(&mut pct, 0.0..=200.0).suffix("%").step_by(1.0).trailing_fill(true))
-                    .on_hover_text("Song volume for playback and video export. 100% = as recorded. Double-click to reset.");
+                    .on_hover_text("Song volume for playback and video export. 100% = as recorded.");
                 if r.changed() {
                     t.volume = (pct / 100.0).clamp(0.0, 2.0);
                 }
-                if r.double_clicked() {
-                    t.volume = 1.0;
-                }
+                vlabel!(ui, fixes, "Volume", 0.0, t.volume, 1.0, [] |a| a.scene.audio.as_mut().map(|t| &mut t.volume));
             });
             ui.horizontal(|ui| {
-                if theme::reset_label(ui, RichText::new("Starts at frame").size(11.5)) {
-                    t.offset_frames = 0;
-                }
+                vlabel!(ui, fixes, "Starts at frame", 0.0, t.offset_frames, 0, [] |a| a.scene.audio.as_mut().map(|t| &mut t.offset_frames));
                 ui.add(egui::DragValue::new(&mut t.offset_frames).range(-1_000_000..=1_000_000).speed(0.25))
                     .on_hover_text("Move the song later (higher) or earlier (lower) against the animation. Negative skips the song's beginning.");
                 ui.label(RichText::new(format!("{:+.2} s", t.offset_frames as f32 / fps)).size(10.5).color(theme::TEXT_DIM));
@@ -386,6 +384,7 @@ impl App {
                 }
             });
         });
+        self.apply_value_fixes(fixes);
         ui.checkbox(&mut self.scene.audio_scrub, RichText::new("Play WAV with frame").size(11.5))
             .on_hover_text("While stopped, each frame you move to plays that frame's bit of the song (for lip-sync and beat timing).");
         ui.horizontal(|ui| {

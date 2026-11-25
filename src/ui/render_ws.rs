@@ -121,6 +121,7 @@ impl App {
     }
 
     fn render_settings_ui(&mut self, ui: &mut egui::Ui) {
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let _busy = self.job.is_some();
         let anim_fps = self.scene.fps;
         let has_ff = ffmpeg_available();
@@ -267,7 +268,10 @@ impl App {
                     }
                 });
                 ui.collapsing(RichText::new("Fine quality setting").size(11.0), |ui| {
-                    ui.add(egui::Slider::new(&mut s.quality, 12..=32).text("lower = better, bigger file"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut s.quality, 12..=32)).on_hover_text("Lower = better picture, bigger file");
+                        vlabel!(ui, fixes, "Quality value", 0.0, s.quality, crate::export::RenderSettings::default().quality, [] |a| Some(&mut a.render_settings.quality));
+                    });
                 });
             }
             ui.add_space(4.0);
@@ -281,7 +285,7 @@ impl App {
             }
             ui.add_space(4.0);
             ui.label(RichText::new(if s.format == OutFormat::PngSequence { "Folder" } else { "File" }).size(11.0).color(theme::TEXT_DIM));
-            ui.add(egui::Label::new(RichText::new(s.path.display().to_string()).size(11.0).monospace()).truncate()).on_hover_text(s.path.display().to_string());
+            ui.add(egui::Label::new(RichText::new(s.path.display().to_string()).size(11.0).monospace()).truncate().selectable(true)).on_hover_text(s.path.display().to_string());
             ui.horizontal(|ui| {
                 if ui.button("Choose where to save…").clicked() {
                     let picked = if s.format == OutFormat::PngSequence {
@@ -302,6 +306,7 @@ impl App {
 
         ui.add_space(8.0);
         ui.label(RichText::new("Frames are drawn on the GPU as fast as possible (not in real time), with physics stepped once per video frame, so the result matches playback.").size(10.5).color(theme::TEXT_DIM));
+        self.apply_value_fixes(fixes);
     }
 
     fn render_footer(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

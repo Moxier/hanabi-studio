@@ -204,6 +204,8 @@ impl App {
         };
         let info = node.kind.info();
         let mut changed = false;
+        let nid = id;
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(info.title).strong().size(15.0).color(category_color(info.category)));
@@ -219,13 +221,14 @@ impl App {
                 let Some(v) = node.values.get_mut(pi) else { continue };
                 ui.horizontal(|ui| {
                     match (&spec.kind, v) {
-                        (PKind::Float(min, max, _), PVal::F(x)) => {
-                            let r = ui.add(egui::Slider::new(x, *min..=*max).text(spec.name).logarithmic(*max / min.max(0.001) > 200.0 && *min > 0.0));
+                        (PKind::Float(min, max, d), PVal::F(x)) => {
+                            let r = ui.add(egui::Slider::new(x, *min..=*max).logarithmic(*max / min.max(0.001) > 200.0 && *min > 0.0));
                             changed |= r.changed();
+                            changed |= vlabel!(ui, fixes, spec.name, 0.0, *x, *d, [] |a| crate::ui::fxstack::param_f(a, nid, pi));
                         }
-                        (PKind::Color(_), PVal::C(c)) => {
+                        (PKind::Color(d), PVal::C(c)) => {
                             changed |= ui.color_edit_button_rgb(c).changed();
-                            ui.label(spec.name);
+                            changed |= vlabel!(ui, fixes, spec.name, 0.0, *c, *d, [] |a| crate::ui::fxstack::param_c(a, nid, pi));
                         }
                         (PKind::Choice(opts, _), PVal::I(i)) => {
                             egui::ComboBox::from_label(spec.name).selected_text(opts.get(*i).copied().unwrap_or("?")).show_ui(ui, |ui| {
@@ -247,6 +250,7 @@ impl App {
                 ui.label(RichText::new("No settings.").color(theme::TEXT_DIM));
             }
         });
+        self.apply_value_fixes(fixes);
         if changed {
             self.graph.preset_name = format!("{} (edited)", self.graph.preset_name.trim_end_matches(" (edited)"));
         }

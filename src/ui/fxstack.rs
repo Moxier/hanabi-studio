@@ -6,19 +6,37 @@ use crate::effects::{presets, EffectGraph, ModelLook, Node, NodeKind, PKind, PVa
 use crate::ui::theme;
 use egui::{Color32, RichText};
 
+/// A number parameter of an effect node, for undo.
+pub fn param_f(a: &mut App, id: u32, pi: usize) -> Option<&mut f32> {
+    match a.graph.node_mut(id)?.values.get_mut(pi)? {
+        PVal::F(x) => Some(x),
+        _ => None,
+    }
+}
+
+/// A colour parameter of an effect node, for undo.
+pub fn param_c(a: &mut App, id: u32, pi: usize) -> Option<&mut [f32; 3]> {
+    match a.graph.node_mut(id)?.values.get_mut(pi)? {
+        PVal::C(c) => Some(c),
+        _ => None,
+    }
+}
+
 /// Sliders, colours, choices and toggles for one effect. Returns true when something changed.
-pub fn node_params(ui: &mut egui::Ui, node: &mut Node) -> bool {
+pub fn node_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::ValueFix>) -> bool {
     let info = node.kind.info();
     let mut changed = false;
+    let id = node.id;
     for (pi, spec) in info.params.iter().enumerate() {
         let Some(v) = node.values.get_mut(pi) else { continue };
         ui.horizontal(|ui| match (&spec.kind, v) {
-            (PKind::Float(min, max, _), PVal::F(x)) => {
-                changed |= ui.add(egui::Slider::new(x, *min..=*max).text(spec.name)).changed();
+            (PKind::Float(min, max, d), PVal::F(x)) => {
+                changed |= ui.add(egui::Slider::new(x, *min..=*max)).changed();
+                changed |= vlabel!(ui, fixes, spec.name, 0.0, *x, *d, [] |a| param_f(a, id, pi));
             }
-            (PKind::Color(_), PVal::C(c)) => {
+            (PKind::Color(d), PVal::C(c)) => {
                 changed |= ui.color_edit_button_rgb(c).changed();
-                ui.label(spec.name);
+                changed |= vlabel!(ui, fixes, spec.name, 0.0, *c, *d, [] |a| param_c(a, id, pi));
             }
             (PKind::Choice(opts, _), PVal::I(i)) => {
                 egui::ComboBox::from_id_salt((node.id, pi)).selected_text(opts.get(*i).copied().unwrap_or("?")).show_ui(ui, |ui| {
@@ -222,6 +240,7 @@ impl App {
 
     fn fx_row(&mut self, ui: &mut egui::Ui, id: u32, pos: Option<(usize, usize)>) -> Option<FxAction> {
         let mut action = None;
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let Some(node) = self.graph.node_mut(id) else { return None };
         let info = node.kind.info();
         let open_id = ui.make_persistent_id(("fxrow", id));
@@ -258,12 +277,16 @@ impl App {
                 });
                 state.show_body_unindented(ui, |ui| {
                     ui.label(RichText::new(info.about).size(10.5).color(theme::TEXT_DIM));
-                    if node_params(ui, node) && action.is_none() {
+                    if node_params(ui, node, &mut fixes) && action.is_none() {
                         action = Some(FxAction::Edited);
                     }
                 });
             });
         state.store(ui.ctx());
+        if !fixes.is_empty() {
+            self.apply_value_fixes(fixes);
+            action = action.or(Some(FxAction::Edited));
+        }
         action
     }
 

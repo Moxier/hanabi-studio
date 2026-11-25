@@ -68,6 +68,9 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.button_padding = egui::vec2(8.0, 3.0);
         s.spacing.slider_width = 150.0;
         s.spacing.interact_size.y = 20.0;
+        // Labels are not selectable text (double-clicking a value label resets it; it must not
+        // highlight the word). Places where copying is useful turn it back on with .selectable(true).
+        s.interaction.selectable_labels = false;
     });
     load_fonts(ctx);
 }
@@ -151,14 +154,6 @@ pub const LABEL_COL: f32 = 70.0;
 /// Width of number boxes in the inspector.
 pub const NUM_W: f32 = 56.0;
 
-/// A value label in the fixed-width label column; double-click resets (returns true).
-pub fn field_label(ui: &mut egui::Ui, text: egui::RichText) -> bool {
-    ui.allocate_ui_with_layout(egui::vec2(LABEL_COL, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.set_min_width(LABEL_COL);
-        reset_label(ui, text)
-    })
-    .inner
-}
 
 /// A number box: 56 px wide on a BG0 fill, so it looks editable.
 pub fn num(ui: &mut egui::Ui, dv: egui::DragValue) -> egui::Response {
@@ -194,16 +189,133 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
-/// Double-click a slider or value to put it back to its default (marks the response changed).
-pub fn dbl<T: PartialEq + Copy>(mut r: egui::Response, v: &mut T, default: T) -> egui::Response {
-    if r.double_clicked() && *v != default {
-        *v = default;
-        r.mark_changed();
+/// A value that a value label can reset, copy and paste.
+pub trait Val: Copy + PartialEq {
+    fn text(&self) -> String;
+    fn parse(s: &str) -> Option<Self>;
+    fn same(&self, o: &Self) -> bool {
+        self == o
     }
-    r
 }
 
-/// A label that resets something when double-clicked (for value fields that edit on click).
-pub fn reset_label(ui: &mut egui::Ui, text: egui::RichText) -> bool {
-    ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_text("Double-click to reset").double_clicked()
+fn num_text(v: f32) -> String {
+    let t = format!("{:.3}", v);
+    let t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+    if t == "-0" { "0".into() } else { t }
+}
+
+fn nums(s: &str) -> Vec<f32> {
+    s.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|x| !x.is_empty()).filter_map(|x| x.trim_end_matches(['°', '%']).parse::<f32>().ok()).filter(|v| v.is_finite()).collect()
+}
+
+impl Val for f32 {
+    fn text(&self) -> String {
+        num_text(*self)
+    }
+    fn parse(s: &str) -> Option<Self> {
+        nums(s).first().copied()
+    }
+    fn same(&self, o: &Self) -> bool {
+        (self - o).abs() <= 1e-4 * o.abs().max(1.0)
+    }
+}
+macro_rules! int_val {
+    ($($t:ty),*) => {$(
+        impl Val for $t {
+            fn text(&self) -> String {
+                self.to_string()
+            }
+            fn parse(s: &str) -> Option<Self> {
+                nums(s).first().map(|v| v.round() as $t)
+            }
+        }
+    )*};
+}
+int_val!(i32, u32, usize);
+impl Val for glam::Vec3 {
+    fn text(&self) -> String {
+        format!("{}, {}, {}", num_text(self.x), num_text(self.y), num_text(self.z))
+    }
+    fn parse(s: &str) -> Option<Self> {
+        let v = nums(s);
+        (v.len() >= 3).then(|| glam::Vec3::new(v[0], v[1], v[2]))
+    }
+    fn same(&self, o: &Self) -> bool {
+        (*self - *o).abs().max_element() <= 1e-4 * o.abs().max_element().max(1.0)
+    }
+}
+impl Val for [f32; 3] {
+    fn text(&self) -> String {
+        glam::Vec3::from(*self).text()
+    }
+    fn parse(s: &str) -> Option<Self> {
+        glam::Vec3::parse(s).map(|v| v.to_array())
+    }
+    fn same(&self, o: &Self) -> bool {
+        glam::Vec3::from(*self).same(&glam::Vec3::from(*o))
+    }
+}
+
+/// A value's name that works like a small button: double-click resets it to `default`,
+/// right-click offers reset / copy / paste. It is tinted while the value differs from the
+/// default and flashes for a moment when reset. `width` > 0 gives it a fixed column.
+/// Returns the new value when it was reset or pasted.
+pub fn value_label<T: Val>(ui: &mut egui::Ui, name: &str, width: f32, cur: T, default: T) -> Option<T> {
+    let font = egui::FontId::proportional(11.5);
+    let g = ui.painter().layout_no_wrap(name.to_string(), font.clone(), Color32::WHITE);
+    let w = width.max(g.size().x + 6.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click());
+    let now = ui.input(|i| i.time);
+    let flash_id = resp.id.with("flash");
+    let flashed: Option<f64> = ui.ctx().data(|d| d.get_temp(flash_id));
+    let flashing = flashed.map(|t| now - t < 0.3).unwrap_or(false);
+    if flashing {
+        ui.ctx().request_repaint();
+    }
+    let changed = !cur.same(&default);
+    let hovered = resp.hovered();
+    let text_rect = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - g.size().y * 0.5), g.size()).expand2(egui::vec2(2.0, 1.0));
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter().rect_filled(text_rect, 4.0, BG3);
+    }
+    let col = if flashing {
+        ACCENT
+    } else if changed {
+        if hovered { ACCENT } else { ACCENT.linear_multiply(0.8) }
+    } else if hovered {
+        Color32::from_rgb(225, 228, 236)
+    } else {
+        TEXT_DIM
+    };
+    ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 2.0, rect.center().y - g.size().y * 0.5), g, col);
+    let dtext = default.text();
+    let resp = resp.on_hover_text(format!("Double-click to reset to {dtext} · right-click for more"));
+    let mut out = None;
+    if resp.double_clicked() {
+        out = Some(default);
+    }
+    let clip_id = egui::Id::NULL.with("hanabi_value_clip");
+    resp.context_menu(|ui| {
+        if ui.button(format!("Reset to {dtext}")).on_hover_text("Same as double-clicking the name").clicked() {
+            out = Some(default);
+            ui.close();
+        }
+        if ui.button("Copy value").on_hover_text(cur.text()).clicked() {
+            ui.ctx().copy_text(cur.text());
+            ui.ctx().data_mut(|d| d.insert_temp(clip_id, cur.text()));
+            ui.close();
+        }
+        let clip: Option<String> = ui.ctx().data(|d| d.get_temp(clip_id));
+        let parsed = clip.as_deref().and_then(T::parse);
+        if ui.add_enabled(parsed.is_some(), egui::Button::new("Paste value")).on_hover_text(clip.unwrap_or_else(|| "Copy a value first".into())).clicked() {
+            out = parsed;
+            ui.close();
+        }
+    });
+    if out.is_some() {
+        ui.ctx().data_mut(|d| d.insert_temp(flash_id, now));
+        ui.ctx().request_repaint();
+    }
+    out
 }

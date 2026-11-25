@@ -1012,7 +1012,7 @@ impl App {
                 egui::Grid::new("beats").num_columns(2).spacing(vec2(8.0, 6.0)).show(ui, |ui| {
                     ui.label("Tempo");
                     let mut bpm = self.scene.bpm;
-                    let r = ui.add(egui::DragValue::new(&mut bpm).range(0.0..=400.0).speed(0.1).max_decimals(2).suffix(" BPM")).on_hover_text("Beats per minute of the song; 0 turns the grid off. Double-click to reset.");
+                    let r = ui.add(egui::DragValue::new(&mut bpm).range(0.0..=400.0).speed(0.1).max_decimals(2).suffix(" BPM")).on_hover_text("Beats per minute of the song; 0 turns the grid off.");
                     if r.drag_started() || r.gained_focus() {
                         self.checkpoint();
                     }
@@ -1022,7 +1022,7 @@ impl App {
                     ui.end_row();
                     ui.label("First beat at");
                     let mut off = self.scene.beat_offset;
-                    let r = ui.add(egui::DragValue::new(&mut off).range(-100_000.0..=100_000.0).speed(0.1).max_decimals(2).prefix("frame ")).on_hover_text("The frame where a beat falls, for example the first drum hit. Double-click to reset.");
+                    let r = ui.add(egui::DragValue::new(&mut off).range(-100_000.0..=100_000.0).speed(0.1).max_decimals(2).prefix("frame ")).on_hover_text("The frame where a beat falls, for example the first drum hit.");
                     if r.drag_started() || r.gained_focus() {
                         self.checkpoint();
                     }
@@ -1078,7 +1078,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Amount");
                     ui.add(egui::DragValue::new(&mut self.tl.scale_pct).range(2.0..=1000.0).speed(1.0).suffix(" %"))
-                        .on_hover_text("100 % = unchanged · 200 % = twice as long (slower) · 50 % = half as long (faster). Double-click to reset.");
+                        .on_hover_text("100 % = unchanged · 200 % = twice as long (slower) · 50 % = half as long (faster).");
                     for v in [50.0, 200.0] {
                         if ui.small_button(format!("{v:.0} %")).on_hover_text(format!("Set the amount to {v:.0} % (no shortcut)")).clicked() {
                             self.tl.scale_pct = v;

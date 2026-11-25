@@ -181,7 +181,13 @@ pub struct NodeUi {
     pub preset_menu_at: Option<egui::Pos2>,
 }
 
-#[derive(Clone)]
+/// A reset or pasted value: Undo / Redo call `swap`, which exchanges the value now in the app
+/// with the one it holds (so the same closure works both ways).
+pub struct ValueFix {
+    pub status: String,
+    pub swap: Box<dyn FnMut(&mut App)>,
+}
+
 pub struct Snapshot {
     pub motions: Vec<(u64, Motion)>,
     pub camera: Motion,
@@ -193,6 +199,8 @@ pub struct Snapshot {
     pub label: String,
     pub frame: u32,
     pub at: std::time::Instant,
+    /// A value reset by a value label (not part of the keys), undone by swapping it back.
+    pub value: Option<Box<dyn FnMut(&mut App)>>,
 }
 
 pub enum KeyClip {
@@ -298,6 +306,7 @@ pub struct App {
     pub phys_pending: Option<u64>,
     pub quit_at: Option<Instant>,
     pub layout_width: Option<f32>,
+    pub test_input: Vec<(u64, egui::Event)>,
     /// How the last video / image-sequence render ended (kept so it can't be missed).
     pub last_render: Option<Result<String, String>>,
     pub phys_undo: Vec<crate::ui::phystune_ui::PhysState>,
@@ -384,6 +393,9 @@ pub struct Args {
     /// `--window WxH`: lay the interface out at this width in points (scaling it to fit when the
     /// window manager fixes the window's size), for layout checks.
     pub layout_width: Option<f32>,
+    /// `--test-input "60 click 990 98; 62 click 990 98; 90 key ctrl+z"`: scripted mouse and key
+    /// events at given UI frames, for automated checks of clicks and shortcuts.
+    pub test_input: Option<String>,
 }
 
 impl App {
@@ -492,6 +504,7 @@ impl App {
             phys_pending: None,
             last_render: None,
             layout_width: args.layout_width,
+            test_input: args.test_input.as_deref().map(parse_test_input).unwrap_or_default(),
             quit_at: args.quit_after.map(|s| Instant::now() + std::time::Duration::from_secs_f32(s)),
             phys_undo: Vec::new(),
             phys_redo: Vec::new(),
@@ -630,6 +643,7 @@ impl App {
             label: String::new(),
             frame: self.scene.frame.round().max(0.0) as u32,
             at: std::time::Instant::now(),
+            value: None,
         };
         self.undo.push(snap);
         // the status message the edit shows next names it in the history
@@ -663,6 +677,7 @@ impl App {
             label: String::new(),
             frame: self.scene.frame.round().max(0.0) as u32,
             at: std::time::Instant::now(),
+            value: None,
         }
     }
 
@@ -727,11 +742,28 @@ impl App {
         self.show_history = open && self.show_history;
     }
 
+    /// Record value resets / pastes from value labels: one undo step each, named by its status.
+    pub fn apply_value_fixes(&mut self, fixes: Vec<ValueFix>) {
+        for f in fixes {
+            self.checkpoint();
+            self.label_pending = false;
+            if let Some(s) = self.undo.last_mut() {
+                s.value = Some(f.swap);
+                s.label = f.status.clone();
+            }
+            self.set_status(f.status);
+        }
+    }
+
     pub fn do_undo(&mut self) {
         self.edit_rev += 1;
-        if let Some(s) = self.undo.pop() {
+        if let Some(mut s) = self.undo.pop() {
             let mut cur = self.current_snapshot();
             (cur.label, cur.frame, cur.at) = (s.label.clone(), s.frame, s.at);
+            if let Some(mut sw) = s.value.take() {
+                sw(self);
+                cur.value = Some(sw);
+            }
             self.redo.push(cur);
             self.restore(s);
             self.set_status("Undo");
@@ -739,9 +771,13 @@ impl App {
     }
     pub fn do_redo(&mut self) {
         self.edit_rev += 1;
-        if let Some(s) = self.redo.pop() {
+        if let Some(mut s) = self.redo.pop() {
             let mut cur = self.current_snapshot();
             (cur.label, cur.frame, cur.at) = (s.label.clone(), s.frame, s.at);
+            if let Some(mut sw) = s.value.take() {
+                sw(self);
+                cur.value = Some(sw);
+            }
             self.undo.push(cur);
             self.restore(s);
             self.set_status("Redo");
@@ -1471,16 +1507,27 @@ impl App {
                     ui.add_space(12.0);
                     // workspace tabs
                     for w in Workspace::ALL {
+                        // drawn by hand at a fixed size: egui's button trims its padding by the
+                        // hover outline, which made the selected tab 2 px narrower on hover
                         let sel = self.ws == w;
-                        let col = if sel { Color32::WHITE } else { theme::TEXT_DIM };
-                        let text = RichText::new(w.label()).size(13.5).color(col);
-                        let img = egui::Image::new(w.icon()).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(col);
-                        let b = egui::Button::new((img, text))
-                            .fill(if sel { theme::ACCENT.linear_multiply(0.35) } else { Color32::TRANSPARENT })
-                            .stroke(if sel { egui::Stroke::new(1.0, theme::ACCENT) } else { egui::Stroke::NONE })
-                            .corner_radius(egui::CornerRadius::same(14))
-                            .min_size(egui::vec2(96.0, 26.0));
-                        if ui.add(b).on_hover_text(format!("{} workspace ({})", w.label(), w.key())).clicked() {
+                        let font = egui::FontId::proportional(13.5);
+                        let g = ui.painter().layout_no_wrap(w.label().to_string(), font, Color32::WHITE);
+                        let width = (12.0 + 16.0 + 6.0 + g.size().x + 14.0).max(96.0);
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
+                        let hot = resp.hovered();
+                        let p = ui.painter();
+                        if sel {
+                            p.rect_filled(r, 13.0, theme::ACCENT.linear_multiply(0.35));
+                            p.rect_stroke(r, 13.0, egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+                        } else if hot {
+                            p.rect_filled(r, 13.0, theme::BG3);
+                        }
+                        let col = if sel || hot { Color32::WHITE } else { theme::TEXT_DIM };
+                        let content = 16.0 + 6.0 + g.size().x;
+                        let x0 = r.center().x - content * 0.5;
+                        crate::ui::icons::paint(ui, w.icon(), egui::Rect::from_min_size(egui::pos2(x0, r.top()), egui::vec2(16.0, r.height())), 16.0, col);
+                        ui.painter().galley_with_override_text_color(egui::pos2(x0 + 22.0, r.center().y - g.size().y * 0.5), g, col);
+                        if resp.on_hover_text(format!("{} workspace ({})", w.label(), w.key())).clicked() {
                             self.ws = w;
                         }
                     }
@@ -1662,7 +1709,8 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     let c = if self.status_err { Color32::from_rgb(255, 120, 110) } else { theme::TEXT_DIM };
-                    ui.label(RichText::new(&self.status).size(12.0).color(c));
+                    // status and error messages can be selected and copied
+                    ui.add(egui::Label::new(RichText::new(&self.status).size(12.0).color(c)).selectable(true));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let n: usize = self.scene.models.iter().map(|m| m.physics.as_ref().map(|p| p.body_count()).unwrap_or(0)).sum();
                         let parts = self.renderer.as_ref().map(|r| r.stats.particles).unwrap_or(0);
@@ -1698,7 +1746,7 @@ impl App {
                         ("Ctrl/Shift + click", "Select several bones (view or list)"),
                         ("A / Alt+A / Ctrl+I", "Select all / none / invert bones"),
                         ("Alt+R / Alt+G", "Reset rotation / position of the selected bones"),
-                        ("Double-click", "Reset a slider (or a value's label) to its default"),
+                        ("Double-click a value's name", "Reset it to its default (Ctrl+Z undoes it; right-click: copy / paste)"),
                         ("K", "Toggle auto-key"),
                         ("P", "Motion path of the selected bone (dots = keys)"),
                         ("O", "Onion skin: see-through poses at the previous (blue) and next (orange) keys"),
@@ -1735,6 +1783,8 @@ impl App {
             let port = self.mcp.as_ref().and_then(|m| m.port);
             let calls = self.mcp.as_ref().map(|m| m.calls).unwrap_or(0);
             egui::Window::new("AI connection (MCP)").open(&mut open).collapsible(false).default_width(460.0).show(ctx, |ui| {
+                // addresses, commands and tool names can be selected and copied
+                ui.style_mut().interaction.selectable_labels = true;
                 match port {
                     Some(p) => {
                         ui.label(RichText::new(format!("● Listening on http://127.0.0.1:{p}/mcp")).color(Color32::from_rgb(110, 220, 140)));
@@ -1908,6 +1958,16 @@ impl eframe::App for App {
     }
 
     /// Runs even when the window is hidden: keep screenshot mode moving so it always finishes.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if self.test_input.is_empty() {
+            return;
+        }
+        let f = self.frame_count;
+        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.test_input).into_iter().partition(|(at, _)| *at <= f);
+        self.test_input = later;
+        raw_input.events.extend(now.into_iter().map(|(_, e)| e));
+    }
+
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(w) = self.layout_width.filter(|w| *w > 100.0) {
             // content width in points × zoom = width at zoom 1; pick the zoom that gives `w`
@@ -1997,4 +2057,53 @@ impl App {
 pub fn fmt_speed(s: f32) -> String {
     let t = format!("{s:.2}");
     t.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Parse `--test-input`: "FRAME move X Y; FRAME click X Y; FRAME rclick X Y; FRAME key ctrl+z".
+fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
+    let mut out = Vec::new();
+    for part in s.split(';') {
+        let w: Vec<&str> = part.split_whitespace().collect();
+        let Some(at) = w.first().and_then(|x| x.parse::<u64>().ok()) else { continue };
+        let pos = |i: usize| -> Option<egui::Pos2> { Some(egui::pos2(w.get(i)?.parse().ok()?, w.get(i + 1)?.parse().ok()?)) };
+        match w.get(1).copied() {
+            Some("move") => {
+                if let Some(p) = pos(2) {
+                    out.push((at, egui::Event::PointerMoved(p)));
+                }
+            }
+            Some(b @ ("click" | "rclick")) => {
+                if let Some(p) = pos(2) {
+                    let button = if b == "click" { egui::PointerButton::Primary } else { egui::PointerButton::Secondary };
+                    out.push((at, egui::Event::PointerMoved(p)));
+                    for pressed in [true, false] {
+                        out.push((at, egui::Event::PointerButton { pos: p, button, pressed, modifiers: egui::Modifiers::NONE }));
+                    }
+                }
+            }
+            Some("key") => {
+                let spec = w.get(2).copied().unwrap_or("");
+                let mut modifiers = egui::Modifiers::NONE;
+                let mut name = spec;
+                for m in spec.split('+') {
+                    match m {
+                        "ctrl" => {
+                            modifiers.ctrl = true;
+                            modifiers.command = true;
+                        }
+                        "shift" => modifiers.shift = true,
+                        "alt" => modifiers.alt = true,
+                        k => name = k,
+                    }
+                }
+                if let Some(key) = egui::Key::from_name(&name.to_uppercase()).or_else(|| egui::Key::from_name(name)) {
+                    for pressed in [true, false] {
+                        out.push((at, egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }

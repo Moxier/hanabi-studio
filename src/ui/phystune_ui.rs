@@ -159,7 +159,7 @@ impl App {
                     .collect();
                 egui::Frame::new().fill(Color32::from_rgb(55, 45, 25)).stroke(egui::Stroke::new(1.0, theme::KEY)).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new(format!("⚠ Part of a skirt or hair turned over and stayed there (frame {:.0}): {}", self.scene.frame, parts.join(", "))).color(Color32::from_rgb(255, 225, 160)));
+                    ui.add(egui::Label::new(RichText::new(format!("⚠ Part of a skirt or hair turned over and stayed there (frame {:.0}): {}", self.scene.frame, parts.join(", "))).color(Color32::from_rgb(255, 225, 160))).selectable(true));
                     ui.label(RichText::new("Usually the legs or arms push it up. In Parts, try “no collision” with the legs' group for the upper rows, or let the joints swing further.").size(10.5).color(theme::TEXT_DIM));
                     ui.horizontal(|ui| {
                         if ui.button("⟲ Reset to animation pose").clicked() {
@@ -180,7 +180,7 @@ impl App {
                         Some((_, w)) => w.clone(),
                         None => format!("Parts flew off and were put back on their bones ({} time(s)). If this started after a change, undo it.", blown - self.phys_blowups_seen),
                     };
-                    ui.label(RichText::new(format!("⚠ {text}")).color(Color32::from_rgb(255, 210, 170)));
+                    ui.add(egui::Label::new(RichText::new(format!("⚠ {text}")).color(Color32::from_rgb(255, 210, 170))).selectable(true));
                     ui.horizontal(|ui| {
                         if ui.add_enabled(!self.phys_undo.is_empty(), egui::Button::new("⟲ Undo last change")).clicked() {
                             action = Some(true);
@@ -265,11 +265,15 @@ impl App {
 
     fn physics_global_ui(&mut self, ui: &mut egui::Ui) {
         let dflt = crate::physics::PhysicsCfg::default();
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let c = &mut self.scene.physics_cfg;
         theme::section(ui, "Simulation (live)");
-        theme::dbl(ui.add(egui::Slider::new(&mut c.gravity, 0.0..=300.0).text("Gravity")), &mut c.gravity, dflt.gravity);
         ui.horizontal(|ui| {
-            ui.label("Gravity direction");
+            ui.add(egui::Slider::new(&mut c.gravity, 0.0..=300.0));
+            vlabel!(ui, fixes, "Gravity", 0.0, c.gravity, dflt.gravity, [] |a| Some(&mut a.scene.physics_cfg.gravity));
+        });
+        ui.horizontal(|ui| {
+            vlabel!(ui, fixes, "Gravity direction", 0.0, c.gravity_dir, dflt.gravity_dir, [] |a| Some(&mut a.scene.physics_cfg.gravity_dir));
             for v in c.gravity_dir.iter_mut() {
                 ui.add(egui::DragValue::new(v).speed(0.02).range(-1.0..=1.0));
             }
@@ -289,18 +293,41 @@ impl App {
             .on_hover_text("Follow frame rate: each frame's time is split into sub-steps.\nFixed: the simulation always advances in equal steps, whatever the frame rate.");
         });
         let follow = c.fixed_step <= 0.0;
-        ui.add_enabled(follow, egui::Slider::new(&mut self.scene.stage.physics_substeps, 1..=8).text("Sub-steps per frame"))
-            .on_disabled_hover_text("Used with “Follow frame rate”");
+        ui.horizontal(|ui| {
+            ui.add_enabled(follow, egui::Slider::new(&mut self.scene.stage.physics_substeps, 1..=8)).on_disabled_hover_text("Used with “Follow frame rate”");
+            vlabel!(ui, fixes, "Sub-steps per frame", 0.0, self.scene.stage.physics_substeps, crate::scene::StageSettings::default().physics_substeps, [] |a| Some(&mut a.scene.stage.physics_substeps));
+        });
         let c = &mut self.scene.physics_cfg;
-        theme::dbl(ui.add(egui::Slider::new(&mut c.damping_mul, 0.0..=3.0).text("Damping ×").step_by(0.05)).on_hover_text("Multiplies every part's damping: higher = calmer, less swinging"), &mut c.damping_mul, 1.0);
-        theme::dbl(ui.add(egui::Slider::new(&mut c.spring_mul, 0.0..=4.0).text("Spring stiffness ×").step_by(0.05)).on_hover_text("Multiplies every joint spring: higher = parts spring back to shape faster"), &mut c.spring_mul, 1.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut c.damping_mul, 0.0..=3.0).step_by(0.05)).on_hover_text("Multiplies every part's damping: higher = calmer, less swinging");
+            vlabel!(ui, fixes, "Damping ×", 0.0, c.damping_mul, dflt.damping_mul, [] |a| Some(&mut a.scene.physics_cfg.damping_mul));
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut c.spring_mul, 0.0..=4.0).step_by(0.05)).on_hover_text("Multiplies every joint spring: higher = parts spring back to shape faster");
+            vlabel!(ui, fixes, "Spring stiffness ×", 0.0, c.spring_mul, dflt.spring_mul, [] |a| Some(&mut a.scene.physics_cfg.spring_mul));
+        });
         theme::section(ui, "Wind");
-        theme::dbl(ui.add(egui::Slider::new(&mut c.wind_strength, 0.0..=200.0).text("Strength")), &mut c.wind_strength, 0.0);
-        theme::dbl(ui.add(egui::Slider::new(&mut c.wind_dir, -180.0..=180.0).text("Direction (°)")), &mut c.wind_dir, 0.0);
-        theme::dbl(ui.add(egui::Slider::new(&mut c.wind_gusts, 0.0..=1.0).text("Gusts (noise)")), &mut c.wind_gusts, dflt.wind_gusts);
-        theme::dbl(ui.add(egui::Slider::new(&mut c.air_drag, 0.0..=1.0).text("Air drag")), &mut c.air_drag, 0.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut c.wind_strength, 0.0..=200.0));
+            vlabel!(ui, fixes, "Strength", 0.0, c.wind_strength, dflt.wind_strength, [] |a| Some(&mut a.scene.physics_cfg.wind_strength));
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut c.wind_dir, -180.0..=180.0));
+            vlabel!(ui, fixes, "Direction (°)", 0.0, c.wind_dir, dflt.wind_dir, [] |a| Some(&mut a.scene.physics_cfg.wind_dir));
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut c.wind_gusts, 0.0..=1.0));
+            vlabel!(ui, fixes, "Gusts (noise)", 0.0, c.wind_gusts, dflt.wind_gusts, [] |a| Some(&mut a.scene.physics_cfg.wind_gusts));
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut c.air_drag, 0.0..=1.0));
+            vlabel!(ui, fixes, "Air drag", 0.0, c.air_drag, dflt.air_drag, [] |a| Some(&mut a.scene.physics_cfg.air_drag));
+        });
         theme::section(ui, "Stability");
-        theme::dbl(ui.add(egui::Slider::new(&mut c.max_speed, 20.0..=1000.0).logarithmic(true).text("Speed limit")), &mut c.max_speed, dflt.max_speed);
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut c.max_speed, 20.0..=1000.0).logarithmic(true));
+            vlabel!(ui, fixes, "Speed limit", 0.0, c.max_speed, dflt.max_speed, [] |a| Some(&mut a.scene.physics_cfg.max_speed));
+        });
         ui.horizontal(|ui| {
             ui.label("After a sudden big move");
             egui::ComboBox::from_id_salt("bigmove")
@@ -315,8 +342,15 @@ impl App {
                     ui.selectable_value(&mut c.big_move, BigMove::Off, "Do nothing");
                 });
         });
-        theme::dbl(ui.add(egui::Slider::new(&mut c.big_move_dist, 0.5..=30.0).text("Big move = more than (units/frame)")), &mut c.big_move_dist, dflt.big_move_dist);
-        theme::dbl(ui.add(egui::Slider::new(&mut c.settle_steps, 0..=200).text("Settle steps after a jump")), &mut c.settle_steps, dflt.settle_steps);
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut c.big_move_dist, 0.5..=30.0));
+            vlabel!(ui, fixes, "Big move = more than (units/frame)", 0.0, c.big_move_dist, dflt.big_move_dist, [] |a| Some(&mut a.scene.physics_cfg.big_move_dist));
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut c.settle_steps, 0..=200));
+            vlabel!(ui, fixes, "Settle steps after a jump", 0.0, c.settle_steps, dflt.settle_steps, [] |a| Some(&mut a.scene.physics_cfg.settle_steps));
+        });
+        self.apply_value_fixes(fixes);
         ui.horizontal(|ui| {
             if ui.button("Defaults").on_hover_text("Scene physics settings back to their defaults (part tweaks stay)").clicked() {
                 self.scene.physics_cfg = Default::default();
@@ -591,6 +625,8 @@ impl App {
             }
         });
         theme::section(ui, "Shape and weight");
+        // value names reset to the model's own value (through the physics undo, like any edit)
+        let b0 = base.clone().unwrap_or_else(|| orig.clone());
         egui::Grid::new(("body_grid", i)).num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
             ui.label("Shape");
             egui::ComboBox::from_id_salt(("shape", i))
@@ -608,7 +644,10 @@ impl App {
                     }
                 });
             ui.end_row();
-            ui.label("Size");
+            if let Some(v) = theme::value_label(ui, "Size", 0.0, rb.size, b0.size) {
+                rb.size = v.max(Vec3::splat(0.01));
+                changed = true;
+            }
             ui.horizontal(|ui| {
                 if vec3_edit(ui, &mut rb.size, 0.01, false) {
                     // A zero or negative size breaks the engine (only checked when edited, so
@@ -618,15 +657,18 @@ impl App {
                 }
             });
             ui.end_row();
-            for (label, v, min, max, tip) in [
-                ("Mass", &mut rb.mass, 0.001, 100.0, "Heavier parts push lighter ones and swing more slowly"),
-                ("Move damping", &mut rb.linear_damping, 0.0, 0.999, "0 = moves freely, 1 = stops almost at once"),
-                ("Turn damping", &mut rb.angular_damping, 0.0, 0.999, "0 = swings freely, 1 = barely swings"),
-                ("Bounce", &mut rb.restitution, 0.0, 1.0, "How much it bounces off other parts"),
-                ("Friction", &mut rb.friction, 0.0, 2.0, "How much it grips when sliding against other parts"),
+            for (label, v, d, min, max, tip) in [
+                ("Mass", &mut rb.mass, b0.mass, 0.001, 100.0, "Heavier parts push lighter ones and swing more slowly"),
+                ("Move damping", &mut rb.linear_damping, b0.linear_damping, 0.0, 0.999, "0 = moves freely, 1 = stops almost at once"),
+                ("Turn damping", &mut rb.angular_damping, b0.angular_damping, 0.0, 0.999, "0 = swings freely, 1 = barely swings"),
+                ("Bounce", &mut rb.restitution, b0.restitution, 0.0, 1.0, "How much it bounces off other parts"),
+                ("Friction", &mut rb.friction, b0.friction, 0.0, 2.0, "How much it grips when sliding against other parts"),
             ] {
-                ui.label(label).on_hover_text(tip);
-                if ui.add(egui::DragValue::new(v).speed(0.005).range(min..=max).clamp_existing_to_range(false).max_decimals(3)).changed() {
+                if let Some(x) = theme::value_label(ui, label, 0.0, *v, d) {
+                    *v = x;
+                    changed = true;
+                }
+                if ui.add(egui::DragValue::new(v).speed(0.005).range(min..=max).clamp_existing_to_range(false).max_decimals(3)).on_hover_text(tip).changed() {
                     changed = true;
                 }
                 ui.end_row();
@@ -663,25 +705,27 @@ impl App {
         ui.label(RichText::new(&j.name).strong().size(14.0));
         ui.label(RichText::new(format!("joins {a_name} ↔ {b_name}")).size(10.5).color(theme::TEXT_DIM));
         ui.label(RichText::new("Same min and max locks an axis; min bigger than max leaves it free.").size(10.5).color(theme::TEXT_DIM));
+        // value names reset to the model's own value (turn limits shown in degrees)
+        let j0 = base.clone().unwrap_or_else(|| orig.clone());
+        let deg = |v: Vec3| Vec3::new(v.x.to_degrees(), v.y.to_degrees(), v.z.to_degrees());
+        let rad = |v: Vec3| Vec3::new(v.x.to_radians(), v.y.to_radians(), v.z.to_radians());
         egui::Grid::new(("joint_grid", i)).num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
-            ui.label("Move min");
-            ui.horizontal(|ui| changed |= vec3_edit(ui, &mut j.lin_min, 0.01, false));
-            ui.end_row();
-            ui.label("Move max");
-            ui.horizontal(|ui| changed |= vec3_edit(ui, &mut j.lin_max, 0.01, false));
-            ui.end_row();
-            ui.label("Turn min (°)");
-            ui.horizontal(|ui| changed |= vec3_edit(ui, &mut j.ang_min, 0.5, true));
-            ui.end_row();
-            ui.label("Turn max (°)");
-            ui.horizontal(|ui| changed |= vec3_edit(ui, &mut j.ang_max, 0.5, true));
-            ui.end_row();
-            ui.label("Move spring");
-            ui.horizontal(|ui| changed |= vec3_edit(ui, &mut j.spring_lin, 0.5, false));
-            ui.end_row();
-            ui.label("Turn spring");
-            ui.horizontal(|ui| changed |= vec3_edit(ui, &mut j.spring_ang, 0.5, false));
-            ui.end_row();
+            for (label, v, d, speed, is_deg) in [
+                ("Move min", &mut j.lin_min, j0.lin_min, 0.01, false),
+                ("Move max", &mut j.lin_max, j0.lin_max, 0.01, false),
+                ("Turn min (°)", &mut j.ang_min, j0.ang_min, 0.5, true),
+                ("Turn max (°)", &mut j.ang_max, j0.ang_max, 0.5, true),
+                ("Move spring", &mut j.spring_lin, j0.spring_lin, 0.5, false),
+                ("Turn spring", &mut j.spring_ang, j0.spring_ang, 0.5, false),
+            ] {
+                let (shown, dshown) = if is_deg { (deg(*v), deg(d)) } else { (*v, d) };
+                if let Some(x) = theme::value_label(ui, label, 0.0, shown, dshown) {
+                    *v = if is_deg { rad(x) } else { x };
+                    changed = true;
+                }
+                ui.horizontal(|ui| changed |= vec3_edit(ui, v, speed, is_deg));
+                ui.end_row();
+            }
         });
         let tweaked = base.as_ref() != Some(&orig);
         if ui.add_enabled(tweaked, egui::Button::new("Revert this joint")).clicked() {

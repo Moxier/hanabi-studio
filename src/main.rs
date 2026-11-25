@@ -40,11 +40,13 @@ mod ui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
-    let mut args = app::Args { screenshot: None, mcp_stdio: false, mcp_port: 7860, workspace: None, files: Vec::new(), preset: None, no_demo: false, sample: false, home: false, frame: None, show: None, quit_after: None, layout_width: None };
+    let mut args = app::Args { screenshot: None, mcp_stdio: false, mcp_port: 7860, workspace: None, files: Vec::new(), preset: None, no_demo: false, sample: false, home: false, frame: None, show: None, quit_after: None, layout_width: None, test_input: None };
     let mut window: Option<[f32; 2]> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
+            // scripted input for automated checks (see app::parse_test_input)
+            "--test-input" => args.test_input = it.next(),
             // window size in points, for layout checks: --window 1280x800
             "--window" => {
                 window = it.next().and_then(|s| {
