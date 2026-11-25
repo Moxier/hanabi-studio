@@ -56,7 +56,7 @@ cargo build --release
 ```
 
 Options: `--mcp-stdio`, `--mcp-port N` (0 = off), `--workspace animation|effects|color|render`,
-`--preset "Water Stage"`, `--empty`, `--screenshot out.png`, `--frame N`, `--show credits|video-help|physics|mcp`,
+`--preset "Water Stage"`, `--empty`, `--screenshot out.png`, `--window 1280x800`, `--frame N`, `--show credits|video-help|physics|mcp`,
 `--selftest <folder>`, `--resave old.hproj new.hproj`.
 
 Builds for Linux and Windows are made by `.github/workflows/build.yml` when the project is pushed to GitHub (tags like `v0.2.0` become releases).

@@ -297,6 +297,7 @@ pub struct App {
     /// A model whose part changes still need a rebuild (done when the mouse is released).
     pub phys_pending: Option<u64>,
     pub quit_at: Option<Instant>,
+    pub layout_width: Option<f32>,
     /// How the last video / image-sequence render ended (kept so it can't be missed).
     pub last_render: Option<Result<String, String>>,
     pub phys_undo: Vec<crate::ui::phystune_ui::PhysState>,
@@ -380,6 +381,9 @@ pub struct Args {
     pub show: Option<String>,
     /// `--quit-after S`: close by itself after S seconds (for automated tests, e.g. of MCP).
     pub quit_after: Option<f32>,
+    /// `--window WxH`: lay the interface out at this width in points (scaling it to fit when the
+    /// window manager fixes the window's size), for layout checks.
+    pub layout_width: Option<f32>,
 }
 
 impl App {
@@ -487,6 +491,7 @@ impl App {
             phys_list_joints: false,
             phys_pending: None,
             last_render: None,
+            layout_width: args.layout_width,
             quit_at: args.quit_after.map(|s| Instant::now() + std::time::Duration::from_secs_f32(s)),
             phys_undo: Vec::new(),
             phys_redo: Vec::new(),
@@ -1903,6 +1908,14 @@ impl eframe::App for App {
 
     /// Runs even when the window is hidden: keep screenshot mode moving so it always finishes.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(w) = self.layout_width.filter(|w| *w > 100.0) {
+            // content width in points × zoom = width at zoom 1; pick the zoom that gives `w`
+            let base = ctx.content_rect().width() * ctx.zoom_factor();
+            let z = (base / w).clamp(0.3, 3.0);
+            if (ctx.zoom_factor() - z).abs() > 0.005 {
+                ctx.set_zoom_factor(z);
+            }
+        }
         self.logic_impl(ctx, frame);
     }
 

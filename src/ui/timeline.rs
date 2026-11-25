@@ -1071,149 +1071,219 @@ impl App {
     }
 
     fn transport(&mut self, ui: &mut egui::Ui) {
-        // Wraps onto a second line when the timeline is narrow (e.g. right panel full height).
+        use crate::ui::icons;
+        // Below about 1400 px the play options and the right-hand group fold into a ⋯ menu.
+        let compact = ui.available_width() < 1380.0;
         ui.horizontal_wrapped(|ui| {
-            // Tighter spacing so everything fits in a 1280-wide window.
             ui.spacing_mut().item_spacing.x = 4.0;
-            let big = |s: &str| RichText::new(s).size(15.0);
-            if ui.button(big("⏮")).on_hover_text("Go to start (Home)").clicked() {
+            ui.set_min_height(30.0);
+            // 1. Playback
+            if icons::icon_button(ui, icons::SKIP_START, "Go to start (Home)", false).clicked() {
                 self.scene.set_frame(self.scene.play_start as f32);
                 self.scene.force_reset_physics();
             }
-            if ui.button(big("⏪")).on_hover_text("Previous key (↓)").clicked() {
+            if icons::icon_button(ui, icons::PREV_KEY, "Previous key (↓)", false).clicked() {
                 self.jump_key(false);
             }
-            let playing = self.scene.playing;
-            let play = egui::Button::new(big(if playing { "⏸" } else { "▶" }).color(Color32::WHITE)).fill(theme::ACCENT.linear_multiply(0.8)).min_size(vec2(40.0, 22.0));
-            if ui.add(play).on_hover_text("Play / pause (Space)").clicked() {
-                self.toggle_play();
+            {
+                // the one filled button of the bar
+                let playing = self.scene.playing;
+                let (r, resp) = ui.allocate_exact_size(vec2(32.0, icons::BUTTON), Sense::click());
+                let fill = if resp.hovered() { theme::ACCENT } else { theme::ACCENT.linear_multiply(0.85) };
+                ui.painter().rect_filled(r, theme::RADIUS, fill);
+                icons::paint(ui, if playing { icons::PAUSE } else { icons::PLAY }, r, icons::ICON, Color32::WHITE);
+                if resp.on_hover_text("Play / pause (Space)").clicked() {
+                    self.toggle_play();
+                }
             }
-            if ui.button(big("⏹")).on_hover_text("Stop").clicked() {
+            if icons::icon_button(ui, icons::STOP, "Stop: back to the start of the range (no shortcut)", false).clicked() {
                 self.stop();
             }
-            if ui.button(big("⏩")).on_hover_text("Next key (↑)").clicked() {
+            if icons::icon_button(ui, icons::NEXT_KEY, "Next key (↑)", false).clicked() {
                 self.jump_key(true);
             }
-            if ui.button(big("⏭")).on_hover_text("Go to end").clicked() {
+            if icons::icon_button(ui, icons::SKIP_END, "Go to end (End)", false).clicked() {
                 self.scene.set_frame(self.scene.end_frame() as f32);
             }
-            ui.separator();
+            theme::toolbar_sep(ui);
+            // 2. Time
             let mut f = self.scene.frame.round() as i32;
-            ui.label("Frame");
-            if ui.add(egui::DragValue::new(&mut f).range(0..=1_000_000)).changed() {
+            if ui.add(egui::DragValue::new(&mut f).range(0..=1_000_000)).on_hover_text("Current frame (← / → step one frame)").changed() {
                 self.scene.set_frame(f as f32);
             }
             ui.label(RichText::new(format!("{:.2}s", self.scene.frame / self.scene.fps)).monospace().color(theme::TEXT_DIM));
-            ui.separator();
-            ui.label("Range");
-            ui.add(egui::DragValue::new(&mut self.scene.play_start).range(0..=1_000_000));
-            ui.label("–");
+            theme::toolbar_sep(ui);
+            // 3. Range
+            ui.add(egui::DragValue::new(&mut self.scene.play_start).range(0..=1_000_000)).on_hover_text("Play range: first frame");
+            ui.label(RichText::new("–").color(theme::TEXT_DIM));
             let end_max = 1_000_000u32;
-            ui.add(egui::DragValue::new(&mut self.scene.play_end).range(self.scene.play_start..=end_max));
-            if ui.small_button("Fit").on_hover_text("Range = whole animation").clicked() {
+            ui.add(egui::DragValue::new(&mut self.scene.play_end).range(self.scene.play_start..=end_max)).on_hover_text("Play range: last frame");
+            if icons::icon_button(ui, icons::FIT_RANGE, "Fit: range = whole animation (no shortcut)", false).clicked() {
                 self.scene.play_start = 0;
                 self.scene.play_end = self.scene.end_frame().max(30);
             }
-            ui.toggle_value(&mut self.scene.loop_play, "🔁");
-            ui.toggle_value(&mut self.tl.follow, "Follow").on_hover_text("Keep the playhead in view when the frame changes");
-            let speed = self.scene.speed;
-            let slow = (speed - 1.0).abs() > 1e-3;
-            let label = RichText::new(format!("{}×", crate::app::fmt_speed(speed)));
-            let mut pick: Option<f32> = None;
-            egui::ComboBox::from_id_salt("speed")
-                .width(48.0)
-                .selected_text(if slow { label.color(theme::KEY) } else { label })
-                .show_ui(ui, |ui| {
-                    ui.label(RichText::new("Preview speed. The song is muted when it isn't 1×; videos always render at full speed.").size(11.0).color(theme::TEXT_DIM));
-                    for v in [0.25f32, 0.5, 1.0] {
-                        if ui.selectable_label((speed - v).abs() < 1e-3, format!("{}×", crate::app::fmt_speed(v))).clicked() {
-                            pick = Some(v);
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Playback speed: 0.25×, 0.5× or 1× (no shortcut). The song is muted when it isn't 1×.");
-            if let Some(v) = pick {
-                self.set_speed(v);
+            theme::toolbar_sep(ui);
+            // 4. Play options (folded into ⋯ when narrow)
+            if !compact {
+                self.play_options(ui);
+                theme::toolbar_sep(ui);
             }
-            ui.toggle_value(&mut self.scene.audio_scrub, "♪ Frame")
-                .on_hover_text("Play WAV with frame: while stopped, each frame you move to (arrow keys, clicking or dragging the timeline) plays that frame's bit of the song. Handy for lip-sync and beat timing.");
-            egui::ComboBox::from_id_salt("fps")
-                .width(92.0)
-                .selected_text(format!("Anim {} fps", self.scene.fps))
-                .show_ui(ui, |ui| {
-                    ui.label(RichText::new("Keyframe rate of the animation. VMD dances and cameras are made at 30 fps: keep 30 for them, or they play faster or slower.\nThe video's frame rate is set separately on the Render page.").size(11.0).color(theme::TEXT_DIM));
-                    for v in [24.0, 30.0, 60.0] {
-                        let label = if v == 30.0 { "30 fps (VMD standard)".to_string() } else { format!("{v} fps") };
-                        ui.selectable_value(&mut self.scene.fps, v, label);
-                    }
-                })
-                .response
-                .on_hover_text("Animation frame rate (keyframes per second). The video frame rate is chosen on the Render page.");
-            ui.separator();
-            if ui.add(egui::Button::new(RichText::new("◆ Key").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Register key (Enter)").clicked() {
-                self.register_selected();
+            // 5. Keys
+            {
+                let (r, resp) = ui.allocate_exact_size(vec2(66.0, icons::BUTTON), Sense::click());
+                let fill = if resp.hovered() { theme::KEY } else { theme::KEY.linear_multiply(0.92) };
+                ui.painter().rect_filled(r, theme::RADIUS, fill);
+                icons::paint(ui, icons::KEY, Rect::from_min_size(r.min + vec2(8.0, 0.0), vec2(icons::ICON, r.height())), 14.0, Color32::BLACK);
+                ui.painter().text(pos2(r.left() + 8.0 + icons::ICON + 6.0, r.center().y), egui::Align2::LEFT_CENTER, "Key", egui::FontId::proportional(13.0), Color32::BLACK);
+                if resp.on_hover_text("Register key (Enter)").clicked() {
+                    self.register_selected();
+                }
             }
-            if ui.add_enabled(!self.sel_keys.is_empty(), egui::Button::new("🗑")).on_hover_text("Delete selected keys (Del)").clicked() {
+            if ui.add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::TRASH, "Delete selected keys (Del)", false)).inner.clicked() {
                 self.delete_selected_keys();
             }
-            if ui.button("🗐").on_hover_text("Copy keys / pose (Ctrl+C)").clicked() {
+            if icons::icon_button(ui, icons::COPY, "Copy keys / pose (Ctrl+C)", false).clicked() {
                 self.copy_keys_or_pose();
             }
-            if ui.button("📋").on_hover_text("Paste at playhead (Ctrl+V)").clicked() {
+            if icons::icon_button(ui, icons::PASTE, "Paste at playhead (Ctrl+V)", false).clicked() {
                 self.paste_keys_or_pose(false);
             }
-            if ui.button("⇋").on_hover_text("Paste mirrored (Ctrl+Shift+V)").clicked() {
+            if icons::icon_button(ui, icons::PASTE_MIRROR, "Paste mirrored (Ctrl+Shift+V)", false).clicked() {
                 self.paste_keys_or_pose(true);
             }
-            if ui.add_enabled(!self.sel_keys.is_empty(), egui::Button::new("↔")).on_hover_text("Scale the selected keys' timing around the playhead (Alt+S). You can also drag the ends of the bar above the selected keys.").clicked() {
+            if ui
+                .add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::SCALE_TIME, "Scale the selected keys' timing around the playhead (Alt+S). You can also drag the ends of the bar above the selected keys.", self.tl.scale_open))
+                .inner
+                .clicked()
+            {
                 self.tl.scale_open = true;
             }
-            ui.separator();
-            // Curve given to new keys: one dropdown showing each curve's shape and name.
-            let presets = Curve::presets();
-            let cur_name = presets.iter().find(|(_, c)| *c == self.default_curve).map(|(n, _)| *n).unwrap_or("Custom");
-            let tip = "Curve given to new keys: how the motion eases into each key (no shortcut). Change existing keys with right-click → Set curve, or in the inspector.";
-            let mut pick: Option<Curve> = None;
-            egui::ComboBox::from_id_salt("new_key_curve")
-                .width(96.0)
-                .selected_text(cur_name)
-                .icon({
-                    let c = self.default_curve;
-                    move |ui: &egui::Ui, rect: Rect, _visuals: &egui::style::WidgetVisuals, _open: bool| {
-                        // a small drawing of the chosen curve instead of the arrow
-                        let r = Rect::from_center_size(rect.center(), vec2(rect.width().max(12.0), rect.height().max(10.0)));
-                        let pts: Vec<egui::Pos2> = (0..=12).map(|i| {
-                            let x = i as f32 / 12.0;
-                            pos2(r.left() + x * r.width(), r.bottom() - c.eval(x).clamp(-0.1, 1.1) * r.height())
-                        }).collect();
-                        ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6, theme::KEY)));
-                    }
-                })
-                .show_ui(ui, |ui| {
-                    ui.set_min_width(150.0);
-                    for (n, c) in presets {
-                        let on = self.default_curve == c;
-                        if crate::ui::anim::curve_choice(ui, c, on, n).on_hover_text(format!("New keys use the “{n}” curve (no shortcut)")).clicked() {
-                            pick = Some(c);
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(tip);
-            if let Some(c) = pick {
-                self.default_curve = c;
-                let n = presets.iter().find(|(_, x)| *x == c).map(|(n, _)| *n).unwrap_or("Custom");
-                self.set_status(format!("New keys will use the “{n}” curve"));
-            }
+            theme::toolbar_sep(ui);
+            // 6. Curve given to new keys: one dropdown showing each curve's shape and name.
+            self.new_key_curve(ui);
+            // 7. Right side: snap, zoom, fps (or the ⋯ menu when narrow)
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().slider_width = (ui.available_width() - 30.0).clamp(30.0, 110.0);
-                if ui.available_width() > 60.0 {
-                    ui.add(egui::Slider::new(&mut self.tl.px_per_frame, 0.6..=40.0).logarithmic(true).show_value(false).text("🔍"))
-                        .on_hover_text("Timeline zoom (Ctrl+wheel)");
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if compact {
+                    let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping, zoom and animation fps (no shortcut)", false);
+                    egui::Popup::menu(&more).show(|ui| {
+                        ui.set_min_width(230.0);
+                        ui.label(RichText::new("Playback").size(11.0).color(theme::TEXT_DIM));
+                        ui.horizontal(|ui| self.play_options(ui));
+                        ui.separator();
+                        ui.label(RichText::new("Timeline").size(11.0).color(theme::TEXT_DIM));
+                        ui.horizontal(|ui| {
+                            icons::icon_toggle(ui, &mut self.tl.snap, icons::SNAP, "Snap dragged keys to markers and beats (hold Shift while dragging to turn it off)");
+                            self.zoom_slider(ui, 120.0);
+                        });
+                        self.fps_combo(ui);
+                    });
+                } else {
+                    self.fps_combo(ui);
+                    let w = (ui.available_width() - 40.0).clamp(30.0, 110.0);
+                    self.zoom_slider(ui, w);
+                    icons::icon_toggle(ui, &mut self.tl.snap, icons::SNAP, "Snap dragged keys to markers and beats (hold Shift while dragging to turn it off)");
                 }
             });
         });
+    }
+
+    /// Loop, follow, speed and "play WAV with frame".
+    fn play_options(&mut self, ui: &mut egui::Ui) {
+        use crate::ui::icons;
+        icons::icon_toggle(ui, &mut self.scene.loop_play, icons::LOOP, "Loop playback over the play range (no shortcut)");
+        icons::icon_toggle(ui, &mut self.tl.follow, icons::FOLLOW, "Follow: keep the playhead in view when the frame changes (no shortcut)");
+        let speed = self.scene.speed;
+        let slow = (speed - 1.0).abs() > 1e-3;
+        let label = RichText::new(format!("{}×", crate::app::fmt_speed(speed)));
+        let mut pick: Option<f32> = None;
+        egui::ComboBox::from_id_salt("speed")
+            .width(48.0)
+            .selected_text(if slow { label.color(theme::KEY) } else { label })
+            .show_ui(ui, |ui| {
+                ui.label(RichText::new("Preview speed. The song is muted when it isn't 1×; videos always render at full speed.").size(11.0).color(theme::TEXT_DIM));
+                for v in [0.25f32, 0.5, 1.0] {
+                    if ui.selectable_label((speed - v).abs() < 1e-3, format!("{}×", crate::app::fmt_speed(v))).clicked() {
+                        pick = Some(v);
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Playback speed: 0.25×, 0.5× or 1× (no shortcut). The song is muted when it isn't 1×.");
+        if let Some(v) = pick {
+            self.set_speed(v);
+        }
+        icons::icon_toggle(
+            ui,
+            &mut self.scene.audio_scrub,
+            icons::AUDIO_SCRUB,
+            "Play WAV with frame: while stopped, each frame you move to (arrow keys, clicking or dragging the timeline) plays that frame's bit of the song. Handy for lip-sync and beat timing. (no shortcut)",
+        );
+    }
+
+    /// Animation frame rate (a rarely changed setting).
+    fn fps_combo(&mut self, ui: &mut egui::Ui) {
+        egui::ComboBox::from_id_salt("fps")
+            .width(64.0)
+            .selected_text(format!("{} fps", self.scene.fps))
+            .show_ui(ui, |ui| {
+                ui.label(RichText::new("Keyframe rate of the animation. VMD dances and cameras are made at 30 fps: keep 30 for them, or they play faster or slower.\nThe video's frame rate is set separately on the Render page.").size(11.0).color(theme::TEXT_DIM));
+                for v in [24.0, 30.0, 60.0] {
+                    let label = if v == 30.0 { "30 fps (VMD standard)".to_string() } else { format!("{v} fps") };
+                    ui.selectable_value(&mut self.scene.fps, v, label);
+                }
+            })
+            .response
+            .on_hover_text("Animation frame rate (keyframes per second; no shortcut). The video frame rate is chosen on the Render page.");
+    }
+
+    /// Timeline zoom slider with the zoom icon.
+    fn zoom_slider(&mut self, ui: &mut egui::Ui, width: f32) {
+        ui.spacing_mut().slider_width = width;
+        ui.add(egui::Slider::new(&mut self.tl.px_per_frame, 0.6..=40.0).logarithmic(true).show_value(false)).on_hover_text("Timeline zoom (Ctrl+wheel)");
+        let (r, _) = ui.allocate_exact_size(vec2(16.0, crate::ui::icons::BUTTON), Sense::hover());
+        crate::ui::icons::paint(ui, crate::ui::icons::ZOOM, r, 14.0, theme::TEXT_DIM);
+    }
+
+    /// The dropdown for the curve new keys get; it draws the chosen curve instead of an arrow.
+    fn new_key_curve(&mut self, ui: &mut egui::Ui) {
+        let presets = Curve::presets();
+        let cur_name = presets.iter().find(|(_, c)| *c == self.default_curve).map(|(n, _)| *n).unwrap_or("Custom");
+        let tip = "Curve given to new keys: how the motion eases into each key (no shortcut). Change existing keys with right-click → Set curve, or in the inspector.";
+        let mut pick: Option<Curve> = None;
+        egui::ComboBox::from_id_salt("new_key_curve")
+            .width(96.0)
+            .selected_text(cur_name)
+            .icon({
+                let c = self.default_curve;
+                move |ui: &egui::Ui, rect: Rect, _visuals: &egui::style::WidgetVisuals, _open: bool| {
+                    // a small drawing of the chosen curve instead of the arrow
+                    let r = Rect::from_center_size(rect.center(), vec2(rect.width().max(12.0), rect.height().max(10.0)));
+                    let pts: Vec<egui::Pos2> = (0..=12)
+                        .map(|i| {
+                            let x = i as f32 / 12.0;
+                            pos2(r.left() + x * r.width(), r.bottom() - c.eval(x).clamp(-0.1, 1.1) * r.height())
+                        })
+                        .collect();
+                    ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6, theme::KEY)));
+                }
+            })
+            .show_ui(ui, |ui| {
+                ui.set_min_width(150.0);
+                for (n, c) in presets {
+                    let on = self.default_curve == c;
+                    if crate::ui::anim::curve_choice(ui, c, on, n).on_hover_text(format!("New keys use the “{n}” curve (no shortcut)")).clicked() {
+                        pick = Some(c);
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text(tip);
+        if let Some(c) = pick {
+            self.default_curve = c;
+            let n = presets.iter().find(|(_, x)| *x == c).map(|(n, _)| *n).unwrap_or("Custom");
+            self.set_status(format!("New keys will use the “{n}” curve"));
+        }
     }
 }

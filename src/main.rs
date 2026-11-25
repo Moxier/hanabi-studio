@@ -40,10 +40,18 @@ mod ui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
-    let mut args = app::Args { screenshot: None, mcp_stdio: false, mcp_port: 7860, workspace: None, files: Vec::new(), preset: None, no_demo: false, sample: false, home: false, frame: None, show: None, quit_after: None };
+    let mut args = app::Args { screenshot: None, mcp_stdio: false, mcp_port: 7860, workspace: None, files: Vec::new(), preset: None, no_demo: false, sample: false, home: false, frame: None, show: None, quit_after: None, layout_width: None };
+    let mut window: Option<[f32; 2]> = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
+            // window size in points, for layout checks: --window 1280x800
+            "--window" => {
+                window = it.next().and_then(|s| {
+                    let (w, h) = s.split_once('x')?;
+                    Some([w.trim().parse().ok()?, h.trim().parse().ok()?])
+                });
+            }
             "--screenshot" => args.screenshot = it.next().map(PathBuf::from),
             "--mcp-stdio" => args.mcp_stdio = true,
             "--mcp-port" => args.mcp_port = it.next().and_then(|s| s.parse().ok()).unwrap_or(7860),
@@ -102,6 +110,7 @@ fn main() -> eframe::Result<()> {
             other => args.files.push(PathBuf::from(other)),
         }
     }
+    args.layout_width = window.map(|w| w[0]);
     // Screenshot mode must draw even when no one is looking. Wayland compositors may stop sending
     // frames to a window that is hidden, so use X11 (XWayland) for it when available.
     if (args.screenshot.is_some() || args.quit_after.is_some()) && std::env::var_os("DISPLAY").is_some() {
@@ -109,7 +118,7 @@ fn main() -> eframe::Result<()> {
     }
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Hanabi Studio")
-        .with_inner_size([1600.0, 940.0])
+        .with_inner_size(window.unwrap_or([1600.0, 940.0]))
         .with_min_inner_size([1000.0, 640.0])
         .with_drag_and_drop(true);
     if args.screenshot.is_some() || args.quit_after.is_some() {
