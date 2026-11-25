@@ -30,6 +30,7 @@ mod motionbin;
 mod physics;
 mod phystune;
 mod prefs;
+mod uistate;
 mod project;
 mod render;
 mod scene;
@@ -119,11 +120,22 @@ fn main() -> eframe::Result<()> {
     if (args.screenshot.is_some() || args.quit_after.is_some()) && std::env::var_os("DISPLAY").is_some() {
         std::env::remove_var("WAYLAND_DISPLAY");
     }
+    let (ui_state, _) = uistate::load();
+    let size = window.or(ui_state.window_size).unwrap_or([1600.0, 940.0]);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Hanabi Studio")
-        .with_inner_size(window.unwrap_or([1600.0, 940.0]))
+        .with_inner_size(size)
         .with_min_inner_size([1000.0, 640.0])
         .with_drag_and_drop(true);
+    if window.is_none() {
+        // where the window was left (checked against the screen after the first frames)
+        if let Some(p) = ui_state.window_pos {
+            viewport = viewport.with_position(p);
+        }
+        if ui_state.maximized {
+            viewport = viewport.with_maximized(true);
+        }
+    }
     if args.screenshot.is_some() || args.quit_after.is_some() {
         // Never take focus from what the person is doing; on Windows also stay behind other
         // windows (a covered window still draws there).

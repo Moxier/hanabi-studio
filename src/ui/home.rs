@@ -33,26 +33,6 @@ pub fn config_dir() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("hanabi-studio")
 }
 
-/// Window layout choices remembered between sessions.
-#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
-pub struct Layout {
-    /// Animation page: the right panel runs the full height, beside the timeline.
-    #[serde(default)]
-    pub inspector_full: bool,
-}
-
-pub fn load_layout() -> Layout {
-    std::fs::read_to_string(config_dir().join("layout.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
-}
-
-pub fn save_layout(l: &Layout) {
-    let d = config_dir();
-    let _ = std::fs::create_dir_all(&d);
-    if let Ok(s) = serde_json::to_string_pretty(l) {
-        let _ = std::fs::write(d.join("layout.json"), s);
-    }
-}
-
 pub fn load_recent() -> Vec<RecentProject> {
     std::fs::read_to_string(config_dir().join("recent.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
@@ -273,10 +253,12 @@ impl App {
 
     pub fn new_project(&mut self) {
         self.audio.stop();
+        let view = self.capture_ui_state();
         self.scene = Scene::new();
         self.scene.fps = self.prefs.new_project_fps;
         self.graph = EffectGraph::empty();
         self.grade = ColorGrade::default();
+        self.apply_scene_view(&view);
         self.project_path = None;
         self.render_settings = crate::export::RenderSettings { path: self.prefs.render_folder_or_home().join("hanabi_render.mp4"), ..Default::default() };
         self.undo.clear();

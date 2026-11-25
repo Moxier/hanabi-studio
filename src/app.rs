@@ -271,6 +271,12 @@ pub struct App {
     /// The AI connection as it was started (changing it needs a restart).
     pub mcp_started: (bool, u16),
     pub show_prefs: bool,
+    /// ui-state.json: the copy last saved, when it was last compared, and the window as seen
+    /// last frame (outer position, inner size, maximized).
+    pub ui_state_saved: crate::uistate::UiState,
+    pub ui_state_checked: Instant,
+    pub window_now: Option<([f32; 2], [f32; 2], bool)>,
+    pub window_checked: bool,
     pub prefs_section: usize,
     pub prefs_search: String,
     pub undo: Vec<Snapshot>,
@@ -501,6 +507,10 @@ impl App {
             zoom_applied: 0.0,
             mcp_started,
             show_prefs: false,
+            ui_state_saved: Default::default(),
+            ui_state_checked: Instant::now(),
+            window_now: None,
+            window_checked: false,
             prefs_section: 0,
             prefs_search: String::new(),
             undo: Vec::new(),
@@ -524,7 +534,7 @@ impl App {
             label_pending: false,
             show_history: false,
             outliner_split: 0.55,
-            inspector_full: crate::ui::home::load_layout().inspector_full,
+            inspector_full: false,
             show_mcp: false,
             show_video_help: false,
             audio_seek_rev: 0,
@@ -589,6 +599,10 @@ impl App {
         for p in extra_presets {
             app.apply_preset(&p, false);
         }
+        // how the window was left (ui-state.json); a migration from layout.json is saved at once
+        let (ui_state, ui_new) = crate::uistate::load();
+        app.apply_ui_state(&ui_state);
+        app.ui_state_saved = if ui_new { crate::uistate::UiState { version: 0, ..ui_state } } else { ui_state };
         // preferences that set up a new session
         app.tl.snap = app.prefs.snap_default;
         app.tl.follow = app.prefs.follow_default;
@@ -820,6 +834,138 @@ impl App {
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(1100));
             }
+        }
+    }
+
+    /// The remembered parts of the window as they are now.
+    pub fn capture_ui_state(&self) -> crate::uistate::UiState {
+        let st = &self.scene.stage;
+        crate::uistate::UiState {
+            version: 1,
+            window_pos: self.window_now.map(|w| w.0).or(self.ui_state_saved.window_pos),
+            window_size: self.window_now.map(|w| w.1).or(self.ui_state_saved.window_size),
+            maximized: self.window_now.map(|w| w.2).unwrap_or(self.ui_state_saved.maximized),
+            inspector_full: self.inspector_full,
+            outliner_split: self.outliner_split,
+            insp_tab: self.insp_tab,
+            gizmo_move: self.gizmo == GizmoMode::Move,
+            gizmo_local: self.gizmo_local,
+            onion: self.onion,
+            motion_path: self.motion_path,
+            frame_mode: match self.frame_mode {
+                FrameMode::Full => 0,
+                FrameMode::Guide => 1,
+                FrameMode::Only => 2,
+            },
+            show_bones: st.show_bones,
+            show_rigid: st.show_rigid,
+            show_joints: st.show_joints,
+            show_physics_bones: st.show_physics_bones,
+            show_floor: st.show_floor,
+            show_grid: st.show_grid,
+            tl_zoom: self.tl.px_per_frame,
+            tl_only_selected: self.tl.only_selected,
+            tl_only_keyed: self.tl.only_keyed,
+            tl_curves: self.tl.curves,
+            tl_curve_ch: self.tl.curve_ch,
+            fx_simple: self.fx_simple,
+            fx_tab: match self.fx_tab {
+                FxTab::Lights => 0,
+                FxTab::Materials => 1,
+                FxTab::Stage => 2,
+                FxTab::Screen => 3,
+            },
+            home_list_view: self.home_ui.list_view,
+            home_sort_by_name: self.home_ui.sort_by_name,
+            audio_scrub: self.scene.audio_scrub,
+            grade_split: self.grade.split_compare,
+            grade_split_pos: self.grade.split_pos,
+        }
+    }
+
+    /// Put the remembered window state back (at start).
+    pub fn apply_ui_state(&mut self, u: &crate::uistate::UiState) {
+        self.inspector_full = u.inspector_full;
+        self.outliner_split = u.outliner_split;
+        self.insp_tab = u.insp_tab.min(2);
+        self.gizmo = if u.gizmo_move { GizmoMode::Move } else { GizmoMode::Rotate };
+        self.gizmo_local = u.gizmo_local;
+        self.onion = u.onion;
+        self.motion_path = u.motion_path;
+        self.frame_mode = match u.frame_mode {
+            0 => FrameMode::Full,
+            2 => FrameMode::Only,
+            _ => FrameMode::Guide,
+        };
+        self.tl.px_per_frame = u.tl_zoom;
+        self.tl.only_selected = u.tl_only_selected;
+        self.tl.only_keyed = u.tl_only_keyed;
+        self.tl.curves = u.tl_curves;
+        self.tl.curve_ch = u.tl_curve_ch;
+        self.fx_simple = u.fx_simple;
+        self.fx_tab = match u.fx_tab {
+            1 => FxTab::Materials,
+            2 => FxTab::Stage,
+            3 => FxTab::Screen,
+            _ => FxTab::Lights,
+        };
+        self.home_ui.list_view = u.home_list_view;
+        self.home_ui.sort_by_name = u.home_sort_by_name;
+        self.apply_scene_view(u);
+    }
+
+    /// The remembered view settings that live in the scene and colour grade; put back after a
+    /// project opens or a new one starts, so opening a file never changes them.
+    pub fn apply_scene_view(&mut self, u: &crate::uistate::UiState) {
+        let st = &mut self.scene.stage;
+        st.show_bones = u.show_bones;
+        st.show_rigid = u.show_rigid;
+        st.show_joints = u.show_joints;
+        st.show_physics_bones = u.show_physics_bones;
+        st.show_floor = u.show_floor;
+        st.show_grid = u.show_grid;
+        self.scene.audio_scrub = u.audio_scrub;
+        self.grade.split_compare = u.grade_split;
+        self.grade.split_pos = u.grade_split_pos;
+    }
+
+    /// Note the window's place and size, re-centre a window left off-screen, and save the state
+    /// about a second after it changed.
+    fn ui_state_tick(&mut self, ctx: &egui::Context) {
+        let (outer, inner, maxed, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect, i.viewport().maximized.unwrap_or(false), i.viewport().monitor_size));
+        if self.layout_width.is_none() && self.screenshot.is_none() {
+            if let (Some(o), Some(n)) = (outer, inner) {
+                // keep the normal size while maximized, so un-maximizing comes back to it
+                let keep = self.window_now.filter(|_| maxed).map(|w| (w.0, w.1));
+                let (pos, size) = keep.unwrap_or(([o.min.x, o.min.y], [n.width(), n.height()]));
+                self.window_now = Some((pos, size, maxed));
+                if !self.window_checked && self.frame_count > 3 {
+                    self.window_checked = true;
+                    if let Some(m) = monitor {
+                        let off = o.min.x > m.x - 60.0 || o.min.y > m.y - 60.0 || o.max.x < 60.0 || o.max.y < 40.0;
+                        if off && !maxed {
+                            let c = egui::pos2(((m.x - o.width()) * 0.5).max(0.0), ((m.y - o.height()) * 0.5).max(0.0));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(c));
+                        }
+                    }
+                }
+            }
+        }
+        if self.ui_state_checked.elapsed().as_secs_f32() >= 1.0 {
+            self.ui_state_checked = Instant::now();
+            if self.capture_ui_state() != self.ui_state_saved {
+                self.save_ui_state_now();
+            }
+        }
+    }
+
+    pub fn save_ui_state_now(&mut self) {
+        let s = self.capture_ui_state();
+        if s == self.ui_state_saved {
+            return;
+        }
+        if crate::uistate::save(&s).is_ok() {
+            self.ui_state_saved = s;
         }
     }
 
@@ -1168,9 +1314,11 @@ impl App {
         scene.play_end = p.range.1.max(p.range.0);
         scene.frame = p.frame.max(0.0);
         scene.force_reset_physics();
+        let view = self.capture_ui_state();
         self.scene = scene;
         self.graph = p.effects;
         self.grade = p.grade;
+        self.apply_scene_view(&view);
         self.project_path = Some(path.to_path_buf());
         self.undo.clear();
         self.redo.clear();
@@ -1944,6 +2092,7 @@ impl eframe::App for App {
         }
         self.label_pending = false;
         self.prefs_tick(&ctx);
+        self.ui_state_tick(&ctx);
         self.handle_shortcuts(&ctx);
 
         if self.job.is_some() {
@@ -2094,6 +2243,7 @@ impl App {
             ctx.request_repaint();
             if Instant::now() >= t {
                 self.save_prefs_now();
+                self.save_ui_state_now();
                 std::process::exit(0);
             }
         }
@@ -2123,6 +2273,7 @@ impl App {
 
     pub fn on_exit_impl(&mut self, _gl: Option<&glow::Context>) {
         self.save_prefs_now();
+        self.save_ui_state_now();
         self.audio.stop();
         if let Some(j) = self.job.as_mut() {
             j.cancel();

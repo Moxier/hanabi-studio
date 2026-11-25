@@ -494,9 +494,6 @@ impl App {
 
     pub fn set_inspector_full(&mut self, on: bool) {
         self.inspector_full = on;
-        let mut l = crate::ui::home::load_layout();
-        l.inspector_full = on;
-        crate::ui::home::save_layout(&l);
         self.set_status(if on { "Right panel: full height" } else { "Right panel: above the timeline" });
     }
 
