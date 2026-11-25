@@ -570,7 +570,7 @@ impl App {
                     _ => 0,
                 };
                 if let Some(mi) = app.anim_model() {
-                    if let Some(b) = app.scene.models[mi].data.bone_index("左腕") {
+                    if let Some(b) = app.scene.models[mi].data.bone_index("左腕").or_else(|| app.scene.models[mi].data.bone_index("arm_L")) {
                         app.sel_bone = Some(b);
                         app.select_op(crate::ui::animtools::SelOp::Mirror);
                         app.sel_bone = Some(b);

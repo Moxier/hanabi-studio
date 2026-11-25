@@ -161,6 +161,25 @@ pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: 
     resp.on_hover_text(tooltip)
 }
 
+/// The yellow key button: key icon, label, and a dim shortcut hint on the right.
+pub fn key_button(ui: &mut egui::Ui, text: &str, hint: Option<&str>, tooltip: &str) -> Response {
+    let font = egui::FontId::proportional(13.0);
+    let g = ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::BLACK);
+    let hg = hint.map(|h| ui.painter().layout_no_wrap(h.to_string(), egui::FontId::proportional(11.0), Color32::BLACK));
+    let w = 8.0 + 14.0 + 6.0 + g.size().x + hg.as_ref().map(|h| 10.0 + h.size().x).unwrap_or(0.0) + 10.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, BUTTON), Sense::click());
+    let fill = if resp.hovered() { theme::KEY } else { theme::KEY.linear_multiply(0.92) };
+    ui.painter().rect_filled(rect, theme::RADIUS, fill);
+    paint(ui, KEY, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(14.0, BUTTON)), 13.0, Color32::BLACK);
+    let tx = rect.left() + 8.0 + 14.0 + 6.0;
+    ui.painter().galley_with_override_text_color(pos2(tx, rect.center().y - g.size().y * 0.5), g, Color32::BLACK);
+    if let Some(h) = hg {
+        let hx = rect.right() - 10.0 - h.size().x;
+        ui.painter().galley_with_override_text_color(pos2(hx, rect.center().y - h.size().y * 0.5), h, Color32::from_black_alpha(140));
+    }
+    resp.on_hover_text(tooltip)
+}
+
 /// Segmented control: icons side by side in one rounded frame; returns the index clicked.
 pub fn segmented(ui: &mut egui::Ui, items: &[(ImageSource<'static>, &str)], selected: usize) -> Option<usize> {
     let mut picked = None;

@@ -595,7 +595,7 @@ impl App {
             let mut pp = p;
             egui::Grid::new(("bone_vals", bi)).num_columns(4).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
                 if b.rotatable {
-                    if theme::reset_label(ui, RichText::new("Rotation °").size(11.5).color(theme::TEXT_DIM)) {
+                    if theme::field_label(ui, RichText::new("Rotation °").size(11.5).color(theme::TEXT_DIM)) {
                         changed = Some((pp, Quat::IDENTITY));
                     }
                     let mut ch = false;
@@ -605,7 +605,7 @@ impl App {
                                 e[k] = 0.0;
                                 ch = true;
                             }
-                            ch |= ui.add(egui::DragValue::new(&mut e[k]).speed(0.5).fixed_decimals(1)).changed();
+                            ch |= theme::num(ui, egui::DragValue::new(&mut e[k]).speed(0.5).fixed_decimals(1)).changed();
                         });
                     }
                     if ch {
@@ -614,7 +614,7 @@ impl App {
                     ui.end_row();
                 }
                 if b.movable {
-                    if theme::reset_label(ui, RichText::new("Position").size(11.5).color(theme::TEXT_DIM)) {
+                    if theme::field_label(ui, RichText::new("Position").size(11.5).color(theme::TEXT_DIM)) {
                         changed = Some((Vec3::ZERO, r));
                     }
                     let mut ch = false;
@@ -624,7 +624,7 @@ impl App {
                                 pp[k] = 0.0;
                                 ch = true;
                             }
-                            ch |= ui.add(egui::DragValue::new(&mut pp[k]).speed(0.02).fixed_decimals(2)).changed();
+                            ch |= theme::num(ui, egui::DragValue::new(&mut pp[k]).speed(0.02).fixed_decimals(2)).changed();
                         });
                     }
                     if ch {
@@ -646,8 +646,8 @@ impl App {
             self.edit_bone(mi, bi, p, r);
         }
         ui.horizontal_wrapped(|ui| {
-            let label = if selected.len() > 1 { format!("◆ Key {} bones  ⏎", selected.len()) } else { "◆ Register key  ⏎".to_string() };
-            if ui.add(egui::Button::new(RichText::new(label).color(Color32::BLACK)).fill(theme::KEY)).clicked() {
+            let label = if selected.len() > 1 { format!("Key {} bones", selected.len()) } else { "Register key".to_string() };
+            if crate::ui::icons::key_button(ui, &label, Some("Enter"), "Register a key for the selected bones at this frame (Enter)").clicked() {
                 self.register_selected();
             }
             if ui.button("Reset rot").on_hover_text("Reset rotation of the selected bones (Alt+R)").clicked() {
@@ -755,20 +755,20 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                if theme::reset_label(ui, RichText::new("Position")) {
+                if theme::field_label(ui, RichText::new("Position").color(theme::TEXT_DIM)) {
                     m.acc_pos = Vec3::ZERO;
                 }
-                ui.add(egui::DragValue::new(&mut m.acc_pos.x).speed(0.05));
-                ui.add(egui::DragValue::new(&mut m.acc_pos.y).speed(0.05));
-                ui.add(egui::DragValue::new(&mut m.acc_pos.z).speed(0.05));
+                theme::num(ui, egui::DragValue::new(&mut m.acc_pos.x).speed(0.05));
+                theme::num(ui, egui::DragValue::new(&mut m.acc_pos.y).speed(0.05));
+                theme::num(ui, egui::DragValue::new(&mut m.acc_pos.z).speed(0.05));
             });
             ui.horizontal(|ui| {
-                if theme::reset_label(ui, RichText::new("Rotation")) {
+                if theme::field_label(ui, RichText::new("Rotation").color(theme::TEXT_DIM)) {
                     m.acc_rot = Vec3::ZERO;
                 }
-                ui.add(egui::DragValue::new(&mut m.acc_rot.x).speed(0.5).suffix("°"));
-                ui.add(egui::DragValue::new(&mut m.acc_rot.y).speed(0.5).suffix("°"));
-                ui.add(egui::DragValue::new(&mut m.acc_rot.z).speed(0.5).suffix("°"));
+                theme::num(ui, egui::DragValue::new(&mut m.acc_rot.x).speed(0.5).suffix("°"));
+                theme::num(ui, egui::DragValue::new(&mut m.acc_rot.y).speed(0.5).suffix("°"));
+                theme::num(ui, egui::DragValue::new(&mut m.acc_rot.z).speed(0.5).suffix("°"));
             });
             theme::dbl(ui.add(egui::Slider::new(&mut m.acc_scale, 0.01..=50.0).logarithmic(true).text("Scale")), &mut m.acc_scale, 10.0);
             theme::dbl(ui.add(egui::Slider::new(&mut m.acc_opacity, 0.0..=1.0).text("Opacity")), &mut m.acc_opacity, 1.0);
@@ -799,32 +799,27 @@ impl App {
         let light_keyed = self.scene.camera_motion.light.iter().any(|k| k.frame == frame);
         let d = crate::scene::CameraState::default();
         // ── Camera
-        ui.horizontal(|ui| {
-            theme::section(ui, "Camera");
-            if self.scene.camera_edited {
-                ui.label(RichText::new("● moved, not keyed").size(10.5).color(theme::KEY));
-            }
-        });
+        theme::section_with_note(ui, "Camera", self.scene.camera_edited.then_some(("● moved, not keyed", theme::KEY)));
         let mut edited = false;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let c = &mut self.scene.camera;
             let mut rot = c.rot * (180.0 / std::f32::consts::PI);
             egui::Grid::new("cam").num_columns(4).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
-                if theme::reset_label(ui, RichText::new("Target").color(theme::TEXT_DIM)) {
+                if theme::field_label(ui, RichText::new("Target").color(theme::TEXT_DIM)) {
                     c.target = d.target;
                     edited = true;
                 }
                 for k in 0..3 {
-                    edited |= ui.add(egui::DragValue::new(&mut c.target[k]).speed(0.1).max_decimals(2)).changed();
+                    edited |= theme::num(ui, egui::DragValue::new(&mut c.target[k]).speed(0.1).max_decimals(2)).changed();
                 }
                 ui.end_row();
-                if theme::reset_label(ui, RichText::new("Angle °").color(theme::TEXT_DIM)) {
+                if theme::field_label(ui, RichText::new("Angle °").color(theme::TEXT_DIM)) {
                     rot = d.rot * (180.0 / std::f32::consts::PI);
                     edited = true;
                 }
                 for k in 0..3 {
-                    edited |= ui.add(egui::DragValue::new(&mut rot[k]).speed(0.5).max_decimals(1)).changed();
+                    edited |= theme::num(ui, egui::DragValue::new(&mut rot[k]).speed(0.5).max_decimals(1)).changed();
                 }
                 ui.end_row();
             });
@@ -838,29 +833,25 @@ impl App {
             self.scene.camera_edited = true;
         }
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(RichText::new("◆ Key camera  ⏎").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Register a camera key at this frame").clicked() {
+            if crate::ui::icons::key_button(ui, "Key camera", Some("Enter"), "Register a camera key at this frame (Enter)").clicked() {
                 self.key_camera();
             }
-            if ui.add_enabled(cam_keyed, egui::Button::new("Delete camera key")).clicked() {
+            let tip = if cam_keyed { "Delete the camera key at this frame (no shortcut)" } else { "No camera key at this frame" };
+            if ui.add_enabled_ui(cam_keyed, |ui| crate::ui::icons::icon_text_button(ui, crate::ui::icons::TRASH, "Delete camera key", tip)).inner.clicked() {
                 self.checkpoint();
                 self.scene.camera_motion.delete_key(&TrackId::Camera, frame);
             }
         });
         // ── Light
         let ld = crate::scene::LightState::default();
-        ui.horizontal(|ui| {
-            theme::section(ui, "Light");
-            if self.scene.light_edited {
-                ui.label(RichText::new("● changed, not keyed").size(10.5).color(theme::KEY));
-            }
-        });
+        theme::section_with_note(ui, "Light", self.scene.light_edited.then_some(("● changed, not keyed", theme::KEY)));
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let l = &mut self.scene.light;
             let mut col = l.color.to_array();
             let mut ch = false;
             ui.horizontal(|ui| {
-                if theme::reset_label(ui, RichText::new("Colour").color(theme::TEXT_DIM)) {
+                if theme::field_label(ui, RichText::new("Colour").color(theme::TEXT_DIM)) {
                     col = ld.color.to_array();
                     ch = true;
                 }
@@ -868,12 +859,12 @@ impl App {
             });
             l.color = Vec3::from(col);
             ui.horizontal(|ui| {
-                if theme::reset_label(ui, RichText::new("Direction").color(theme::TEXT_DIM)) {
+                if theme::field_label(ui, RichText::new("Direction").color(theme::TEXT_DIM)) {
                     l.direction = ld.direction;
                     ch = true;
                 }
                 for k in 0..3 {
-                    ch |= ui.add(egui::DragValue::new(&mut l.direction[k]).speed(0.01).range(-1.0..=1.0)).changed();
+                    ch |= theme::num(ui, egui::DragValue::new(&mut l.direction[k]).speed(0.01).range(-1.0..=1.0)).changed();
                 }
             });
             if ch {
@@ -881,10 +872,11 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(RichText::new("◆ Key light").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Register a light key at this frame").clicked() {
+            if crate::ui::icons::key_button(ui, "Key light", Some("Enter"), "Register a light key at this frame (Enter keys it too when you changed the light)").clicked() {
                 self.key_light();
             }
-            if ui.add_enabled(light_keyed, egui::Button::new("Delete light key")).clicked() {
+            let tip = if light_keyed { "Delete the light key at this frame (no shortcut)" } else { "No light key at this frame" };
+            if ui.add_enabled_ui(light_keyed, |ui| crate::ui::icons::icon_text_button(ui, crate::ui::icons::TRASH, "Delete light key", tip)).inner.clicked() {
                 self.checkpoint();
                 self.scene.camera_motion.delete_key(&TrackId::Light, frame);
             }

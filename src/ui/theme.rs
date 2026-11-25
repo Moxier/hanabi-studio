@@ -118,10 +118,54 @@ fn load_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// Section header: 12 px of space above, the title, and a 1 px BG3 line under it. Inside a
+/// row (horizontal layout) it is just the title.
 pub fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new(title.to_uppercase()).size(10.5).color(TEXT_DIM).strong());
-    ui.add_space(1.0);
+    if ui.layout().is_horizontal() {
+        ui.label(egui::RichText::new(title.to_uppercase()).size(10.5).color(TEXT_DIM).strong());
+        return;
+    }
+    section_with_note(ui, title, None);
+}
+
+/// Section header with a short note on the right (e.g. "moved, not keyed").
+pub fn section_with_note(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>) {
+    ui.add_space(12.0);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 15.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.text(r.left_center(), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(10.5), TEXT_DIM);
+    if let Some((t, c)) = note {
+        p.text(r.right_center(), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(10.5), c);
+    }
+    let y = r.bottom() + 2.5;
+    p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
+    ui.add_space(6.0);
+}
+
+/// Width of value labels in the inspector, so every row lines up.
+pub const LABEL_COL: f32 = 70.0;
+/// Width of number boxes in the inspector.
+pub const NUM_W: f32 = 56.0;
+
+/// A value label in the fixed-width label column; double-click resets (returns true).
+pub fn field_label(ui: &mut egui::Ui, text: egui::RichText) -> bool {
+    ui.allocate_ui_with_layout(egui::vec2(LABEL_COL, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(LABEL_COL);
+        reset_label(ui, text)
+    })
+    .inner
+}
+
+/// A number box: 56 px wide on a BG0 fill, so it looks editable.
+pub fn num(ui: &mut egui::Ui, dv: egui::DragValue) -> egui::Response {
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.bg_fill = BG0;
+        w.inactive.weak_bg_fill = BG0;
+        w.inactive.bg_stroke = Stroke::new(1.0, BG3);
+        ui.add_sized(egui::vec2(NUM_W, 20.0), dv)
+    })
+    .inner
 }
 
 /// Click area for a card that holds its own buttons. It is registered *before* the card's
