@@ -4,6 +4,7 @@
 
 use crate::app::App;
 use crate::ui::home::ConfirmAction;
+use crate::ui::icons;
 use crate::ui::theme;
 use egui::{vec2, Color32, RichText, Sense, Stroke};
 use glam::{Quat, Vec3};
@@ -40,14 +41,15 @@ const CAM_COLOR: Color32 = Color32::from_rgb(90, 130, 220);
 /// over the body. Clicking anywhere on the card that isn't a button returns `clicked`; the fold
 /// arrow returns `toggled`. Text inside never catches the click.
 #[allow(clippy::too_many_arguments)]
-fn card_shell<R>(ui: &mut egui::Ui, id: egui::Id, color: Color32, type_label: &str, title: &str, selected: bool, collapsed: bool, drag: Option<(egui::Id, Drag)>, body: impl FnOnce(&mut egui::Ui) -> R) -> (bool, bool) {
+fn card_shell<R>(ui: &mut egui::Ui, id: egui::Id, color: Color32, kind_icon: egui::ImageSource<'static>, type_label: &str, title: &str, selected: bool, collapsed: bool, drag: Option<(egui::Id, Drag)>, body: impl FnOnce(&mut egui::Ui) -> R) -> (bool, bool) {
     let behind = theme::card_behind(ui, id);
     let hovered = behind.as_ref().map(|b| b.hovered()).unwrap_or(false);
     let mut toggled = false;
+    // selected: a 1 px accent outline over a faint accent tint
     let outer = egui::Frame::new()
-        .fill(theme::BG2)
-        .stroke(Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { theme::ACCENT } else if hovered { theme::BG3.gamma_multiply(1.6) } else { theme::BG3 }))
-        .corner_radius(egui::CornerRadius::same(7))
+        .fill(if selected { theme::BG2.lerp_to_gamma(theme::ACCENT, 0.08) } else { theme::BG2 })
+        .stroke(Stroke::new(1.0, if selected { theme::ACCENT } else if hovered { theme::BG3.gamma_multiply(1.6) } else { theme::BG3 }))
+        .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::same(0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -55,7 +57,7 @@ fn card_shell<R>(ui: &mut egui::Ui, id: egui::Id, color: Color32, type_label: &s
             // header bar
             egui::Frame::new()
                 .fill(color.linear_multiply(if selected { 0.75 } else { 0.5 }))
-                .corner_radius(egui::CornerRadius { nw: 7, ne: 7, sw: if collapsed { 7 } else { 0 }, se: if collapsed { 7 } else { 0 } })
+                .corner_radius(egui::CornerRadius { nw: 8, ne: 8, sw: if collapsed { 8 } else { 0 }, se: if collapsed { 8 } else { 0 } })
                 .inner_margin(egui::Margin::symmetric(6, 3))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -63,12 +65,13 @@ fn card_shell<R>(ui: &mut egui::Ui, id: egui::Id, color: Color32, type_label: &s
                         if let Some((did, payload)) = drag {
                             ui.dnd_drag_source(did, payload, handle).response.on_hover_text("Drag onto a group");
                         }
-                        let arrow = if collapsed { "⏵" } else { "⏷" };
-                        if ui.add(egui::Button::new(RichText::new(arrow).size(11.0).color(Color32::WHITE)).frame(false)).on_hover_text(if collapsed { "Show details" } else { "Minimise" }).clicked() {
+                        if chevron(ui, collapsed, if collapsed { "Show details (no shortcut)" } else { "Minimise (no shortcut)" }) {
                             toggled = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(RichText::new(type_label).size(11.5).strong().color(Color32::WHITE));
+                            let (ir, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
+                            icons::paint(ui, kind_icon, ir, 14.0, Color32::WHITE);
                             if collapsed {
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                     ui.add(egui::Label::new(RichText::new(title).size(12.0).color(Color32::WHITE)).truncate());
@@ -104,15 +107,25 @@ fn row_frame(sel: bool) -> egui::Frame {
         .inner_margin(egui::Margin::symmetric(8, 5))
 }
 
-/// Six dots to grab an object or group by.
+/// The grip icon to grab an object or group by.
 fn handle(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
-    for row in 0..3 {
-        for col in 0..2 {
-            let p = r.left_top() + vec2(2.5 + col as f32 * 5.0, 3.5 + row as f32 * 4.5);
-            ui.painter().circle_filled(p, 1.3, theme::TEXT_DIM);
-        }
+    let (r, _) = ui.allocate_exact_size(vec2(12.0, 18.0), Sense::hover());
+    icons::paint(ui, icons::GRIP, r, 14.0, theme::TEXT_DIM);
+}
+
+/// Fold / unfold chevron; true when clicked.
+fn chevron(ui: &mut egui::Ui, collapsed: bool, tip: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, theme::RADIUS, Color32::from_black_alpha(60));
     }
+    icons::paint(ui, if collapsed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN }, r, 14.0, Color32::WHITE);
+    resp.on_hover_text(tip).clicked()
+}
+
+/// Eye button: `display` while shown, `eye-off` while hidden; true when clicked.
+fn eye(ui: &mut egui::Ui, visible: bool, tip: &str) -> bool {
+    icons::icon_button(ui, if visible { icons::DISPLAY } else { icons::EYE_OFF }, tip, false).clicked()
 }
 
 impl App {
@@ -138,7 +151,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Scene").size(17.0).strong().color(Color32::WHITE));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button("⋯", |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let more = icons::icon_button(ui, icons::MORE, "More: new group, show Camera & Light, load one kind of file (no shortcut)", false);
+                egui::Popup::menu(&more).show(|ui| {
                     if ui.button("New group").clicked() {
                         ops.push(Op::NewGroup(None));
                         ui.close();
@@ -156,13 +171,8 @@ impl App {
                         }
                     }
                 });
-                // the one Load button, next to the menu
-                let load = egui::Button::new(RichText::new("LOAD…").size(12.5).strong().color(Color32::WHITE)).fill(theme::ACCENT.linear_multiply(0.75)).min_size(vec2(66.0, 22.0));
-                if ui
-                    .add(load)
-                    .on_hover_text("Load models, stages, props, dances, poses, camera motions and songs (several at once). A dance or pose goes onto the selected model, or onto the only model there is. No shortcut: you can also drop files onto the window.")
-                    .clicked()
-                {
+                // the one Add button, next to the menu
+                if icons::icon_text_button(ui, icons::PLUS, "Add", "Add models, stages, props, dances, poses, camera motions and songs (several at once). A dance or pose goes onto the selected model, or onto the only model there is. No shortcut: you can also drop files onto the window.").clicked() {
                     self.open_dialog();
                 }
             });
@@ -224,13 +234,14 @@ impl App {
         let (cam, light) = (self.scene.camera_motion.camera.len(), self.scene.camera_motion.light.len());
         let last = self.scene.camera_motion.camera.last().map(|k| k.frame).unwrap_or(0);
         let mut load = false;
-        let (clicked, toggled) = card_shell(ui, ui.make_persistent_id("camera_card"), CAM_COLOR, "Camera & Light", "Camera & Light", self.sel_camera, collapsed, None, |ui| {
+        let (clicked, toggled) = card_shell(ui, ui.make_persistent_id("camera_card"), CAM_COLOR, icons::CAMERA, "Camera & Light", "Camera & Light", self.sel_camera, collapsed, None, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("🎥").size(14.0));
+                let (ir, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
+                icons::paint(ui, icons::CAMERA, ir, 16.0, Color32::WHITE);
                 ui.label(RichText::new("Camera & Light").strong().color(Color32::WHITE));
             });
             ui.label(RichText::new(if cam + light == 0 { "No camera keys yet: select this and press Enter to key the camera.".to_string() } else { format!("{cam} camera keys (to frame {last}) · {light} light keys") }).size(10.5).color(theme::TEXT_DIM));
-            if ui.small_button("Load camera motion…").clicked() {
+            if icons::icon_text_button(ui, icons::FOLDER_OPEN, "Load camera motion…", "A camera / light motion file (.vmd) (no shortcut)").clicked() {
                 load = true;
             }
         });
@@ -256,11 +267,13 @@ impl App {
         let key = "audio".to_string();
         let collapsed = self.card_collapsed(&key);
         let mut act: Option<&str> = None;
-        let (clicked, toggled) = card_shell(ui, ui.make_persistent_id("audio_card"), AUDIO_COLOR, &format!("Audio · {ext}"), &name, self.sel_audio, collapsed, None, |ui| {
+        let (clicked, toggled) = card_shell(ui, ui.make_persistent_id("audio_card"), AUDIO_COLOR, icons::AUDIO, &format!("Audio · {ext}"), &name, self.sel_audio, collapsed, None, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("♪").size(14.0).color(AUDIO_COLOR));
+                let (ir, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
+                icons::paint(ui, icons::AUDIO, ir, 16.0, AUDIO_COLOR);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button("⋯", |ui| {
+                    let more = icons::icon_button(ui, icons::MORE, "More: replace or remove the song (no shortcut)", false);
+                    egui::Popup::menu(&more).show(|ui| {
                         if ui.button("Replace with another song…").clicked() {
                             act = Some("replace");
                             ui.close();
@@ -411,13 +424,14 @@ impl App {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.dnd_drag_source(ui.make_persistent_id(("drag_group", gid)), Drag::Group(gid), handle).response.on_hover_text("Drag into another group");
-                let arrow = if open { "⏷" } else { "⏵" };
-                if ui.add(egui::Button::new(RichText::new(arrow).size(11.0)).frame(false)).on_hover_text(if open { "Fold" } else { "Unfold" }).clicked() {
+                if chevron(ui, !open, if open { "Fold (no shortcut)" } else { "Unfold (no shortcut)" }) {
                     ops.push(Op::OpenGroup(gid, !open));
                 }
-                ui.label(RichText::new("📁").size(13.0).color(theme::KEY));
+                let (ir, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
+                icons::paint(ui, icons::FOLDER_OPEN, ir, 15.0, theme::KEY);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button("⋯", |ui| {
+                    let more = icons::icon_button(ui, icons::MORE, "More: rename, new group inside, move, ungroup, delete (no shortcut)", false);
+                    egui::Popup::menu(&more).show(|ui| {
                         if ui.button("Rename").clicked() {
                             ops.push(Op::RenameGroup(gid));
                             ui.close();
@@ -448,8 +462,7 @@ impl App {
                             ui.close();
                         }
                     });
-                    let eye = if vis { "👁" } else { "◌" };
-                    if ui.add(egui::Button::new(eye).frame(false)).on_hover_text(if vis { "Hide everything in this group" } else { "Show this group" }).clicked() {
+                    if eye(ui, vis, if vis { "Hide everything in this group (no shortcut)" } else { "Show this group (no shortcut)" }) {
                         ops.push(Op::ToggleGroup(gid));
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -513,22 +526,23 @@ impl App {
             let ext = m.data.path.as_ref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_else(|| "BUILT-IN".into());
             (m.id, is_acc, m.visible, m.shown(), m.name().to_string(), about, anim, character, m.group, ext, !m.is_accessory())
         };
-        let (kind, color) = if is_acc {
-            ("Prop", PROP_COLOR)
+        let (kind, color, kind_icon) = if is_acc {
+            ("Prop", PROP_COLOR, icons::STAGE)
         } else if character {
-            ("Model", MODEL_COLOR)
+            ("Model", MODEL_COLOR, icons::MODEL)
         } else {
-            ("Stage", STAGE_COLOR)
+            ("Stage", STAGE_COLOR, icons::STAGE)
         };
         let key = format!("obj:{id}");
         let collapsed = self.card_collapsed(&key);
         let renaming = matches!(&self.renaming, Some((rid, _)) if *rid == id);
         let mut rename_buf = self.renaming.as_ref().filter(|r| r.0 == id).map(|r| r.1.clone()).unwrap_or_default();
         let mut load_anim = false;
-        let (clicked, toggled) = card_shell(ui, ui.make_persistent_id(("model_card", id)), color, &format!("{kind} · {ext}"), &name, sel, collapsed, Some((ui.make_persistent_id(("drag_obj", id)), Drag::Object(id))), |ui| {
+        let (clicked, toggled) = card_shell(ui, ui.make_persistent_id(("model_card", id)), color, kind_icon, &format!("{kind} · {ext}"), &name, sel, collapsed, Some((ui.make_persistent_id(("drag_obj", id)), Drag::Object(id))), |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button("⋯", |ui| {
+                    let more = icons::icon_button(ui, icons::MORE, "More: rename, duplicate, reset pose, move to group, delete (no shortcut)", false);
+                    egui::Popup::menu(&more).show(|ui| {
                         if ui.button("Rename").clicked() {
                             ops.push(Op::Object("rename", id));
                             ui.close();
@@ -564,8 +578,7 @@ impl App {
                             ui.close();
                         }
                     });
-                    let eye = if vis { "👁" } else { "◌" };
-                    if ui.add(egui::Button::new(eye).frame(false)).on_hover_text(if vis { "Hide" } else { "Show" }).clicked() {
+                    if eye(ui, vis, if vis { "Hide (no shortcut)" } else { "Show (no shortcut)" }) {
                         ops.push(Op::Object("toggle", id));
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -592,7 +605,7 @@ impl App {
                     ui.label(RichText::new("Animation").size(11.0).strong());
                     ui.add(egui::Label::new(RichText::new(&anim).size(10.5).color(theme::TEXT_DIM)).truncate());
                 });
-                if ui.small_button("Load animation file…").on_hover_text("A dance (.vmd / .hmo) or pose (.vpd) for this object").clicked() {
+                if icons::icon_text_button(ui, icons::FOLDER_OPEN, "Load animation file…", "A dance (.vmd / .hmo) or pose (.vpd) for this object (no shortcut)").clicked() {
                     load_anim = true;
                 }
             }

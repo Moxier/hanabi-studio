@@ -149,6 +149,10 @@ pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: 
     let w = 8.0 + ICON + 6.0 + g.size().x + 10.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, BUTTON), Sense::click());
     let hovered = resp.hovered();
+    // buttons with a label keep the normal button background, so they read as buttons
+    if !selected && !(hovered && ui.is_enabled()) {
+        ui.painter().rect_filled(rect, theme::RADIUS, ui.visuals().widgets.inactive.weak_bg_fill);
+    }
     paint_bg(ui, rect, selected, hovered);
     let col = icon_color(ui, selected, hovered);
     paint(ui, src, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(ICON, BUTTON)), ICON, col);
