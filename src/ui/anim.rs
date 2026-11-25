@@ -313,9 +313,30 @@ impl App {
 
     fn outliner(&mut self, ui: &mut egui::Ui) {
         // The object list scrolls on its own; properties of the selection sit below it.
-        let list_h = (ui.available_height() * 0.55).max(160.0);
+        // The line under it can be dragged to share the height between the two.
+        let total = ui.available_height().max(1.0);
+        let top = ui.cursor().top();
+        let list_h = (total * self.outliner_split).clamp(80.0, (total - 140.0).max(80.0));
         egui::ScrollArea::vertical().id_salt("scene_list").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| self.scene_panel(ui));
-        ui.separator();
+        {
+            let w = ui.available_width();
+            let (r, resp) = ui.allocate_exact_size(vec2(w, 9.0), Sense::click_and_drag());
+            let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text("Drag to give the scene list or the bones more room (no shortcut; double-click to reset)");
+            let hot = resp.hovered() || resp.dragged();
+            let p = ui.painter();
+            p.line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { theme::ACCENT } else { theme::BG3 }));
+            for k in -1..=1 {
+                p.circle_filled(pos2(r.center().x + k as f32 * 6.0, r.center().y), 1.6, if hot { theme::ACCENT } else { theme::TEXT_DIM });
+            }
+            if resp.dragged() {
+                if let Some(mp) = resp.interact_pointer_pos() {
+                    self.outliner_split = ((mp.y - top) / total).clamp(0.1, 0.9);
+                }
+            }
+            if resp.double_clicked() {
+                self.outliner_split = 0.55;
+            }
+        }
         if self.sel_audio && self.scene.audio.is_some() {
             egui::ScrollArea::vertical().id_salt("audio_props").show(ui, |ui| self.audio_props(ui));
             return;
@@ -954,6 +975,32 @@ pub fn curve_icon(ui: &mut egui::Ui, curve: Curve, selected: bool, name: &str) -
         .collect();
     p.add(egui::Shape::line(pts, Stroke::new(1.8, if selected { Color32::WHITE } else { theme::KEY })));
     resp.on_hover_text(name)
+}
+
+/// One menu option for a curve: its shape and its name together in a single button.
+pub fn curve_choice(ui: &mut egui::Ui, curve: Curve, selected: bool, name: &str) -> egui::Response {
+    let w = ui.available_width().max(130.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click());
+    let p = ui.painter_at(rect);
+    let hot = resp.hovered();
+    let fill = if selected { theme::ACCENT.linear_multiply(0.55) } else if hot { theme::BG3 } else { Color32::TRANSPARENT };
+    p.rect_filled(rect, 5.0, fill);
+    if selected || hot {
+        p.rect_stroke(rect, 5.0, Stroke::new(1.0, if selected { theme::ACCENT } else { theme::BG3 }), egui::StrokeKind::Inside);
+    }
+    // the curve's shape on the left
+    let icon = Rect::from_min_size(rect.min + vec2(6.0, 4.0), vec2(26.0, 18.0));
+    let r = icon.shrink2(vec2(3.0, 3.0));
+    let pts: Vec<egui::Pos2> = (0..=16)
+        .map(|i| {
+            let x = i as f32 / 16.0;
+            let y = curve.eval(x).clamp(-0.1, 1.1);
+            pos2(r.left() + x * r.width(), r.bottom() - y * r.height())
+        })
+        .collect();
+    p.add(egui::Shape::line(pts, Stroke::new(1.8, if selected { Color32::WHITE } else { theme::KEY })));
+    p.text(pos2(icon.right() + 8.0, rect.center().y), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(13.0), if selected { Color32::WHITE } else { Color32::from_gray(215) });
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn clone_clip(k: &KeyClip) -> KeyClip {

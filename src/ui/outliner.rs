@@ -156,13 +156,18 @@ impl App {
                         }
                     }
                 });
+                // the one Load button, next to the menu
+                let load = egui::Button::new(RichText::new("LOAD…").size(12.5).strong().color(Color32::WHITE)).fill(theme::ACCENT.linear_multiply(0.75)).min_size(vec2(66.0, 22.0));
+                if ui
+                    .add(load)
+                    .on_hover_text("Load models, stages, props, dances, poses, camera motions and songs (several at once). A dance or pose goes onto the selected model, or onto the only model there is. No shortcut: you can also drop files onto the window.")
+                    .clicked()
+                {
+                    self.open_dialog();
+                }
             });
         });
-        let load = egui::Button::new(RichText::new("LOAD…").size(16.0).strong().color(Color32::WHITE)).fill(theme::BG3).min_size(vec2(ui.available_width(), 38.0));
-        if ui.add(load).on_hover_text("Models, stages, props, dances, poses, camera motions and songs (several at once). A dance or pose goes onto the selected model, or onto the only model there is.").clicked() {
-            self.open_dialog();
-        }
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         let empty = self.scene.models.is_empty() && self.scene.groups.is_empty() && self.scene.audio.is_none() && !self.camera_card_visible();
         if empty {
             ui.label(RichText::new("Nothing here yet. Load a model, then a dance and a song, or drop files onto the window.").size(11.0).color(theme::TEXT_DIM));

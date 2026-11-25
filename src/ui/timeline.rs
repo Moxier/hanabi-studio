@@ -81,14 +81,9 @@ impl App {
         ui.add_enabled_ui(has_sel, |ui| {
             ui.menu_button("Set curve", |ui| {
                 ui.label(RichText::new("How the motion eases into the selected keys").size(11.0).color(theme::TEXT_DIM));
+                ui.set_min_width(170.0);
                 for (n, c) in Curve::presets() {
-                    let clicked = ui
-                        .horizontal(|ui| {
-                            let a = crate::ui::anim::curve_icon(ui, c, false, n);
-                            let b = ui.add(egui::Button::new(n).frame(false)).on_hover_text(format!("Give the selected keys the “{n}” curve (no shortcut)"));
-                            a.clicked() || b.clicked()
-                        })
-                        .inner;
+                    let clicked = crate::ui::anim::curve_choice(ui, c, false, n).on_hover_text(format!("Give the selected keys the “{n}” curve (no shortcut)")).clicked();
                     if clicked {
                         *act = Some(MenuAct::Curve(n, c));
                         ui.close();
@@ -1195,16 +1190,13 @@ impl App {
                     }
                 })
                 .show_ui(ui, |ui| {
+                    ui.set_min_width(150.0);
                     for (n, c) in presets {
                         let on = self.default_curve == c;
-                        ui.horizontal(|ui| {
-                            let a = crate::ui::anim::curve_icon(ui, c, on, n);
-                            let b = ui.selectable_label(on, n);
-                            if a.clicked() || b.clicked() {
-                                pick = Some(c);
-                                ui.close();
-                            }
-                        });
+                        if crate::ui::anim::curve_choice(ui, c, on, n).on_hover_text(format!("New keys use the “{n}” curve (no shortcut)")).clicked() {
+                            pick = Some(c);
+                            ui.close();
+                        }
                     }
                 })
                 .response

@@ -247,6 +247,8 @@ pub struct App {
     pub label_pending: bool,
     /// The "Undo history" window (Ctrl+H).
     pub show_history: bool,
+    /// Animation page, left panel: share of the height the scene list may use (drag the line).
+    pub outliner_split: f32,
     pub redo: Vec<Snapshot>,
     pub nodes: NodeUi,
     pub render_settings: RenderSettings,
@@ -455,6 +457,7 @@ impl App {
             show_help: false,
             label_pending: false,
             show_history: false,
+            outliner_split: 0.55,
             show_mcp: false,
             show_video_help: false,
             audio_seek_rev: 0,
