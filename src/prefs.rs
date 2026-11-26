@@ -11,6 +11,24 @@ use std::path::{Path, PathBuf};
 
 pub const VERSION: u32 = 1;
 
+/// Which key the Interpolation editor shows.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum CurveFollow {
+    /// The selected (last clicked) key, wherever the playhead is.
+    SelectedKey,
+    /// Only the key under the playhead (the older behaviour).
+    Playhead,
+}
+
+impl CurveFollow {
+    pub fn label(self) -> &'static str {
+        match self {
+            CurveFollow::SelectedKey => "Selected key",
+            CurveFollow::Playhead => "Key at playhead",
+        }
+    }
+}
+
 /// What the app shows when it starts without files to open.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum StartScreen {
@@ -46,6 +64,8 @@ pub struct Preferences {
     /// Name of the curve preset new keys get.
     pub new_key_curve: String,
     pub same_curve_move_rotate: bool,
+    /// Which key the Interpolation editor shows (missing in older files → selected key).
+    pub curve_editor_follows: CurveFollow,
     pub new_project_fps: f32,
     pub snap_default: bool,
     pub follow_default: bool,
@@ -74,6 +94,7 @@ impl Default for Preferences {
             ui_scale: 1.0,
             new_key_curve: "Smooth".into(),
             same_curve_move_rotate: true,
+            curve_editor_follows: CurveFollow::SelectedKey,
             new_project_fps: 30.0,
             snap_default: true,
             follow_default: true,

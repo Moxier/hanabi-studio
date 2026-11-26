@@ -14,7 +14,7 @@ const SECTIONS: [&str; 7] = ["General", "Interface", "Animation", "Viewport", "R
 const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
     &["UI scale"],
-    &["Curve for new keys", "Same curve for move & rotate", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead"],
+    &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead"],
     &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom"],
     &["ffmpeg location", "Render folder for new projects"],
     &["AI connection (MCP)", "MCP port", "Config folder", "Export / import"],
@@ -122,6 +122,7 @@ impl App {
             2 => {
                 p.new_key_curve = d.new_key_curve;
                 p.same_curve_move_rotate = d.same_curve_move_rotate;
+                p.curve_editor_follows = d.curve_editor_follows;
                 p.new_project_fps = d.new_project_fps;
                 p.snap_default = d.snap_default;
                 p.follow_default = d.follow_default;
@@ -236,6 +237,18 @@ impl App {
                             self.prefs.same_curve_move_rotate = v;
                         }
                         ui.checkbox(&mut self.prefs.same_curve_move_rotate, "").on_hover_text("The curve editor changes all four curves of a key together");
+                    });
+                }
+                if show("Curve editor shows") {
+                    ui.horizontal(|ui| {
+                        use crate::prefs::CurveFollow;
+                        if theme::reset_name(ui, "Curve editor shows", NAME_W, self.prefs.curve_editor_follows != d.curve_editor_follows, d.curve_editor_follows.label()) {
+                            self.prefs.curve_editor_follows = d.curve_editor_follows;
+                        }
+                        for v in [CurveFollow::SelectedKey, CurveFollow::Playhead] {
+                            ui.selectable_value(&mut self.prefs.curve_editor_follows, v, v.label())
+                                .on_hover_text(if v == CurveFollow::SelectedKey { "The Interpolation editor shows the key you clicked last, wherever the playhead is" } else { "The Interpolation editor shows only the key under the playhead" });
+                        }
                     });
                 }
                 if show("Frame rate of new projects") {

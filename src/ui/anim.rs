@@ -975,71 +975,192 @@ impl App {
     }
 
     /// Bezier interpolation editor for the key at the playhead (or the curve for new keys).
+    /// The bone key the Interpolation editor works on: (bone name, frame). With "Selected key"
+    /// (the default): the active key, else the first selected key on the inspector's bone, else
+    /// the key at the playhead. With "Key at playhead": only the key at the playhead.
+    pub fn curve_bone_key(&self, mi: usize, bi: usize) -> Option<(String, u32)> {
+        let m = self.scene.models.get(mi)?;
+        let has = |n: &str, f: u32| m.motion.bones.get(n).is_some_and(|v| v.binary_search_by_key(&f, |k| k.frame).is_ok());
+        let bone = m.data.bones.get(bi)?.name.clone();
+        if self.prefs.curve_editor_follows == crate::prefs::CurveFollow::SelectedKey {
+            if let Some((TrackId::Bone(n), f)) = &self.active_key {
+                if has(n, *f) {
+                    return Some((n.clone(), *f));
+                }
+            }
+            if let Some(f) = self.sel_keys.iter().filter(|k| k.0 == TrackId::Bone(bone.clone())).map(|k| k.1).filter(|&f| has(&bone, f)).min() {
+                return Some((bone, f));
+            }
+        }
+        let f = self.scene.frame.round() as u32;
+        has(&bone, f).then_some((bone, f))
+    }
+
+    /// The camera key the Interpolation editor works on (same rules as for bones).
+    pub fn curve_camera_key(&self) -> Option<u32> {
+        let cam = &self.scene.camera_motion.camera;
+        let has = |f: u32| cam.iter().any(|k| k.frame == f);
+        if self.prefs.curve_editor_follows == crate::prefs::CurveFollow::SelectedKey {
+            if let Some((TrackId::Camera, f)) = &self.active_key {
+                if has(*f) {
+                    return Some(*f);
+                }
+            }
+            if let Some(f) = self.sel_keys.iter().filter(|k| k.0 == TrackId::Camera).map(|k| k.1).filter(|&f| has(f)).min() {
+                return Some(f);
+            }
+        }
+        let f = self.scene.frame.round() as u32;
+        has(f).then_some(f)
+    }
+
+    /// The header extras of the Interpolation editor: which key it follows, and Go to key.
+    fn curve_header_extras(&mut self, ui: &mut egui::Ui, frame: Option<u32>, go: &mut Option<u32>) {
+        use crate::prefs::CurveFollow;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let sel = self.prefs.curve_editor_follows == CurveFollow::SelectedKey;
+            let tip = if sel {
+                "Curve editor shows: the selected key (the one clicked last), wherever the playhead is. Click to show the key at the playhead instead (also in Preferences → Animation; no shortcut)"
+            } else {
+                "Curve editor shows: the key at the playhead. Click to show the selected key instead (also in Preferences → Animation; no shortcut)"
+            };
+            if crate::ui::icons::icon_button(ui, crate::ui::icons::KEY_OUTLINE, tip, sel).clicked() {
+                self.prefs.curve_editor_follows = if sel { CurveFollow::Playhead } else { CurveFollow::SelectedKey };
+            }
+            if let Some(f) = frame {
+                let here = self.scene.frame.round() as u32 == f;
+                if ui.add_enabled(!here, egui::Button::new(RichText::new("Go to key").size(11.0))).on_hover_text(format!("Move the playhead to frame {f} (no shortcut)")).clicked() {
+                    *go = Some(f);
+                }
+            }
+        });
+    }
+
     fn curve_editor(&mut self, ui: &mut egui::Ui, mi: usize, bi: usize) {
         theme::section(ui, "Interpolation");
-        let frame = self.scene.frame.round() as u32;
-        let name = self.scene.models[mi].data.bones[bi].name.clone();
-        let key_idx = self.scene.models[mi].motion.bones.get(&name).and_then(|v| v.iter().position(|k| k.frame == frame));
-        let mut curves = match key_idx {
-            Some(k) => self.scene.models[mi].motion.bones[&name][k].curves,
+        let target = self.curve_bone_key(mi, bi);
+        let mut curves = match &target {
+            Some((n, f)) => self.scene.models[mi].motion.bones.get(n).and_then(|v| v.iter().find(|k| k.frame == *f)).map(|k| k.curves).unwrap_or([self.default_curve; 4]),
             None => [self.default_curve; 4],
         };
-        let what = if key_idx.is_some() { format!("Curve into the key at frame {frame}") } else { "Curve used for new keys".to_string() };
+        let what = match &target {
+            Some((n, f)) => format!("Curve into {n} · frame {f}"),
+            None => "Curve used for new keys".to_string(),
+        };
         let mut link = self.prefs.same_curve_move_rotate;
         let mut ch = self.bone_curve_ch.min(3);
+        let mut go = None;
+        let key_frame = target.as_ref().map(|t| t.1);
+        let mut apply_all = false;
+        let n_sel = self.sel_keys.len();
         let out = theme::card(ui, |ui| {
-            curve_edit(ui, "bone_curve", &what, &mut curves, &["X move", "Y move", "Z move", "Rotation"], &mut ch, &mut link, "Same curve for move & rotate", "Also in Preferences → Animation")
+            ui.horizontal(|ui| self.curve_header_extras(ui, key_frame, &mut go));
+            let out = curve_edit(ui, "bone_curve", &what, &mut curves, &["X move", "Y move", "Z move", "Rotation"], &mut ch, &mut link, "Same curve for move & rotate", "Also in Preferences → Animation");
+            if n_sel > 1 && ui.button(format!("Apply this curve to all {n_sel} selected keys")).on_hover_text("Bone keys get these 4 curves; camera keys get X, Y, Z, rotation and the rotation curve for distance and FOV; expression and light keys have no curves (no shortcut)").clicked() {
+                apply_all = true;
+            }
+            out
         });
         self.prefs.same_curve_move_rotate = link;
         self.bone_curve_ch = ch;
         if out.changed {
-            match key_idx {
-                Some(k) => {
+            match &target {
+                Some((n, f)) => {
                     if out.begin {
                         self.checkpoint();
                     }
-                    if let Some(v) = self.scene.models[mi].motion.bones.get_mut(&name) {
-                        v[k].curves = curves;
+                    if let Some(k) = self.scene.models[mi].motion.bones.get_mut(n).and_then(|v| v.iter_mut().find(|k| k.frame == *f)) {
+                        k.curves = curves;
                     }
                 }
                 // a curve that isn't one of the presets stays for this session only
                 None => self.default_curve = curves[3],
             }
         }
+        if apply_all {
+            self.apply_curves_to_selected([curves[0], curves[1], curves[2], curves[3]], [curves[0], curves[1], curves[2], curves[3], curves[3], curves[3]]);
+        }
+        if let Some(f) = go {
+            self.scene.set_frame(f as f32);
+        }
     }
 
-    /// Interpolation of the camera key at the playhead (or of new camera keys).
+    /// Interpolation of a camera key (the selected one, or the one at the playhead), or of new
+    /// camera keys.
     fn camera_curve_editor(&mut self, ui: &mut egui::Ui) {
         theme::section(ui, "Camera interpolation");
-        let frame = self.scene.frame.round() as u32;
-        let key_idx = self.scene.camera_motion.camera.iter().position(|k| k.frame == frame);
-        let mut curves = match key_idx {
-            Some(i) => self.scene.camera_motion.camera[i].curves,
+        let target = self.curve_camera_key();
+        let mut curves = match target {
+            Some(f) => self.scene.camera_motion.camera.iter().find(|k| k.frame == f).map(|k| k.curves).unwrap_or(self.default_camera_curves),
             None => self.default_camera_curves,
         };
-        let what = if key_idx.is_some() { format!("Curve into the camera key at frame {frame}") } else { "Curve used for new camera keys".to_string() };
+        let what = match target {
+            Some(f) => format!("Curve into Camera · frame {f}"),
+            None => "Curve used for new camera keys".to_string(),
+        };
         let mut link = self.camera_curves_linked;
         let mut ch = self.camera_curve_ch.min(5);
+        let mut go = None;
+        let mut apply_all = false;
+        let n_sel = self.sel_keys.len();
         let out = theme::card(ui, |ui| {
+            ui.horizontal(|ui| self.curve_header_extras(ui, target, &mut go));
             let out = curve_edit(ui, "camera_curve", &what, &mut curves, &CAMERA_CHANNELS, &mut ch, &mut link, "Same curve for all", "Edit all six channels together (like MMD's link button)");
+            if n_sel > 1 && ui.button(format!("Apply this curve to all {n_sel} selected keys")).on_hover_text("Camera keys get these 6 curves; bone keys get X, Y, Z and rotation; expression and light keys have no curves (no shortcut)").clicked() {
+                apply_all = true;
+            }
             ui.label(RichText::new("Light keys have no curves in MMD (always linear).").size(10.5).color(theme::TEXT_DIM));
             out
         });
         self.camera_curves_linked = link;
         self.camera_curve_ch = ch;
         if out.changed {
-            match key_idx {
-                Some(i) => {
+            match target {
+                Some(f) => {
                     if out.begin {
                         self.checkpoint();
                     }
-                    if let Some(k) = self.scene.camera_motion.camera.get_mut(i) {
+                    if let Some(k) = self.scene.camera_motion.camera.iter_mut().find(|k| k.frame == f) {
                         k.curves = curves;
                     }
                 }
                 None => self.default_camera_curves = curves,
             }
         }
+        if apply_all {
+            self.apply_curves_to_selected([curves[0], curves[1], curves[2], curves[3]], curves);
+        }
+        if let Some(f) = go {
+            self.scene.set_frame(f as f32);
+        }
+    }
+
+    /// Give every selected bone key `bone` and every selected camera key `camera` (one undo step).
+    pub fn apply_curves_to_selected(&mut self, bone: [Curve; 4], camera: [Curve; 6]) {
+        let keys = self.sel_keys.clone();
+        if keys.is_empty() {
+            return;
+        }
+        self.checkpoint();
+        let mut n = 0;
+        for (t, f) in keys {
+            match &t {
+                TrackId::Bone(b) => {
+                    if let Some(k) = self.scene.selected.and_then(|mi| self.scene.models[mi].motion.bones.get_mut(b)).and_then(|v| v.iter_mut().find(|k| k.frame == f)) {
+                        k.curves = bone;
+                        n += 1;
+                    }
+                }
+                TrackId::Camera => {
+                    if let Some(k) = self.scene.camera_motion.camera.iter_mut().find(|k| k.frame == f) {
+                        k.curves = camera;
+                        n += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.set_status(format!("Applied the curve to {n} key(s) (expression and light keys have no curves)"));
     }
 }
 

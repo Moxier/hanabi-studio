@@ -347,6 +347,9 @@ impl App {
         let mut seen = std::collections::HashSet::new();
         let keys: Vec<(TrackId, u32)> = self.sel_keys.iter().map(|(t, f)| (t.clone(), map(*f))).filter(|k| seen.insert(k.clone())).collect();
         let merged = self.sel_keys.len() - keys.len();
+        if let Some((at, af)) = self.active_key.clone() {
+            self.active_key = Some((at, map(af)));
+        }
         self.sel_keys = keys;
         self.scene.force_reset_physics();
         let extra = if merged > 0 { format!(" ({merged} landed on the same frame and merged)") } else { String::new() };

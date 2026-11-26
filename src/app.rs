@@ -276,6 +276,9 @@ pub struct App {
     pub sel_morph: Option<usize>,
     pub sel_camera: bool,
     pub sel_keys: Vec<(TrackId, u32)>,
+    /// The selected key clicked last (the one the Interpolation editor shows); None when it
+    /// is no longer selected or no longer exists.
+    pub active_key: Option<(TrackId, u32)>,
     pub key_clip: Vec<(TrackId, i64, KeyClip)>,
     pub pose_clip: Option<PoseClip>,
     pub tl: TimelineState,
@@ -536,6 +539,7 @@ impl App {
             sel_morph: None,
             sel_camera: false,
             sel_keys: Vec::new(),
+            active_key: None,
             key_clip: Vec::new(),
             pose_clip: None,
             tl: TimelineState::default(),
@@ -1044,6 +1048,25 @@ impl App {
         match crate::prefs::save(&self.prefs) {
             Ok(()) => self.prefs_saved = self.prefs.clone(),
             Err(e) => self.set_error(format!("Couldn't save the preferences: {e}")),
+        }
+    }
+
+    /// Does this key exist?
+    pub fn key_exists(&self, k: &(TrackId, u32)) -> bool {
+        match &k.0 {
+            TrackId::Camera => self.scene.camera_motion.camera.iter().any(|c| c.frame == k.1),
+            TrackId::Light => self.scene.camera_motion.light.iter().any(|c| c.frame == k.1),
+            TrackId::Bone(n) => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).and_then(|m| m.motion.bones.get(n)).is_some_and(|v| v.binary_search_by_key(&k.1, |x| x.frame).is_ok()),
+            TrackId::Morph(n) => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).and_then(|m| m.motion.morphs.get(n)).is_some_and(|v| v.iter().any(|x| x.frame == k.1)),
+        }
+    }
+
+    /// The active key is only kept while it is selected and still exists.
+    fn check_active_key(&mut self) {
+        if let Some(k) = &self.active_key {
+            if !self.sel_keys.contains(k) || !self.key_exists(k) {
+                self.active_key = None;
+            }
         }
     }
 
@@ -2194,6 +2217,7 @@ impl eframe::App for App {
         }
         self.label_pending = false;
         self.prefs_tick(&ctx);
+        self.check_active_key();
         self.ui_state_tick(&ctx);
         self.handle_shortcuts(&ctx);
 

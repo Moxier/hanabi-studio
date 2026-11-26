@@ -622,8 +622,11 @@ impl App {
                                     }
                                 }
                             }
+                            // the key's track becomes the inspector's (not when adding to a selection)
                             if let Row::Track { id, .. } = row {
-                                select_track = Some(id.clone());
+                                if !(add && hit.is_some()) {
+                                    select_track = Some(id.clone());
+                                }
                             }
                         }
                     }
@@ -848,6 +851,8 @@ impl App {
             }
         }
         if let Some((keys, add)) = select {
+            // the key clicked becomes the active one (if it ends up selected)
+            let clicked = keys.first().cloned();
             if add {
                 for k in keys {
                     if let Some(i) = self.sel_keys.iter().position(|x| *x == k) {
@@ -858,6 +863,9 @@ impl App {
                 }
             } else {
                 self.sel_keys = keys;
+            }
+            if let Some(k) = clicked.filter(|k| self.sel_keys.contains(k)) {
+                self.active_key = Some(k);
             }
         }
         if let Some(f) = click_frame {
@@ -940,6 +948,12 @@ impl App {
                     moved.push((t, to));
                 }
                 let n = moved.len();
+                if let Some((at, af)) = self.active_key.clone() {
+                    let to = (af as i64 + delta as i64).max(0) as u32;
+                    if moved.contains(&(at.clone(), to)) {
+                        self.active_key = Some((at, to));
+                    }
+                }
                 self.sel_keys = moved;
                 if dup_drag {
                     self.set_status(format!("Duplicated {n} key(s), {delta:+} frame(s) away"));

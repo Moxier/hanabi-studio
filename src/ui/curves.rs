@@ -269,10 +269,13 @@ impl App {
                         if let Some(i) = self.sel_keys.iter().position(|x| *x == k) {
                             self.sel_keys.remove(i);
                         } else {
-                            self.sel_keys.push(k);
+                            self.sel_keys.push(k.clone());
                         }
                     } else {
-                        self.sel_keys = vec![k];
+                        self.sel_keys = vec![k.clone()];
+                    }
+                    if self.sel_keys.contains(&k) {
+                        self.active_key = Some(k);
                     }
                 }
                 None => {
@@ -294,6 +297,7 @@ impl App {
                     let orig = self.scene.models[mi].motion.bones.get(&name).and_then(|v| v.iter().find(|k| k.frame == f)).cloned();
                     if let (Some(lane), Some(orig)) = (lane, orig) {
                         self.sel_keys = vec![(TrackId::Bone(name.clone()), f)];
+                        self.active_key = Some((TrackId::Bone(name.clone()), f));
                         self.tl.curve_drag = Some(CurveDrag { bone: name, ch: c, orig, start: mp, units_per_px: lane.units_per_px(), df: 0, dv: 0.0, checkpointed: false });
                         self.tl.curve_frozen = Some(lanes.iter().map(|l| (l.lo, l.hi)).collect());
                     }
@@ -374,6 +378,7 @@ impl App {
                 m.motion.move_key(&TrackId::Bone(bone.clone()), orig.frame, to);
             }
             self.sel_keys = vec![(TrackId::Bone(bone.clone()), to)];
+            self.active_key = Some((TrackId::Bone(bone.clone()), to));
             let what = if ch < 3 { format!("{:+.1}°", dv) } else { format!("{:+.2}", dv) };
             let when = if to != orig.frame { format!(", frame {} → {to}", orig.frame) } else { String::new() };
             self.set_status(format!("{bone}: {} {what}{when}", CH_NAMES[ch]));
@@ -596,10 +601,13 @@ impl App {
                         if let Some(i) = self.sel_keys.iter().position(|x| *x == k) {
                             self.sel_keys.remove(i);
                         } else {
-                            self.sel_keys.push(k);
+                            self.sel_keys.push(k.clone());
                         }
                     } else {
-                        self.sel_keys = vec![k];
+                        self.sel_keys = vec![k.clone()];
+                    }
+                    if self.sel_keys.contains(&k) {
+                        self.active_key = Some(k);
                     }
                 }
                 None if hover_handle.is_none() => {
@@ -624,6 +632,7 @@ impl App {
                     let lane = lane_of(c);
                     if let (Some(l), Some(orig)) = (lane, keys.iter().find(|k| k.frame == f).cloned()) {
                         self.sel_keys = vec![(TrackId::Camera, f)];
+                        self.active_key = Some((TrackId::Camera, f));
                         self.tl.cam_drag = Some(CamDrag { ch: c, orig, start: mp, units_per_px: l.units_per_px(), df: 0, dv: 0.0, checkpointed: false });
                         self.tl.curve_frozen = Some(lanes.iter().map(|(_, l)| (l.lo, l.hi)).collect());
                     }
@@ -710,6 +719,7 @@ impl App {
                 self.scene.camera_motion.move_key(&TrackId::Camera, orig.frame, to);
             }
             self.sel_keys = vec![(TrackId::Camera, to)];
+            self.active_key = Some((TrackId::Camera, to));
             self.set_status(format!("Camera {}: {:+.2}{}", CAM_NAMES[ch], dv, if to != orig.frame { format!(", frame {} → {to}", orig.frame) } else { String::new() }));
         }
     }
