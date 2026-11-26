@@ -95,6 +95,33 @@ pub struct CurveDrag {
     pub checkpointed: bool,
 }
 
+/// A camera key being dragged in Curves mode (value up/down, frame sideways).
+pub struct CamDrag {
+    /// 0..2 target X/Y/Z, 3..5 rotation X/Y/Z (degrees), 6 distance, 7 FOV.
+    pub ch: usize,
+    pub orig: crate::motion::CameraKey,
+    pub start: egui::Pos2,
+    pub units_per_px: f32,
+    pub df: i32,
+    pub dv: f32,
+    pub checkpointed: bool,
+}
+
+/// A curve handle being dragged in Curves mode: the key it leads into, which of the six
+/// curves, which handle (1 or 2), and the segment it shapes (frames and values).
+pub struct HandleDrag {
+    pub frame: u32,
+    pub curve: usize,
+    pub second: bool,
+    pub f0: f32,
+    pub f1: f32,
+    pub v0: f32,
+    pub v1: f32,
+    /// Lane geometry when the drag started: bottom y, height (px), lo, hi.
+    pub lane: (f32, f32, f32, f32),
+    pub checkpointed: bool,
+}
+
 pub struct TimelineState {
     pub px_per_frame: f32,
     pub scroll: f32,
@@ -131,6 +158,10 @@ pub struct TimelineState {
     /// Value ranges held still while a key is dragged.
     pub curve_frozen: Option<Vec<(f32, f32)>>,
     pub curve_scrub: bool,
+    /// Curves mode for the camera: which of the 8 lines are shown, and drags.
+    pub cam_ch: [bool; 8],
+    pub cam_drag: Option<CamDrag>,
+    pub cam_handle: Option<HandleDrag>,
 }
 
 impl Default for TimelineState {
@@ -160,6 +191,9 @@ impl Default for TimelineState {
             curve_drag: None,
             curve_frozen: None,
             curve_scrub: false,
+            cam_ch: [true; 8],
+            cam_drag: None,
+            cam_handle: None,
         }
     }
 }
@@ -2408,6 +2442,13 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                     for pressed in [true, false] {
                         out.push((at, egui::Event::PointerButton { pos: p, button, pressed, modifiers: egui::Modifiers::NONE }));
                     }
+                }
+            }
+            // a drag: "N down X Y; N+5 move X2 Y2; N+10 up X2 Y2"
+            Some(b @ ("down" | "up")) => {
+                if let Some(p) = pos(2) {
+                    out.push((at, egui::Event::PointerMoved(p)));
+                    out.push((at, egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: b == "down", modifiers: egui::Modifiers::NONE }));
                 }
             }
             Some("key") => {
