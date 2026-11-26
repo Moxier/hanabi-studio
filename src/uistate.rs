@@ -13,6 +13,8 @@ pub struct UiState {
     pub window_pos: Option<[f32; 2]>,
     pub window_size: Option<[f32; 2]>,
     pub maximized: bool,
+    /// Size of the monitor the window was on (to notice a changed screen setup).
+    pub monitor_size: Option<[f32; 2]>,
     pub inspector_full: bool,
     pub outliner_split: f32,
     pub insp_tab: u8,
@@ -54,6 +56,7 @@ impl Default for UiState {
             window_pos: None,
             window_size: None,
             maximized: false,
+            monitor_size: None,
             inspector_full: false,
             outliner_split: 0.55,
             insp_tab: 0,
@@ -109,6 +112,7 @@ pub fn load() -> (UiState, bool) {
     s.grade_split_pos = fin(s.grade_split_pos, 0.5, 0.0, 1.0);
     s.window_size = s.window_size.filter(|w| w[0].is_finite() && w[1].is_finite() && w[0] >= 400.0 && w[1] >= 300.0);
     s.window_pos = s.window_pos.filter(|p| p[0].is_finite() && p[1].is_finite());
+    s.monitor_size = s.monitor_size.filter(|m| m[0].is_finite() && m[1].is_finite() && m[0] > 0.0 && m[1] > 0.0);
     (s, save_now)
 }
 

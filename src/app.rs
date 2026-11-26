@@ -277,6 +277,8 @@ pub struct App {
     pub ui_state_checked: Instant,
     pub window_now: Option<([f32; 2], [f32; 2], bool)>,
     pub window_checked: bool,
+    /// Size of the monitor the window is on now.
+    pub monitor_now: Option<[f32; 2]>,
     pub prefs_section: usize,
     pub prefs_search: String,
     pub undo: Vec<Snapshot>,
@@ -511,6 +513,7 @@ impl App {
             ui_state_checked: Instant::now(),
             window_now: None,
             window_checked: false,
+            monitor_now: None,
             prefs_section: 0,
             prefs_search: String::new(),
             undo: Vec::new(),
@@ -851,6 +854,7 @@ impl App {
             window_pos: self.window_now.map(|w| w.0).or(self.ui_state_saved.window_pos),
             window_size: self.window_now.map(|w| w.1).or(self.ui_state_saved.window_size),
             maximized: self.window_now.map(|w| w.2).unwrap_or(self.ui_state_saved.maximized),
+            monitor_size: self.monitor_now.or(self.ui_state_saved.monitor_size),
             inspector_full: self.inspector_full,
             outliner_split: self.outliner_split,
             insp_tab: self.insp_tab,
@@ -945,11 +949,19 @@ impl App {
                 let keep = self.window_now.filter(|_| maxed).map(|w| (w.0, w.1));
                 let (pos, size) = keep.unwrap_or(([o.min.x, o.min.y], [n.width(), n.height()]));
                 self.window_now = Some((pos, size, maxed));
+                if let Some(m) = monitor {
+                    self.monitor_now = Some([m.x, m.y]);
+                }
                 if !self.window_checked && self.frame_count > 3 {
                     self.window_checked = true;
                     if let Some(m) = monitor {
+                        // Only one monitor's size is known, so a window on a second monitor
+                        // looks "outside" it. Move it back only when the screen setup changed
+                        // since it was saved (a different monitor size) and it's outside the
+                        // current monitor; otherwise trust the saved position.
+                        let setup_changed = self.ui_state_saved.monitor_size.is_some_and(|s| (s[0] - m.x).abs() > 1.0 || (s[1] - m.y).abs() > 1.0);
                         let off = o.min.x > m.x - 60.0 || o.min.y > m.y - 60.0 || o.max.x < 60.0 || o.max.y < 40.0;
-                        if off && !maxed {
+                        if setup_changed && off && !maxed {
                             let c = egui::pos2(((m.x - o.width()) * 0.5).max(0.0), ((m.y - o.height()) * 0.5).max(0.0));
                             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(c));
                         }
