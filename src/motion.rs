@@ -601,3 +601,42 @@ pub fn load_own(s: &str) -> Result<Motion, String> {
     }
     Ok(f.motion)
 }
+
+#[cfg(test)]
+mod camera_curve_tests {
+    use super::*;
+
+    fn key(frame: u32, x: f32, fov: f32, curves: [Curve; 6]) -> CameraKey {
+        CameraKey { frame, target: Vec3::new(x, 10.0, 0.0), rot: Vec3::ZERO, distance: -40.0, fov, ortho: false, curves }
+    }
+
+    /// FOV on Linear moves at a steady speed while the target (Smooth) eases.
+    #[test]
+    fn fov_linear_target_smooth() {
+        let mut m = Motion::default();
+        let mut c = [Curve::EASE_IN_OUT; 6];
+        c[5] = Curve::LINEAR;
+        m.set_camera_key(key(0, 0.0, 30.0, [Curve::EASE_IN_OUT; 6]));
+        m.set_camera_key(key(60, 20.0, 60.0, c));
+        let at = |f: f32| m.eval_camera(f).unwrap();
+        for (f, t) in [(15.0, 0.25), (30.0, 0.5), (45.0, 0.75)] {
+            let k = at(f);
+            assert!((k.fov - (30.0 + 30.0 * t)).abs() < 0.5, "FOV at {f} should be linear, got {}", k.fov);
+        }
+        // eased: slow at the start, fast in the middle
+        assert!(at(15.0).target.x < 20.0 * 0.25 - 1.0, "target at 15 should lag: {}", at(15.0).target.x);
+        assert!(at(45.0).target.x > 20.0 * 0.75 + 1.0, "target at 45 should lead: {}", at(45.0).target.x);
+    }
+
+    /// Two camera keys one frame apart are a hard cut: no blending in between.
+    #[test]
+    fn one_frame_gap_is_a_cut() {
+        let mut m = Motion::default();
+        m.set_camera_key(key(90, 0.0, 30.0, [Curve::EASE_IN_OUT; 6]));
+        m.set_camera_key(key(91, 50.0, 60.0, [Curve::EASE_IN_OUT; 6]));
+        let mid = m.eval_camera(90.5).unwrap();
+        assert_eq!(mid.target.x, 0.0);
+        assert_eq!(mid.fov, 30.0);
+        assert_eq!(m.eval_camera(91.0).unwrap().target.x, 50.0);
+    }
+}
