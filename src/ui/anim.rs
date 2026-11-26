@@ -835,7 +835,10 @@ impl App {
     pub fn key_camera(&mut self) {
         let frame = self.scene.frame.round() as u32;
         self.checkpoint();
-        let k = self.scene.camera.to_key(frame, [Curve::EASE_IN_OUT; 6]);
+        // re-keying a frame keeps that key's curves (only the values change); a new key gets
+        // the curve chosen for new keys on all 6 channels
+        let curves = self.scene.camera_motion.camera.iter().find(|k| k.frame == frame).map(|k| k.curves).unwrap_or([self.default_curve; 6]);
+        let k = self.scene.camera.to_key(frame, curves);
         self.scene.camera_motion.set_camera_key(k);
         self.scene.camera_edited = false;
         self.set_status(format!("Camera key at frame {frame}"));
