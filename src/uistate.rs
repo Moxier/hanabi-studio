@@ -19,6 +19,8 @@ pub struct UiState {
     pub outliner_split: f32,
     /// The right panel's last tab for each kind of selection ("bone" → "tools", …).
     pub insp_tabs: std::collections::BTreeMap<String, String>,
+    /// Right-panel sections folded or opened by hand, by id ("interp" → false, …).
+    pub sections: std::collections::BTreeMap<String, bool>,
     pub gizmo_move: bool,
     pub gizmo_local: bool,
     pub onion: bool,
@@ -61,6 +63,7 @@ impl Default for UiState {
             inspector_full: false,
             outliner_split: 0.55,
             insp_tabs: Default::default(),
+            sections: Default::default(),
             gizmo_move: false,
             gizmo_local: false,
             onion: false,

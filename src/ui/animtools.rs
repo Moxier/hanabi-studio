@@ -389,175 +389,179 @@ impl App {
         };
         let nsel = self.selected_bones().len();
         // ── Selection
-        theme::section(ui, "Bone selection");
-        theme::card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("{nsel} selected · Ctrl+click toggles, Shift+click adds (list or view)")).size(10.5).color(theme::TEXT_DIM));
-            ui.horizontal_wrapped(|ui| {
-                for (op, label, tip) in [
-                    (SelOp::All, "All", "Every bone you can pose (A)"),
-                    (SelOp::None, "None", "Clear the selection (Alt+A)"),
-                    (SelOp::Invert, "Invert", "Swap selected and unselected (Ctrl+I)"),
-                    (SelOp::Mirror, "+ Mirror", "Add the other side's bones (left ↔ right)"),
-                    (SelOp::Children, "+ Children", "Add every bone below the selected ones"),
-                    (SelOp::Parent, "+ Parent", "Add the parent of each selected bone"),
-                    (SelOp::Group, "+ Group", "Add the bones in the same group as the active bone"),
-                    (SelOp::Keyed, "Keyed here", "Bones with a key at the playhead"),
-                ] {
-                    if ui.small_button(label).on_hover_text(tip).clicked() {
-                        self.select_op(op);
+        if self.fold(ui, "tools.select", "Bone selection", None, true) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(format!("{nsel} selected · Ctrl+click toggles, Shift+click adds (list or view)")).size(10.5).color(theme::TEXT_DIM));
+                ui.horizontal_wrapped(|ui| {
+                    for (op, label, tip) in [
+                        (SelOp::All, "All", "Every bone you can pose (A)"),
+                        (SelOp::None, "None", "Clear the selection (Alt+A)"),
+                        (SelOp::Invert, "Invert", "Swap selected and unselected (Ctrl+I)"),
+                        (SelOp::Mirror, "+ Mirror", "Add the other side's bones (left ↔ right)"),
+                        (SelOp::Children, "+ Children", "Add every bone below the selected ones"),
+                        (SelOp::Parent, "+ Parent", "Add the parent of each selected bone"),
+                        (SelOp::Group, "+ Group", "Add the bones in the same group as the active bone"),
+                        (SelOp::Keyed, "Keyed here", "Bones with a key at the playhead"),
+                    ] {
+                        if ui.small_button(label).on_hover_text(tip).clicked() {
+                            self.select_op(op);
+                        }
                     }
-                }
+                });
             });
-        });
+        }
         // ── Pose
-        theme::section(ui, "Pose");
-        theme::card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                if crate::ui::icons::key_button(ui, "Key selected", Some("Enter"), "Register keys for the selected bones at this frame (Enter)").clicked() {
-                    self.register_selected();
-                }
-                if ui.button("Key all bones").clicked() {
-                    self.key_all_bones();
-                }
-                if ui.add_enabled(nsel > 0, egui::Button::new("Delete keys here")).on_hover_text("Delete the selected bones' keys at the playhead").clicked() {
-                    self.delete_selected_bone_keys();
-                }
+        if self.fold(ui, "tools.pose", "Pose", None, true) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    if crate::ui::icons::key_button(ui, "Key selected", Some("Enter"), "Register keys for the selected bones at this frame (Enter)").clicked() {
+                        self.register_selected();
+                    }
+                    if ui.button("Key all bones").clicked() {
+                        self.key_all_bones();
+                    }
+                    if ui.add_enabled(nsel > 0, egui::Button::new("Delete keys here")).on_hover_text("Delete the selected bones' keys at the playhead").clicked() {
+                        self.delete_selected_bone_keys();
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add_enabled(nsel > 0, egui::Button::new("Reset rotation")).on_hover_text("Selected bones (Alt+R)").clicked() {
+                        self.reset_selected(false, true);
+                    }
+                    if ui.add_enabled(nsel > 0, egui::Button::new("Reset position")).on_hover_text("Selected bones (Alt+G)").clicked() {
+                        self.reset_selected(true, false);
+                    }
+                    if ui.button("Reset whole pose").clicked() {
+                        self.reset_pose(false);
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("⇋ Mirror pose").on_hover_text("Swap left and right").clicked() {
+                        self.mirror_current_pose();
+                    }
+                    if ui.button("Copy pose").on_hover_text("Ctrl+C with no keys selected").clicked() {
+                        self.sel_keys.clear();
+                        self.copy_keys_or_pose();
+                    }
+                    if ui.add_enabled(self.pose_clip.is_some(), egui::Button::new("Paste")).clicked() {
+                        self.paste_keys_or_pose(false);
+                    }
+                    if ui.add_enabled(self.pose_clip.is_some(), egui::Button::new("Paste mirrored")).on_hover_text("Ctrl+Shift+V").clicked() {
+                        self.paste_keys_or_pose(true);
+                    }
+                });
             });
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(nsel > 0, egui::Button::new("Reset rotation")).on_hover_text("Selected bones (Alt+R)").clicked() {
-                    self.reset_selected(false, true);
-                }
-                if ui.add_enabled(nsel > 0, egui::Button::new("Reset position")).on_hover_text("Selected bones (Alt+G)").clicked() {
-                    self.reset_selected(true, false);
-                }
-                if ui.button("Reset whole pose").clicked() {
-                    self.reset_pose(false);
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("⇋ Mirror pose").on_hover_text("Swap left and right").clicked() {
-                    self.mirror_current_pose();
-                }
-                if ui.button("Copy pose").on_hover_text("Ctrl+C with no keys selected").clicked() {
-                    self.sel_keys.clear();
-                    self.copy_keys_or_pose();
-                }
-                if ui.add_enabled(self.pose_clip.is_some(), egui::Button::new("Paste")).clicked() {
-                    self.paste_keys_or_pose(false);
-                }
-                if ui.add_enabled(self.pose_clip.is_some(), egui::Button::new("Paste mirrored")).on_hover_text("Ctrl+Shift+V").clicked() {
-                    self.paste_keys_or_pose(true);
-                }
-            });
-        });
+        }
         // ── Multiply / offset
-        theme::section(ui, "Multiply & offset");
-        theme::card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Apply to");
+        if self.fold(ui, "tools.xform", "Multiply & offset", None, true) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Apply to");
+                    let t = &mut self.tool;
+                    ui.selectable_value(&mut t.scope, Scope::Pose, "Pose here").on_hover_text("The current pose of the selected bones");
+                    ui.selectable_value(&mut t.scope, Scope::Range, "Keys in range").on_hover_text(format!("Their keys from frame {} to {}", self.scene.play_start, self.scene.play_end));
+                    ui.selectable_value(&mut t.scope, Scope::All, "All keys");
+                });
+                let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
                 let t = &mut self.tool;
-                ui.selectable_value(&mut t.scope, Scope::Pose, "Pose here").on_hover_text("The current pose of the selected bones");
-                ui.selectable_value(&mut t.scope, Scope::Range, "Keys in range").on_hover_text(format!("Their keys from frame {} to {}", self.scene.play_start, self.scene.play_end));
-                ui.selectable_value(&mut t.scope, Scope::All, "All keys");
-            });
-            let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
-            let t = &mut self.tool;
-            // the row names reset their row (double-click) and copy / paste it (right-click)
-            egui::Grid::new("xform").num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
-                vlabel!(ui, fixes, "Position ×", theme::LABEL_COL, t.pos_mul, Vec3::ONE, [] |a| Some(&mut a.tool.pos_mul));
-                ui.horizontal(|ui| {
-                    for k in 0..3 {
-                        theme::num(ui, egui::DragValue::new(&mut t.pos_mul[k]).speed(0.01).range(-10.0..=10.0).max_decimals(3)).on_hover_text(format!("{}: scale how far bones move (e.g. 0.5 = half the travel)", ["X", "Y", "Z"][k]));
-                    }
-                });
-                ui.end_row();
-                vlabel!(ui, fixes, "Rotation ×", theme::LABEL_COL, t.rot_mul, 1.0, [] |a| Some(&mut a.tool.rot_mul));
-                theme::num(ui, egui::DragValue::new(&mut t.rot_mul).speed(0.01).range(-5.0..=5.0).max_decimals(3)).on_hover_text("Scale how far bones turn (e.g. 1.2 = 20% bigger moves)");
-                ui.end_row();
-                vlabel!(ui, fixes, "Position +", theme::LABEL_COL, t.pos_add, Vec3::ZERO, [] |a| Some(&mut a.tool.pos_add));
-                ui.horizontal(|ui| {
-                    for k in 0..3 {
-                        theme::num(ui, egui::DragValue::new(&mut t.pos_add[k]).speed(0.02).max_decimals(3));
-                    }
-                });
-                ui.end_row();
-                vlabel!(ui, fixes, "Rotation + (°)", theme::LABEL_COL, t.rot_add, Vec3::ZERO, [] |a| Some(&mut a.tool.rot_add));
-                ui.horizontal(|ui| {
-                    for k in 0..3 {
-                        theme::num(ui, egui::DragValue::new(&mut t.rot_add[k]).speed(0.5).max_decimals(2));
-                    }
-                });
-                ui.end_row();
-            });
-            self.apply_value_fixes(fixes);
-            ui.horizontal(|ui| {
-                if ui.add_enabled(nsel > 0, egui::Button::new("Apply to selected bones")).clicked() {
-                    self.transform_selected();
-                }
-                if ui.small_button("Clear").on_hover_text("Back to ×1 and +0").clicked() {
-                    let s = self.tool.scope;
-                    self.tool = Default::default();
-                    self.tool.scope = s;
-                }
-            });
-        });
-        // ── Timing
-        theme::section(ui, "Timing");
-        theme::card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let ph = self.scene.frame.round() as u32;
-            let (a, b) = (self.scene.play_start, self.scene.play_end);
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut self.tool.only_selected, "Selected bones only");
-                ui.checkbox(&mut self.tool.with_camera, "Include camera & light");
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.add(egui::DragValue::new(&mut self.tool.frames).range(1..=10000).suffix(" frames"));
-                let n = self.tool.frames;
-                if ui.button("Insert at playhead").on_hover_text("Push every key at or after the playhead later").clicked() {
-                    self.retime(&format!("Inserted {n} frames at {ph}"), move |f| Some(if f >= ph { f + n } else { f }));
-                }
-                if ui.button("Delete at playhead").on_hover_text("Remove the keys in these frames and pull later keys earlier").clicked() {
-                    self.retime(&format!("Deleted {n} frames at {ph}"), move |f| if f < ph { Some(f) } else if f < ph + n { None } else { Some(f - n) });
-                }
-            });
-            let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
-            ui.horizontal_wrapped(|ui| {
-                vlabel!(ui, fixes, "Stretch", 0.0, self.tool.stretch, 1.0, [] |a| Some(&mut a.tool.stretch));
-                ui.add(egui::DragValue::new(&mut self.tool.stretch).speed(0.01).range(0.05..=20.0).prefix("× ").max_decimals(3));
-                let s = self.tool.stretch;
-                if ui.button(format!("Stretch range {a}–{b}")).on_hover_text("Make the play range slower (>1) or faster (<1); later keys move to follow").clicked() && b > a {
-                    let shift = ((b - a) as f32 * (s - 1.0)).round() as i64;
-                    self.retime(&format!("Stretched frames {a}–{b} ×{s}"), move |f| {
-                        let nf = if f < a {
-                            f as i64
-                        } else if f <= b {
-                            a as i64 + ((f - a) as f32 * s).round() as i64
-                        } else {
-                            f as i64 + shift
-                        };
-                        Some(nf.max(0) as u32)
+                // the row names reset their row (double-click) and copy / paste it (right-click)
+                egui::Grid::new("xform").num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
+                    vlabel!(ui, fixes, "Position ×", theme::LABEL_COL, t.pos_mul, Vec3::ONE, [] |a| Some(&mut a.tool.pos_mul));
+                    ui.horizontal(|ui| {
+                        for k in 0..3 {
+                            theme::num(ui, egui::DragValue::new(&mut t.pos_mul[k]).speed(0.01).range(-10.0..=10.0).max_decimals(3)).on_hover_text(format!("{}: scale how far bones move (e.g. 0.5 = half the travel)", ["X", "Y", "Z"][k]));
+                        }
                     });
+                    ui.end_row();
+                    vlabel!(ui, fixes, "Rotation ×", theme::LABEL_COL, t.rot_mul, 1.0, [] |a| Some(&mut a.tool.rot_mul));
+                    theme::num(ui, egui::DragValue::new(&mut t.rot_mul).speed(0.01).range(-5.0..=5.0).max_decimals(3)).on_hover_text("Scale how far bones turn (e.g. 1.2 = 20% bigger moves)");
+                    ui.end_row();
+                    vlabel!(ui, fixes, "Position +", theme::LABEL_COL, t.pos_add, Vec3::ZERO, [] |a| Some(&mut a.tool.pos_add));
+                    ui.horizontal(|ui| {
+                        for k in 0..3 {
+                            theme::num(ui, egui::DragValue::new(&mut t.pos_add[k]).speed(0.02).max_decimals(3));
+                        }
+                    });
+                    ui.end_row();
+                    vlabel!(ui, fixes, "Rotation + (°)", theme::LABEL_COL, t.rot_add, Vec3::ZERO, [] |a| Some(&mut a.tool.rot_add));
+                    ui.horizontal(|ui| {
+                        for k in 0..3 {
+                            theme::num(ui, egui::DragValue::new(&mut t.rot_add[k]).speed(0.5).max_decimals(2));
+                        }
+                    });
+                    ui.end_row();
+                });
+                self.apply_value_fixes(fixes);
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(nsel > 0, egui::Button::new("Apply to selected bones")).clicked() {
+                        self.transform_selected();
+                    }
+                    if ui.small_button("Clear").on_hover_text("Back to ×1 and +0").clicked() {
+                        let s = self.tool.scope;
+                        self.tool = Default::default();
+                        self.tool.scope = s;
+                    }
+                });
+            });
+        }
+        // ── Timing
+        if self.fold(ui, "tools.timing", "Timing", None, true) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let ph = self.scene.frame.round() as u32;
+                let (a, b) = (self.scene.play_start, self.scene.play_end);
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut self.tool.only_selected, "Selected bones only");
+                    ui.checkbox(&mut self.tool.with_camera, "Include camera & light");
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::DragValue::new(&mut self.tool.frames).range(1..=10000).suffix(" frames"));
+                    let n = self.tool.frames;
+                    if ui.button("Insert at playhead").on_hover_text("Push every key at or after the playhead later").clicked() {
+                        self.retime(&format!("Inserted {n} frames at {ph}"), move |f| Some(if f >= ph { f + n } else { f }));
+                    }
+                    if ui.button("Delete at playhead").on_hover_text("Remove the keys in these frames and pull later keys earlier").clicked() {
+                        self.retime(&format!("Deleted {n} frames at {ph}"), move |f| if f < ph { Some(f) } else if f < ph + n { None } else { Some(f - n) });
+                    }
+                });
+                let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+                ui.horizontal_wrapped(|ui| {
+                    vlabel!(ui, fixes, "Stretch", 0.0, self.tool.stretch, 1.0, [] |a| Some(&mut a.tool.stretch));
+                    ui.add(egui::DragValue::new(&mut self.tool.stretch).speed(0.01).range(0.05..=20.0).prefix("× ").max_decimals(3));
+                    let s = self.tool.stretch;
+                    if ui.button(format!("Stretch range {a}–{b}")).on_hover_text("Make the play range slower (>1) or faster (<1); later keys move to follow").clicked() && b > a {
+                        let shift = ((b - a) as f32 * (s - 1.0)).round() as i64;
+                        self.retime(&format!("Stretched frames {a}–{b} ×{s}"), move |f| {
+                            let nf = if f < a {
+                                f as i64
+                            } else if f <= b {
+                                a as i64 + ((f - a) as f32 * s).round() as i64
+                            } else {
+                                f as i64 + shift
+                            };
+                            Some(nf.max(0) as u32)
+                        });
+                    }
+                });
+                self.apply_value_fixes(fixes);
+                if ui.button(format!("Reverse range {a}–{b}")).on_hover_text("Play the keys in the range backwards").clicked() && b > a {
+                    self.retime(&format!("Reversed frames {a}–{b}"), move |f| Some(if f >= a && f <= b { a + b - f } else { f }));
+                }
+                if ui.add_enabled(nsel > 0, egui::Button::new("Smooth selected bones' keys")).on_hover_text("Softens jittery captured motion").clicked() {
+                    self.checkpoint();
+                    let names: Vec<String> = self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect();
+                    for name in &names {
+                        if let Some(v) = self.scene.models[mi].motion.bones.get_mut(name) {
+                            crate::tools::smooth_track(v, 0.8);
+                        }
+                    }
+                    self.set_status(format!("Smoothed the keys of {} bone(s)", names.len()));
                 }
             });
-            self.apply_value_fixes(fixes);
-            if ui.button(format!("Reverse range {a}–{b}")).on_hover_text("Play the keys in the range backwards").clicked() && b > a {
-                self.retime(&format!("Reversed frames {a}–{b}"), move |f| Some(if f >= a && f <= b { a + b - f } else { f }));
-            }
-            if ui.add_enabled(nsel > 0, egui::Button::new("Smooth selected bones' keys")).on_hover_text("Softens jittery captured motion").clicked() {
-                self.checkpoint();
-                let names: Vec<String> = self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect();
-                for name in &names {
-                    if let Some(v) = self.scene.models[mi].motion.bones.get_mut(name) {
-                        crate::tools::smooth_track(v, 0.8);
-                    }
-                }
-                self.set_status(format!("Smoothed the keys of {} bone(s)", names.len()));
-            }
-        });
+        }
         self.operations_card(ui, crate::ui::modifiers_ui::ModOwner::Model(mi));
     }
 }

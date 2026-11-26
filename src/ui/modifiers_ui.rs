@@ -60,7 +60,11 @@ impl App {
         let mut list = self.mod_list(owner).clone();
         let on = list.iter().filter(|m| m.enabled).count();
         let note = (on > 0).then(|| format!("{on} on"));
-        theme::section_with_note(ui, "Modifiers", note.as_deref().map(|n| (n, theme::ACCENT)));
+        let id = if owner == ModOwner::Camera { "mods.camera" } else { "mods.model" };
+        if !self.fold(ui, id, "Modifiers", note.as_deref().map(|n| (n, theme::ACCENT)), true) {
+            self.scene.mods_bypass = false;
+            return;
+        }
 
         // what "selected bones" and groups mean for this model
         let (sel_names, groups): (Vec<String>, Vec<String>) = match owner {
@@ -510,7 +514,10 @@ impl App {
 
     /// Bake and Reduce keys, for a model (Tools tab) or the camera (camera panel).
     pub fn operations_card(&mut self, ui: &mut egui::Ui, owner: ModOwner) {
-        theme::section(ui, if owner == ModOwner::Camera { "Camera key tools" } else { "Bake & reduce keys" });
+        let (id, title) = if owner == ModOwner::Camera { ("ops.camera", "Camera key tools") } else { ("ops.model", "Bake & reduce keys") };
+        if !self.fold(ui, id, title, None, true) {
+            return;
+        }
         let has_mods = !active(self.mod_list(owner), owner == ModOwner::Camera).is_empty();
         let (a, b) = (self.scene.play_start, self.scene.play_end);
         let mut bake: Option<Option<(u32, u32)>> = None;

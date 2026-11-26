@@ -149,6 +149,29 @@ pub fn section_with_note(ui: &mut egui::Ui, title: &str, note: Option<(&str, Col
     ui.add_space(6.0);
 }
 
+/// A section header that folds its section: chevron, title and an optional note on the right.
+/// Returns the header's response (clicked = toggle).
+pub fn fold_header(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>, open: bool) -> egui::Response {
+    ui.add_space(10.0);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::click());
+    let hovered = resp.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let col = if hovered { Color32::WHITE } else { TEXT_DIM };
+    let chev = egui::Rect::from_min_size(r.left_top(), egui::vec2(14.0, r.height()));
+    crate::ui::icons::paint(ui, if open { crate::ui::icons::CHEVRON_DOWN } else { crate::ui::icons::CHEVRON_RIGHT }, chev, 12.0, col);
+    let p = ui.painter();
+    p.text(egui::pos2(r.left() + 17.0, r.center().y), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(10.5), col);
+    if let Some((t, c)) = note {
+        p.text(r.right_center(), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(10.5), c);
+    }
+    let y = r.bottom() + 2.0;
+    p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
+    ui.add_space(if open { 6.0 } else { 2.0 });
+    resp.on_hover_text(if open { "Click to fold this section · Alt+click: fold every section in this tab" } else { "Click to open this section · Alt+click: open every section in this tab" })
+}
+
 /// Width of value labels in the inspector, so every row lines up.
 pub const LABEL_COL: f32 = 70.0;
 /// Width of number boxes in the inspector.

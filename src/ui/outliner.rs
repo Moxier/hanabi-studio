@@ -338,7 +338,9 @@ impl App {
 
     /// Audio properties (shown in the lower part of the Scene panel when the song is selected).
     pub fn audio_props(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, "Audio properties");
+        if !self.fold(ui, "song", "Audio properties", None, true) {
+            return;
+        }
         let fps = self.scene.fps.max(1.0);
         let playhead = self.scene.frame.round() as i32;
         let Some(t) = self.scene.audio.as_mut() else {

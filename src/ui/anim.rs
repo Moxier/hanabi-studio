@@ -734,7 +734,9 @@ impl App {
     }
 
     pub fn accessory_inspector(&mut self, ui: &mut egui::Ui, mi: usize) {
-        theme::section(ui, "Placement");
+        if !self.fold(ui, "placement", "Placement", None, true) {
+            return;
+        }
         let parents: Vec<(u64, String, Vec<String>)> = self
             .scene
             .models
@@ -828,7 +830,7 @@ impl App {
         let cam_keyed = self.scene.camera_motion.camera.iter().any(|k| k.frame == frame);
         let d = crate::scene::CameraState::default();
         // ── Camera
-        theme::section_with_note(ui, "Camera", self.scene.camera_edited.then_some(("● moved, not keyed", theme::KEY)));
+        if self.fold(ui, "camera", "Camera", self.scene.camera_edited.then_some(("● moved, not keyed", theme::KEY)), true) {
         let mut edited = false;
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
@@ -885,6 +887,7 @@ impl App {
                 self.scene.camera_motion.delete_key(&TrackId::Camera, frame);
             }
         });
+        }
         self.camera_curve_editor(ui);
         ui.label(RichText::new("Enter keys the camera (and the light too if you changed it). Keys are saved with the camera motion (File → Export camera & light motion).").size(10.5).color(theme::TEXT_DIM));
     }
@@ -894,7 +897,9 @@ impl App {
         let frame = self.scene.frame.round() as u32;
         let light_keyed = self.scene.camera_motion.light.iter().any(|k| k.frame == frame);
         let ld = crate::scene::LightState::default();
-        theme::section_with_note(ui, "Light", self.scene.light_edited.then_some(("● changed, not keyed", theme::KEY)));
+        if !self.fold(ui, "light", "Light", self.scene.light_edited.then_some(("● changed, not keyed", theme::KEY)), true) {
+            return;
+        }
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -933,7 +938,9 @@ impl App {
 
     /// Background colour and shadow range (camera's Stage tab, and the Scene tab).
     pub fn stage_section(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, "Stage");
+        if !self.fold(ui, "stage", "Stage", None, true) {
+            return;
+        }
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1014,7 +1021,9 @@ impl App {
     }
 
     fn curve_editor(&mut self, ui: &mut egui::Ui, mi: usize, bi: usize) {
-        theme::section(ui, "Interpolation");
+        if !self.fold(ui, "interp", "Interpolation", None, true) {
+            return;
+        }
         let target = self.curve_bone_key(mi, bi);
         let mut curves = match &target {
             Some((n, f)) => self.scene.models[mi].motion.bones.get(n).and_then(|v| v.iter().find(|k| k.frame == *f)).map(|k| k.curves).unwrap_or([self.default_curve; 4]),
@@ -1065,7 +1074,9 @@ impl App {
     /// Interpolation of a camera key (the selected one, or the one at the playhead), or of new
     /// camera keys.
     fn camera_curve_editor(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, "Camera interpolation");
+        if !self.fold(ui, "cam_interp", "Camera interpolation", None, true) {
+            return;
+        }
         let target = self.curve_camera_key();
         let mut curves = match target {
             Some(f) => self.scene.camera_motion.camera.iter().find(|k| k.frame == f).map(|k| k.curves).unwrap_or(self.default_camera_curves),

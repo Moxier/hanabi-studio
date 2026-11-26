@@ -218,8 +218,34 @@ impl App {
         out
     }
 
+    /// A foldable section header in the right panel (`id` names it in ui-state.json). Returns
+    /// whether the section is open. Alt+click folds or opens every section of the current tab.
+    pub fn fold(&mut self, ui: &mut egui::Ui, id: &str, title: &str, note: Option<(&str, Color32)>, default_open: bool) -> bool {
+        let open = self.sections_open.get(id).copied().unwrap_or(default_open);
+        let ids = self.fold_ids.entry(self.fold_scope.clone()).or_default();
+        if !ids.iter().any(|i| i == id) {
+            ids.push(id.to_string());
+        }
+        let r = theme::fold_header(ui, title, note, open);
+        if r.clicked() {
+            let to = !open;
+            if ui.input(|i| i.modifiers.alt) {
+                let all = self.fold_ids.get(&self.fold_scope).cloned().unwrap_or_default();
+                for i in all {
+                    self.sections_open.insert(i, to);
+                }
+                self.set_status(if to { "Opened every section in this tab" } else { "Folded every section in this tab" });
+            } else {
+                self.sections_open.insert(id.to_string(), to);
+            }
+            return to;
+        }
+        open
+    }
+
     /// The tab's contents, each tab with its own scroll position.
     fn insp_body(&mut self, ui: &mut egui::Ui, c: InspCtx, tab: InspTab) {
+        self.fold_scope = format!("{}.{}", c.key(), tab.key());
         let mi = self.scene.selected.filter(|&i| i < self.scene.models.len());
         if let (Some(mi), InspCtx::Bone | InspCtx::Accessory) = (mi, c) {
             self.model_header(ui, mi);
@@ -247,7 +273,9 @@ impl App {
         ui.add_space(6.0);
         ui.label(RichText::new("Nothing selected. Pick a model, Camera & Light or the song in the Scene list.").size(11.0).color(theme::TEXT_DIM));
         self.stage_section(ui);
-        theme::section(ui, "Physics");
+        if !self.fold(ui, "scene.physics", "Physics", None, true) {
+            return;
+        }
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let mut on = self.scene.stage.physics;

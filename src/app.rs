@@ -271,6 +271,11 @@ pub struct App {
     /// Inspector tab in the Animation workspace: 0 pose, 1 expressions, 2 tools.
     /// The right panel's last tab per kind of selection (see ui/inspector.rs).
     pub insp_tabs: std::collections::BTreeMap<String, String>,
+    /// Right-panel sections folded or opened by hand (by id; saved in ui-state.json), the tab
+    /// being drawn, and the sections seen in each tab (for Alt+click).
+    pub sections_open: std::collections::BTreeMap<String, bool>,
+    pub fold_scope: String,
+    pub fold_ids: std::collections::HashMap<String, Vec<String>>,
     pub bone_search: String,
     pub morph_search: String,
     pub tool: crate::ui::animtools::ToolParams,
@@ -547,6 +552,9 @@ impl App {
             card_collapsed: Default::default(),
             show_camera_card: false,
             insp_tabs: Default::default(),
+            sections_open: Default::default(),
+            fold_scope: String::new(),
+            fold_ids: Default::default(),
             bone_search: String::new(),
             morph_search: String::new(),
             tool: Default::default(),
@@ -937,6 +945,7 @@ impl App {
             inspector_full: self.inspector_full,
             outliner_split: self.outliner_split,
             insp_tabs: self.insp_tabs.clone(),
+            sections: self.sections_open.clone(),
             gizmo_move: self.gizmo == GizmoMode::Move,
             gizmo_local: self.gizmo_local,
             onion: self.onion,
@@ -977,6 +986,7 @@ impl App {
         self.inspector_full = u.inspector_full;
         self.outliner_split = u.outliner_split;
         self.insp_tabs = u.insp_tabs.clone();
+        self.sections_open = u.sections.clone();
         self.gizmo = if u.gizmo_move { GizmoMode::Move } else { GizmoMode::Rotate };
         self.gizmo_local = u.gizmo_local;
         self.onion = u.onion;
@@ -2554,12 +2564,18 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                     out.push((at, egui::Event::PointerMoved(p)));
                 }
             }
-            Some(b @ ("click" | "rclick")) => {
+            Some(b @ ("click" | "rclick" | "altclick")) => {
                 if let Some(p) = pos(2) {
-                    let button = if b == "click" { egui::PointerButton::Primary } else { egui::PointerButton::Secondary };
+                    let button = if b == "rclick" { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
+                    let modifiers = if b == "altclick" { egui::Modifiers::ALT } else { egui::Modifiers::NONE };
+                    // an Alt+click holds Alt for its frame
+                    if b == "altclick" {
+                        out.push((at, egui::Event::ModifiersChanged(modifiers)));
+                        out.push((at + 1, egui::Event::ModifiersChanged(egui::Modifiers::NONE)));
+                    }
                     out.push((at, egui::Event::PointerMoved(p)));
                     for pressed in [true, false] {
-                        out.push((at, egui::Event::PointerButton { pos: p, button, pressed, modifiers: egui::Modifiers::NONE }));
+                        out.push((at, egui::Event::PointerButton { pos: p, button, pressed, modifiers }));
                     }
                 }
             }
