@@ -84,8 +84,9 @@ impl InspTab {
             InspTab::Scene => "Scene",
         }
     }
-    fn what(self) -> &'static str {
+    fn what(self, c: InspCtx) -> &'static str {
         match self {
+            InspTab::Tools if c == InspCtx::Camera => "bake modifiers to keys, reduce camera keys",
             InspTab::Pose => "bone values and interpolation",
             InspTab::Modifiers => "Smooth, Noise and other live changes",
             InspTab::Expressions => "morph sliders",
@@ -119,7 +120,7 @@ pub fn tabs_for(c: InspCtx) -> &'static [InspTab] {
     match c {
         InspCtx::Bone => &[InspTab::Pose, InspTab::Modifiers, InspTab::Expressions, InspTab::Tools],
         InspCtx::Accessory => &[InspTab::Placement],
-        InspCtx::Camera => &[InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Modifiers],
+        InspCtx::Camera => &[InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Modifiers, InspTab::Tools],
         InspCtx::Song => &[InspTab::Song],
         InspCtx::Scene => &[InspTab::Scene],
     }
@@ -159,7 +160,6 @@ impl App {
         let n = tabs.len();
         let j = if back { (i + n - 1) % n } else { (i + 1) % n };
         self.set_insp_tab(c, tabs[j]);
-        self.set_status(format!("Right panel: {}", tabs[j].name()));
     }
 
     pub fn inspector(&mut self, ui: &mut egui::Ui) {
@@ -192,7 +192,18 @@ impl App {
         let x = strip.right() + 0.5;
         p.line_segment([pos2(x, strip.top()), pos2(x, strip.bottom())], egui::Stroke::new(1.0, theme::BG3));
         let mut out = None;
-        for (i, &t) in tabs_for(c).iter().enumerate() {
+        let tabs = tabs_for(c);
+        if tabs.len() == 1 {
+            // nothing to switch to: the lone icon just says what this is (the column keeps its
+            // width so the layout doesn't jump)
+            let t = tabs[0];
+            let r = Rect::from_min_size(pos2(strip.left() + 2.0, strip.top() + 8.0), vec2(28.0, 28.0));
+            let resp = ui.interact(r, ui.id().with(("insp_tab", t.key())), egui::Sense::hover());
+            icons::paint(ui, t.icon(), r, 17.0, theme::TEXT_DIM.linear_multiply(0.55));
+            resp.on_hover_text(format!("{}: {}", t.name(), t.what(c)));
+            return None;
+        }
+        for (i, &t) in tabs.iter().enumerate() {
             let r = Rect::from_min_size(pos2(strip.left() + 2.0, strip.top() + 8.0 + i as f32 * 32.0), vec2(28.0, 28.0));
             let resp = ui.interact(r, ui.id().with(("insp_tab", t.key())), egui::Sense::click());
             let sel = t == cur;
@@ -210,7 +221,7 @@ impl App {
                 theme::TEXT_DIM
             };
             icons::paint(ui, t.icon(), r, 17.0, col);
-            let resp = resp.on_hover_text(format!("{}: {} (Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab)", t.name(), t.what()));
+            let resp = resp.on_hover_text(format!("{}: {} (Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab)", t.name(), t.what(c)));
             if resp.clicked() {
                 out = Some(t);
             }
@@ -250,6 +261,9 @@ impl App {
         if let (Some(mi), InspCtx::Bone | InspCtx::Accessory) = (mi, c) {
             self.model_header(ui, mi);
         }
+        if c == InspCtx::Camera {
+            self.camera_header(ui);
+        }
         egui::ScrollArea::vertical().id_salt(("insp", c.key(), tab.key())).auto_shrink([false, false]).show(ui, |ui| match (c, tab, mi) {
             (InspCtx::Bone, InspTab::Pose, Some(mi)) => self.pose_tab(ui, mi),
             (InspCtx::Bone, InspTab::Modifiers, Some(mi)) => self.modifiers_section(ui, ModOwner::Model(mi)),
@@ -259,10 +273,8 @@ impl App {
             (InspCtx::Camera, InspTab::Camera, _) => self.camera_tab(ui),
             (InspCtx::Camera, InspTab::Light, _) => self.light_tab(ui),
             (InspCtx::Camera, InspTab::Stage, _) => self.stage_section(ui),
-            (InspCtx::Camera, InspTab::Modifiers, _) => {
-                self.modifiers_section(ui, ModOwner::Camera);
-                self.operations_card(ui, ModOwner::Camera);
-            }
+            (InspCtx::Camera, InspTab::Modifiers, _) => self.modifiers_section(ui, ModOwner::Camera),
+            (InspCtx::Camera, InspTab::Tools, _) => self.operations_card(ui, ModOwner::Camera),
             (InspCtx::Song, _, _) => self.audio_props(ui),
             _ => self.scene_tab(ui),
         });

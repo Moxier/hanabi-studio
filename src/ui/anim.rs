@@ -817,6 +817,7 @@ impl App {
 
     /// Everything for the camera on one page (the project graph's camera node).
     pub fn camera_inspector(&mut self, ui: &mut egui::Ui) {
+        self.camera_header(ui);
         self.camera_tab(ui);
         self.modifiers_section(ui, crate::ui::modifiers_ui::ModOwner::Camera);
         self.operations_card(ui, crate::ui::modifiers_ui::ModOwner::Camera);
@@ -824,10 +825,44 @@ impl App {
         self.stage_section(ui);
     }
 
-    /// The camera's values, key buttons and interpolation.
-    pub fn camera_tab(&mut self, ui: &mut egui::Ui) {
+    /// Above the camera's tabs (it doesn't scroll away): which frame, whether the camera is keyed
+    /// there, and the Key camera / Delete camera key buttons.
+    pub fn camera_header(&mut self, ui: &mut egui::Ui) {
         let frame = self.scene.frame.round() as u32;
         let cam_keyed = self.scene.camera_motion.camera.iter().any(|k| k.frame == frame);
+        let mut key = false;
+        let mut delete = false;
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Camera · frame {frame}")).strong().size(14.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if cam_keyed {
+                        ui.label(RichText::new("● keyed").size(11.0).color(theme::KEY)).on_hover_text("The camera has a key at this frame");
+                    } else if self.scene.camera_edited {
+                        ui.label(RichText::new("● moved, not keyed").size(11.0).color(theme::KEY)).on_hover_text("Press Enter or Key camera to keep this view");
+                    } else {
+                        ui.label(RichText::new("not keyed").size(11.0).color(theme::TEXT_DIM)).on_hover_text("No camera key at this frame");
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                key = crate::ui::icons::key_button(ui, "Key camera", Some("Enter"), "Register a camera key at this frame (Enter)").clicked();
+                let tip = if cam_keyed { "Delete the camera key at this frame (no shortcut)" } else { "No camera key at this frame" };
+                delete = ui.add_enabled_ui(cam_keyed, |ui| crate::ui::icons::icon_text_button(ui, crate::ui::icons::TRASH, "Delete camera key", tip)).inner.clicked();
+            });
+        });
+        if key {
+            self.key_camera();
+        }
+        if delete {
+            self.checkpoint();
+            self.scene.camera_motion.delete_key(&TrackId::Camera, frame);
+        }
+    }
+
+    /// The camera's values and interpolation.
+    pub fn camera_tab(&mut self, ui: &mut egui::Ui) {
         let d = crate::scene::CameraState::default();
         // ── Camera
         if self.fold(ui, "camera", "Camera", self.scene.camera_edited.then_some(("● moved, not keyed", theme::KEY)), true) {
@@ -877,16 +912,6 @@ impl App {
         if edited {
             self.scene.camera_edited = true;
         }
-        ui.horizontal(|ui| {
-            if crate::ui::icons::key_button(ui, "Key camera", Some("Enter"), "Register a camera key at this frame (Enter)").clicked() {
-                self.key_camera();
-            }
-            let tip = if cam_keyed { "Delete the camera key at this frame (no shortcut)" } else { "No camera key at this frame" };
-            if ui.add_enabled_ui(cam_keyed, |ui| crate::ui::icons::icon_text_button(ui, crate::ui::icons::TRASH, "Delete camera key", tip)).inner.clicked() {
-                self.checkpoint();
-                self.scene.camera_motion.delete_key(&TrackId::Camera, frame);
-            }
-        });
         }
         self.camera_curve_editor(ui);
         ui.label(RichText::new("Enter keys the camera (and the light too if you changed it). Keys are saved with the camera motion (File → Export camera & light motion).").size(10.5).color(theme::TEXT_DIM));
