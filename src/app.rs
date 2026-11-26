@@ -269,7 +269,8 @@ pub struct App {
     /// The Camera & Light card was asked for (it also shows when there are camera keys).
     pub show_camera_card: bool,
     /// Inspector tab in the Animation workspace: 0 pose, 1 expressions, 2 tools.
-    pub insp_tab: u8,
+    /// The right panel's last tab per kind of selection (see ui/inspector.rs).
+    pub insp_tabs: std::collections::BTreeMap<String, String>,
     pub bone_search: String,
     pub morph_search: String,
     pub tool: crate::ui::animtools::ToolParams,
@@ -545,7 +546,7 @@ impl App {
             sel_audio: false,
             card_collapsed: Default::default(),
             show_camera_card: false,
-            insp_tab: 0,
+            insp_tabs: Default::default(),
             bone_search: String::new(),
             morph_search: String::new(),
             tool: Default::default(),
@@ -715,13 +716,16 @@ impl App {
             Some("prefs") => app.show_prefs = true,
             Some("video-help") => app.show_video_help = true,
             Some("physics") => app.show_physics = true,
-            Some("pose") | Some("tools") | Some("expressions") => {
+            Some("pose") | Some("tools") | Some("expressions") | Some("modifiers") => {
                 // Animation inspector tabs with a few bones picked (for pictures).
-                app.insp_tab = match args.show.as_deref() {
-                    Some("tools") => 2,
-                    Some("expressions") => 1,
-                    _ => 0,
+                use crate::ui::inspector::{InspCtx, InspTab};
+                let t = match args.show.as_deref() {
+                    Some("tools") => InspTab::Tools,
+                    Some("expressions") => InspTab::Expressions,
+                    Some("modifiers") => InspTab::Modifiers,
+                    _ => InspTab::Pose,
                 };
+                app.set_insp_tab(InspCtx::Bone, t);
                 if let Some(mi) = app.anim_model() {
                     if let Some(b) = app.scene.models[mi].data.bone_index("左腕").or_else(|| app.scene.models[mi].data.bone_index("arm_L")) {
                         app.sel_bone = Some(b);
@@ -932,7 +936,7 @@ impl App {
             monitor_size: self.monitor_now.or(self.ui_state_saved.monitor_size),
             inspector_full: self.inspector_full,
             outliner_split: self.outliner_split,
-            insp_tab: self.insp_tab,
+            insp_tabs: self.insp_tabs.clone(),
             gizmo_move: self.gizmo == GizmoMode::Move,
             gizmo_local: self.gizmo_local,
             onion: self.onion,
@@ -972,7 +976,7 @@ impl App {
     pub fn apply_ui_state(&mut self, u: &crate::uistate::UiState) {
         self.inspector_full = u.inspector_full;
         self.outliner_split = u.outliner_split;
-        self.insp_tab = u.insp_tab.min(2);
+        self.insp_tabs = u.insp_tabs.clone();
         self.gizmo = if u.gizmo_move { GizmoMode::Move } else { GizmoMode::Rotate };
         self.gizmo_local = u.gizmo_local;
         self.onion = u.onion;
@@ -1818,6 +1822,7 @@ impl App {
             let cmd = m.command;
             match key {
                 Key::Space => self.toggle_play(),
+                Key::Tab if cmd && self.ws == Workspace::Animation && !self.home => self.cycle_insp_tab(m.shift),
                 Key::ArrowRight if !cmd => {
                     let f = (self.scene.frame.floor() + 1.0).max(0.0);
                     self.scene.set_frame(f);
@@ -2522,6 +2527,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Right-click timeline","Key menu: copy, paste, delete, curve, select row / frame"),
     ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
     ("Ctrl+H", "Undo history: click a step to go back or forward to it"),
+    ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab of the right panel"),
     ("Ctrl+,", "Preferences"),
     ("F1–F4", "Animation / Effects / Color / Render"),
     ("Right drag", "Orbit camera"),
@@ -2562,6 +2568,13 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                 if let Some(p) = pos(2) {
                     out.push((at, egui::Event::PointerMoved(p)));
                     out.push((at, egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: b == "down", modifiers: egui::Modifiers::NONE }));
+                }
+            }
+            // the mouse wheel over a point: "N scroll X Y DY" (negative DY scrolls down)
+            Some("scroll") => {
+                if let (Some(p), Some(dy)) = (pos(2), w.get(4).and_then(|v| v.parse::<f32>().ok())) {
+                    out.push((at, egui::Event::PointerMoved(p)));
+                    out.push((at, egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: egui::Modifiers::NONE }));
                 }
             }
             Some("key") => {

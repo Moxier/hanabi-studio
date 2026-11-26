@@ -447,7 +447,7 @@ impl App {
                                 if ui.add(egui::Button::selectable(self.sel_morph == Some(idx) && self.sel_bone.is_none(), (mark, RichText::new(&mo.name)))).clicked() {
                                     self.sel_morph = Some(idx);
                                     self.sel_bone = None;
-                                    self.insp_tab = 1;
+                                    self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Expressions);
                                 }
                             } else {
                                 let Some(b) = data.bones.get(idx) else { continue };
@@ -488,7 +488,6 @@ impl App {
         });
         if let Some(b) = clicked_bone {
             self.click_bone(b, mods);
-            self.insp_tab = 0;
         }
     }
 
@@ -499,51 +498,12 @@ impl App {
 
     /// The right panel (its full-height switch is in the timeline header and in View).
     fn inspector_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::right("inspector").resizable(true).default_size(310.0).size_range(260.0..=480.0).show(ui, |ui| {
+        egui::Panel::right("inspector").resizable(true).default_size(346.0).size_range(296.0..=516.0).show(ui, |ui| {
             self.inspector(ui);
         });
     }
 
-    fn inspector(&mut self, ui: &mut egui::Ui) {
-        if self.sel_audio && self.scene.audio.is_some() {
-            egui::ScrollArea::vertical().id_salt("insp_audio").show(ui, |ui| self.audio_props(ui));
-            return;
-        }
-        if self.sel_camera {
-            egui::ScrollArea::vertical().show(ui, |ui| self.camera_inspector(ui));
-            return;
-        }
-        let Some(mi) = self.scene.selected.filter(|&i| i < self.scene.models.len()) else {
-            ui.add_space(12.0);
-            ui.label(RichText::new("Nothing selected. Pick a model or Camera & Light in the Scene list.").color(theme::TEXT_DIM));
-            return;
-        };
-        self.model_header(ui, mi);
-        if self.scene.models[mi].is_accessory() {
-            egui::ScrollArea::vertical().show(ui, |ui| self.accessory_inspector(ui, mi));
-            return;
-        }
-        // Tabs
-        ui.horizontal(|ui| {
-            for (t, label, tip) in [(0u8, "Pose", "Bone values, keys and curves"), (1u8, "Expressions", "Morph sliders"), (2u8, "Tools", "Selection, multiply/offset, timing")] {
-                let sel = self.insp_tab == t;
-                let b = egui::Button::new(RichText::new(label).size(13.0).color(if sel { Color32::WHITE } else { theme::TEXT_DIM }))
-                    .fill(if sel { theme::ACCENT.linear_multiply(0.35) } else { theme::BG2 })
-                    .min_size(vec2((ui.available_width() - 8.0) / 3.0, 26.0).max(vec2(60.0, 26.0)));
-                if ui.add(b).on_hover_text(tip).clicked() {
-                    self.insp_tab = t;
-                }
-            }
-        });
-        ui.add_space(2.0);
-        egui::ScrollArea::vertical().id_salt(("insp", self.insp_tab)).show(ui, |ui| match self.insp_tab {
-            1 => self.morph_tab(ui, mi),
-            2 => self.tools_panel(ui),
-            _ => self.pose_tab(ui, mi),
-        });
-    }
-
-    fn model_header(&mut self, ui: &mut egui::Ui, mi: usize) {
+    pub fn model_header(&mut self, ui: &mut egui::Ui, mi: usize) {
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -579,7 +539,7 @@ impl App {
         self.apply_value_fixes(fixes);
     }
 
-    fn pose_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
+    pub fn pose_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
         let frame = self.scene.frame.round() as u32;
         let selected = self.selected_bones();
         let Some(bi) = self.sel_bone.filter(|&b| b < self.scene.models[mi].data.bones.len()) else {
@@ -588,7 +548,6 @@ impl App {
                 ui.label(RichText::new("No bone selected").strong());
                 ui.label(RichText::new("Click a bone in the view or in the list. Ctrl+click or Shift+click to pick several; A selects all.").size(11.0).color(theme::TEXT_DIM));
             });
-            self.modifiers_section(ui, crate::ui::modifiers_ui::ModOwner::Model(mi));
             return;
         };
         let mut changed = None;
@@ -693,10 +652,9 @@ impl App {
             }
         });
         self.curve_editor(ui, mi, bi);
-        self.modifiers_section(ui, crate::ui::modifiers_ui::ModOwner::Model(mi));
     }
 
-    fn morph_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
+    pub fn morph_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
         let frame = self.scene.frame.round() as u32;
         crate::ui::icons::search_field(ui, &mut self.morph_search, "Find expression", f32::INFINITY);
         let q = self.morph_search.trim().to_lowercase();
@@ -855,10 +813,19 @@ impl App {
         self.set_status(format!("Light key at frame {frame}"));
     }
 
+    /// Everything for the camera on one page (the project graph's camera node).
     pub fn camera_inspector(&mut self, ui: &mut egui::Ui) {
+        self.camera_tab(ui);
+        self.modifiers_section(ui, crate::ui::modifiers_ui::ModOwner::Camera);
+        self.operations_card(ui, crate::ui::modifiers_ui::ModOwner::Camera);
+        self.light_tab(ui);
+        self.stage_section(ui);
+    }
+
+    /// The camera's values, key buttons and interpolation.
+    pub fn camera_tab(&mut self, ui: &mut egui::Ui) {
         let frame = self.scene.frame.round() as u32;
         let cam_keyed = self.scene.camera_motion.camera.iter().any(|k| k.frame == frame);
-        let light_keyed = self.scene.camera_motion.light.iter().any(|k| k.frame == frame);
         let d = crate::scene::CameraState::default();
         // ── Camera
         theme::section_with_note(ui, "Camera", self.scene.camera_edited.then_some(("● moved, not keyed", theme::KEY)));
@@ -919,9 +886,13 @@ impl App {
             }
         });
         self.camera_curve_editor(ui);
-        self.modifiers_section(ui, crate::ui::modifiers_ui::ModOwner::Camera);
-        self.operations_card(ui, crate::ui::modifiers_ui::ModOwner::Camera);
-        // ── Light
+        ui.label(RichText::new("Enter keys the camera (and the light too if you changed it). Keys are saved with the camera motion (File → Export camera & light motion).").size(10.5).color(theme::TEXT_DIM));
+    }
+
+    /// The light's colour, direction and key buttons.
+    pub fn light_tab(&mut self, ui: &mut egui::Ui) {
+        let frame = self.scene.frame.round() as u32;
+        let light_keyed = self.scene.camera_motion.light.iter().any(|k| k.frame == frame);
         let ld = crate::scene::LightState::default();
         theme::section_with_note(ui, "Light", self.scene.light_edited.then_some(("● changed, not keyed", theme::KEY)));
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
@@ -958,7 +929,10 @@ impl App {
                 self.scene.camera_motion.delete_key(&TrackId::Light, frame);
             }
         });
-        // ── Stage
+    }
+
+    /// Background colour and shadow range (camera's Stage tab, and the Scene tab).
+    pub fn stage_section(&mut self, ui: &mut egui::Ui) {
         theme::section(ui, "Stage");
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
@@ -975,7 +949,6 @@ impl App {
             });
         });
         self.apply_value_fixes(fixes);
-        ui.label(RichText::new("Enter keys the camera (and the light too if you changed it). Keys are saved with the camera motion (File → Export camera & light motion).").size(10.5).color(theme::TEXT_DIM));
     }
 
     /// Bezier interpolation editor for the key at the playhead (or the curve for new keys).

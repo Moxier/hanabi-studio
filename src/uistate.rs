@@ -17,7 +17,8 @@ pub struct UiState {
     pub monitor_size: Option<[f32; 2]>,
     pub inspector_full: bool,
     pub outliner_split: f32,
-    pub insp_tab: u8,
+    /// The right panel's last tab for each kind of selection ("bone" → "tools", …).
+    pub insp_tabs: std::collections::BTreeMap<String, String>,
     pub gizmo_move: bool,
     pub gizmo_local: bool,
     pub onion: bool,
@@ -59,7 +60,7 @@ impl Default for UiState {
             monitor_size: None,
             inspector_full: false,
             outliner_split: 0.55,
-            insp_tab: 0,
+            insp_tabs: Default::default(),
             gizmo_move: false,
             gizmo_local: false,
             onion: false,
@@ -103,6 +104,19 @@ pub fn load() -> (UiState, bool) {
     if matches!(how, crate::prefs::Loaded::Missing) {
         if let Some(v) = std::fs::read_to_string(old_layout_file()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
             s.inspector_full = v.get("inspector_full").and_then(|b| b.as_bool()).unwrap_or(false);
+            save_now = true;
+        }
+    }
+    // files from before the tab column kept one tab number (0 Pose, 1 Expressions, 2 Tools),
+    // which belongs to the bones now
+    if !s.insp_tabs.contains_key("bone") {
+        let old = std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v.get("insp_tab").and_then(|n| n.as_u64()));
+        if let Some(t) = old.and_then(|n| match n {
+            1 => Some("expressions"),
+            2 => Some("tools"),
+            _ => None,
+        }) {
+            s.insp_tabs.insert("bone".into(), t.into());
             save_now = true;
         }
     }

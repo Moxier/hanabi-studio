@@ -1,0 +1,255 @@
+//! The right panel (inspector), laid out like a properties editor: a column of icon tabs on its
+//! right edge, and the chosen tab's sections beside it. Which tabs show depends on what is
+//! selected (a model's bones, a prop, the camera, the song, or nothing); each kind of selection
+//! remembers its last tab, and every tab keeps its own scroll position.
+
+use crate::app::App;
+use crate::ui::modifiers_ui::ModOwner;
+use crate::ui::{icons, theme};
+use egui::{pos2, vec2, Color32, Rect, RichText};
+
+/// Width of the tab column.
+pub const STRIP_W: f32 = 32.0;
+
+/// What the panel is showing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InspCtx {
+    /// A model (its bones and expressions).
+    Bone,
+    /// A prop (.x accessory).
+    Accessory,
+    Camera,
+    Song,
+    /// Nothing selected.
+    Scene,
+}
+
+impl InspCtx {
+    pub fn key(self) -> &'static str {
+        match self {
+            InspCtx::Bone => "bone",
+            InspCtx::Accessory => "accessory",
+            InspCtx::Camera => "camera",
+            InspCtx::Song => "song",
+            InspCtx::Scene => "scene",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InspTab {
+    Pose,
+    Modifiers,
+    Expressions,
+    Tools,
+    Placement,
+    Camera,
+    Light,
+    Stage,
+    Song,
+    Scene,
+}
+
+const ALL_TABS: [InspTab; 10] = [InspTab::Pose, InspTab::Modifiers, InspTab::Expressions, InspTab::Tools, InspTab::Placement, InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Song, InspTab::Scene];
+
+impl InspTab {
+    pub fn key(self) -> &'static str {
+        match self {
+            InspTab::Pose => "pose",
+            InspTab::Modifiers => "modifiers",
+            InspTab::Expressions => "expressions",
+            InspTab::Tools => "tools",
+            InspTab::Placement => "placement",
+            InspTab::Camera => "camera",
+            InspTab::Light => "light",
+            InspTab::Stage => "stage",
+            InspTab::Song => "song",
+            InspTab::Scene => "scene",
+        }
+    }
+    pub fn from_key(k: &str) -> Option<Self> {
+        ALL_TABS.into_iter().find(|t| t.key() == k)
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            InspTab::Pose => "Pose",
+            InspTab::Modifiers => "Modifiers",
+            InspTab::Expressions => "Expressions",
+            InspTab::Tools => "Tools",
+            InspTab::Placement => "Placement",
+            InspTab::Camera => "Camera",
+            InspTab::Light => "Light",
+            InspTab::Stage => "Stage",
+            InspTab::Song => "Song",
+            InspTab::Scene => "Scene",
+        }
+    }
+    fn what(self) -> &'static str {
+        match self {
+            InspTab::Pose => "bone values and interpolation",
+            InspTab::Modifiers => "Smooth, Noise and other live changes",
+            InspTab::Expressions => "morph sliders",
+            InspTab::Tools => "selection, multiply / offset, timing, bake and reduce keys",
+            InspTab::Placement => "where the prop sits and what it follows",
+            InspTab::Camera => "camera values and interpolation",
+            InspTab::Light => "light colour and direction",
+            InspTab::Stage => "background and shadow range",
+            InspTab::Song => "volume, start frame, replace or remove",
+            InspTab::Scene => "stage and physics",
+        }
+    }
+    fn icon(self) -> egui::ImageSource<'static> {
+        match self {
+            InspTab::Pose => icons::BONE,
+            InspTab::Modifiers => icons::MODIFIERS,
+            InspTab::Expressions => icons::MORPH,
+            InspTab::Tools => icons::TOOLS,
+            InspTab::Placement => icons::MOVE,
+            InspTab::Camera => icons::CAMERA,
+            InspTab::Light => icons::LIGHT,
+            InspTab::Stage => icons::STAGE,
+            InspTab::Song => icons::AUDIO,
+            InspTab::Scene => icons::STAGE,
+        }
+    }
+}
+
+/// The tabs a kind of selection shows, in order.
+pub fn tabs_for(c: InspCtx) -> &'static [InspTab] {
+    match c {
+        InspCtx::Bone => &[InspTab::Pose, InspTab::Modifiers, InspTab::Expressions, InspTab::Tools],
+        InspCtx::Accessory => &[InspTab::Placement],
+        InspCtx::Camera => &[InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Modifiers],
+        InspCtx::Song => &[InspTab::Song],
+        InspCtx::Scene => &[InspTab::Scene],
+    }
+}
+
+impl App {
+    /// What kind of thing the panel is showing now.
+    pub fn insp_ctx(&self) -> InspCtx {
+        if self.sel_audio && self.scene.audio.is_some() {
+            return InspCtx::Song;
+        }
+        if self.sel_camera {
+            return InspCtx::Camera;
+        }
+        match self.scene.selected.filter(|&i| i < self.scene.models.len()) {
+            Some(i) if self.scene.models[i].is_accessory() => InspCtx::Accessory,
+            Some(_) => InspCtx::Bone,
+            None => InspCtx::Scene,
+        }
+    }
+
+    /// The tab a kind of selection shows (its last one, or its first).
+    pub fn insp_tab(&self, c: InspCtx) -> InspTab {
+        let tabs = tabs_for(c);
+        self.insp_tabs.get(c.key()).and_then(|k| InspTab::from_key(k)).filter(|t| tabs.contains(t)).unwrap_or(tabs[0])
+    }
+
+    pub fn set_insp_tab(&mut self, c: InspCtx, t: InspTab) {
+        self.insp_tabs.insert(c.key().to_string(), t.key().to_string());
+    }
+
+    /// Ctrl+Tab / Ctrl+Shift+Tab: the next / previous tab.
+    pub fn cycle_insp_tab(&mut self, back: bool) {
+        let c = self.insp_ctx();
+        let tabs = tabs_for(c);
+        let i = tabs.iter().position(|&t| t == self.insp_tab(c)).unwrap_or(0);
+        let n = tabs.len();
+        let j = if back { (i + n - 1) % n } else { (i + 1) % n };
+        self.set_insp_tab(c, tabs[j]);
+        self.set_status(format!("Right panel: {}", tabs[j].name()));
+    }
+
+    pub fn inspector(&mut self, ui: &mut egui::Ui) {
+        let c = self.insp_ctx();
+        let tab = self.insp_tab(c);
+        let full = ui.available_rect_before_wrap();
+        let strip = Rect::from_min_max(pos2(full.right() - STRIP_W, full.top()), full.max);
+        let body = Rect::from_min_max(full.min, pos2(strip.left() - 6.0, full.bottom()));
+        if let Some(t) = self.insp_tab_strip(ui, strip, c, tab) {
+            self.set_insp_tab(c, t);
+        }
+        let tab = self.insp_tab(c);
+        let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("insp_body"));
+        // the tab column stays visible: nothing in the tab draws over it
+        b.set_clip_rect(body.intersect(ui.clip_rect()));
+        self.insp_body(&mut b, c, tab);
+        // wide contents widen the panel (as before the tab column), the column staying beside them
+        let need = (b.min_rect().right() - full.left() + 6.0 + STRIP_W).max(full.width());
+        ui.advance_cursor_after_rect(Rect::from_min_size(full.min, vec2(need, full.height())));
+    }
+
+    fn insp_tab_strip(&mut self, ui: &mut egui::Ui, strip: Rect, c: InspCtx, cur: InspTab) -> Option<InspTab> {
+        let p = ui.painter().clone();
+        p.rect_filled(strip, 0.0, theme::BG1);
+        p.line_segment([strip.left_top(), strip.left_bottom()], egui::Stroke::new(1.0, theme::BG3));
+        let mut out = None;
+        for (i, &t) in tabs_for(c).iter().enumerate() {
+            let r = Rect::from_min_size(pos2(strip.left() + 3.0, strip.top() + 6.0 + i as f32 * 32.0), vec2(28.0, 28.0));
+            let resp = ui.interact(r, ui.id().with(("insp_tab", t.key())), egui::Sense::click());
+            let sel = t == cur;
+            if sel {
+                p.rect_filled(r, theme::RADIUS, theme::ACCENT.linear_multiply(0.3));
+                p.rect_filled(Rect::from_min_max(pos2(r.right() - 2.0, r.top() + 4.0), pos2(r.right() + 1.0, r.bottom() - 4.0)), 1.0, theme::ACCENT);
+            } else if resp.hovered() {
+                p.rect_filled(r, theme::RADIUS, theme::BG3);
+            }
+            let col = if sel {
+                theme::ACCENT
+            } else if resp.hovered() {
+                Color32::WHITE
+            } else {
+                theme::TEXT_DIM
+            };
+            icons::paint(ui, t.icon(), r, 17.0, col);
+            let resp = resp.on_hover_text(format!("{}: {} (Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab)", t.name(), t.what()));
+            if resp.clicked() {
+                out = Some(t);
+            }
+        }
+        out
+    }
+
+    /// The tab's contents, each tab with its own scroll position.
+    fn insp_body(&mut self, ui: &mut egui::Ui, c: InspCtx, tab: InspTab) {
+        let mi = self.scene.selected.filter(|&i| i < self.scene.models.len());
+        if let (Some(mi), InspCtx::Bone | InspCtx::Accessory) = (mi, c) {
+            self.model_header(ui, mi);
+        }
+        egui::ScrollArea::vertical().id_salt(("insp", c.key(), tab.key())).auto_shrink([false, false]).show(ui, |ui| match (c, tab, mi) {
+            (InspCtx::Bone, InspTab::Pose, Some(mi)) => self.pose_tab(ui, mi),
+            (InspCtx::Bone, InspTab::Modifiers, Some(mi)) => self.modifiers_section(ui, ModOwner::Model(mi)),
+            (InspCtx::Bone, InspTab::Expressions, Some(mi)) => self.morph_tab(ui, mi),
+            (InspCtx::Bone, InspTab::Tools, Some(_)) => self.tools_panel(ui),
+            (InspCtx::Accessory, _, Some(mi)) => self.accessory_inspector(ui, mi),
+            (InspCtx::Camera, InspTab::Camera, _) => self.camera_tab(ui),
+            (InspCtx::Camera, InspTab::Light, _) => self.light_tab(ui),
+            (InspCtx::Camera, InspTab::Stage, _) => self.stage_section(ui),
+            (InspCtx::Camera, InspTab::Modifiers, _) => {
+                self.modifiers_section(ui, ModOwner::Camera);
+                self.operations_card(ui, ModOwner::Camera);
+            }
+            (InspCtx::Song, _, _) => self.audio_props(ui),
+            _ => self.scene_tab(ui),
+        });
+    }
+
+    /// Nothing selected: the stage and physics for the whole scene.
+    fn scene_tab(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        ui.label(RichText::new("Nothing selected. Pick a model, Camera & Light or the song in the Scene list.").size(11.0).color(theme::TEXT_DIM));
+        self.stage_section(ui);
+        theme::section(ui, "Physics");
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let mut on = self.scene.stage.physics;
+            if ui.checkbox(&mut on, "Physics on").on_hover_text("Hair, skirts and other parts with rigid bodies move by themselves (also in the view's toolbar)").changed() {
+                self.scene.stage.physics = on;
+                self.scene.force_reset_physics();
+                self.set_status(if on { "Physics on" } else { "Physics off" });
+            }
+        });
+    }
+}
