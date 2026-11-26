@@ -26,6 +26,8 @@ enum MenuAct {
     Paste(bool),
     Delete,
     Curve(&'static str, Curve),
+    /// One camera channel (0 X … 5 FOV) of the selected camera keys.
+    CameraCurve(usize, &'static str, Curve),
     SelectTrack(Vec<TrackId>),
     SelectFrame(u32),
 }
@@ -96,7 +98,27 @@ impl App {
                 }
             })
             .response
-            .on_hover_text("Interpolation curve of the selected bone and camera keys (no shortcut)");
+            .on_hover_text("Interpolation curve of the selected bone and camera keys, all channels (no shortcut)");
+            // camera keys: one channel at a time, on many keys at once
+            let cam = self.sel_keys.iter().any(|k| k.0 == TrackId::Camera);
+            if cam {
+                ui.menu_button("Set curve for…", |ui| {
+                    ui.label(RichText::new("One channel of the selected camera keys").size(11.0).color(theme::TEXT_DIM));
+                    for (ch, cn) in crate::ui::anim::CAMERA_CHANNELS.iter().enumerate() {
+                        ui.menu_button(*cn, |ui| {
+                            ui.set_min_width(170.0);
+                            for (n, c) in Curve::presets() {
+                                if crate::ui::anim::curve_choice(ui, c, false, n).on_hover_text(format!("Give the {cn} channel of the selected camera keys the “{n}” curve (no shortcut)")).clicked() {
+                                    *act = Some(MenuAct::CameraCurve(ch, n, c));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                })
+                .response
+                .on_hover_text("Set the curve of a single camera channel (X, Y, Z, Rotation, Distance or FOV) on the selected camera keys (no shortcut)");
+            }
         });
         ui.separator();
         let what = if tracks.len() == 1 { "this track" } else { "this group" };
@@ -846,6 +868,18 @@ impl App {
             Some(MenuAct::Paste(m)) => self.paste_keys_or_pose(m),
             Some(MenuAct::Delete) => self.delete_selected_keys(),
             Some(MenuAct::Curve(n, c)) => self.set_selected_keys_curve(n, c),
+            Some(MenuAct::CameraCurve(ch, n, c)) => {
+                let frames: Vec<u32> = self.sel_keys.iter().filter(|k| k.0 == TrackId::Camera).map(|k| k.1).collect();
+                if !frames.is_empty() && ch < 6 {
+                    self.checkpoint();
+                    let mut count = 0;
+                    for k in self.scene.camera_motion.camera.iter_mut().filter(|k| frames.contains(&k.frame)) {
+                        k.curves[ch] = c;
+                        count += 1;
+                    }
+                    self.set_status(format!("{} curve “{n}” set on {count} camera key(s)", crate::ui::anim::CAMERA_CHANNELS[ch]));
+                }
+            }
             Some(MenuAct::SelectTrack(tracks)) => {
                 self.sel_keys = tracks.iter().flat_map(|t| self.track_frames(t).into_iter().map(move |f| (t.clone(), f))).collect();
                 self.set_status(format!("Selected {} key(s) on the row", self.sel_keys.len()));
