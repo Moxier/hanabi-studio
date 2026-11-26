@@ -503,11 +503,8 @@ impl UserPresets {
         std::fs::read_to_string(presets_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
     pub fn save(&self) -> Result<(), String> {
-        let p = presets_path();
-        if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&p, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        crate::prefs::write_atomic(&presets_path(), &text)
     }
 }
 

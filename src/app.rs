@@ -1209,7 +1209,10 @@ impl App {
         }
         self.last_autosave = std::time::Instant::now();
         let path = crate::project::autosave_path(self.project_path.as_deref());
-        let Ok(text) = crate::project::save(&self.scene, &self.graph, &self.grade, &self.render_settings, Some(&path)) else { return };
+        // An untitled project's backup lives in the config folder: keep its render path absolute
+        // (relative to the config folder would be wrong once the project is saved elsewhere).
+        let rel_to = self.project_path.as_ref().map(|_| path.as_path());
+        let Ok(text) = crate::project::save(&self.scene, &self.graph, &self.grade, &self.render_settings, rel_to) else { return };
         let busy = self.autosave_busy.clone();
         busy.store(true, std::sync::atomic::Ordering::SeqCst);
         std::thread::spawn(move || {

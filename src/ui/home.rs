@@ -38,10 +38,8 @@ pub fn load_recent() -> Vec<RecentProject> {
 }
 
 pub fn save_recent(v: &[RecentProject]) {
-    let d = config_dir();
-    let _ = std::fs::create_dir_all(&d);
     if let Ok(s) = serde_json::to_string_pretty(v) {
-        let _ = std::fs::write(d.join("recent.json"), s);
+        let _ = crate::prefs::write_atomic(&config_dir().join("recent.json"), &s);
     }
 }
 
