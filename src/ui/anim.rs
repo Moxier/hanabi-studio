@@ -837,7 +837,7 @@ impl App {
         self.checkpoint();
         // re-keying a frame keeps that key's curves (only the values change); a new key gets
         // the curve chosen for new keys on all 6 channels
-        let curves = self.scene.camera_motion.camera.iter().find(|k| k.frame == frame).map(|k| k.curves).unwrap_or([self.default_curve; 6]);
+        let curves = self.scene.camera_motion.camera.iter().find(|k| k.frame == frame).map(|k| k.curves).unwrap_or(self.default_camera_curves);
         let k = self.scene.camera.to_key(frame, curves);
         self.scene.camera_motion.set_camera_key(k);
         self.scene.camera_edited = false;
@@ -916,6 +916,7 @@ impl App {
                 self.scene.camera_motion.delete_key(&TrackId::Camera, frame);
             }
         });
+        self.camera_curve_editor(ui);
         // ── Light
         let ld = crate::scene::LightState::default();
         theme::section_with_note(ui, "Light", self.scene.light_edited.then_some(("● changed, not keyed", theme::KEY)));
@@ -979,92 +980,194 @@ impl App {
         let frame = self.scene.frame.round() as u32;
         let name = self.scene.models[mi].data.bones[bi].name.clone();
         let key_idx = self.scene.models[mi].motion.bones.get(&name).and_then(|v| v.iter().position(|k| k.frame == frame));
-        theme::card(ui, |ui| {
-            let editing_key = key_idx.is_some();
-            ui.label(
-                RichText::new(if editing_key { format!("Curve into the key at frame {frame}") } else { "Curve used for new keys".to_string() })
-                    .size(11.5)
-                    .color(theme::TEXT_DIM),
-            );
-            let mut curves = match key_idx {
-                Some(k) => self.scene.models[mi].motion.bones[&name][k].curves,
-                None => [self.default_curve; 4],
-            };
-            let before = curves;
-            ui.horizontal(|ui| {
-                let current = curves[3];
-                for (n, c) in Curve::presets() {
-                    if curve_icon(ui, c, current == c, n).clicked() {
-                        curves = [c; 4];
+        let mut curves = match key_idx {
+            Some(k) => self.scene.models[mi].motion.bones[&name][k].curves,
+            None => [self.default_curve; 4],
+        };
+        let what = if key_idx.is_some() { format!("Curve into the key at frame {frame}") } else { "Curve used for new keys".to_string() };
+        let mut link = self.prefs.same_curve_move_rotate;
+        let mut ch = self.bone_curve_ch.min(3);
+        let out = theme::card(ui, |ui| {
+            curve_edit(ui, "bone_curve", &what, &mut curves, &["X move", "Y move", "Z move", "Rotation"], &mut ch, &mut link, "Same curve for move & rotate", "Also in Preferences → Animation")
+        });
+        self.prefs.same_curve_move_rotate = link;
+        self.bone_curve_ch = ch;
+        if out.changed {
+            match key_idx {
+                Some(k) => {
+                    if out.begin {
+                        self.checkpoint();
+                    }
+                    if let Some(v) = self.scene.models[mi].motion.bones.get_mut(&name) {
+                        v[k].curves = curves;
+                    }
+                }
+                // a curve that isn't one of the presets stays for this session only
+                None => self.default_curve = curves[3],
+            }
+        }
+    }
+
+    /// Interpolation of the camera key at the playhead (or of new camera keys).
+    fn camera_curve_editor(&mut self, ui: &mut egui::Ui) {
+        theme::section(ui, "Camera interpolation");
+        let frame = self.scene.frame.round() as u32;
+        let key_idx = self.scene.camera_motion.camera.iter().position(|k| k.frame == frame);
+        let mut curves = match key_idx {
+            Some(i) => self.scene.camera_motion.camera[i].curves,
+            None => self.default_camera_curves,
+        };
+        let what = if key_idx.is_some() { format!("Curve into the camera key at frame {frame}") } else { "Curve used for new camera keys".to_string() };
+        let mut link = self.camera_curves_linked;
+        let mut ch = self.camera_curve_ch.min(5);
+        let out = theme::card(ui, |ui| {
+            let out = curve_edit(ui, "camera_curve", &what, &mut curves, &CAMERA_CHANNELS, &mut ch, &mut link, "Same curve for all", "Edit all six channels together (like MMD's link button)");
+            ui.label(RichText::new("Light keys have no curves in MMD (always linear).").size(10.5).color(theme::TEXT_DIM));
+            out
+        });
+        self.camera_curves_linked = link;
+        self.camera_curve_ch = ch;
+        if out.changed {
+            match key_idx {
+                Some(i) => {
+                    if out.begin {
+                        self.checkpoint();
+                    }
+                    if let Some(k) = self.scene.camera_motion.camera.get_mut(i) {
+                        k.curves = curves;
+                    }
+                }
+                None => self.default_camera_curves = curves,
+            }
+        }
+    }
+}
+
+/// The camera's curve channels, in VMD order.
+pub const CAMERA_CHANNELS: [&str; 6] = ["X", "Y", "Z", "Rotation", "Distance", "FOV"];
+
+/// What a curve editor did this frame.
+pub struct CurveEditOut {
+    /// The curves changed.
+    pub changed: bool,
+    /// An edit started (a click, the start of a drag): make an undo step before writing.
+    pub begin: bool,
+}
+
+/// The shared interpolation editor (bones and camera): presets, a channel picker, the curve
+/// with two draggable handles, and the link toggle. `link` on edits every channel together;
+/// off edits only channel `sel`. Double-click "Interpolation" resets to Smooth.
+#[allow(clippy::too_many_arguments)]
+pub fn curve_edit(ui: &mut egui::Ui, id: &str, what: &str, curves: &mut [Curve], names: &[&str], sel: &mut usize, link: &mut bool, link_label: &str, link_tip: &str) -> CurveEditOut {
+    let n = curves.len();
+    if n == 0 {
+        return CurveEditOut { changed: false, begin: false };
+    }
+    *sel = (*sel).min(n - 1);
+    let before = curves.to_vec();
+    let mut begin = false;
+    let set = |curves: &mut [Curve], sel: usize, link: bool, c: Curve| {
+        if link {
+            curves.iter_mut().for_each(|x| *x = c);
+        } else {
+            curves[sel] = c;
+        }
+    };
+    ui.set_width(ui.available_width());
+    ui.horizontal(|ui| {
+        let target = if *link { "all channels" } else { names[*sel] };
+        let changed = curves.iter().any(|c| *c != Curve::EASE_IN_OUT);
+        if theme::reset_name(ui, "Interpolation", 0.0, changed, &format!("Smooth ({target})")) {
+            set(curves, *sel, *link, Curve::EASE_IN_OUT);
+            begin = true;
+        }
+        ui.label(RichText::new(what).size(11.0).color(theme::TEXT_DIM));
+    });
+    // presets
+    ui.horizontal(|ui| {
+        let current = curves[*sel];
+        for (pn, c) in Curve::presets() {
+            if curve_icon(ui, c, current == c, pn).clicked() {
+                set(curves, *sel, *link, c);
+                begin = true;
+            }
+        }
+    });
+    // channel picker (only when the channels aren't linked)
+    if n > 1 {
+        ui.add_enabled_ui(!*link, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (i, nm) in names.iter().enumerate() {
+                    let on = i == *sel && !*link;
+                    if ui.add(egui::Button::selectable(on, RichText::new(*nm).size(11.5))).on_hover_text(format!("Edit the {nm} curve (turn off “{link_label}” first)")).clicked() {
+                        *sel = i;
                     }
                 }
             });
-            let size = vec2(ui.available_width().min(270.0), 150.0);
-            let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-            let p = ui.painter_at(rect);
-            p.rect_filled(rect, 4.0, theme::BG0);
-            for k in 1..4 {
-                let x = rect.left() + rect.width() * k as f32 / 4.0;
-                let y = rect.top() + rect.height() * k as f32 / 4.0;
-                p.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, theme::BG2));
-                p.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, theme::BG2));
-            }
-            let to_s = |x: f32, y: f32| pos2(rect.left() + x * rect.width(), rect.bottom() - y * rect.height());
-            let cols = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z, theme::KEY];
-            let shown: Vec<usize> = if self.prefs.same_curve_move_rotate { vec![3] } else { vec![0, 1, 2, 3] };
-            for &ci in &shown {
-                let c = curves[ci];
-                let pts: Vec<egui::Pos2> = (0..=40).map(|i| {
-                    let x = i as f32 / 40.0;
-                    to_s(x, c.eval(x))
-                }).collect();
-                p.add(egui::Shape::line(pts, Stroke::new(2.0, cols[ci])));
-            }
-            let c = curves[shown[shown.len() - 1]];
-            let h1 = to_s(c.x1 as f32 / 127.0, c.y1 as f32 / 127.0);
-            let h2 = to_s(c.x2 as f32 / 127.0, c.y2 as f32 / 127.0);
-            p.line_segment([to_s(0.0, 0.0), h1], Stroke::new(1.0, theme::TEXT_DIM));
-            p.line_segment([to_s(1.0, 1.0), h2], Stroke::new(1.0, theme::TEXT_DIM));
-            p.circle_filled(h1, 5.0, theme::ACCENT);
-            p.circle_filled(h2, 5.0, theme::ACCENT2);
-            if resp.dragged() {
-                if let Some(mp) = resp.interact_pointer_pos() {
-                    let x = ((mp.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-                    let y = ((rect.bottom() - mp.y) / rect.height()).clamp(0.0, 1.0);
-                    let first = (mp - h1).length() < (mp - h2).length();
-                    for &ci in &shown {
-                        let cc = &mut curves[ci];
-                        let (xv, yv) = ((x * 127.0).round() as u8, (y * 127.0).round() as u8);
-                        if first {
-                            cc.x1 = xv;
-                            cc.y1 = yv;
-                        } else {
-                            cc.x2 = xv;
-                            cc.y2 = yv;
-                        }
-                        if self.prefs.same_curve_move_rotate {
-                            curves = [*cc; 4];
-                            break;
-                        }
-                    }
-                }
-            }
-            ui.checkbox(&mut self.prefs.same_curve_move_rotate, "Same curve for move & rotate").on_hover_text("Also in Preferences → Animation");
-            if curves != before {
-                match key_idx {
-                    Some(k) => {
-                        if resp.drag_started() || !resp.dragged() {
-                            self.checkpoint();
-                        }
-                        if let Some(v) = self.scene.models[mi].motion.bones.get_mut(&name) {
-                            v[k].curves = curves;
-                        }
-                    }
-                    None => self.default_curve = curves[3],
-                }
-            }
         });
     }
+    // the curve
+    let size = vec2(ui.available_width().min(270.0), 150.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 4.0, theme::BG0);
+    for k in 1..4 {
+        let x = rect.left() + rect.width() * k as f32 / 4.0;
+        let y = rect.top() + rect.height() * k as f32 / 4.0;
+        p.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, theme::BG2));
+        p.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, theme::BG2));
+    }
+    let to_s = |x: f32, y: f32| pos2(rect.left() + x * rect.width(), rect.bottom() - y * rect.height());
+    let line = |c: Curve, col: Color32, w: f32| {
+        let pts: Vec<egui::Pos2> = (0..=40)
+            .map(|i| {
+                let x = i as f32 / 40.0;
+                to_s(x, c.eval(x))
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(w, col)));
+    };
+    if !*link {
+        // the other channels faintly, the edited one on top
+        for (i, c) in curves.iter().enumerate() {
+            if i != *sel {
+                line(*c, theme::TEXT_DIM.linear_multiply(0.45), 1.2);
+            }
+        }
+    }
+    let c = curves[*sel];
+    line(c, theme::KEY, 2.0);
+    let h1 = to_s(c.x1 as f32 / 127.0, c.y1 as f32 / 127.0);
+    let h2 = to_s(c.x2 as f32 / 127.0, c.y2 as f32 / 127.0);
+    p.line_segment([to_s(0.0, 0.0), h1], Stroke::new(1.0, theme::TEXT_DIM));
+    p.line_segment([to_s(1.0, 1.0), h2], Stroke::new(1.0, theme::TEXT_DIM));
+    p.circle_filled(h1, 5.0, theme::ACCENT);
+    p.circle_filled(h2, 5.0, theme::ACCENT2);
+    let resp = resp.on_hover_text(if *link { "Drag a handle to shape the curve (all channels)".to_string() } else { format!("Drag a handle to shape the {} curve", names[*sel]) });
+    if resp.drag_started() {
+        begin = true;
+    }
+    if resp.dragged() {
+        if let Some(mp) = resp.interact_pointer_pos() {
+            let x = ((mp.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            let y = ((rect.bottom() - mp.y) / rect.height()).clamp(0.0, 1.0);
+            let first = (mp - h1).length() < (mp - h2).length();
+            let (xv, yv) = ((x * 127.0).round() as u8, (y * 127.0).round() as u8);
+            let mut cc = curves[*sel];
+            if first {
+                cc.x1 = xv;
+                cc.y1 = yv;
+            } else {
+                cc.x2 = xv;
+                cc.y2 = yv;
+            }
+            set(curves, *sel, *link, cc);
+        }
+    }
+    ui.checkbox(link, link_label).on_hover_text(link_tip);
+    let changed = curves != before.as_slice();
+    CurveEditOut { changed, begin: begin && changed }
 }
 
 /// A small button showing the shape of an easing curve (name in the tooltip).

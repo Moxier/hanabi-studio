@@ -260,6 +260,15 @@ pub struct App {
     /// (model id, frame, edit revision, key count) → ghosts and their frames.
     pub onion_cache: Option<((u64, u32, u64, usize, Vec<usize>), Vec<crate::render::Ghost>, Option<u32>, Option<u32>)>,
     pub default_curve: Curve,
+    /// Curves for new camera keys [X, Y, Z, rotation, distance, FOV] (this session; they start
+    /// from the "New key curve").
+    pub default_camera_curves: [Curve; 6],
+    /// Camera curve editor: edit all 6 channels together (like MMD's link button), and the
+    /// channel edited when they aren't linked.
+    pub camera_curves_linked: bool,
+    pub camera_curve_ch: usize,
+    /// Bone curve editor: the channel edited when move & rotate don't share a curve.
+    pub bone_curve_ch: usize,
     /// App preferences (preferences.json); the last saved copy, the copy from the previous
     /// frame and when it last changed (saved about 1 s after the last change).
     pub prefs: crate::prefs::Preferences,
@@ -502,6 +511,10 @@ impl App {
             gizmo_hover: None,
             auto_key: false,
             default_curve: prefs.curve(),
+            default_camera_curves: [prefs.curve(); 6],
+            camera_curves_linked: true,
+            camera_curve_ch: 3,
+            bone_curve_ch: 3,
             prefs: prefs.clone(),
             prefs_saved: if prefs_new { crate::prefs::Preferences { version: 0, ..prefs.clone() } } else { prefs.clone() },
             prefs_prev: prefs.clone(),
@@ -830,6 +843,7 @@ impl App {
             // changed (a Custom curve set in the inspector stays for this session)
             if self.prefs.new_key_curve != self.prefs_prev.new_key_curve {
                 self.default_curve = self.prefs.curve();
+                self.default_camera_curves = [self.default_curve; 6];
             }
             if self.prefs.ffmpeg_path != self.prefs_prev.ffmpeg_path {
                 crate::export::set_preferred_ffmpeg(self.prefs.ffmpeg_path.clone());
