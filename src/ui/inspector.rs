@@ -1,5 +1,5 @@
 //! The right panel (inspector), laid out like a properties editor: a column of icon tabs on its
-//! right edge, and the chosen tab's sections beside it. Which tabs show depends on what is
+//! left edge (between the view and the panel), and the chosen tab's sections beside it. Which tabs show depends on what is
 //! selected (a model's bones, a prop, the camera, the song, or nothing); each kind of selection
 //! remembers its last tab, and every tab keeps its own scroll position.
 
@@ -166,8 +166,12 @@ impl App {
         let c = self.insp_ctx();
         let tab = self.insp_tab(c);
         let full = ui.available_rect_before_wrap();
-        let strip = Rect::from_min_max(pos2(full.right() - STRIP_W, full.top()), full.max);
-        let body = Rect::from_min_max(full.min, pos2(strip.left() - 6.0, full.bottom()));
+        // the column sits flush against the panel's left edge (over the panel's own margin);
+        // the tab's sections, with their scroll bar on the right, fill the rest
+        let edge = ui.clip_rect();
+        let left = edge.left().max(full.left() - 12.0);
+        let strip = Rect::from_min_max(pos2(left, edge.top().max(full.top() - 12.0)), pos2(left + STRIP_W, edge.bottom().min(full.bottom() + 12.0)));
+        let body = Rect::from_min_max(pos2(strip.right() + 1.0 + 6.0, full.top()), full.max);
         if let Some(t) = self.insp_tab_strip(ui, strip, c, tab) {
             self.set_insp_tab(c, t);
         }
@@ -177,22 +181,24 @@ impl App {
         b.set_clip_rect(body.intersect(ui.clip_rect()));
         self.insp_body(&mut b, c, tab);
         // wide contents widen the panel (as before the tab column), the column staying beside them
-        let need = (b.min_rect().right() - full.left() + 6.0 + STRIP_W).max(full.width());
+        let need = (b.min_rect().right() - full.left()).max(full.width());
         ui.advance_cursor_after_rect(Rect::from_min_size(full.min, vec2(need, full.height())));
     }
 
     fn insp_tab_strip(&mut self, ui: &mut egui::Ui, strip: Rect, c: InspCtx, cur: InspTab) -> Option<InspTab> {
         let p = ui.painter().clone();
         p.rect_filled(strip, 0.0, theme::BG1);
-        p.line_segment([strip.left_top(), strip.left_bottom()], egui::Stroke::new(1.0, theme::BG3));
+        // 1 px divider between the column and the tab's sections
+        let x = strip.right() + 0.5;
+        p.line_segment([pos2(x, strip.top()), pos2(x, strip.bottom())], egui::Stroke::new(1.0, theme::BG3));
         let mut out = None;
         for (i, &t) in tabs_for(c).iter().enumerate() {
-            let r = Rect::from_min_size(pos2(strip.left() + 3.0, strip.top() + 6.0 + i as f32 * 32.0), vec2(28.0, 28.0));
+            let r = Rect::from_min_size(pos2(strip.left() + 2.0, strip.top() + 8.0 + i as f32 * 32.0), vec2(28.0, 28.0));
             let resp = ui.interact(r, ui.id().with(("insp_tab", t.key())), egui::Sense::click());
             let sel = t == cur;
             if sel {
                 p.rect_filled(r, theme::RADIUS, theme::ACCENT.linear_multiply(0.3));
-                p.rect_filled(Rect::from_min_max(pos2(r.right() - 2.0, r.top() + 4.0), pos2(r.right() + 1.0, r.bottom() - 4.0)), 1.0, theme::ACCENT);
+                p.rect_filled(Rect::from_min_max(pos2(strip.left(), r.top() + 4.0), pos2(strip.left() + 2.0, r.bottom() - 4.0)), 1.0, theme::ACCENT);
             } else if resp.hovered() {
                 p.rect_filled(r, theme::RADIUS, theme::BG3);
             }
