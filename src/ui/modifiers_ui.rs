@@ -4,7 +4,7 @@
 use crate::app::App;
 use crate::modifiers::*;
 use crate::ui::{icons, theme};
-use egui::{vec2, RichText};
+use egui::{vec2, Id, RichText};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum ModOwner {
@@ -329,4 +329,291 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
         }
     });
     ch
+}
+
+/// The "1240 → 186 keys" count for Reduce keys, worked out in the background.
+pub struct ReducePreview {
+    key: (u64, u64, u32, u32, Vec<String>),
+    result: std::sync::Arc<std::sync::Mutex<Option<ReduceResult>>>,
+}
+
+#[derive(Clone)]
+pub enum ReduceResult {
+    Bones(std::collections::BTreeMap<String, Vec<crate::motion::BoneKey>>, usize, usize),
+    Camera(Vec<crate::motion::CameraKey>, usize, usize),
+}
+
+impl ReduceResult {
+    fn counts(&self) -> (usize, usize) {
+        match self {
+            ReduceResult::Bones(_, a, b) | ReduceResult::Camera(_, a, b) => (*a, *b),
+        }
+    }
+}
+
+fn thousands(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+impl App {
+    /// Bake the active modifiers of a model or the camera into keys (whole motion, or a range),
+    /// then turn those modifiers off. One undo step.
+    pub fn bake_modifiers(&mut self, owner: ModOwner, range: Option<(u32, u32)>) {
+        let tol = self.reduce_tol;
+        let fps = self.scene.fps.max(1.0);
+        let (from, to) = range.unwrap_or((0, self.scene.end_frame()));
+        let t0 = std::time::Instant::now();
+        let stats = match owner {
+            ModOwner::Model(mi) => {
+                let m = &self.scene.models[mi];
+                if active(&m.motion.modifiers, false).is_empty() {
+                    return;
+                }
+                let (tracks, stats) = bake_bones(&m.motion, &m.data, &m.physics_bones, fps, from, to, tol);
+                self.checkpoint();
+                let m = &mut self.scene.models[mi];
+                m.motion.bones.extend(tracks);
+                for md in m.motion.modifiers.iter_mut().filter(|x| x.enabled && x.target != ModTarget::Camera) {
+                    md.enabled = false;
+                }
+                stats
+            }
+            ModOwner::Camera => {
+                let Some((cam, stats)) = bake_camera(&self.scene.camera_motion, fps, from, to, tol) else { return };
+                self.checkpoint();
+                self.scene.camera_motion.camera = cam;
+                for md in self.scene.camera_motion.modifiers.iter_mut().filter(|x| x.enabled) {
+                    md.enabled = false;
+                }
+                stats
+            }
+        };
+        self.scene.mods_check = true;
+        let what = if owner == ModOwner::Camera { "the camera".to_string() } else { format!("{} bones", stats.tracks) };
+        self.set_status(format!(
+            "Baked {what}, frames {from}–{to}: {} keys ({:.0}% of a key on every frame) in {:.1} s. The modifiers are off now (Ctrl+Z goes back).",
+            thousands(stats.keys),
+            stats.percent(),
+            t0.elapsed().as_secs_f32()
+        ));
+    }
+
+    /// Bone tracks Reduce keys works on: the selected bones, or every bone with keys.
+    fn reduce_scope(&self, mi: usize) -> Vec<String> {
+        let m = &self.scene.models[mi];
+        let sel: Vec<String> = self.selected_bones().into_iter().filter_map(|b| m.data.bones.get(b).map(|b| b.name.clone())).filter(|n| m.motion.bones.contains_key(n)).collect();
+        if sel.is_empty() { m.motion.bones.keys().cloned().collect() } else { sel }
+    }
+
+    fn reduce_key(&self, owner: ModOwner) -> (u64, u64, u32, u32, Vec<String>) {
+        let (id, scope) = match owner {
+            ModOwner::Model(mi) => (self.scene.models[mi].id, self.reduce_scope(mi)),
+            ModOwner::Camera => (u64::MAX, Vec::new()),
+        };
+        (id, self.edit_rev, self.reduce_tol.pos.to_bits(), self.reduce_tol.rot_deg.to_bits(), scope)
+    }
+
+    fn reduce_now(&self, owner: ModOwner) -> ReduceResult {
+        let tol = self.reduce_tol;
+        match owner {
+            ModOwner::Model(mi) => {
+                let m = &self.scene.models[mi];
+                let tracks: std::collections::BTreeMap<String, Vec<crate::motion::BoneKey>> = self.reduce_scope(mi).into_iter().filter_map(|n| m.motion.bones.get(&n).map(|v| (n, v.clone()))).collect();
+                let (t, a, b) = crate::keyfit::reduce_bones(&tracks, tol);
+                ReduceResult::Bones(t, a, b)
+            }
+            ModOwner::Camera => {
+                let keys = &self.scene.camera_motion.camera;
+                let out = crate::keyfit::reduce_camera(keys, tol);
+                let (a, b) = (keys.len(), out.len());
+                ReduceResult::Camera(out, a, b)
+            }
+        }
+    }
+
+    /// Start (or keep) the background count for the current settings; returns it when ready.
+    fn reduce_preview(&mut self, owner: ModOwner, ctx: &egui::Context) -> Option<ReduceResult> {
+        let key = self.reduce_key(owner);
+        if self.reduce_preview.as_ref().map(|p| p.key != key).unwrap_or(true) {
+            let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let tol = self.reduce_tol;
+            let job: Box<dyn FnOnce() -> ReduceResult + Send> = match owner {
+                ModOwner::Model(mi) => {
+                    let m = &self.scene.models[mi];
+                    let tracks: std::collections::BTreeMap<String, Vec<crate::motion::BoneKey>> = key.4.iter().filter_map(|n| m.motion.bones.get(n).map(|v| (n.clone(), v.clone()))).collect();
+                    Box::new(move || {
+                        let (t, a, b) = crate::keyfit::reduce_bones(&tracks, tol);
+                        ReduceResult::Bones(t, a, b)
+                    })
+                }
+                ModOwner::Camera => {
+                    let keys = self.scene.camera_motion.camera.clone();
+                    Box::new(move || {
+                        let out = crate::keyfit::reduce_camera(&keys, tol);
+                        ReduceResult::Camera(out, keys.len(), 0).with_after()
+                    })
+                }
+            };
+            let r = result.clone();
+            let c = ctx.clone();
+            std::thread::spawn(move || {
+                let out = job();
+                *r.lock().unwrap() = Some(out);
+                c.request_repaint();
+            });
+            self.reduce_preview = Some(ReducePreview { key, result });
+        }
+        self.reduce_preview.as_ref().and_then(|p| p.result.lock().ok().and_then(|g| g.clone()))
+    }
+
+    /// Replace the keys with the reduced ones (one undo step).
+    pub fn reduce_keys(&mut self, owner: ModOwner) {
+        let key = self.reduce_key(owner);
+        let ready = self.reduce_preview.as_ref().filter(|p| p.key == key).and_then(|p| p.result.lock().ok().and_then(|g| g.clone()));
+        let r = ready.unwrap_or_else(|| self.reduce_now(owner));
+        let (before, after) = r.counts();
+        if after >= before {
+            self.set_status("Reduce keys: nothing to save at this tolerance");
+            return;
+        }
+        self.checkpoint();
+        match (r, owner) {
+            (ReduceResult::Bones(t, ..), ModOwner::Model(mi)) => self.scene.models[mi].motion.bones.extend(t),
+            (ReduceResult::Camera(c, ..), ModOwner::Camera) => self.scene.camera_motion.camera = c,
+            _ => return,
+        }
+        self.scene.mods_check = true;
+        self.set_status(format!("Reduced keys: {} → {} ({:.0}% left)", thousands(before), thousands(after), 100.0 * after as f32 / before.max(1) as f32));
+    }
+
+    /// Bake and Reduce keys, for a model (Tools tab) or the camera (camera panel).
+    pub fn operations_card(&mut self, ui: &mut egui::Ui, owner: ModOwner) {
+        theme::section(ui, if owner == ModOwner::Camera { "Camera key tools" } else { "Bake & reduce keys" });
+        let has_mods = !active(self.mod_list(owner), owner == ModOwner::Camera).is_empty();
+        let (a, b) = (self.scene.play_start, self.scene.play_end);
+        let mut bake: Option<Option<(u32, u32)>> = None;
+        let mut reduce = false;
+        let mut fixes_tol = None;
+        let d = crate::keyfit::Tolerance::default();
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Bake modifiers to keys").strong());
+            ui.label(RichText::new("Turns the modifiers into normal, editable keys (a few clean ones, not one per frame), then turns the modifiers off.").size(10.5).color(theme::TEXT_DIM));
+            ui.horizontal_wrapped(|ui| {
+                let tip = if has_mods { "Bake every frame of the motion (no shortcut)" } else { "No modifier is on" };
+                if ui.add_enabled(has_mods, egui::Button::new("Whole motion")).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+                    bake = Some(None);
+                }
+                if ui.add_enabled(has_mods && b > a, egui::Button::new(format!("Play range {a}–{b}"))).on_hover_text("Bake only the play range; keys outside it stay as they are (no shortcut)").clicked() {
+                    bake = Some(Some((a, b)));
+                }
+            });
+            ui.separator();
+            ui.label(RichText::new("Reduce keys").strong());
+            let what = match owner {
+                ModOwner::Camera => "camera keys".to_string(),
+                ModOwner::Model(mi) => {
+                    let n = self.selected_bones().len();
+                    let _ = mi;
+                    if n > 0 { format!("keys of the {n} selected bones") } else { "keys of every bone".to_string() }
+                }
+            };
+            ui.label(RichText::new(format!("Replaces dense {what} (captured motion, a key on every frame) with as few as keep the motion within the tolerance.")).size(10.5).color(theme::TEXT_DIM));
+            let mut tol = self.reduce_tol;
+            let mut ch = false;
+            ui.horizontal(|ui| {
+                ch |= ui.add(egui::Slider::new(&mut tol.pos, 0.005..=0.5).logarithmic(true).fixed_decimals(3)).on_hover_text("Largest allowed difference in position (model units)").changed();
+                if let Some(v) = theme::value_label(ui, "Move", 0.0, tol.pos, d.pos) {
+                    tol.pos = v;
+                    ch = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                ch |= ui.add(egui::Slider::new(&mut tol.rot_deg, 0.05..=3.0).logarithmic(true).fixed_decimals(2).suffix("°")).on_hover_text("Largest allowed difference in angle").changed();
+                if let Some(v) = theme::value_label(ui, "Turn", 0.0, tol.rot_deg, d.rot_deg) {
+                    tol.rot_deg = v;
+                    ch = true;
+                }
+            });
+            if ch {
+                fixes_tol = Some(tol);
+            }
+            ui.horizontal(|ui| {
+                let dragging = ui.ctx().input(|i| i.pointer.any_down());
+                let preview = if dragging { None } else { self.reduce_preview(owner, ui.ctx()) };
+                let (txt, can) = match preview.as_ref().map(|r| r.counts()) {
+                    Some((x, y)) if y < x => (format!("{} → {} keys", thousands(x), thousands(y)), true),
+                    Some((x, _)) => (format!("{} keys: already as few as this allows", thousands(x)), false),
+                    None => ("counting…".to_string(), true),
+                };
+                if ui.add_enabled(can, egui::Button::new("Reduce")).on_hover_text("Replace the keys (Ctrl+Z goes back; no shortcut)").clicked() {
+                    reduce = true;
+                }
+                ui.label(RichText::new(txt).size(11.0).color(theme::TEXT_DIM));
+            });
+        });
+        if let Some(t) = fixes_tol {
+            self.reduce_tol = t;
+        }
+        if let Some(r) = bake {
+            self.bake_modifiers(owner, r);
+        }
+        if reduce {
+            self.reduce_keys(owner);
+        }
+    }
+
+    /// Asked before writing a VMD while modifiers are on.
+    pub fn vmd_bake_window(&mut self, ctx: &egui::Context) {
+        let Some((path, camera)) = self.vmd_ask.clone() else { return };
+        let mut answer: Option<Option<bool>> = None;
+        egui::Modal::new(Id::NULL.with("vmd_bake_ask")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.label(RichText::new("Bake modifiers into the exported file?").strong().size(16.0));
+            ui.add_space(4.0);
+            ui.label("This motion has modifiers on (Smooth, Noise…). MMD doesn't know them, so to play the same motion there they need to be baked into keys. Only the exported file changes, not your project.");
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let yes = ui.add(egui::Button::new(RichText::new("Bake (recommended)").color(egui::Color32::WHITE)).fill(theme::ACCENT));
+                if yes.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    answer = Some(Some(true));
+                }
+                if ui.button("Keys only").on_hover_text("Write the keys without the modifiers").clicked() {
+                    answer = Some(Some(false));
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    answer = Some(None);
+                }
+            });
+        });
+        if let Some(a) = answer {
+            self.vmd_ask = None;
+            if let Some(bake) = a {
+                match self.save_motion_to_opts(&path, camera, bake) {
+                    Ok(m) => self.set_status(m),
+                    Err(e) => self.set_error(e),
+                }
+            }
+        }
+    }
+}
+
+impl ReduceResult {
+    fn with_after(self) -> Self {
+        match self {
+            ReduceResult::Camera(c, a, _) => {
+                let n = c.len();
+                ReduceResult::Camera(c, a, n)
+            }
+            x => x,
+        }
+    }
 }

@@ -21,6 +21,7 @@ mod export;
 mod findfile;
 mod formats;
 mod grade;
+mod keyfit;
 mod lut;
 mod material;
 mod mcp;

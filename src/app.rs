@@ -299,6 +299,11 @@ pub struct App {
     /// this frame and the last one, the edit count the caches last saw, and the grey ghost of
     /// the motion without modifiers.
     pub mod_drag: bool,
+    /// Reduce keys / Bake: the allowed difference, and the background key count.
+    pub reduce_tol: crate::keyfit::Tolerance,
+    pub reduce_preview: Option<crate::ui::modifiers_ui::ReducePreview>,
+    /// A VMD export waiting for the "bake modifiers?" answer: (file, camera motion).
+    pub vmd_ask: Option<(std::path::PathBuf, bool)>,
     pub mods_panel_seen: bool,
     pub mods_panel_seen_prev: bool,
     pub mods_seen_rev: u64,
@@ -634,6 +639,9 @@ impl App {
             motion_path: false,
             path_cache: None,
             mod_drag: false,
+            reduce_tol: Default::default(),
+            reduce_preview: None,
+            vmd_ask: None,
             mods_panel_seen: false,
             mods_panel_seen_prev: false,
             mods_seen_rev: u64::MAX,
@@ -723,6 +731,8 @@ impl App {
                 }
             }
             Some("camera") => app.sel_camera = true,
+            // the "bake modifiers into the exported file?" question (for pictures)
+            Some("vmd-bake") => app.vmd_ask = Some((std::env::temp_dir().join("hanabi-picture.vmd"), false)),
             Some("physics-parts") => {
                 // Parts tab with the selected model's first simulated body picked and the
                 // wireframes on (for pictures of the tuning panel).
@@ -1213,17 +1223,38 @@ impl App {
         }
     }
 
+    /// Save a motion file; a VMD gets the modifiers baked in (see `save_motion_to_opts`).
     pub fn save_motion_to(&mut self, path: &std::path::Path, camera: bool) -> Result<String, String> {
+        self.save_motion_to_opts(path, camera, true)
+    }
+
+    /// Does the motion that would be saved have modifiers on?
+    pub fn motion_has_modifiers(&self, camera: bool) -> bool {
+        if camera {
+            !crate::modifiers::active(&self.scene.camera_motion.modifiers, true).is_empty()
+        } else {
+            self.scene.selected.and_then(|i| self.scene.models.get(i)).map(|m| !crate::modifiers::active(&m.motion.modifiers, false).is_empty()).unwrap_or(false)
+        }
+    }
+
+    /// Save a motion file. A VMD with `bake` gets the modifiers baked into keys (only the file
+    /// changes, not the project); a Hanabi motion (.hmo) keeps them live.
+    pub fn save_motion_to_opts(&mut self, path: &std::path::Path, camera: bool, bake: bool) -> Result<String, String> {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let to = self.scene.end_frame();
+        let fps = self.scene.fps.max(1.0);
+        let tol = self.reduce_tol;
+        let baking = bake && ext != "hmo" && self.motion_has_modifiers(camera);
         let motion = if camera {
-            self.scene.camera_motion.clone()
+            if baking { crate::modifiers::baked_copy(&self.scene.camera_motion, None, fps, to, tol) } else { self.scene.camera_motion.clone() }
         } else {
             let i = self.scene.selected.ok_or("Select a model first")?;
-            let mut m = self.scene.models[i].motion.clone();
-            m.model_name = self.scene.models[i].data.name.clone();
+            let md = &self.scene.models[i];
+            let mut m = if baking { crate::modifiers::baked_copy(&md.motion, Some((&md.data, &md.physics_bones)), fps, to, tol) } else { md.motion.clone() };
+            m.model_name = md.data.name.clone();
             m
         };
         let count = motion.key_count();
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         if ext == "hmo" {
             let s = crate::motion::save_own(&motion, self.scene.fps)?;
             std::fs::write(path, s).map_err(|e| e.to_string())?;
@@ -1234,7 +1265,7 @@ impl App {
             }
             std::fs::write(path, crate::formats::vmd::write(&motion)).map_err(|e| e.to_string())?;
         }
-        Ok(format!("Saved {} keys to {}", count, path.display()))
+        Ok(format!("Saved {} keys to {}{}", count, path.display(), if baking { " (modifiers baked in)" } else { "" }))
     }
 
     pub fn save_motion_dialog(&mut self, camera: bool) {
@@ -1245,6 +1276,11 @@ impl App {
             .add_filter("Hanabi motion (readable)", &["hmo"])
             .save_file()
         {
+            let vmd = p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("vmd")).unwrap_or(true);
+            if vmd && self.motion_has_modifiers(camera) {
+                self.vmd_ask = Some((p, camera));
+                return;
+            }
             match self.save_motion_to(&p, camera) {
                 Ok(m) => self.set_status(m),
                 Err(e) => self.set_error(e),
@@ -2339,6 +2375,7 @@ impl eframe::App for App {
             self.welcome_ui(ui);
             self.dialogs(&ctx);
             self.confirm_window(&ctx);
+            self.vmd_bake_window(&ctx);
             self.screenshot_tick(&ctx);
             ctx.request_repaint();
             return;
@@ -2354,6 +2391,7 @@ impl eframe::App for App {
         }
         self.dialogs(&ctx);
         self.confirm_window(&ctx);
+        self.vmd_bake_window(&ctx);
         self.screenshot_tick(&ctx);
         ctx.request_repaint();
     }

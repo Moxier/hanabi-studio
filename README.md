@@ -14,6 +14,13 @@ third-party effect pack. The file formats are implemented from their published l
 | **Color** | Lift / gamma / gain wheels, exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, film looks, presets, before/after split and a live RGB histogram. |
 | **Render** | Offline GPU rendering to MP4 (H.264), WebM (VP9), MOV (ProRes) via ffmpeg, or PNG sequences; any size up to 8K; physics stepped once per frame so renders match playback; song muxed in. |
 
+## Motion tools
+
+* **Modifiers** (Animation → Pose tab, and the Camera panel → Modifiers): live changes stacked on top of the keys, which stay as they are. Turn one off, or hold **Compare**, to see the original; a grey ghost shows it while the panel is open. They run after the curves and before IK and physics (so smoothed arms still swing the hair), skip bones moved by physics and bones inside IK chains, never touch expressions, and are saved in the project.
+  * **Smooth**: *Spring* eases into poses and overshoots a little at the ends of moves (Smoothness, Bounce, Settle); *Remove jitter* averages nearby frames. Worked out once per frame, so scrubbing matches playback.
+  * **Noise**: seeded smooth wobble (move, turn, speed, detail, seed, X/Y/Z), the same on every playback and render. Presets: Handheld, Walking cam, Earthquake, Drone float (camera); Idle breathing, Nervous, Wind sway (bones).
+* **Bake modifiers to keys** and **Reduce keys** (Tools tab, and the Camera panel): fits a few MMD-style keys with curves within a tolerance (default 0.05 units / 0.3°) instead of a key on every frame; camera cuts stay cuts. Exporting a VMD while modifiers are on asks whether to bake them into the file (only the file changes).
+
 ## Files
 
 * Opens: `.pmx` (2.0/2.1), `.pmd`, `.x` (text DirectX accessories), `.vmd` (bone, morph, camera, light, shadow, visibility/IK keys), `.vpd` poses, `.wav` audio, `.hproj` projects, `.hmo` motions.

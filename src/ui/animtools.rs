@@ -558,5 +558,6 @@ impl App {
                 self.set_status(format!("Smoothed the keys of {} bone(s)", names.len()));
             }
         });
+        self.operations_card(ui, crate::ui::modifiers_ui::ModOwner::Model(mi));
     }
 }

@@ -920,6 +920,7 @@ impl App {
         });
         self.camera_curve_editor(ui);
         self.modifiers_section(ui, crate::ui::modifiers_ui::ModOwner::Camera);
+        self.operations_card(ui, crate::ui::modifiers_ui::ModOwner::Camera);
         // ── Light
         let ld = crate::scene::LightState::default();
         theme::section_with_note(ui, "Light", self.scene.light_edited.then_some(("● changed, not keyed", theme::KEY)));

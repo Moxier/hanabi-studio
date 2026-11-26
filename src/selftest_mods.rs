@@ -154,6 +154,61 @@ pub fn run(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) ->
     }
     r.line(same, format!("5  scrubbing backwards and 200 random jumps give the played pose exactly: {same}"));
 
+    // 6. Bake + reduce a smoothed 1-minute dance: few keys, within the tolerance.
+    let tol = crate::keyfit::Tolerance::default();
+    let minute = 60 * 30;
+    let sm = scene.models[0].motion.clone();
+    let phys_flags = scene.models[0].physics_bones.clone();
+    let t0 = Instant::now();
+    let (tracks, st) = bake_bones(&sm, data, &phys_flags, 30.0, 0, minute, tol);
+    let bake_s = t0.elapsed().as_secs_f32();
+    let mut cache = ModCache::default();
+    cache.refresh(&sm, data, &phys_flags, 30.0, minute, true);
+    let baked = Motion { bones: tracks.clone(), ..Default::default() };
+    let (mut worst_p, mut worst_r) = (0.0f32, 0.0f32);
+    for (name, _) in &tracks {
+        let Some(b) = data.bone_index(name) else { continue };
+        for f in 0..=minute {
+            let (p, q) = sm.eval_bone(name, f as f32).unwrap_or((glam::Vec3::ZERO, glam::Quat::IDENTITY));
+            let (dp, dq) = cache.bone_delta(b, f as f32).unwrap_or((glam::Vec3::ZERO, glam::Quat::IDENTITY));
+            let (bp, bq) = baked.eval_bone(name, f as f32).unwrap();
+            worst_p = worst_p.max((p + dp - bp).abs().max_element());
+            worst_r = worst_r.max((dq * q).normalize().angle_between(bq).to_degrees());
+        }
+    }
+    r.line(
+        st.percent() < 20.0 && worst_p <= tol.pos + 1e-3 && worst_r <= tol.rot_deg + 1e-2,
+        format!("6  bake + reduce, 1 minute, {} bones: {} keys = {:.1}% of a key on every frame, in {bake_s:.1} s · worst difference {worst_p:.3} units / {worst_r:.2}° (allowed {} / {}°)", st.tracks, st.keys, st.percent(), tol.pos, tol.rot_deg),
+    );
+
+    // 8. A VMD exported with the modifiers baked in reads back as the same motion.
+    let full = baked_copy(&sm, Some((data, &phys_flags)), 30.0, minute, tol);
+    let bytes = crate::formats::vmd::write(&full);
+    let back = crate::formats::vmd::read(&bytes);
+    let (mut wp, mut wr, mut checked) = (0.0f32, 0.0f32, 0);
+    let mut morphs_kept = false;
+    if let Ok(back) = &back {
+        morphs_kept = back.morphs.values().map(|v| v.len()).sum::<usize>() == sm.morphs.values().map(|v| v.len()).sum::<usize>();
+        for (name, _) in &tracks {
+            let Some(b) = data.bone_index(name) else { continue };
+            if !back.bones.contains_key(name) {
+                continue;
+            }
+            checked += 1;
+            for f in (0..=minute).step_by(3) {
+                let (p, q) = sm.eval_bone(name, f as f32).unwrap_or((glam::Vec3::ZERO, glam::Quat::IDENTITY));
+                let (dp, dq) = cache.bone_delta(b, f as f32).unwrap_or((glam::Vec3::ZERO, glam::Quat::IDENTITY));
+                let (bp, bq) = back.eval_bone(name, f as f32).unwrap();
+                wp = wp.max((p + dp - bp).abs().max_element());
+                wr = wr.max((dq * q).normalize().angle_between(bq).to_degrees());
+            }
+        }
+    }
+    r.line(
+        back.is_ok() && checked == tracks.len() && morphs_kept && wp <= tol.pos + 1e-3 && wr <= tol.rot_deg + 1e-2,
+        format!("8  VMD with modifiers baked in ({} KB) reads back: {checked}/{} bones within {wp:.3} units / {wr:.2}° · expression keys kept: {morphs_kept}", bytes.len() / 1024, tracks.len()),
+    );
+
     // Noise: the same on every playback, and only on its bones; the camera too.
     let smooth = scene.models[0].motion.modifiers.clone();
     let breathing = noise_presets(false)[0].1.clone();
@@ -187,6 +242,19 @@ pub fn run(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) ->
         a == b && nb == want && c1 == c2 && moved > 0.01 && moved < 0.5,
         format!("N  Noise: “Idle breathing” the same on every playback: {} · changes {nb} bones (upper body: {want}) · handheld camera wobbles up to {moved:.2} units, the same every time: {}", a == b, c1 == c2),
     );
+    // camera bake: noise baked into keys, the cut at 60/61 stays a cut
+    let cm = scene.camera_motion.clone();
+    let cam_ok = match bake_camera(&cm, 30.0, 0, 150, tol) {
+        Some((keys, cst)) => {
+            let m2 = Motion { camera: keys.clone(), ..Default::default() };
+            let cut = keys.iter().any(|k| k.frame == 60) && keys.iter().any(|k| k.frame == 61);
+            let worst = (0..=150).map(|f| (m2.eval_camera(f as f32).unwrap().target - c1.get(f).map(|c| c.0).unwrap_or(m2.eval_camera(f as f32).unwrap().target)).length()).fold(0.0f32, f32::max);
+            println!("      camera bake: {} keys for 151 frames, cut kept: {cut}, worst {worst:.3} units", cst.keys);
+            cut && worst <= tol.pos + 1e-3
+        }
+        None => false,
+    };
+    r.line(cam_ok, format!("6c camera noise baked into keys within the tolerance, the cut stays a cut: {cam_ok}"));
     scene.models[0].motion.modifiers = smooth;
     scene.camera_motion = Motion::default();
 

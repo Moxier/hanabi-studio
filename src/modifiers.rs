@@ -787,6 +787,106 @@ impl CamModCache {
     }
 }
 
+// ───────────────────────── baking into keys
+
+/// What a bake did.
+#[derive(Clone, Debug, Default)]
+pub struct BakeStats {
+    /// Tracks baked (bones, or 1 for the camera).
+    pub tracks: usize,
+    /// Frames per track.
+    pub frames: usize,
+    /// Keys written in the baked frames.
+    pub keys: usize,
+}
+
+impl BakeStats {
+    /// The keys written as a share of a key on every frame.
+    pub fn percent(&self) -> f32 {
+        100.0 * self.keys as f32 / (self.tracks * self.frames).max(1) as f32
+    }
+}
+
+/// Bake a model's bone modifiers into keys for frames `from..=to`: sample every frame with the
+/// modifiers, then fit as few MMD keys as the tolerance allows. Returns the new bone tracks
+/// (keys outside the frames are kept) — the modifiers themselves are left to the caller.
+pub fn bake_bones(motion: &Motion, data: &ModelData, physics_bones: &[bool], fps: f32, from: u32, to: u32, tol: crate::keyfit::Tolerance) -> (std::collections::BTreeMap<String, Vec<crate::motion::BoneKey>>, BakeStats) {
+    let mut cache = ModCache::default();
+    cache.refresh(motion, data, physics_bones, fps, to.max(from), true);
+    let todo: Vec<usize> = (0..data.bones.len()).filter(|&b| cache.tracks.get(b).map(|t| t.is_some()).unwrap_or(false)).collect();
+    let out: Vec<(String, Vec<crate::motion::BoneKey>)> = todo
+        .par_iter()
+        .map(|&b| {
+            let name = &data.bones[b].name;
+            let d = cache.tracks[b].as_ref().unwrap();
+            let (mut pos, mut rot) = (Vec::new(), Vec::new());
+            let mut prev = Quat::IDENTITY;
+            for f in from..=to {
+                let (p, r) = motion.eval_bone(name, f as f32).unwrap_or((Vec3::ZERO, Quat::IDENTITY));
+                let (dp, dq) = d[(f as usize).min(d.len() - 1)];
+                let mut q = (dq * r).normalize();
+                if q.dot(prev) < 0.0 {
+                    q = -q;
+                }
+                prev = q;
+                pos.push(p + dp);
+                rot.push(q);
+            }
+            let fitted = crate::keyfit::fit_bone(from, &pos, &rot, tol);
+            let old = motion.bones.get(name).map(|v| v.as_slice()).unwrap_or(&[]);
+            let mut track: Vec<crate::motion::BoneKey> = old.iter().filter(|k| k.frame < from).cloned().collect();
+            track.extend(fitted);
+            track.extend(old.iter().filter(|k| k.frame > to).cloned());
+            (name.clone(), track)
+        })
+        .collect();
+    let frames = (to.saturating_sub(from) + 1) as usize;
+    let keys = out.iter().map(|(_, t)| t.iter().filter(|k| k.frame >= from && k.frame <= to).count()).sum();
+    let stats = BakeStats { tracks: out.len(), frames, keys };
+    (out.into_iter().collect(), stats)
+}
+
+/// Bake the camera's modifiers into keys for frames `from..=to` (cuts stay cuts). Returns the
+/// whole new camera track.
+pub fn bake_camera(motion: &Motion, fps: f32, from: u32, to: u32, tol: crate::keyfit::Tolerance) -> Option<(Vec<CameraKey>, BakeStats)> {
+    let mut cache = CamModCache::default();
+    cache.refresh(motion, fps, to.max(from), true);
+    let d = cache.deltas.as_ref()?;
+    let s: Vec<crate::keyfit::CamSample> = (from..=to)
+        .map(|f| {
+            let mut k = motion.eval_camera(f as f32).unwrap_or_else(|| motion.camera[0].clone());
+            apply_camera(&mut k, &d[(f as usize).min(d.len() - 1)]);
+            cam_channels(&k)
+        })
+        .collect();
+    let ortho = |f: u32| motion.eval_camera(f as f32).map(|k| k.ortho).unwrap_or(false);
+    let fitted = crate::keyfit::fit_camera(from, &s, &crate::keyfit::camera_cuts(&motion.camera), ortho, tol);
+    let mut track: Vec<CameraKey> = motion.camera.iter().filter(|k| k.frame < from).cloned().collect();
+    let n = fitted.len();
+    track.extend(fitted);
+    track.extend(motion.camera.iter().filter(|k| k.frame > to).cloned());
+    Some((track, BakeStats { tracks: 1, frames: (to.saturating_sub(from) + 1) as usize, keys: n }))
+}
+
+/// A copy of a motion with its modifiers baked in (frames 0..=`to`) and none left, for writing
+/// a file other programs read.
+pub fn baked_copy(motion: &Motion, data: Option<(&ModelData, &[bool])>, fps: f32, to: u32, tol: crate::keyfit::Tolerance) -> Motion {
+    let mut m = motion.clone();
+    if let Some((data, phys)) = data {
+        if !active(&motion.modifiers, false).is_empty() {
+            let (tracks, _) = bake_bones(motion, data, phys, fps, 0, to, tol);
+            m.bones.extend(tracks);
+        }
+    }
+    if !active(&motion.modifiers, true).is_empty() && !motion.camera.is_empty() {
+        if let Some((cam, _)) = bake_camera(motion, fps, 0, to, tol) {
+            m.camera = cam;
+        }
+    }
+    m.modifiers.clear();
+    m
+}
+
 /// Add a camera change to an evaluated camera key.
 pub fn apply_camera(k: &mut CameraKey, d: &CamChannels) {
     k.target += Vec3::new(d[0], d[1], d[2]);
