@@ -823,10 +823,16 @@ impl App {
         }
         if self.prefs != self.prefs_prev {
             self.prefs.sanitize();
+            // the curve for new keys follows the preference only when that preference itself
+            // changed (a Custom curve set in the inspector stays for this session)
+            if self.prefs.new_key_curve != self.prefs_prev.new_key_curve {
+                self.default_curve = self.prefs.curve();
+            }
+            if self.prefs.ffmpeg_path != self.prefs_prev.ffmpeg_path {
+                crate::export::set_preferred_ffmpeg(self.prefs.ffmpeg_path.clone());
+            }
             self.prefs_prev = self.prefs.clone();
             self.prefs_changed_at = Some(Instant::now());
-            self.default_curve = self.prefs.curve();
-            crate::export::set_preferred_ffmpeg(self.prefs.ffmpeg_path.clone());
         }
         if let Some(t) = self.prefs_changed_at {
             if t.elapsed().as_secs_f32() >= 1.0 {
