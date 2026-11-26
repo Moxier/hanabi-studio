@@ -1144,7 +1144,7 @@ pub fn curve_edit(ui: &mut egui::Ui, id: &str, what: &str, curves: &mut [Curve],
     p.line_segment([to_s(1.0, 1.0), h2], Stroke::new(1.0, theme::TEXT_DIM));
     p.circle_filled(h1, 5.0, theme::ACCENT);
     p.circle_filled(h2, 5.0, theme::ACCENT2);
-    let resp = resp.on_hover_text(if *link { "Drag a handle to shape the curve (all channels)".to_string() } else { format!("Drag a handle to shape the {} curve", names[*sel]) });
+    let resp = resp.on_hover_text(if *link { "Drag a handle to shape the curve (all channels) · right-click: copy / paste".to_string() } else { format!("Drag a handle to shape the {} curve · right-click: copy / paste", names[*sel]) });
     if resp.drag_started() {
         begin = true;
     }
@@ -1165,6 +1165,31 @@ pub fn curve_edit(ui: &mut egui::Ui, id: &str, what: &str, curves: &mut [Curve],
             set(curves, *sel, *link, cc);
         }
     }
+    // right-click: copy / paste a curve (shared between the bone and camera editors)
+    let clip_id = egui::Id::NULL.with("hanabi_curve_clip");
+    resp.context_menu(|ui| {
+        let src = curves[*sel];
+        if ui.button("Copy curve").on_hover_text(if *link { "The curve shown (all channels share it)".to_string() } else { format!("The {} curve", names[*sel]) }).clicked() {
+            ui.ctx().data_mut(|d| d.insert_temp(clip_id, [src.x1, src.y1, src.x2, src.y2]));
+            ui.close();
+        }
+        let clip: Option<[u8; 4]> = ui.ctx().data(|d| d.get_temp(clip_id));
+        let target = if *link { "all channels (they're linked)".to_string() } else { format!("the {} curve", names[*sel]) };
+        if ui.add_enabled(clip.is_some(), egui::Button::new("Paste curve")).on_hover_text(format!("Into {target}")).clicked() {
+            if let Some([x1, y1, x2, y2]) = clip {
+                set(curves, *sel, *link, Curve { x1, y1, x2, y2 });
+                begin = true;
+            }
+            ui.close();
+        }
+        if ui.add_enabled(clip.is_some() && curves.len() > 1, egui::Button::new("Paste to all channels")).on_hover_text("Every channel of this key gets the copied curve").clicked() {
+            if let Some([x1, y1, x2, y2]) = clip {
+                curves.iter_mut().for_each(|c| *c = Curve { x1, y1, x2, y2 });
+                begin = true;
+            }
+            ui.close();
+        }
+    });
     ui.checkbox(link, link_label).on_hover_text(link_tip);
     let changed = curves != before.as_slice();
     CurveEditOut { changed, begin: begin && changed }
