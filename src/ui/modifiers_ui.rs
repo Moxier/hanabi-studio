@@ -130,6 +130,8 @@ impl App {
             ui.label(RichText::new("The grey ghost shows the motion without modifiers.").size(10.0).color(theme::TEXT_DIM));
         }
 
+        // camera cuts (keys one frame apart), counted the way Smooth and Bake find them
+        let cam_cuts = (owner == ModOwner::Camera).then(|| crate::keyfit::camera_cuts(&self.scene.camera_motion.camera).len() / 2);
         let mut changed = false;
         let mut act: Option<CardAct> = None;
         let n = list.len();
@@ -154,7 +156,7 @@ impl App {
                     });
                     changed |= slider_row(ui, "Strength", &mut m.strength, 0.0..=1.0, 1.0, 2);
                     match &mut m.kind {
-                        ModKind::Smooth(p) => changed |= smooth_params(ui, p),
+                        ModKind::Smooth(p) => changed |= smooth_params(ui, p, cam_cuts),
                         ModKind::Noise(p) => changed |= noise_params(ui, p, owner == ModOwner::Camera),
                     }
                     // target and range
@@ -245,7 +247,7 @@ fn slider_row(ui: &mut egui::Ui, name: &str, v: &mut f32, range: std::ops::Range
     .inner
 }
 
-fn smooth_params(ui: &mut egui::Ui, p: &mut SmoothParams) -> bool {
+fn smooth_params(ui: &mut egui::Ui, p: &mut SmoothParams, cam_cuts: Option<usize>) -> bool {
     let d = SmoothParams::default();
     let mut ch = false;
     ui.horizontal(|ui| {
@@ -269,6 +271,15 @@ fn smooth_params(ui: &mut egui::Ui, p: &mut SmoothParams) -> bool {
             ch |= slider_row(ui, "Radius", &mut p.radius, 1.0..=15.0, d.radius, 1);
         }
     }
+    if let Some(n) = cam_cuts {
+        ch |= ui.checkbox(&mut p.keep_cuts, "Keep camera cuts").on_hover_text("Smooth each shot on its own; cuts (keys one frame apart) stay sharp").changed();
+        let txt = match n {
+            0 => "No cuts found".to_string(),
+            1 => "1 cut found".to_string(),
+            n => format!("{n} cuts found"),
+        };
+        ui.label(RichText::new(txt).size(10.0).color(theme::TEXT_DIM));
+    }
     ch
 }
 
@@ -280,7 +291,7 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
         egui::ComboBox::from_id_salt("noise_preset").selected_text("Choose…").width(130.0).show_ui(ui, |ui| {
             for (name, np, tip) in noise_presets(camera) {
                 if ui.selectable_label(false, name).on_hover_text(tip).clicked() {
-                    *p = NoiseParams { seed: p.seed, ..np };
+                    *p = NoiseParams { seed: p.seed, restart_at_cuts: p.restart_at_cuts, ..np };
                     ch = true;
                 }
             }
@@ -328,6 +339,9 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
             }
         }
     });
+    if camera {
+        ch |= ui.checkbox(&mut p.restart_at_cuts, "Restart at cuts").on_hover_text("Off: one wobble runs on through every shot. On: each shot after a cut gets a fresh wobble (no shortcut)").changed();
+    }
     ch
 }
 

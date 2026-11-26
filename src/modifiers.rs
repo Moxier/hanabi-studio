@@ -42,11 +42,13 @@ pub struct SmoothParams {
     pub settle: f32,
     /// Gaussian: frames on each side that are averaged.
     pub radius: f32,
+    /// Camera only: smooth each shot on its own, so cuts (keys one frame apart) stay sharp.
+    pub keep_cuts: bool,
 }
 
 impl Default for SmoothParams {
     fn default() -> Self {
-        Self { mode: SmoothMode::Spring, smoothness: 4.0, bounce: 0.25, settle: 0.5, radius: 3.0 }
+        Self { mode: SmoothMode::Spring, smoothness: 4.0, bounce: 0.25, settle: 0.5, radius: 3.0, keep_cuts: true }
     }
 }
 
@@ -66,17 +68,19 @@ pub struct NoiseParams {
     pub seed: u32,
     /// Which axes (X, Y, Z) it moves and turns on.
     pub axes: [bool; 3],
+    /// Camera only: start a fresh wobble (new seed) at every camera cut.
+    pub restart_at_cuts: bool,
 }
 
 impl Default for NoiseParams {
     fn default() -> Self {
-        Self { pos_amp: 0.0, rot_amp: 1.5, freq: 0.5, octaves: 2, seed: 1, axes: [true; 3] }
+        Self { pos_amp: 0.0, rot_amp: 1.5, freq: 0.5, octaves: 2, seed: 1, axes: [true; 3], restart_at_cuts: false }
     }
 }
 
 /// Ready-made Noise settings: (name, settings, what it's for).
 pub fn noise_presets(camera: bool) -> Vec<(&'static str, NoiseParams, &'static str)> {
-    let n = |pos_amp: f32, rot_amp: f32, freq: f32, octaves: u32, axes: [bool; 3]| NoiseParams { pos_amp, rot_amp, freq, octaves, seed: 1, axes };
+    let n = |pos_amp: f32, rot_amp: f32, freq: f32, octaves: u32, axes: [bool; 3]| NoiseParams { pos_amp, rot_amp, freq, octaves, seed: 1, axes, restart_at_cuts: false };
     if camera {
         vec![
             ("Handheld", n(0.06, 0.6, 0.6, 2, [true; 3]), "A slow, small wobble, like a camera held by hand"),
@@ -384,6 +388,39 @@ fn gauss_scalar(x: &[f32], from: usize, radius: f32) -> Vec<f32> {
     })
 }
 
+/// Gaussian for one camera shot. At an edge that is a camera cut (`cut_lo`, `cut_hi`) the
+/// window narrows evenly on both sides, down to the frame alone at the edge, so the frames next
+/// to a cut keep their value and nothing from the other side of the window tips them. Edges that
+/// are the ends of the whole track clamp as before.
+fn gauss_shot(x: &[f32], from: usize, radius: f32, cut_lo: bool, cut_hi: bool) -> Vec<f32> {
+    if !cut_lo && !cut_hi {
+        return gauss_scalar(x, from, radius);
+    }
+    let w = gauss_weights(radius);
+    let n = (w.len() / 2) as i64;
+    let last = x.len() as i64 - 1;
+    let mut out = x.to_vec();
+    for f in from..x.len() {
+        let fi = f as i64;
+        let mut r = n;
+        if cut_lo {
+            r = r.min(fi - from as i64);
+        }
+        if cut_hi {
+            r = r.min(last - fi);
+        }
+        let (mut sum, mut ws) = (0.0f32, 0.0f32);
+        for k in -r..=r {
+            let i = (fi + k).clamp(from as i64, last) as usize;
+            let wt = w[(k + n) as usize];
+            sum += x[i] * wt;
+            ws += wt;
+        }
+        out[f] = sum / ws;
+    }
+    out
+}
+
 fn gauss_pos(x: &[Vec3], from: usize, radius: f32) -> Vec<Vec3> {
     gauss_generic(x, from, radius, |a, _| {
         let (s, ws) = a.iter().fold((Vec3::ZERO, 0.0), |(s, ws), (v, w)| (s + *v * *w, ws + w));
@@ -535,27 +572,88 @@ fn cam_channels(k: &CameraKey) -> CamChannels {
 
 /// The camera is keyed as Euler angles that may turn several times; they are smoothed per
 /// channel the same way they are interpolated between keys.
-fn camera_track(base: &[CamChannels], mods: &[&Modifier], fps: f32) -> Option<Vec<CamChannels>> {
+/// The first frame of each shot after a cut: `camera_cuts` gives (last frame, first frame)
+/// pairs, so every second entry starts a shot.
+pub fn shot_starts(cuts: &[u32]) -> Vec<usize> {
+    let mut v: Vec<usize> = cuts.chunks(2).filter(|p| p.len() == 2).map(|p| p[1] as usize).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Shots as (first, last) frames covering 0..n.
+fn shots(n: usize, starts: &[usize]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut s = 0;
+    for &c in starts.iter().filter(|&&c| c > 0 && c < n) {
+        if c > s {
+            out.push((s, c - 1));
+            s = c;
+        }
+    }
+    if n > 0 {
+        out.push((s, n - 1));
+    }
+    out
+}
+
+/// Run `f` on each shot on its own (frames from `from` on), writing the results back. `f` also
+/// gets whether the shot's first and last frames sit at a camera cut (not a track end).
+fn per_shot(x: &[f32], from: usize, shots: &[(usize, usize)], f: impl Fn(&[f32], usize, bool, bool) -> Vec<f32>) -> Vec<f32> {
+    let mut out = x.to_vec();
+    let n = x.len();
+    for &(s, e) in shots {
+        if from > e {
+            continue;
+        }
+        let local = f(&x[s..=e], from.saturating_sub(s), s > 0, e + 1 < n);
+        out[s..=e].copy_from_slice(&local);
+    }
+    out
+}
+
+/// Does the stack treat camera cuts specially (then in-between frames never blend two shots)?
+fn cut_aware(mods: &[&Modifier]) -> bool {
+    mods.iter().any(|m| match &m.kind {
+        ModKind::Smooth(p) => p.keep_cuts,
+        ModKind::Noise(p) => p.restart_at_cuts,
+    })
+}
+
+/// The camera is keyed as Euler angles that may turn several times; they are smoothed per
+/// channel the same way they are interpolated between keys. `starts` are the first frames of
+/// shots after camera cuts: with "Keep camera cuts" each shot is smoothed on its own.
+fn camera_track(base: &[CamChannels], mods: &[&Modifier], fps: f32, starts: &[usize]) -> Option<Vec<CamChannels>> {
     let n = base.len();
+    let all = [(0, n.saturating_sub(1))];
+    let cut_shots = shots(n, starts);
     let mut ch: Vec<Vec<f32>> = (0..8).map(|c| base.iter().map(|b| b[c]).collect()).collect();
     for m in mods {
         let from = m.first_frame().min(n);
         let outs: Vec<Vec<f32>> = match &m.kind {
-            ModKind::Smooth(p) => match p.mode {
-                SmoothMode::Spring => {
-                    let sp = Spring::new(p);
-                    ch.iter().map(|c| spring_scalar(c, from, &sp)).collect()
+            ModKind::Smooth(p) => {
+                let sh: &[(usize, usize)] = if p.keep_cuts { &cut_shots } else { &all };
+                match p.mode {
+                    SmoothMode::Spring => {
+                        let sp = Spring::new(p);
+                        ch.iter().map(|c| per_shot(c, from, sh, |x, f, _, _| spring_scalar(x, f, &sp))).collect()
+                    }
+                    SmoothMode::Gaussian => ch.iter().map(|c| per_shot(c, from, sh, |x, f, lo, hi| gauss_shot(x, f, p.radius, lo, hi))).collect(),
                 }
-                SmoothMode::Gaussian => ch.iter().map(|c| gauss_scalar(c, from, p.radius)).collect(),
-            },
+            }
             ModKind::Noise(p) => {
                 let mut o = ch.clone();
                 let ra = p.rot_amp.to_radians();
-                for f in from..n {
-                    let v = noise6(p, f, fps, 0xCA3E_7A);
-                    for c in 0..3 {
-                        o[c][f] += v[c] * p.pos_amp;
-                        o[3 + c][f] += v[3 + c] * ra;
+                let sh: &[(usize, usize)] = if p.restart_at_cuts { &cut_shots } else { &all };
+                for (k, &(s, e)) in sh.iter().enumerate() {
+                    // a restarted shot gets its own seed and its own start time
+                    let (t0, seed) = if p.restart_at_cuts { (s, 0xCA3E_7Au32 ^ hash_u32(k as u32 + 1)) } else { (0, 0xCA3E_7A) };
+                    for f in from.max(s)..=e.min(n.saturating_sub(1)) {
+                        let v = noise6(p, f - t0, fps, seed);
+                        for c in 0..3 {
+                            o[c][f] += v[c] * p.pos_amp;
+                            o[3 + c][f] += v[3 + c] * ra;
+                        }
                     }
                 }
                 o
@@ -738,6 +836,9 @@ pub struct CamModCache {
     sig: u64,
     keys_sig: u64,
     deltas: Option<Vec<CamChannels>>,
+    /// First frames of shots after camera cuts, when the stack keeps cuts: in-between frames
+    /// right before one never blend the two shots.
+    no_blend: Vec<usize>,
     pub bypass: bool,
     pub last_build_ms: f32,
 }
@@ -762,7 +863,10 @@ impl CamModCache {
         }
         let t0 = std::time::Instant::now();
         let base: Vec<CamChannels> = (0..=end as usize).map(|f| motion.eval_camera(f as f32).map(|k| cam_channels(&k)).unwrap_or_default()).collect();
-        self.deltas = camera_track(&base, &mods, fps);
+        // the same cuts Bake uses, so the live preview and the baked keys agree
+        let starts = shot_starts(&crate::keyfit::camera_cuts(&motion.camera));
+        self.deltas = camera_track(&base, &mods, fps, &starts);
+        self.no_blend = if cut_aware(&mods) { starts } else { Vec::new() };
         self.last_build_ms = t0.elapsed().as_secs_f32() * 1000.0;
         self.sig = cheap;
         self.keys_sig = h.0;
@@ -778,7 +882,7 @@ impl CamModCache {
         let b = (a + 1).min(d.len() - 1);
         let t = f - f.floor();
         let mut o = d[a];
-        if a != b && t > 1e-6 {
+        if a != b && t > 1e-6 && self.no_blend.binary_search(&b).is_err() {
             for c in 0..8 {
                 o[c] += (d[b][c] - d[a][c]) * t;
             }
@@ -958,7 +1062,7 @@ mod tests {
 
     #[test]
     fn noise_is_smooth_seeded_and_bounded() {
-        let p = NoiseParams { pos_amp: 1.0, rot_amp: 10.0, freq: 1.0, octaves: 3, seed: 5, axes: [true, false, true] };
+        let p = NoiseParams { pos_amp: 1.0, rot_amp: 10.0, freq: 1.0, octaves: 3, seed: 5, axes: [true, false, true], restart_at_cuts: false };
         let a: Vec<[f32; 6]> = (0..300).map(|f| noise6(&p, f, 30.0, 9)).collect();
         let b: Vec<[f32; 6]> = (0..300).map(|f| noise6(&p, f, 30.0, 9)).collect();
         assert_eq!(a, b, "same every run");
@@ -969,6 +1073,23 @@ mod tests {
         assert!(spread > 0.2, "it moves: {spread}");
         let other: Vec<f32> = (0..300).map(|f| noise6(&NoiseParams { seed: 6, ..p.clone() }, f, 30.0, 9)[0]).collect();
         assert!(other.iter().zip(&a).any(|(x, y)| (x - y[0]).abs() > 0.05), "another seed, another wobble");
+    }
+
+    #[test]
+    fn keep_cuts_off_is_the_old_whole_track_smoothing() {
+        let base: Vec<CamChannels> = (0..200).map(|f| {
+            let x = if f <= 100 { f as f32 * 0.1 } else { -30.0 + f as f32 * 0.05 };
+            [x, 1.0, 0.0, 0.0, x * 0.01, 0.0, -45.0, 30.0]
+        }).collect();
+        for mode in [SmoothMode::Spring, SmoothMode::Gaussian] {
+            let p = SmoothParams { mode, bounce: 0.6, radius: 10.0, keep_cuts: false, ..Default::default() };
+            let m = Modifier::new(ModKind::Smooth(p.clone()), ModTarget::Camera);
+            assert_eq!(camera_track(&base, &[&m], 30.0, &[101]), camera_track(&base, &[&m], 30.0, &[]));
+            // and with keep_cuts the first frame of the new shot is untouched
+            let k = Modifier::new(ModKind::Smooth(SmoothParams { keep_cuts: true, ..p }), ModTarget::Camera);
+            let d = camera_track(&base, &[&k], 30.0, &[101]).unwrap();
+            assert!(d[101].iter().all(|v| *v == 0.0));
+        }
     }
 
     #[test]

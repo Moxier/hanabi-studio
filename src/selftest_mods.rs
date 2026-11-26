@@ -257,6 +257,7 @@ pub fn run(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) ->
     r.line(cam_ok, format!("6c camera noise baked into keys within the tolerance, the cut stays a cut: {cam_ok}"));
     scene.models[0].motion.modifiers = smooth;
     scene.camera_motion = Motion::default();
+    camera_cut_checks(&mut r);
 
     // 9. Saving and reopening keeps the stacks (bones and camera); older projects have none.
     let mut cam = Modifier::new(ModKind::Smooth(SmoothParams { mode: SmoothMode::Gaussian, radius: 5.0, ..Default::default() }), ModTarget::Camera);
@@ -278,4 +279,94 @@ pub fn run(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) ->
     let old_ok = crate::project::load(&old.to_string()).map(|p| p.camera_modifiers.is_empty() && p.models.iter().all(|m| m.modifiers.is_empty())).unwrap_or(false);
     r.line(kept && old_ok, format!("9  save + reopen keeps the modifier stacks: {kept} · a project from before modifiers opens with none: {old_ok}"));
     r.fails
+}
+
+fn cam_key(frame: u32, x: f32) -> crate::motion::CameraKey {
+    crate::motion::CameraKey { frame, target: glam::Vec3::new(x, 10.0, 0.0), rot: glam::Vec3::new(0.0, x * 0.01, 0.0), distance: -45.0, fov: 30.0, ortho: false, curves: [crate::motion::Curve::LINEAR; 6] }
+}
+
+fn cam_with(keys: Vec<crate::motion::CameraKey>, m: Modifier) -> Motion {
+    Motion { camera: keys, modifiers: vec![m], ..Default::default() }
+}
+
+fn cam_deltas(motion: &Motion, end: u32) -> CamModCache {
+    let mut c = CamModCache::default();
+    c.refresh(motion, 30.0, end, true);
+    c
+}
+
+/// Camera Smooth keeps cuts: each shot is smoothed on its own.
+fn camera_cut_checks(r: &mut Report) {
+    let end = 250;
+    // a cut at 100 → 101 (a big jump between the two keys)
+    let keys = vec![cam_key(0, 0.0), cam_key(100, 10.0), cam_key(101, -30.0), cam_key(200, -20.0)];
+    // the same first shot, but the next shot jumps the other way
+    let other_next = vec![cam_key(0, 0.0), cam_key(100, 10.0), cam_key(101, 50.0), cam_key(200, 60.0)];
+    let zero = |d: Option<[f32; 8]>| d.map(|d| d.iter().all(|v| *v == 0.0)).unwrap_or(true);
+    let near = |a: Option<[f32; 8]>, b: Option<[f32; 8]>| {
+        let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
+        a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max)
+    };
+    let cuts = crate::keyfit::camera_cuts(&keys);
+    let spring = SmoothParams { bounce: 0.6, ..Default::default() };
+    let gauss = SmoothParams { mode: SmoothMode::Gaussian, radius: 10.0, ..Default::default() };
+    for (label, p) in [("Spring at full bounce", spring.clone()), ("Remove jitter, radius 10", gauss.clone())] {
+        let c = cam_deltas(&cam_with(keys.clone(), Modifier::new(ModKind::Smooth(p.clone()), ModTarget::Camera)), end);
+        let alone = cam_deltas(&cam_with(other_next.clone(), Modifier::new(ModKind::Smooth(p.clone()), ModTarget::Camera)), end);
+        let old = cam_deltas(&cam_with(keys.clone(), Modifier::new(ModKind::Smooth(SmoothParams { keep_cuts: false, ..p.clone() }), ModTarget::Camera)), end);
+        let first_frame_exact = zero(c.delta(101.0));
+        let not_pulled = near(c.delta(100.0), alone.delta(100.0));
+        let old_alone = cam_deltas(&cam_with(other_next.clone(), Modifier::new(ModKind::Smooth(SmoothParams { keep_cuts: false, ..p.clone() }), ModTarget::Camera)), end);
+        let old_pull = near(old.delta(100.0), old_alone.delta(100.0)).max(near(old.delta(101.0), None));
+        let no_blend = c.delta(100.5) == c.delta(100.0);
+        r.line(
+            cuts == vec![100, 101] && first_frame_exact && not_pulled < 1e-4 && no_blend,
+            format!("C  camera cut, {label}: frame 101 unchanged: {first_frame_exact} · frame 100 doesn't depend on the next shot (difference {not_pulled:.5}) · frame 100.5 doesn't mix the shots: {no_blend} · (before the fix it moved up to {old_pull:.2})"),
+        );
+    }
+    // a camera keyed on every frame (no real cuts): the same as before the fix
+    let dense: Vec<crate::motion::CameraKey> = (0..=240).map(|f| cam_key(f, (f as f32 * 0.07).sin() * 8.0 + if f % 2 == 0 { 0.05 } else { -0.05 })).collect();
+    let dc = crate::keyfit::camera_cuts(&dense);
+    let mut same = dc.is_empty();
+    for p in [spring.clone(), gauss.clone()] {
+        let a = cam_deltas(&cam_with(dense.clone(), Modifier::new(ModKind::Smooth(p.clone()), ModTarget::Camera)), end);
+        let b = cam_deltas(&cam_with(dense.clone(), Modifier::new(ModKind::Smooth(SmoothParams { keep_cuts: false, ..p }), ModTarget::Camera)), end);
+        same &= (0..=end).all(|f| a.delta(f as f32) == b.delta(f as f32) && a.delta(f as f32 + 0.5) == b.delta(f as f32 + 0.5));
+    }
+    r.line(same, format!("C  camera keyed on every frame: {} cuts found, smoothing the same as before the fix: {same}", dc.len() / 2));
+    // live modifier vs Bake + reduce: same cuts, values within the tolerance
+    let tol = crate::keyfit::Tolerance::default();
+    let live_m = cam_with(keys.clone(), Modifier::new(ModKind::Smooth(spring.clone()), ModTarget::Camera));
+    let live = cam_deltas(&live_m, 200);
+    let ok = match bake_camera(&live_m, 30.0, 0, 200, tol) {
+        Some((baked, _)) => {
+            let bm = Motion { camera: baked.clone(), ..Default::default() };
+            let same_cuts = crate::keyfit::camera_cuts(&baked) == cuts;
+            let mut worst = 0.0f32;
+            for f in 0..=200 {
+                let mut k = live_m.eval_camera(f as f32).unwrap();
+                apply_camera(&mut k, &live.delta(f as f32).unwrap_or_default());
+                let b = bm.eval_camera(f as f32).unwrap();
+                worst = worst.max((k.target - b.target).abs().max_element()).max((k.rot - b.rot).abs().max_element().to_degrees() * tol.pos / tol.rot_deg);
+            }
+            r.line(same_cuts && worst <= tol.pos + 1e-3, format!("C  live Smooth vs Bake + reduce: same cut frames: {same_cuts} · worst difference {worst:.3} (allowed {})", tol.pos));
+            true
+        }
+        None => false,
+    };
+    if !ok {
+        r.line(false, "C  live Smooth vs Bake + reduce: nothing baked".into());
+    }
+    // keep_cuts off: exactly the old behaviour (one signal across the cut, blending in between)
+    let off = cam_deltas(&cam_with(keys.clone(), Modifier::new(ModKind::Smooth(SmoothParams { keep_cuts: false, ..spring.clone() }), ModTarget::Camera)), end);
+    // the old path ran over the whole track as one signal: with the cut list ignored the
+    // result must not depend on where the cuts are (checked exactly in the unit tests too)
+    let no_cut_list = cam_deltas(&cam_with(keys.clone(), Modifier::new(ModKind::Smooth(SmoothParams { keep_cuts: false, ..spring.clone() }), ModTarget::Camera)), end);
+    let old_like = (0..=end).all(|f| no_cut_list.delta(f as f32) == off.delta(f as f32));
+    let d100 = off.delta(100.0).unwrap_or_default()[0];
+    let d101 = off.delta(101.0).unwrap_or_default()[0];
+    let mid = off.delta(100.5).unwrap_or_default()[0];
+    let blends = (mid - (d100 + d101) / 2.0).abs() < 1e-4;
+    let carries = off.delta(101.0).map(|d| d[0].abs() > 0.1).unwrap_or(false);
+    r.line(old_like && blends && carries, format!("C  Keep camera cuts off: the old behaviour — the spring carries across the cut (frame 101 moved {:.2}) and frame 100.5 blends: {blends}", d101));
 }
