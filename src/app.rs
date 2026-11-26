@@ -295,6 +295,14 @@ pub struct App {
     /// the keyed frames among them.
     pub path_cache: Option<((u64, usize, u32, u32, u64, usize), Vec<(u32, glam::Vec3)>, Vec<u32>)>,
     /// (model id, frame, edit revision, key count) → ghosts and their frames.
+    /// Modifiers panel: a slider drag in progress (one undo step), whether the panel was drawn
+    /// this frame and the last one, the edit count the caches last saw, and the grey ghost of
+    /// the motion without modifiers.
+    pub mod_drag: bool,
+    pub mods_panel_seen: bool,
+    pub mods_panel_seen_prev: bool,
+    pub mods_seen_rev: u64,
+    pub mod_ghost: Option<((u64, u32, u64), crate::render::Ghost)>,
     pub onion_cache: Option<((u64, u32, u64, usize, Vec<usize>), Vec<crate::render::Ghost>, Option<u32>, Option<u32>)>,
     pub default_curve: Curve,
     /// Curves for new camera keys [X, Y, Z, rotation, distance, FOV] (this session; they start
@@ -625,6 +633,11 @@ impl App {
             onion: false,
             motion_path: false,
             path_cache: None,
+            mod_drag: false,
+            mods_panel_seen: false,
+            mods_panel_seen_prev: false,
+            mods_seen_rev: u64::MAX,
+            mod_ghost: None,
             onion_cache: None,
             saved_rev: 0,
             allow_close: false,
@@ -1342,6 +1355,7 @@ impl App {
                 placed.push((i, pm.group));
                 let m = &mut scene.models[i];
                 m.motion = pm.motion.clone();
+                m.motion.modifiers = pm.modifiers.clone();
                 m.visible = pm.visible;
                 m.physics_enabled = pm.physics;
                 m.edge_width = pm.edge_width;
@@ -1373,6 +1387,7 @@ impl App {
             }
         }
         scene.camera_motion = p.camera_motion;
+        scene.camera_motion.modifiers = p.camera_modifiers;
         scene.fps = p.fps;
 
         scene.stage.background = p.background;
@@ -1563,9 +1578,33 @@ impl App {
         self.onion_cache = Some((key, ghosts, prev, next));
     }
 
+    /// While the Modifiers panel is shown, a grey ghost of the selected model's motion without
+    /// its modifiers (the keyed pose).
+    fn update_mod_ghost(&mut self) {
+        let mi = self.anim_model().filter(|_| self.mods_panel_seen_prev && self.ws == Workspace::Animation && !self.scene.mods_bypass);
+        let Some(mi) = mi.filter(|&i| self.scene.models[i].mod_cache.is_active()) else {
+            self.mod_ghost = None;
+            return;
+        };
+        let m = &self.scene.models[mi];
+        let key = (m.id, self.scene.frame.to_bits(), self.edit_rev);
+        if self.mod_ghost.as_ref().map(|g| g.0 == key).unwrap_or(false) {
+            return;
+        }
+        let g = crate::render::Ghost { model_id: m.id, skin: m.skin_at(self.scene.frame), color: glam::Vec4::new(0.72, 0.72, 0.72, 0.4) };
+        self.mod_ghost = Some((key, g));
+    }
+
     /// Render the stage into the viewport texture at the given pixel size.
     pub fn render_viewport(&mut self, frame: &mut eframe::Frame, w: i32, h: i32) -> Option<egui::TextureId> {
         self.update_onion();
+        self.update_mod_ghost();
+        let mut ghosts: Vec<crate::render::Ghost> = Vec::new();
+        let onion = self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]);
+        if let Some((_, g)) = &self.mod_ghost {
+            ghosts.extend(onion.iter().map(|g| crate::render::Ghost { model_id: g.model_id, skin: g.skin.clone(), color: g.color }));
+            ghosts.push(crate::render::Ghost { model_id: g.model_id, skin: g.skin.clone(), color: g.color });
+        }
         let gl = frame.gl()?.clone();
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
@@ -1580,7 +1619,7 @@ impl App {
             show_floor: self.scene.stage.show_floor,
             slot: 0,
             proj: self.view_proj,
-            ghosts: self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]),
+            ghosts: if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts },
         };
         let tex = r.render(&gl, &fp);
         for m in &mut self.scene.models {
@@ -2229,6 +2268,18 @@ impl eframe::App for App {
             }
             if !self.scene.playing {
                 self.wall_extra += dt;
+            }
+            // Modifiers: the Compare button only holds while its panel is shown, and the caches
+            // look at the keys again after an edit or while something is being dragged.
+            if !self.mods_panel_seen {
+                self.scene.mods_bypass = false;
+            }
+            self.mods_panel_seen_prev = self.mods_panel_seen;
+            self.mods_panel_seen = false;
+            let busy = ctx.input(|i| i.pointer.any_down() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_))));
+            if busy || self.edit_rev != self.mods_seen_rev {
+                self.mods_seen_rev = self.edit_rev;
+                self.scene.mods_check = true;
             }
             let was_playing = self.scene.playing;
             self.scene.update(dt);

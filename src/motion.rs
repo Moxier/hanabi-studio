@@ -136,6 +136,9 @@ pub struct Motion {
     pub light: Vec<LightKey>,
     pub shadow: Vec<ShadowKey>,
     pub show_ik: Vec<ShowIkKey>,
+    /// Live modifiers on this motion (Smooth, Noise…); the keys above stay as they are.
+    #[serde(default)]
+    pub modifiers: Vec<crate::modifiers::Modifier>,
 }
 
 fn find_span<T>(keys: &[T], frame: f32, f: impl Fn(&T) -> u32) -> (usize, usize, f32) {

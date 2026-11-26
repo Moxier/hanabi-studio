@@ -588,6 +588,7 @@ impl App {
                 ui.label(RichText::new("No bone selected").strong());
                 ui.label(RichText::new("Click a bone in the view or in the list. Ctrl+click or Shift+click to pick several; A selects all.").size(11.0).color(theme::TEXT_DIM));
             });
+            self.modifiers_section(ui, crate::ui::modifiers_ui::ModOwner::Model(mi));
             return;
         };
         let mut changed = None;
@@ -692,6 +693,7 @@ impl App {
             }
         });
         self.curve_editor(ui, mi, bi);
+        self.modifiers_section(ui, crate::ui::modifiers_ui::ModOwner::Model(mi));
     }
 
     fn morph_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
@@ -917,6 +919,7 @@ impl App {
             }
         });
         self.camera_curve_editor(ui);
+        self.modifiers_section(ui, crate::ui::modifiers_ui::ModOwner::Camera);
         // ── Light
         let ld = crate::scene::LightState::default();
         theme::section_with_note(ui, "Light", self.scene.light_edited.then_some(("● changed, not keyed", theme::KEY)));

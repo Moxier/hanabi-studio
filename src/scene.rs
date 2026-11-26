@@ -78,6 +78,10 @@ pub struct ModelInstance {
     pub group: Option<u64>,
     /// Set when a group it is in is hidden.
     pub group_hidden: bool,
+    /// Results of the motion's modifiers (see modifiers.rs).
+    pub mod_cache: crate::modifiers::ModCache,
+    /// The frame the modifiers were last applied at.
+    pub mod_frame: f32,
 }
 
 impl ModelInstance {
@@ -135,6 +139,8 @@ impl ModelInstance {
             physics_paused: false,
             group: None,
             group_hidden: false,
+            mod_cache: Default::default(),
+            mod_frame: 0.0,
         }
     }
 
@@ -310,10 +316,20 @@ impl ModelInstance {
     pub fn evaluate(&mut self, frame: f32, physics_step: Option<f32>, physics_on: bool, cfg: &crate::physics::PhysicsCfg, time: f32) {
         let d = self.data.clone();
         self.skel.reset_anim();
+        let mods = self.mod_cache.is_active();
+        self.mod_frame = frame;
         for (i, b) in d.bones.iter().enumerate() {
             if let Some((p, r)) = self.motion.eval_bone(&b.name, frame) {
                 self.skel.states[i].anim_pos = p;
                 self.skel.states[i].anim_rot = r;
+            }
+            // modifiers run on the keyed pose, before IK and physics
+            if mods {
+                if let Some((dp, dq)) = self.mod_cache.bone_delta(i, frame) {
+                    let s = &mut self.skel.states[i];
+                    s.anim_pos += dp;
+                    s.anim_rot = (dq * s.anim_rot).normalize();
+                }
             }
             if let Some(&(p, r)) = self.pose_edit.get(&i) {
                 self.skel.states[i].anim_pos = p;
@@ -394,10 +410,18 @@ impl ModelInstance {
         self.world * self.skel.states[i].global
     }
 
-    /// Current local pose of a bone (keyframe or unregistered edit).
+    /// Current local pose of a bone (keyframe or unregistered edit), without the modifiers'
+    /// change: this is what the value boxes show and what a new key stores, so keying never
+    /// bakes a modifier in by accident.
     pub fn bone_pose(&self, i: usize) -> (Vec3, Quat) {
         let s = &self.skel.states[i];
-        (s.anim_pos, s.anim_rot)
+        if self.pose_edit.contains_key(&i) || !self.mod_cache.is_active() {
+            return (s.anim_pos, s.anim_rot);
+        }
+        match self.mod_cache.bone_delta(i, self.mod_frame) {
+            Some((dp, dq)) => (s.anim_pos - dp, (dq.inverse() * s.anim_rot).normalize()),
+            None => (s.anim_pos, s.anim_rot),
+        }
     }
 
     pub fn register_bone_key(&mut self, i: usize, frame: u32, curves: [Curve; 4]) {
@@ -575,6 +599,14 @@ pub struct Scene {
     pub beat_offset: f32,
     /// Preview playback speed (1 = real time). Rendering ignores it.
     pub speed: f32,
+    /// Results of the camera's modifiers.
+    pub cam_mod_cache: crate::modifiers::CamModCache,
+    /// Set when keys may have changed (an edit, undo, a drag): the modifier caches look at the
+    /// keys again. They also do once a second on their own.
+    pub mods_check: bool,
+    mods_clock: f32,
+    /// While set (the Compare button is held) modifiers are skipped and the original shows.
+    pub mods_bypass: bool,
 }
 
 /// Ids for models and groups, unique for the whole run of the program, never only within one
@@ -616,6 +648,10 @@ impl Scene {
             bpm: 0.0,
             beat_offset: 0.0,
             speed: 1.0,
+            cam_mod_cache: Default::default(),
+            mods_check: true,
+            mods_clock: 0.0,
+            mods_bypass: false,
         }
     }
 
@@ -788,6 +824,7 @@ impl Scene {
 
     /// Advance and evaluate everything. `dt` is wall-clock time since last update.
     pub fn update(&mut self, dt: f32) {
+        self.mods_clock += dt;
         if self.playing {
             let mut f = self.frame + dt * self.fps * self.speed.clamp(0.05, 4.0);
             if f > self.play_end as f32 {
@@ -813,6 +850,7 @@ impl Scene {
         let substeps = self.stage.physics_substeps;
         let cfg = self.physics_cfg.clone();
         let fps = self.fps.max(1.0);
+        self.refresh_modifiers();
         // Models first (accessories may follow their bones).
         let still = (frame - self.last_eval_frame).abs() < 1e-4 && !self.playing;
         for m in self.models.iter_mut().filter(|m| !m.is_accessory()) {
@@ -842,7 +880,10 @@ impl Scene {
             self.models[i].evaluate(frame, step, false, &cfg, frame / fps);
         }
         if self.camera_follows_motion && !self.camera_edited {
-            if let Some(k) = self.camera_motion.eval_camera(frame) {
+            if let Some(mut k) = self.camera_motion.eval_camera(frame) {
+                if let Some(d) = self.cam_mod_cache.delta(frame) {
+                    crate::modifiers::apply_camera(&mut k, &d);
+                }
                 self.camera = CameraState::from_key(&k);
             }
         }
@@ -853,6 +894,28 @@ impl Scene {
             }
         }
         self.last_eval_frame = frame;
+    }
+
+    /// Last frame the modifier results are kept for (past it, the last one holds).
+    pub fn modifier_end(&self) -> u32 {
+        self.end_frame().max(self.play_end) + 30
+    }
+
+    /// Bring every modifier cache up to date (cheap when nothing changed).
+    pub fn refresh_modifiers(&mut self) {
+        let check = self.mods_check || self.mods_clock >= 1.0;
+        if check {
+            self.mods_check = false;
+            self.mods_clock = 0.0;
+        }
+        let end = self.modifier_end();
+        let fps = self.fps.max(1.0);
+        for m in self.models.iter_mut().filter(|m| !m.is_accessory()) {
+            m.mod_cache.refresh(&m.motion, &m.data, &m.physics_bones, fps, end, check);
+            m.mod_cache.bypass = self.mods_bypass;
+        }
+        self.cam_mod_cache.refresh(&self.camera_motion, fps, end, check);
+        self.cam_mod_cache.bypass = self.mods_bypass;
     }
 
     pub fn force_reset_physics(&mut self) {

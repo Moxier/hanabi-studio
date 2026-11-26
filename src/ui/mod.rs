@@ -39,6 +39,7 @@ pub mod fxstack;
 pub mod home;
 pub mod lights;
 pub mod materials;
+pub mod modifiers_ui;
 pub mod nodes;
 pub mod outliner;
 pub mod phystune_ui;

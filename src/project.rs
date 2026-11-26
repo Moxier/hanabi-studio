@@ -33,6 +33,9 @@ pub struct ProjModel {
     /// Missing in older projects, which then use the library as before.
     #[serde(default)]
     pub physics_tweaks: Option<crate::phystune::PhysicsTweaks>,
+    /// Live motion modifiers (Smooth, Noise…). The motion field above holds the keys only.
+    #[serde(default)]
+    pub modifiers: Vec<crate::modifiers::Modifier>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -124,6 +127,9 @@ pub struct Project {
     pub physics_substeps: Option<u32>,
     #[serde(default)]
     pub camera_follows_motion: Option<bool>,
+    /// The camera's live modifiers.
+    #[serde(default)]
+    pub camera_modifiers: Vec<crate::modifiers::Modifier>,
 }
 
 /// The render save location as stored in a project: relative (with "/") when it's inside
@@ -188,6 +194,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             group: m.group.and_then(|g| scene.group_index(g)),
             name: (m.data.name != m.orig_name).then(|| m.data.name.clone()),
             physics_tweaks: (!m.is_accessory()).then(|| m.phys_tweaks.clone()),
+            modifiers: m.motion.modifiers.clone(),
         })
         .collect();
     let p = Project {
@@ -221,6 +228,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         physics_on: Some(scene.stage.physics),
         physics_substeps: Some(scene.stage.physics_substeps),
         camera_follows_motion: Some(scene.camera_follows_motion),
+        camera_modifiers: scene.camera_motion.modifiers.clone(),
     };
     serde_json::to_string(&p).map_err(|e| e.to_string())
 }
@@ -247,6 +255,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         tweaks: Vec<&'a crate::phystune::PhysicsTweaks>,
         markers: &'a [crate::scene::Marker],
         beats: (f32, f32),
+        modifiers: Vec<&'a [crate::modifiers::Modifier]>,
     }
     let l = Light {
         models: scene
@@ -270,6 +279,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         tweaks: scene.models.iter().map(|m| &m.phys_tweaks).collect(),
         markers: &scene.markers,
         beats: (scene.bpm, scene.beat_offset),
+        modifiers: scene.models.iter().map(|m| m.motion.modifiers.as_slice()).chain([scene.camera_motion.modifiers.as_slice()]).collect(),
     };
     serde_json::to_string(&l).unwrap_or_default()
 }

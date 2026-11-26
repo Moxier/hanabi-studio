@@ -453,6 +453,12 @@ pub fn run(root: &Path, deep: bool) -> i32 {
             }
         }
     }
+    // Motion modifiers (Smooth…) on the biggest dancer and the longest dance.
+    {
+        let ds: Vec<(String, std::sync::Arc<crate::model::ModelData>)> = dancers.iter().filter_map(|m| Some((short(root, &m.path), m.data.clone()?))).collect();
+        let ms: Vec<(String, crate::motion::Motion)> = dances.iter().map(|(p, m)| (short(root, p), m.clone())).collect();
+        failures += crate::selftest_mods::run(&ds, &ms);
+    }
     // Crowd: five dancers with physics on the biggest stage, all on one timeline.
     if dancers.len() >= 2 && !dances.is_empty() {
         let stage = models.iter().filter_map(|m| m.data.as_ref()).filter(|d| d.rigid_bodies.is_empty() || d.bone_index("センター").is_none()).max_by_key(|d| d.vertices.len());
