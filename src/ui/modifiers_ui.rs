@@ -84,6 +84,34 @@ impl App {
                     add = Some(Modifier::new(ModKind::Smooth(SmoothParams::default()), target()));
                     ui.close();
                 }
+                ui.menu_button("Noise", |ui| {
+                    for (name, p, tip) in noise_presets(owner == ModOwner::Camera) {
+                        if ui.button(name).on_hover_text(tip).clicked() {
+                            let mut t = target();
+                            // breathing is for the upper body, whatever is selected
+                            if name == "Idle breathing" {
+                                if let ModOwner::Model(mi) = owner {
+                                    let d = &self.scene.models[mi].data;
+                                    let upper: Vec<String> = ["上半身", "上半身2"].iter().filter(|n| d.bone_index(n).is_some()).map(|n| n.to_string()).collect();
+                                    if !upper.is_empty() {
+                                        t = ModTarget::Bones(upper);
+                                    }
+                                }
+                            }
+                            add = Some(Modifier::new(ModKind::Noise(p), t));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Custom").on_hover_text("Start from plain settings").clicked() {
+                        let mut p = NoiseParams::default();
+                        if owner == ModOwner::Camera {
+                            p.pos_amp = 0.1;
+                        }
+                        add = Some(Modifier::new(ModKind::Noise(p), target()));
+                        ui.close();
+                    }
+                });
             });
             r.response.on_hover_text(match owner {
                 ModOwner::Camera => "Add a live change to the camera motion; the keys stay as they are (no shortcut)",
@@ -127,6 +155,7 @@ impl App {
                     changed |= slider_row(ui, "Strength", &mut m.strength, 0.0..=1.0, 1.0, 2);
                     match &mut m.kind {
                         ModKind::Smooth(p) => changed |= smooth_params(ui, p),
+                        ModKind::Noise(p) => changed |= noise_params(ui, p, owner == ModOwner::Camera),
                     }
                     // target and range
                     if let ModOwner::Model(_) = owner {
@@ -240,5 +269,64 @@ fn smooth_params(ui: &mut egui::Ui, p: &mut SmoothParams) -> bool {
             ch |= slider_row(ui, "Radius", &mut p.radius, 1.0..=15.0, d.radius, 1);
         }
     }
+    ch
+}
+
+fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
+    let d = NoiseParams::default();
+    let mut ch = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Preset").size(11.0));
+        egui::ComboBox::from_id_salt("noise_preset").selected_text("Choose…").width(130.0).show_ui(ui, |ui| {
+            for (name, np, tip) in noise_presets(camera) {
+                if ui.selectable_label(false, name).on_hover_text(tip).clicked() {
+                    *p = NoiseParams { seed: p.seed, ..np };
+                    ch = true;
+                }
+            }
+        });
+    });
+    ch |= slider_row(ui, if camera { "Move (target)" } else { "Move" }, &mut p.pos_amp, 0.0..=if camera { 3.0 } else { 1.0 }, d.pos_amp, 2);
+    ch |= slider_row(ui, "Turn °", &mut p.rot_amp, 0.0..=15.0, d.rot_amp, 1);
+    ch |= ui
+        .horizontal(|ui| {
+            let mut c = ui.add(egui::Slider::new(&mut p.freq, 0.05..=12.0).logarithmic(true).fixed_decimals(2).suffix(" Hz")).on_hover_text("How quickly it wobbles: times per second").changed();
+            if let Some(v) = theme::value_label(ui, "Speed", 0.0, p.freq, d.freq) {
+                p.freq = v;
+                c = true;
+            }
+            c
+        })
+        .inner;
+    ch |= ui
+        .horizontal(|ui| {
+            let mut c = ui.add(egui::Slider::new(&mut p.octaves, 1..=3)).on_hover_text("1 = one smooth sway; 2–3 add finer, quicker detail").changed();
+            if let Some(v) = theme::value_label(ui, "Detail", 0.0, p.octaves, d.octaves) {
+                p.octaves = v;
+                c = true;
+            }
+            c
+        })
+        .inner;
+    ui.horizontal(|ui| {
+        if let Some(v) = theme::value_label(ui, "Seed", 0.0, p.seed, d.seed) {
+            p.seed = v;
+            ch = true;
+        }
+        ch |= theme::num(ui, egui::DragValue::new(&mut p.seed).range(0..=99999)).on_hover_text("Each number gives a different wobble; the same number always gives the same one").changed();
+        if ui.small_button("New").on_hover_text("Pick another seed: a different wobble (no shortcut)").clicked() {
+            p.seed = (p.seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 8) % 100_000;
+            ch = true;
+        }
+        ui.add_space(8.0);
+        for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
+            let col = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z][k];
+            let b = egui::Button::selectable(p.axes[k], RichText::new(*a).color(if p.axes[k] { col } else { theme::TEXT_DIM }).strong());
+            if ui.add(b).on_hover_text(format!("Wobble on the {a} axis (no shortcut)")).clicked() {
+                p.axes[k] = !p.axes[k];
+                ch = true;
+            }
+        }
+    });
     ch
 }

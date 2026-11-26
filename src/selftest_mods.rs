@@ -154,6 +154,42 @@ pub fn run(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) ->
     }
     r.line(same, format!("5  scrubbing backwards and 200 random jumps give the played pose exactly: {same}"));
 
+    // Noise: the same on every playback, and only on its bones; the camera too.
+    let smooth = scene.models[0].motion.modifiers.clone();
+    let breathing = noise_presets(false)[0].1.clone();
+    scene.models[0].motion.modifiers = vec![Modifier::new(ModKind::Noise(breathing), ModTarget::Bones(vec!["上半身".into(), "上半身2".into()]))];
+    let a: Vec<Vec<Mat4>> = steps.iter().step_by(5).map(|&f| pose(&mut scene, f)).collect();
+    let b: Vec<Vec<Mat4>> = steps.iter().step_by(5).map(|&f| pose(&mut scene, f)).collect();
+    let nb = scene.models[0].mod_cache.changed_bones();
+    let want = ["上半身", "上半身2"].iter().filter(|n| data.bone_index(n).is_some()).count();
+    let mut cam_keys = Vec::new();
+    for (f, x) in [(0u32, 0.0f32), (60, 10.0), (61, -10.0), (150, -4.0)] {
+        cam_keys.push(crate::motion::CameraKey { frame: f, target: glam::Vec3::new(x, 10.0, 0.0), rot: glam::Vec3::ZERO, distance: -45.0, fov: 30.0, ortho: false, curves: [crate::motion::Curve::LINEAR; 6] });
+    }
+    scene.camera_motion.camera = cam_keys;
+    scene.camera_motion.modifiers = vec![Modifier::new(ModKind::Noise(noise_presets(true)[0].1.clone()), ModTarget::Camera)];
+    let cams = |scene: &mut Scene| -> Vec<(glam::Vec3, glam::Vec3)> {
+        (0..150)
+            .map(|f| {
+                scene.frame = f as f32;
+                scene.evaluate();
+                (scene.camera.target, scene.camera.rot)
+            })
+            .collect()
+    };
+    let c1 = cams(&mut scene);
+    let c2 = cams(&mut scene);
+    scene.mods_bypass = true;
+    let c0 = cams(&mut scene);
+    scene.mods_bypass = false;
+    let moved = c1.iter().zip(&c0).map(|(a, b)| (a.0 - b.0).length()).fold(0.0f32, f32::max);
+    r.line(
+        a == b && nb == want && c1 == c2 && moved > 0.01 && moved < 0.5,
+        format!("N  Noise: “Idle breathing” the same on every playback: {} · changes {nb} bones (upper body: {want}) · handheld camera wobbles up to {moved:.2} units, the same every time: {}", a == b, c1 == c2),
+    );
+    scene.models[0].motion.modifiers = smooth;
+    scene.camera_motion = Motion::default();
+
     // 9. Saving and reopening keeps the stacks (bones and camera); older projects have none.
     let mut cam = Modifier::new(ModKind::Smooth(SmoothParams { mode: SmoothMode::Gaussian, radius: 5.0, ..Default::default() }), ModTarget::Camera);
     cam.range = Some((10, 200));

@@ -50,15 +50,60 @@ impl Default for SmoothParams {
     }
 }
 
+/// Smooth random motion added on top (the same every playback and render: it comes from the
+/// seed, never from chance).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NoiseParams {
+    /// How far it moves (model units; the camera's target point).
+    pub pos_amp: f32,
+    /// How far it turns, in degrees.
+    pub rot_amp: f32,
+    /// Speed of the wobble, in times per second.
+    pub freq: f32,
+    /// 1 = smooth sway, 2–3 = adds finer, quicker detail.
+    pub octaves: u32,
+    pub seed: u32,
+    /// Which axes (X, Y, Z) it moves and turns on.
+    pub axes: [bool; 3],
+}
+
+impl Default for NoiseParams {
+    fn default() -> Self {
+        Self { pos_amp: 0.0, rot_amp: 1.5, freq: 0.5, octaves: 2, seed: 1, axes: [true; 3] }
+    }
+}
+
+/// Ready-made Noise settings: (name, settings, what it's for).
+pub fn noise_presets(camera: bool) -> Vec<(&'static str, NoiseParams, &'static str)> {
+    let n = |pos_amp: f32, rot_amp: f32, freq: f32, octaves: u32, axes: [bool; 3]| NoiseParams { pos_amp, rot_amp, freq, octaves, seed: 1, axes };
+    if camera {
+        vec![
+            ("Handheld", n(0.06, 0.6, 0.6, 2, [true; 3]), "A slow, small wobble, like a camera held by hand"),
+            ("Walking cam", n(0.18, 0.9, 1.8, 2, [true; 3]), "Steps: a bob about twice a second"),
+            ("Earthquake", n(0.7, 2.5, 9.0, 3, [true; 3]), "Fast and big shaking"),
+            ("Drone float", n(0.35, 0.4, 0.15, 1, [true; 3]), "A very slow drift, like a hovering drone"),
+        ]
+    } else {
+        vec![
+            ("Idle breathing", n(0.0, 1.2, 0.25, 1, [true, false, false]), "The upper body (上半身, 上半身2) bends gently forward and back, about every 4 seconds"),
+            ("Nervous", n(0.0, 1.5, 3.0, 3, [true; 3]), "Small, quick, restless twitches on the chosen bones"),
+            ("Wind sway", n(0.0, 4.0, 0.4, 2, [true, false, true]), "Hair or accessory bones sway in a breeze (bones moved by physics follow the physics instead)"),
+        ]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ModKind {
     Smooth(SmoothParams),
+    Noise(NoiseParams),
 }
 
 impl ModKind {
     pub fn name(&self) -> &'static str {
         match self {
             ModKind::Smooth(_) => "Smooth",
+            ModKind::Noise(_) => "Noise",
         }
     }
 }
@@ -357,17 +402,70 @@ fn gauss_rot(q: &[Quat], from: usize, radius: f32) -> Vec<Quat> {
     })
 }
 
+// ───────────────────────── noise
+
+fn hash_u32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+/// Gradient noise in 1D: smooth, about -1..1, the same for the same seed.
+fn noise1(x: f32, seed: u32) -> f32 {
+    let i = x.floor();
+    let f = x - i;
+    let i = i as i64 as u32;
+    let g = |k: u32| (hash_u32(k ^ hash_u32(seed)) as f32 / u32::MAX as f32) * 2.0 - 1.0;
+    let (a, b) = (g(i) * f, g(i.wrapping_add(1)) * (f - 1.0));
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    (a + (b - a) * u) * 2.0
+}
+
+/// Layers of noise (octaves), each twice as quick and half as big.
+fn fbm(t: f32, octaves: u32, seed: u32) -> f32 {
+    let (mut sum, mut amp, mut norm, mut fr) = (0.0, 1.0, 0.0, 1.0);
+    for o in 0..octaves.clamp(1, 3) {
+        sum += noise1(t * fr + o as f32 * 17.31, seed.wrapping_add(o * 7919)) * amp;
+        norm += amp;
+        amp *= 0.5;
+        fr *= 2.0;
+    }
+    sum / norm
+}
+
+fn name_seed(name: &str) -> u32 {
+    name.bytes().fold(2_166_136_261u32, |h, b| (h ^ b as u32).wrapping_mul(16_777_619))
+}
+
+/// Noise for 6 channels (move X/Y/Z, turn X/Y/Z) at a frame.
+fn noise6(p: &NoiseParams, frame: usize, fps: f32, seed: u32) -> [f32; 6] {
+    let t = frame as f32 / fps.max(1.0) * p.freq.max(0.0);
+    let s = hash_u32(seed ^ p.seed.wrapping_mul(0x9E37_79B9));
+    let mut o = [0.0; 6];
+    for (c, v) in o.iter_mut().enumerate() {
+        if p.axes[c % 3] {
+            *v = fbm(t, p.octaves, s.wrapping_add(c as u32 * 1013));
+        }
+    }
+    o
+}
+
 // ───────────────────────── one bone / the camera
 
 /// Per-bone facts the stack needs.
 #[derive(Clone, Copy)]
 struct BoneInfo {
     movable: bool,
+    rotatable: bool,
+    seed: u32,
+    fps: f32,
 }
 
 /// Run the stack on one bone's per-frame pose. Returns the change per frame (position added,
 /// rotation multiplied in front), or None when nothing changes.
-fn bone_track(base: &[(Vec3, Quat)], mods: &[&Modifier], _info: BoneInfo) -> Option<Vec<(Vec3, Quat)>> {
+fn bone_track(base: &[(Vec3, Quat)], mods: &[&Modifier], info: BoneInfo) -> Option<Vec<(Vec3, Quat)>> {
     let n = base.len();
     let mut pos: Vec<Vec3> = base.iter().map(|b| b.0).collect();
     let mut rot: Vec<Quat> = base.iter().map(|b| b.1).collect();
@@ -386,6 +484,20 @@ fn bone_track(base: &[(Vec3, Quat)], mods: &[&Modifier], _info: BoneInfo) -> Opt
                 }
                 SmoothMode::Gaussian => (gauss_pos(&pos, from, p.radius), gauss_rot(&rot, from, p.radius)),
             },
+            ModKind::Noise(p) => {
+                let (mut p2, mut r2) = (pos.clone(), rot.clone());
+                let ra = p.rot_amp.to_radians();
+                for f in from..n {
+                    let v = noise6(p, f, info.fps, info.seed);
+                    if info.movable {
+                        p2[f] += Vec3::new(v[0], v[1], v[2]) * p.pos_amp;
+                    }
+                    if info.rotatable {
+                        r2[f] = (r2[f] * Quat::from_scaled_axis(Vec3::new(v[3], v[4], v[5]) * ra)).normalize();
+                    }
+                }
+                (p2, r2)
+            }
         };
         for f in 0..n {
             let w = m.weight(f as u32);
@@ -423,7 +535,7 @@ fn cam_channels(k: &CameraKey) -> CamChannels {
 
 /// The camera is keyed as Euler angles that may turn several times; they are smoothed per
 /// channel the same way they are interpolated between keys.
-fn camera_track(base: &[CamChannels], mods: &[&Modifier]) -> Option<Vec<CamChannels>> {
+fn camera_track(base: &[CamChannels], mods: &[&Modifier], fps: f32) -> Option<Vec<CamChannels>> {
     let n = base.len();
     let mut ch: Vec<Vec<f32>> = (0..8).map(|c| base.iter().map(|b| b[c]).collect()).collect();
     for m in mods {
@@ -436,6 +548,18 @@ fn camera_track(base: &[CamChannels], mods: &[&Modifier]) -> Option<Vec<CamChann
                 }
                 SmoothMode::Gaussian => ch.iter().map(|c| gauss_scalar(c, from, p.radius)).collect(),
             },
+            ModKind::Noise(p) => {
+                let mut o = ch.clone();
+                let ra = p.rot_amp.to_radians();
+                for f in from..n {
+                    let v = noise6(p, f, fps, 0xCA3E_7A);
+                    for c in 0..3 {
+                        o[c][f] += v[c] * p.pos_amp;
+                        o[3 + c][f] += v[3 + c] * ra;
+                    }
+                }
+                o
+            }
         };
         for f in 0..n {
             let w = m.weight(f as u32);
@@ -569,7 +693,8 @@ impl ModCache {
                     let name = &data.bones[b].name;
                     let base: Vec<(Vec3, Quat)> = (0..frames).map(|f| motion.eval_bone(name, f as f32).unwrap_or((Vec3::ZERO, Quat::IDENTITY))).collect();
                     let ms: Vec<&Modifier> = lists[b].iter().map(|&k| mods[k]).collect();
-                    (b, bone_track(&base, &ms, BoneInfo { movable: data.bones[b].movable }))
+                    let bone = &data.bones[b];
+                    (b, bone_track(&base, &ms, BoneInfo { movable: bone.movable, rotatable: bone.rotatable, seed: name_seed(&bone.name), fps }))
                 })
                 .collect();
             for (b, t) in built {
@@ -637,7 +762,7 @@ impl CamModCache {
         }
         let t0 = std::time::Instant::now();
         let base: Vec<CamChannels> = (0..=end as usize).map(|f| motion.eval_camera(f as f32).map(|k| cam_channels(&k)).unwrap_or_default()).collect();
-        self.deltas = camera_track(&base, &mods);
+        self.deltas = camera_track(&base, &mods, fps);
         self.last_build_ms = t0.elapsed().as_secs_f32() * 1000.0;
         self.sig = cheap;
         self.keys_sig = h.0;
@@ -729,6 +854,21 @@ mod tests {
         c.refresh(&mo, &data, &phys, 30.0, mo.max_frame() + 30, true);
         assert_eq!(c.changed_bones(), 0);
         assert!(c.bone_delta(0, 10.0).is_none());
+    }
+
+    #[test]
+    fn noise_is_smooth_seeded_and_bounded() {
+        let p = NoiseParams { pos_amp: 1.0, rot_amp: 10.0, freq: 1.0, octaves: 3, seed: 5, axes: [true, false, true] };
+        let a: Vec<[f32; 6]> = (0..300).map(|f| noise6(&p, f, 30.0, 9)).collect();
+        let b: Vec<[f32; 6]> = (0..300).map(|f| noise6(&p, f, 30.0, 9)).collect();
+        assert_eq!(a, b, "same every run");
+        assert!(a.iter().all(|v| v[1] == 0.0 && v[4] == 0.0), "masked axis stays still");
+        assert!(a.iter().all(|v| v.iter().all(|x| x.abs() <= 1.0)));
+        assert!(a.windows(2).all(|w| (w[1][0] - w[0][0]).abs() < 0.35), "smooth from frame to frame");
+        let spread = a.iter().map(|v| v[0]).fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(spread > 0.2, "it moves: {spread}");
+        let other: Vec<f32> = (0..300).map(|f| noise6(&NoiseParams { seed: 6, ..p.clone() }, f, 30.0, 9)[0]).collect();
+        assert!(other.iter().zip(&a).any(|(x, y)| (x - y[0]).abs() > 0.05), "another seed, another wobble");
     }
 
     #[test]
