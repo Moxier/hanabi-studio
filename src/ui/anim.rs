@@ -1191,6 +1191,42 @@ pub struct CurveEditOut {
 /// with two draggable handles, and the link toggle. `link` on edits every channel together;
 /// off edits only channel `sel`. Double-click "Interpolation" resets to Smooth.
 #[allow(clippy::too_many_arguments)]
+/// The curve channels as one segmented bar (X move | Y move | … ), the same width as the curve.
+fn channel_bar(ui: &mut egui::Ui, names: &[&str], sel: usize, enabled: bool, link_label: &str) -> Option<usize> {
+    let w = ui.available_width().min(270.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, theme::RADIUS, theme::BG0);
+    let seg = rect.width() / names.len() as f32;
+    let mut out = None;
+    for (i, nm) in names.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(rect.left() + seg * i as f32, rect.top()), vec2(seg, rect.height()));
+        let resp = ui.interact(r, ui.id().with(("curve_ch", i)), if enabled { Sense::click() } else { Sense::hover() });
+        let on = enabled && i == sel;
+        if on {
+            p.rect_filled(r.shrink(1.0), theme::RADIUS, theme::ACCENT.linear_multiply(0.35));
+        } else if enabled && resp.hovered() {
+            p.rect_filled(r.shrink(1.0), theme::RADIUS, theme::BG3);
+        }
+        if i > 0 {
+            p.line_segment([pos2(r.left(), r.top() + 5.0), pos2(r.left(), r.bottom() - 5.0)], Stroke::new(1.0, theme::BG3));
+        }
+        let col = if !enabled {
+            theme::TEXT_DIM.linear_multiply(0.6)
+        } else if on {
+            Color32::WHITE
+        } else {
+            theme::TEXT_DIM
+        };
+        p.text(r.center(), egui::Align2::CENTER_CENTER, *nm, egui::FontId::proportional(11.0), col);
+        let tip = if enabled { format!("Edit the {nm} curve") } else { format!("Linked: turn off “{link_label}” to edit one channel") };
+        if resp.on_hover_text(tip).clicked() {
+            out = Some(i);
+        }
+    }
+    out
+}
+
 pub fn curve_edit(ui: &mut egui::Ui, id: &str, what: &str, curves: &mut [Curve], names: &[&str], sel: &mut usize, link: &mut bool, link_label: &str, link_tip: &str) -> CurveEditOut {
     let n = curves.len();
     if n == 0 {
@@ -1216,29 +1252,13 @@ pub fn curve_edit(ui: &mut egui::Ui, id: &str, what: &str, curves: &mut [Curve],
         }
         ui.label(RichText::new(what).size(11.0).color(theme::TEXT_DIM));
     });
-    // presets
-    ui.horizontal(|ui| {
-        let current = curves[*sel];
-        for (pn, c) in Curve::presets() {
-            if curve_icon(ui, c, current == c, pn).clicked() {
-                set(curves, *sel, *link, c);
-                begin = true;
-            }
-        }
-    });
-    // channel picker (only when the channels aren't linked)
+    // which channel: one segmented bar above the curve (off while the channels are linked)
     if n > 1 {
-        ui.add_enabled_ui(!*link, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for (i, nm) in names.iter().enumerate() {
-                    let on = i == *sel && !*link;
-                    if ui.add(egui::Button::selectable(on, RichText::new(*nm).size(11.5))).on_hover_text(format!("Edit the {nm} curve (turn off “{link_label}” first)")).clicked() {
-                        *sel = i;
-                    }
-                }
-            });
-        });
+        ui.add_space(2.0);
+        if let Some(i) = channel_bar(ui, names, *sel, !*link, link_label) {
+            *sel = i;
+        }
+        ui.add_space(4.0);
     }
     // the curve
     let size = vec2(ui.available_width().min(270.0), 150.0);
@@ -1321,6 +1341,17 @@ pub fn curve_edit(ui: &mut egui::Ui, id: &str, what: &str, curves: &mut [Curve],
                 begin = true;
             }
             ui.close();
+        }
+    });
+    // presets: their own row under the curve
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let current = curves[*sel];
+        for (pn, c) in Curve::presets() {
+            if curve_icon(ui, c, current == c, pn).clicked() {
+                set(curves, *sel, *link, c);
+                begin = true;
+            }
         }
     });
     ui.checkbox(link, link_label).on_hover_text(link_tip);

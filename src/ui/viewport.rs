@@ -205,7 +205,7 @@ impl App {
                     icons::segmented(
                         ui,
                         &[
-                            (icons::FRAME_FULL, "Full view (the final render's size is set in the Render workspace; no shortcut)"),
+                            (icons::FRAME_FULL, "Full view · the render size is set on the Render page"),
                             (icons::FRAME_GUIDE, "Show render area"),
                             (icons::FRAME_ONLY, "Render area only"),
                         ],
@@ -333,7 +333,15 @@ impl App {
             painter.text(pos2(x + 6.0, hr.top()), egui::Align2::LEFT_TOP, "● unregistered pose — press Enter to key", egui::FontId::proportional(12.5), Color32::from_white_alpha(200));
         }
         if self.scene.camera_edited {
-            painter.text(full_rect.right_top() + vec2(-10.0, 38.0), egui::Align2::RIGHT_TOP, "camera moved (not keyed)", egui::FontId::proportional(11.5), theme::KEY);
+            // measured and kept inside the view, under the frame-mode buttons (the picture may be
+            // clipped to the render area, so this uses the whole view)
+            let fp = ui.painter_at(full_rect);
+            let g = fp.layout_no_wrap("camera moved (not keyed)".to_string(), egui::FontId::proportional(11.5), theme::KEY);
+            let top = full_rect.top() + 6.0 + crate::ui::icons::BUTTON + 6.0;
+            let x = (full_rect.right() - 10.0 - g.size().x).max(full_rect.left() + 10.0);
+            let tr = Rect::from_min_size(pos2(x, top), g.size());
+            fp.rect_filled(tr.expand2(vec2(5.0, 2.0)), theme::RADIUS, Color32::from_black_alpha(150));
+            fp.galley(tr.min, g, theme::KEY);
         }
         if self.scene.models.is_empty() {
             painter.text(

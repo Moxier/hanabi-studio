@@ -137,6 +137,30 @@ impl App {
 
         // camera cuts (keys one frame apart), counted the way Smooth and Bake find them
         let cam_cuts = (owner == ModOwner::Camera).then(|| crate::keyfit::camera_cuts(&self.scene.camera_motion.camera).len() / 2);
+        // Smooth only changes keyed bones: say so when its bones have no keys (noise moves
+        // unkeyed bones too, so it needs no note)
+        let no_keys: Vec<Option<String>> = list
+            .iter()
+            .map(|m| {
+                let ModOwner::Model(mi) = owner else { return None };
+                if !matches!(m.kind, ModKind::Smooth(_)) {
+                    return None;
+                }
+                let md = &self.scene.models[mi];
+                let flags = target_flags(m, &md.data, &md.physics_bones);
+                let targets: Vec<&str> = flags.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| md.data.bones[i].name.as_str()).collect();
+                let bare: Vec<&str> = targets.iter().copied().filter(|n| md.motion.bones.get(*n).map(|v| v.len() < 2).unwrap_or(true)).collect();
+                let explicit = matches!(m.target, ModTarget::Bones(_));
+                match (targets.len(), bare.len()) {
+                    (0, _) => Some("No bones to change (physics or IK bones are skipped)".to_string()),
+                    (_, 0) => None,
+                    (1, 1) => Some(format!("{} has no keys yet", bare[0])),
+                    (t, b) if b == t => Some(format!("None of the {t} bones has keys yet")),
+                    (t, b) if explicit => Some(format!("{b} of {t} bones have no keys")),
+                    _ => None,
+                }
+            })
+            .collect();
         let mut changed = false;
         let mut act: Option<CardAct> = None;
         let n = list.len();
@@ -190,10 +214,13 @@ impl App {
                             });
                         });
                         changed |= ui.checkbox(&mut m.include_physics, "Also physics bones (hair, skirt)").on_hover_text("Off: bones moved by physics are left to the physics").changed();
+                        if let Some(t) = &no_keys[k] {
+                            ui.label(RichText::new(t).size(10.5).color(theme::KEY)).on_hover_text("Smooth changes keyed motion; bones without keys stay as they are");
+                        }
                     }
                     ui.horizontal(|ui| {
                         let mut ranged = m.range.is_some();
-                        if ui.checkbox(&mut ranged, "Only frames").on_hover_text("Work on part of the motion, fading in and out over 6 frames").changed() {
+                        if ui.checkbox(&mut ranged, "Limit to frames").on_hover_text("Work on part of the motion, fading in and out over 6 frames").changed() {
                             m.range = ranged.then_some((play_start, play_end.max(play_start + 1)));
                             changed = true;
                         }
