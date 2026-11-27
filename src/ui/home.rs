@@ -91,6 +91,7 @@ pub enum ConfirmAction {
     ClearMotion(u64),
     /// (model id, layer id)
     DeleteLayer(u64, u64),
+    DeletePose(PathBuf),
     ClearCameraMotion,
     SetLights(Vec<SceneLight>, String),
 }
@@ -121,6 +122,16 @@ impl App {
     pub fn run_confirmed(&mut self, action: ConfirmAction) {
         match action {
             ConfirmAction::DeleteLayer(m, l) => self.delete_layer(m, l),
+            ConfirmAction::DeletePose(p) => {
+                let e = crate::poselib::PoseEntry { name: p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), category: String::new(), path: p };
+                match crate::poselib::delete(&e) {
+                    Ok(()) => {
+                        self.pose_lib = None;
+                        self.set_status(format!("Deleted pose “{}”", e.name));
+                    }
+                    Err(x) => self.set_error(format!("Could not delete the pose: {x}")),
+                }
+            }
             ConfirmAction::DeleteModel(id) => {
                 if let Some(i) = self.scene.model_by_id(id) {
                     let name = self.scene.models[i].name().to_string();

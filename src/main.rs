@@ -35,6 +35,7 @@ mod motion;
 mod motionbin;
 mod physics;
 mod phystune;
+mod poselib;
 mod prefs;
 mod uistate;
 mod project;

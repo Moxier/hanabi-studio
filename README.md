@@ -21,6 +21,18 @@ third-party effect pack. The file formats are implemented from their published l
   * **Noise**: seeded smooth wobble (move, turn, speed, detail, seed, X/Y/Z), the same on every playback and render. Presets: Handheld, Walking cam, Earthquake, Drone float (camera); Idle breathing, Nervous, Wind sway (bones).
 * **Bake modifiers to keys** and **Reduce keys** (Tools tab, and the Camera panel): fits a few MMD-style keys with curves within a tolerance (default 0.05 units / 0.3°) instead of a key on every frame; camera cuts stay cuts. Exporting a VMD while modifiers are on asks whether to bake them into the file (only the file changes).
 
+* **Motion layers** (Layers panel at the top of the timeline): stack a base dance, hand fixes and tweaks instead of mixing them in one set of keys. Override layers replace the motion below on the bones they key, Additive layers add offsets; weight, mute, solo, lock and drag to reorder. Edits go to the active layer (the inspector shows the final pose). Move or copy keys between layers, Merge down, Flatten all, and Split selected bones (e.g. the fingers) into a new layer. Loading a dance onto a model that already moves can add it as a layer; a VMD export bakes all layers into a few keys.
+* **Hands** tab: Fist, per-finger Curl and Spread, the thumb's Across palm, hand shapes (Relaxed, Open, Fist, Point, Peace, Thumbs up, OK, Grip, Rock), Mirror to other hand.
+* **In-between** (Tools tab, or hold B and drag in the view): the selected bones between their previous and next keys, with overshoot and anticipation.
+* **Pose library** (Tools tab): save the selected bones, the whole body, a hand or the face with a picture; click to apply, Alt+click mirrored, with a blend amount.
+
+## Roadmap
+
+* Keyable layer weight (fade a layer in and out over time).
+* "Fit to model": arm rotation rate, leg length offset, camera height fit, virtual semi-standard bones.
+* Feet staying on the floor (grounding), and merging multi-stage bones into layers.
+* Importing video-mocap VMDs with an automatic Smooth + Reduce.
+
 ## Files
 
 * Opens: `.pmx` (2.0/2.1), `.pmd`, `.x` (text DirectX accessories), `.vmd` (bone, morph, camera, light, shadow, visibility/IK keys), `.vpd` poses, `.wav` audio, `.hproj` projects, `.hmo` motions.

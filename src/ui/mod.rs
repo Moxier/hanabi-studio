@@ -57,4 +57,5 @@ pub mod links;
 pub mod credits;
 pub mod curves;
 pub mod icons;
+pub mod poselib_ui;
 pub mod prefs_ui;

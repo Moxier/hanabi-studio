@@ -526,6 +526,8 @@ impl App {
                 });
             });
         }
+        // ── Pose library
+        self.pose_library_section(ui);
         // ── Timing
         if self.fold(ui, "tools.timing", "Timing", None, true) {
             theme::card(ui, |ui| {

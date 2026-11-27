@@ -325,6 +325,14 @@ pub struct App {
     pub hands_left: bool,
     /// In-between amount (Tools tab), and the B-drag in the view (start x, amount at start).
     pub tween_amount: f32,
+    /// Pose library: the poses found (None = read the folder again), the category shown,
+    /// the blend amount, the save form, the pose being renamed, a picture to take.
+    pub pose_lib: Option<Vec<crate::poselib::PoseEntry>>,
+    pub pose_cat: usize,
+    pub pose_blend: f32,
+    pub pose_save: Option<crate::ui::poselib_ui::PoseSaveForm>,
+    pub pose_rename: Option<(crate::poselib::PoseEntry, String)>,
+    pub pending_pose_thumb: Option<std::path::PathBuf>,
     pub tween_drag: Option<(f32, f32)>,
     /// Layers: locked active layers' keys as they must stay (model id, layer id), the edit
     /// count last checked, and the panel's switches as of the last frame (for undo).
@@ -683,6 +691,12 @@ impl App {
             hands_both: false,
             hands_left: true,
             tween_amount: 0.5,
+            pose_lib: None,
+            pose_cat: 0,
+            pose_blend: 1.0,
+            pose_save: None,
+            pose_rename: None,
+            pending_pose_thumb: None,
             tween_drag: None,
             lock_copies: Vec::new(),
             lock_rev: 0,
@@ -2473,6 +2487,7 @@ impl eframe::App for App {
         self.refresh_dirty(false);
         self.autosave_tick();
         self.take_pending_thumbnail(frame);
+        self.take_pending_pose_thumb(frame);
         if self.home {
             self.status_bar(ui);
             self.welcome_ui(ui);
