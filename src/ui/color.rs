@@ -230,7 +230,7 @@ impl App {
                         ui.label(RichText::new("▦").color(theme::ACCENT2));
                         ui.add(egui::Label::new(RichText::new(&name).strong()).truncate().selectable(true)).on_hover_text(path.display().to_string());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove the LUT (no shortcut)", false).clicked() {
+                            if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove the LUT", false).clicked() {
                                 self.grade.lut = None;
                             }
                         });
@@ -264,7 +264,7 @@ impl App {
                 }
                 None => {
                     theme::hint(ui, "Apply a colour look-up table from a grading app or LUT pack. It's applied after the controls above, in the view and in renders.");
-                    if ui.button("Load LUT (.cube)…").on_hover_text("A colour table from a grading app, applied after the controls above (no shortcut)").clicked() {
+                    if ui.button("Load LUT (.cube)…").on_hover_text("A colour table from a grading app, applied after the controls above").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Colour LUT", &["cube", "CUBE"]).pick_file() {
                             self.grade.lut = Some(p);
                             self.grade.lut_strength = 1.0;

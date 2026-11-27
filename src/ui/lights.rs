@@ -76,10 +76,10 @@ impl App {
                             self.light_sel = if sel { None } else { Some(i) };
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove this light (no shortcut)", false).clicked() {
+                            if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove this light", false).clicked() {
                                 remove = Some(i);
                             }
-                            if crate::ui::icons::icon_button(ui, crate::ui::icons::COPY, "Duplicate this light (no shortcut)", false).clicked() {
+                            if crate::ui::icons::icon_button(ui, crate::ui::icons::COPY, "Duplicate this light", false).clicked() {
                                 dup = Some(i);
                             }
                         });

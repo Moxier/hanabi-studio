@@ -72,24 +72,24 @@ impl App {
         let has_sel = !self.sel_keys.is_empty();
         let can_paste = !self.key_clip.is_empty();
         ui.label(RichText::new(keys_selected(self.sel_keys.len())).size(11.0).color(theme::TEXT_DIM));
-        if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text("Ctrl+C")).on_hover_text("Copy the selected keys (Ctrl+C)").clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text("Ctrl+C")).on_hover_text("Copy the selected keys · Ctrl+C").clicked() {
             *act = Some(MenuAct::Copy);
         }
         let cur = self.scene.frame.round() as u32;
-        if ui.add_enabled(can_paste, egui::Button::new("Paste at playhead").shortcut_text("Ctrl+V")).on_hover_text(format!("Paste the copied keys at frame {cur} (Ctrl+V)")).clicked() {
+        if ui.add_enabled(can_paste, egui::Button::new("Paste at playhead").shortcut_text("Ctrl+V")).on_hover_text(format!("Paste the copied keys at frame {cur} · Ctrl+V")).clicked() {
             *act = Some(MenuAct::Paste(false));
         }
-        if ui.add_enabled(can_paste, egui::Button::new("Paste mirrored").shortcut_text("Ctrl+Shift+V")).on_hover_text("Paste with left and right swapped (Ctrl+Shift+V)").clicked() {
+        if ui.add_enabled(can_paste, egui::Button::new("Paste mirrored").shortcut_text("Ctrl+Shift+V")).on_hover_text("Paste with left and right swapped · Ctrl+Shift+V").clicked() {
             *act = Some(MenuAct::Paste(true));
         }
-        if ui.add_enabled(has_sel, egui::Button::new("Delete").shortcut_text("Del")).on_hover_text("Delete the selected keys (Del)").clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new("Delete").shortcut_text("Del")).on_hover_text("Delete the selected keys · Del").clicked() {
             *act = Some(MenuAct::Delete);
         }
         ui.add_enabled_ui(has_sel, |ui| {
             ui.menu_button("Set curve", |ui| {
                 ui.set_min_width(170.0);
                 for (n, c) in Curve::presets() {
-                    let clicked = crate::ui::anim::curve_choice(ui, c, false, n).on_hover_text(format!("Give the selected keys the “{n}” curve (no shortcut)")).clicked();
+                    let clicked = crate::ui::anim::curve_choice(ui, c, false, n).on_hover_text(format!("Give the selected keys the “{n}” curve")).clicked();
                     if clicked {
                         *act = Some(MenuAct::Curve(n, c));
                         ui.close();
@@ -97,7 +97,7 @@ impl App {
                 }
             })
             .response
-            .on_hover_text("Interpolation curve of the selected bone and camera keys, all channels (no shortcut)");
+            .on_hover_text("Interpolation curve of the selected bone and camera keys, all channels");
             // camera keys: one channel at a time, on many keys at once
             let cam = self.sel_keys.iter().any(|k| k.0 == TrackId::Camera);
             if cam {
@@ -106,7 +106,7 @@ impl App {
                         ui.menu_button(*cn, |ui| {
                             ui.set_min_width(170.0);
                             for (n, c) in Curve::presets() {
-                                if crate::ui::anim::curve_choice(ui, c, false, n).on_hover_text(format!("Give the {cn} channel of the selected camera keys the “{n}” curve (no shortcut)")).clicked() {
+                                if crate::ui::anim::curve_choice(ui, c, false, n).on_hover_text(format!("Give the {cn} channel of the selected camera keys the “{n}” curve")).clicked() {
                                     *act = Some(MenuAct::CameraCurve(ch, n, c));
                                     ui.close();
                                 }
@@ -115,15 +115,15 @@ impl App {
                     }
                 })
                 .response
-                .on_hover_text("Set the curve of a single camera channel (X, Y, Z, Rotation, Distance or FOV) on the selected camera keys (no shortcut)");
+                .on_hover_text("Set one channel's curve on the selected camera keys");
             }
         });
         ui.separator();
         let what = if tracks.len() == 1 { "this track" } else { "this group" };
-        if ui.button(format!("Select all keys on {what}")).on_hover_text("Every key in this row (no shortcut; A selects all bones)").clicked() {
+        if ui.button(format!("Select all keys on {what}")).on_hover_text("Every key in this row · A selects all bones").clicked() {
             *act = Some(MenuAct::SelectTrack(tracks));
         }
-        if ui.button(format!("Select all keys at frame {frame}")).on_hover_text("Every track's key at this frame (no shortcut)").clicked() {
+        if ui.button(format!("Select all keys at frame {frame}")).on_hover_text("Every track's key at this frame").clicked() {
             *act = Some(MenuAct::SelectFrame(frame));
         }
     }
@@ -330,7 +330,7 @@ impl App {
                 }
                 let r = ui
                     .interact(hit, ui.scope_id().with(("tl_marker", i)), Sense::click())
-                    .on_hover_text(format!("Marker “{name}” at frame {mf}\nClick: jump here · double-click: rename · right-click: more"));
+                    .on_hover_text(format!("Marker “{name}” at frame {mf} · double-click: rename · right-click: more"));
                 if r.double_clicked() {
                     self.tl.marker_edit = Some((i, name.clone()));
                 } else if r.clicked() {
@@ -343,7 +343,7 @@ impl App {
                     if ui.button("Rename…").on_hover_text("Change the name (double-click the flag)").clicked() {
                         self.tl.marker_edit = Some((i, name.clone()));
                     }
-                    if ui.button("Delete marker").on_hover_text("Remove it (no shortcut; Ctrl+Z brings it back)").clicked() {
+                    if ui.button("Delete marker").on_hover_text("Remove it · Ctrl+Z brings it back").clicked() {
                         delete = Some(i);
                     }
                 });
@@ -365,14 +365,14 @@ impl App {
             let mut c = ui.new_child(egui::UiBuilder::new().max_rect(hr).layout(egui::Layout::left_to_right(egui::Align::Center)));
             let ui = &mut c;
             ui.spacing_mut().item_spacing.x = 4.0;
-            if icons::icon_button(ui, icons::MARKER_ADD, "Add a marker at the playhead (M)", false).clicked() {
+            if icons::icon_button(ui, icons::MARKER_ADD, "Add a marker at the playhead · M", false).clicked() {
                 self.add_marker();
             }
             let beats_tip = if self.scene.bpm > 0.5 {
                 let v = format!("{:.2}", self.scene.bpm);
-                format!("Beat grid: {} BPM. Tempo, first beat and snapping (no shortcut)", v.trim_end_matches('0').trim_end_matches('.'))
+                format!("Beat grid: {} BPM. Tempo, first beat and snapping", v.trim_end_matches('0').trim_end_matches('.'))
             } else {
-                "Beat grid: tempo, first beat and snapping (no shortcut)".to_string()
+                "Beat grid: tempo, first beat and snapping".to_string()
             };
             if icons::icon_button(ui, icons::BEATS, &beats_tip, self.tl.beats_open || self.scene.bpm > 0.5).clicked() {
                 self.tl.beats_open = !self.tl.beats_open;
@@ -382,8 +382,8 @@ impl App {
             if let Some(m) = icons::segmented(
                 ui,
                 &[
-                    (icons::MODE_DOPESHEET, "Dope sheet: keys per track (no shortcut)"),
-                    (icons::MODE_CURVES, "Curves: the selected bones' values over time; drag keys to change them (no shortcut)"),
+                    (icons::MODE_DOPESHEET, "Dope sheet: keys per track"),
+                    (icons::MODE_CURVES, "Curves: the selected bones' values over time; drag keys to change them"),
                 ],
                 mode,
             ) {
@@ -394,11 +394,11 @@ impl App {
                 }
             }
             ui.add_space(2.0);
-            icons::icon_toggle(ui, &mut self.tl.only_selected, icons::FILTER_SELECTED, "Show only the tracks of the selected bones, expression or camera (no shortcut)");
-            icons::icon_toggle(ui, &mut self.tl.only_keyed, icons::FILTER_KEYED, "Show only tracks that have keys (no shortcut)");
+            icons::icon_toggle(ui, &mut self.tl.only_selected, icons::FILTER_SELECTED, "Show only the tracks of the selected bones, expression or camera");
+            icons::icon_toggle(ui, &mut self.tl.only_keyed, icons::FILTER_KEYED, "Show only tracks that have keys");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let on = self.inspector_full;
-                if icons::icon_button(ui, icons::FULL_HEIGHT, "Right panel full height: it uses the whole right side, next to the timeline (no shortcut; also in View)", on).clicked() {
+                if icons::icon_button(ui, icons::FULL_HEIGHT, "Right panel full height, beside the timeline · also in View", on).clicked() {
                     self.set_inspector_full(!on);
                 }
             });
@@ -433,7 +433,7 @@ impl App {
                 }
                 let resp = ui
                     .interact(hr, ui.scope_id().with(("tl_scale_edge", right)), Sense::drag())
-                    .on_hover_text("Drag to scale the selected keys' timing around the playhead (Alt+S for an exact amount)")
+                    .on_hover_text("Drag to scale the selected keys' timing around the playhead · Alt+S")
                     .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
                 let hot = resp.hovered() || resp.dragged();
                 p.rect_filled(hr, 2.0, if hot { theme::ACCENT } else { theme::ACCENT.linear_multiply(0.7) });
@@ -1020,13 +1020,13 @@ impl App {
                         apply = true;
                     }
                     ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(RichText::new("OK").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Save the name (Enter)").clicked() {
+                        if ui.add(egui::Button::new(RichText::new("OK").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Save the name · Enter").clicked() {
                             apply = true;
                         }
-                        if ui.button("Cancel").on_hover_text("Keep the old name (Esc)").clicked() {
+                        if ui.button("Cancel").on_hover_text("Keep the old name · Esc").clicked() {
                             keep = false;
                         }
-                        if ui.button("Delete marker").on_hover_text("Remove this marker (no shortcut; Ctrl+Z brings it back)").clicked() {
+                        if ui.button("Delete marker").on_hover_text("Remove this marker · Ctrl+Z brings it back").clicked() {
                             delete = true;
                         }
                     });
@@ -1078,11 +1078,11 @@ impl App {
                     ui.end_row();
                 });
                 ui.horizontal(|ui| {
-                    if ui.button("Beat here").on_hover_text("A beat falls on the playhead's frame (no shortcut)").clicked() {
+                    if ui.button("Beat here").on_hover_text("A beat falls on the playhead's frame").clicked() {
                         self.checkpoint();
                         self.scene.beat_offset = self.scene.frame.round();
                     }
-                    if ui.add_enabled(has_song, egui::Button::new("At song start")).on_hover_text("The first beat is where the song starts (no shortcut)").clicked() {
+                    if ui.add_enabled(has_song, egui::Button::new("At song start")).on_hover_text("The first beat is where the song starts").clicked() {
                         self.checkpoint();
                         self.scene.beat_offset = self.scene.audio.as_ref().map(|a| a.offset_frames as f32).unwrap_or(0.0);
                     }
@@ -1126,7 +1126,7 @@ impl App {
                     ui.add(egui::DragValue::new(&mut self.tl.scale_pct).range(2.0..=1000.0).speed(1.0).suffix(" %"))
                         .on_hover_text("100 % = unchanged · 200 % = twice as long (slower) · 50 % = half as long (faster).");
                     for v in [50.0, 200.0] {
-                        if ui.small_button(format!("{v:.0} %")).on_hover_text(format!("Set the amount to {v:.0} % (no shortcut)")).clicked() {
+                        if ui.small_button(format!("{v:.0} %")).on_hover_text(format!("Set the amount to {v:.0} %")).clicked() {
                             self.tl.scale_pct = v;
                         }
                     }
@@ -1135,7 +1135,7 @@ impl App {
                     if ui.add(egui::Button::new(RichText::new("Scale").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Apply (Enter while this box is open)").clicked() {
                         apply = true;
                     }
-                    if ui.button("Cancel").on_hover_text("Close without changes (Esc)").clicked() {
+                    if ui.button("Cancel").on_hover_text("Close without changes · Esc").clicked() {
                         self.tl.scale_open = false;
                     }
                 });
@@ -1160,11 +1160,11 @@ impl App {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.set_min_height(30.0);
             // 1. Playback
-            if icons::icon_button(ui, icons::SKIP_START, "Go to start (Home)", false).clicked() {
+            if icons::icon_button(ui, icons::SKIP_START, "Go to start · Home", false).clicked() {
                 self.scene.set_frame(self.scene.play_start as f32);
                 self.scene.force_reset_physics();
             }
-            if icons::icon_button(ui, icons::PREV_KEY, "Previous key (↓)", false).clicked() {
+            if icons::icon_button(ui, icons::PREV_KEY, "Previous key · ↓", false).clicked() {
                 self.jump_key(false);
             }
             {
@@ -1174,17 +1174,17 @@ impl App {
                 let fill = if resp.hovered() { theme::ACCENT } else { theme::ACCENT.linear_multiply(0.85) };
                 ui.painter().rect_filled(r, theme::RADIUS, fill);
                 icons::paint(ui, if playing { icons::PAUSE } else { icons::PLAY }, r, icons::ICON, Color32::WHITE);
-                if resp.on_hover_text("Play / pause (Space)").clicked() {
+                if resp.on_hover_text("Play / pause · Space").clicked() {
                     self.toggle_play();
                 }
             }
-            if icons::icon_button(ui, icons::STOP, "Stop: back to the start of the range (no shortcut)", false).clicked() {
+            if icons::icon_button(ui, icons::STOP, "Stop: back to the start of the range", false).clicked() {
                 self.stop();
             }
-            if icons::icon_button(ui, icons::NEXT_KEY, "Next key (↑)", false).clicked() {
+            if icons::icon_button(ui, icons::NEXT_KEY, "Next key · ↑", false).clicked() {
                 self.jump_key(true);
             }
-            if icons::icon_button(ui, icons::SKIP_END, "Go to end (End)", false).clicked() {
+            if icons::icon_button(ui, icons::SKIP_END, "Go to end · End", false).clicked() {
                 self.scene.set_frame(self.scene.end_frame() as f32);
             }
             theme::toolbar_sep(ui);
@@ -1200,7 +1200,7 @@ impl App {
             ui.label(RichText::new("–").color(theme::TEXT_DIM));
             let end_max = 1_000_000u32;
             ui.add(egui::DragValue::new(&mut self.scene.play_end).range(self.scene.play_start..=end_max)).on_hover_text("Play range: last frame");
-            if icons::icon_button(ui, icons::FIT_RANGE, "Fit: range = whole animation (no shortcut)", false).clicked() {
+            if icons::icon_button(ui, icons::FIT_RANGE, "Fit: range = whole animation", false).clicked() {
                 self.scene.play_start = 0;
                 self.scene.play_end = self.scene.end_frame().max(30);
             }
@@ -1217,24 +1217,24 @@ impl App {
                 ui.painter().rect_filled(r, theme::RADIUS, fill);
                 icons::paint(ui, icons::KEY, Rect::from_min_size(r.min + vec2(8.0, 0.0), vec2(icons::ICON, r.height())), 14.0, Color32::BLACK);
                 ui.painter().text(pos2(r.left() + 8.0 + icons::ICON + 6.0, r.center().y), egui::Align2::LEFT_CENTER, "Key", egui::FontId::proportional(13.0), Color32::BLACK);
-                if resp.on_hover_text("Register key (Enter)").clicked() {
+                if resp.on_hover_text("Register key · Enter").clicked() {
                     self.register_selected();
                 }
             }
-            if ui.add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::TRASH, "Delete selected keys (Del)", false)).inner.clicked() {
+            if ui.add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::TRASH, "Delete selected keys · Del", false)).inner.clicked() {
                 self.delete_selected_keys();
             }
-            if icons::icon_button(ui, icons::COPY, "Copy keys / pose (Ctrl+C)", false).clicked() {
+            if icons::icon_button(ui, icons::COPY, "Copy keys / pose · Ctrl+C", false).clicked() {
                 self.copy_keys_or_pose();
             }
-            if icons::icon_button(ui, icons::PASTE, "Paste at playhead (Ctrl+V)", false).clicked() {
+            if icons::icon_button(ui, icons::PASTE, "Paste at playhead · Ctrl+V", false).clicked() {
                 self.paste_keys_or_pose(false);
             }
-            if icons::icon_button(ui, icons::PASTE_MIRROR, "Paste mirrored (Ctrl+Shift+V)", false).clicked() {
+            if icons::icon_button(ui, icons::PASTE_MIRROR, "Paste mirrored · Ctrl+Shift+V", false).clicked() {
                 self.paste_keys_or_pose(true);
             }
             if ui
-                .add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::SCALE_TIME, "Scale the selected keys' timing around the playhead (Alt+S). You can also drag the ends of the bar above the selected keys.", self.tl.scale_open))
+                .add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::SCALE_TIME, "Scale the selected keys' timing around the playhead · Alt+S", self.tl.scale_open))
                 .inner
                 .clicked()
             {
@@ -1247,7 +1247,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if compact {
-                    let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping, zoom and animation fps (no shortcut)", false);
+                    let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping, zoom and animation fps", false);
                     egui::Popup::menu(&more).show(|ui| {
                         ui.set_min_width(230.0);
                         ui.label(RichText::new("Playback").size(11.0).color(theme::TEXT_DIM));
@@ -1273,8 +1273,8 @@ impl App {
     /// Loop, follow, speed and "play WAV with frame".
     fn play_options(&mut self, ui: &mut egui::Ui) {
         use crate::ui::icons;
-        icons::icon_toggle(ui, &mut self.scene.loop_play, icons::LOOP, "Loop playback over the play range (no shortcut)");
-        icons::icon_toggle(ui, &mut self.tl.follow, icons::FOLLOW, "Follow: keep the playhead in view when the frame changes (no shortcut)");
+        icons::icon_toggle(ui, &mut self.scene.loop_play, icons::LOOP, "Loop playback over the play range");
+        icons::icon_toggle(ui, &mut self.tl.follow, icons::FOLLOW, "Follow: keep the playhead in view when the frame changes");
         let speed = self.scene.speed;
         let slow = (speed - 1.0).abs() > 1e-3;
         let label = RichText::new(format!("{}×", crate::app::fmt_speed(speed)));
@@ -1298,7 +1298,7 @@ impl App {
             ui,
             &mut self.scene.audio_scrub,
             icons::AUDIO_SCRUB,
-            "Play WAV with frame: while stopped, each frame you move to (arrow keys, clicking or dragging the timeline) plays that frame's bit of the song. Handy for lip-sync and beat timing. (no shortcut)",
+            "Play WAV with frame: while stopped, each frame plays its bit of the song",
         );
     }
 
@@ -1320,7 +1320,7 @@ impl App {
     /// Timeline zoom slider with the zoom icon.
     fn zoom_slider(&mut self, ui: &mut egui::Ui, width: f32) {
         ui.spacing_mut().slider_width = width;
-        ui.add(egui::Slider::new(&mut self.tl.px_per_frame, 0.6..=40.0).logarithmic(true).show_value(false)).on_hover_text("Timeline zoom (Ctrl+wheel)");
+        ui.add(egui::Slider::new(&mut self.tl.px_per_frame, 0.6..=40.0).logarithmic(true).show_value(false)).on_hover_text("Timeline zoom · Ctrl+wheel");
         let (r, _) = ui.allocate_exact_size(vec2(16.0, crate::ui::icons::BUTTON), Sense::hover());
         crate::ui::icons::paint(ui, crate::ui::icons::ZOOM, r, 14.0, theme::TEXT_DIM);
     }
@@ -1329,7 +1329,7 @@ impl App {
     fn new_key_curve(&mut self, ui: &mut egui::Ui) {
         let presets = Curve::presets();
         let cur_name = presets.iter().find(|(_, c)| *c == self.default_curve).map(|(n, _)| *n).unwrap_or("Custom");
-        let tip = "Curve given to new keys: how the motion eases into each key (no shortcut). Change existing keys with right-click → Set curve, or in the inspector.";
+        let tip = "Curve for new keys · existing keys: right-click → Set curve";
         let mut pick: Option<Curve> = None;
         egui::ComboBox::from_id_salt("new_key_curve")
             .width(96.0)
@@ -1352,7 +1352,7 @@ impl App {
                 ui.set_min_width(150.0);
                 for (n, c) in presets {
                     let on = self.default_curve == c;
-                    if crate::ui::anim::curve_choice(ui, c, on, n).on_hover_text(format!("New keys use the “{n}” curve (no shortcut)")).clicked() {
+                    if crate::ui::anim::curve_choice(ui, c, on, n).on_hover_text(format!("New keys use the “{n}” curve")).clicked() {
                         pick = Some(c);
                         ui.close();
                     }

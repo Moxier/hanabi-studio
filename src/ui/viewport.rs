@@ -206,8 +206,8 @@ impl App {
                         ui,
                         &[
                             (icons::FRAME_FULL, "Full view (the final render's size is set in the Render workspace; no shortcut)"),
-                            (icons::FRAME_GUIDE, "Show render area (no shortcut)"),
-                            (icons::FRAME_ONLY, "Render area only (no shortcut)"),
+                            (icons::FRAME_GUIDE, "Show render area"),
+                            (icons::FRAME_ONLY, "Render area only"),
                         ],
                         cur,
                     )

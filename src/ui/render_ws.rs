@@ -205,7 +205,7 @@ impl App {
         });
 
         // ── Video frame rate
-        theme::section_tip(ui, "Video frame rate", &format!("Frames per second of the video · the animation's own rate ({anim_fps} fps) is on the timeline"));
+        theme::section_tip(ui, "Video frame rate", &format!("Video frames per second · the animation's rate ({anim_fps} fps) is on the timeline"));
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {

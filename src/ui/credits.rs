@@ -127,7 +127,7 @@ impl App {
                 ui.style_mut().interaction.selectable_labels = true;
             ui.label("Makers put their credits and terms of use in a readme next to each download. Read them before you publish a video; many ask to be credited or set rules for use.");
             ui.horizontal(|ui| {
-                if ui.button("Copy credits list").on_hover_text("A list of every model, stage, motion and song in this scene, to paste under your video").clicked() {
+                if ui.button("Copy credits list").on_hover_text("Copy credits for every model, stage, motion and song, for your video").clicked() {
                     copy = true;
                 }
             });

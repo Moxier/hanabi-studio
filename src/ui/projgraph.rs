@@ -429,7 +429,7 @@ impl App {
         painter.text(
             rect.left_bottom() + vec2(10.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
-            "drag: move · drag a prop's output onto a model's Props to attach it · drag effect wires to reorder · right-click: add · middle-drag: pan · wheel: zoom",
+            "Drag: move · drag a prop onto a model's Props to attach · right-click: add",
             egui::FontId::proportional(11.0),
             theme::TEXT_DIM,
         );
@@ -544,7 +544,7 @@ impl App {
                     ui.separator();
                     ui.menu_button("Stage & looks", |ui| {
                         for k in [NodeKind::Particles, NodeKind::LightBeams, NodeKind::Water, NodeKind::MirrorFloor, NodeKind::Sky, NodeKind::ShadingStyle, NodeKind::RayLighting] {
-                            if ui.button(k.info().title).on_hover_text(k.info().about).clicked() {
+                            if ui.button(k.info().title).on_hover_text(theme::one_line(k.info().about)).clicked() {
                                 let id = self.graph.append_before_output(k);
                                 self.pg.selected = Some(format!("fx:{id}"));
                                 close = true;
@@ -553,7 +553,7 @@ impl App {
                     });
                     ui.menu_button("Screen effect", |ui| {
                         for k in NodeKind::ALL.iter().filter(|k| k.info().output == Some(Socket::Image) && **k != NodeKind::SceneRender) {
-                            if ui.button(k.info().title).on_hover_text(k.info().about).clicked() {
+                            if ui.button(k.info().title).on_hover_text(theme::one_line(k.info().about)).clicked() {
                                 let id = self.graph.append_before_output(*k);
                                 self.pg.selected = Some(format!("eff:{id}"));
                                 close = true;

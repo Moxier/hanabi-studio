@@ -221,7 +221,7 @@ impl App {
                 theme::TEXT_DIM
             };
             icons::paint(ui, t.icon(), r, 17.0, col);
-            let resp = resp.on_hover_text(format!("{}: {} (Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab)", t.name(), t.what(c)));
+            let resp = resp.on_hover_text(format!("{}: {} · Ctrl+Tab", t.name(), t.what(c)));
             if resp.clicked() {
                 out = Some(t);
             }
@@ -296,7 +296,7 @@ impl App {
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let mut on = self.scene.stage.physics;
-            if ui.checkbox(&mut on, "Physics on").on_hover_text("Hair, skirts and other parts with rigid bodies move by themselves (also in the view's toolbar)").changed() {
+            if ui.checkbox(&mut on, "Physics on").on_hover_text("Hair, skirts and other rigid-body parts move by themselves").changed() {
                 self.scene.stage.physics = on;
                 self.scene.force_reset_physics();
                 self.set_status(if on { "Physics on" } else { "Physics off" });

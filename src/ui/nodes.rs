@@ -124,7 +124,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 for k in NodeKind::ALL.iter().filter(|k| k.info().category == c) {
                     let info = k.info();
-                    if ui.button(info.title).on_hover_text(info.about).clicked() {
+                    if ui.button(info.title).on_hover_text(theme::one_line(info.about)).clicked() {
                         let id = self.graph.append_before_output(*k);
                         self.graph.preset_name = "Custom".into();
                         self.nodes.selected = Some(id);
@@ -240,7 +240,7 @@ impl App {
                     }
                 })
                 .response
-                .on_hover_text(spec.help);
+                .on_hover_text(theme::one_line(spec.help));
             }
             if info.params.is_empty() {
                 ui.label(RichText::new("No settings.").color(theme::TEXT_DIM));
@@ -352,7 +352,7 @@ impl App {
         painter.text(
             rect.right_bottom() + vec2(-10.0, -8.0),
             egui::Align2::RIGHT_BOTTOM,
-            "drag empty space: box select · shift: add · middle-drag: pan · wheel: zoom · right-click: add node · Ctrl+G: group",
+            "Drag: box select · right-click: add node · middle-drag: pan · Ctrl+G: group",
             egui::FontId::proportional(11.0),
             theme::TEXT_DIM,
         );
@@ -723,7 +723,7 @@ impl App {
                     ui.label(RichText::new("Add node").strong());
                     for k in NodeKind::ALL.iter().filter(|k| !matches!(k, NodeKind::SceneRender | NodeKind::Output)) {
                         let info = k.info();
-                        if ui.button(RichText::new(info.title).color(category_color(info.category))).on_hover_text(info.about).clicked() {
+                        if ui.button(RichText::new(info.title).color(category_color(info.category))).on_hover_text(theme::one_line(info.about)).clicked() {
                             let wp = (at.to_vec2() - rect.min.to_vec2() - self.nodes.pan) / z;
                             let id = self.graph.add(*k, [wp.x, wp.y]);
                             self.nodes.selected = Some(id);
@@ -749,7 +749,7 @@ impl App {
                 ui.set_width(250.0);
                 ui.label(RichText::new("Add a preset to the graph").strong());
                 for p in presets() {
-                    if ui.button(p.name).on_hover_text(p.about).clicked() {
+                    if ui.button(p.name).on_hover_text(theme::one_line(p.about)).clicked() {
                         pick = Some((p.name, false));
                         close = true;
                     }

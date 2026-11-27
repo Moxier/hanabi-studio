@@ -65,7 +65,7 @@ fn card_shell<R>(ui: &mut egui::Ui, id: egui::Id, color: Color32, kind_icon: egu
                         if let Some((did, payload)) = drag {
                             ui.dnd_drag_source(did, payload, handle).response.on_hover_text("Drag onto a group");
                         }
-                        if chevron(ui, collapsed, if collapsed { "Show details (no shortcut)" } else { "Minimise (no shortcut)" }) {
+                        if chevron(ui, collapsed, if collapsed { "Show details" } else { "Minimise" }) {
                             toggled = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -154,7 +154,7 @@ impl App {
             ui.label(RichText::new("Scene").size(15.0).strong().color(Color32::WHITE));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let more = icons::icon_button(ui, icons::MORE, "More: new group, show Camera & Light, load one kind of file (no shortcut)", false);
+                let more = icons::icon_button(ui, icons::MORE, "More: new group, show Camera & Light, load one kind of file", false);
                 egui::Popup::menu(&more).show(|ui| {
                     if ui.button("New group").clicked() {
                         ops.push(Op::NewGroup(None));
@@ -174,7 +174,7 @@ impl App {
                     }
                 });
                 // the one Add button, next to the menu
-                if icons::icon_text_button(ui, icons::PLUS, "Add", "Add models, stages, props, dances, poses, camera motions and songs (several at once). A dance or pose goes onto the selected model, or onto the only model there is. No shortcut: you can also drop files onto the window.").clicked() {
+                if icons::icon_text_button(ui, icons::PLUS, "Add", "Add models, stages, props, dances, poses, cameras and songs · or drop files").clicked() {
                     self.open_dialog();
                 }
             });
@@ -243,7 +243,7 @@ impl App {
                 ui.label(RichText::new("Camera & Light").strong().color(Color32::WHITE));
             });
             ui.label(RichText::new(if cam + light == 0 { "No camera keys yet · select and press Enter".to_string() } else { format!("{cam} camera keys (to frame {last}) · {light} light keys") }).size(10.5).color(theme::TEXT_DIM));
-            if icons::icon_text_button(ui, icons::FOLDER_OPEN, "Load camera motion…", "A camera / light motion file (.vmd) (no shortcut)").clicked() {
+            if icons::icon_text_button(ui, icons::FOLDER_OPEN, "Load camera motion…", "A camera / light motion file (.vmd)").clicked() {
                 load = true;
             }
         });
@@ -274,7 +274,7 @@ impl App {
                 let (ir, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
                 icons::paint(ui, icons::AUDIO, ir, 16.0, AUDIO_COLOR);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let more = icons::icon_button(ui, icons::MORE, "More: replace or remove the song (no shortcut)", false);
+                    let more = icons::icon_button(ui, icons::MORE, "More: replace or remove the song", false);
                     egui::Popup::menu(&more).show(|ui| {
                         if ui.button("Replace with another song…").clicked() {
                             act = Some("replace");
@@ -372,7 +372,7 @@ impl App {
             ui.horizontal(|ui| {
                 vlabel!(ui, fixes, "Starts at frame", 0.0, t.offset_frames, 0, [] |a| a.scene.audio.as_mut().map(|t| &mut t.offset_frames));
                 ui.add(egui::DragValue::new(&mut t.offset_frames).range(-1_000_000..=1_000_000).speed(0.25))
-                    .on_hover_text("Move the song later (higher) or earlier (lower) against the animation. Negative skips the song's beginning.");
+                    .on_hover_text("Start frame of the song · negative skips its beginning");
                 ui.label(RichText::new(format!("{:+.2} s", t.offset_frames as f32 / fps)).size(10.5).color(theme::TEXT_DIM));
             });
             ui.horizontal_wrapped(|ui| {
@@ -388,7 +388,7 @@ impl App {
         });
         self.apply_value_fixes(fixes);
         ui.checkbox(&mut self.scene.audio_scrub, RichText::new("Play WAV with frame").size(11.5))
-            .on_hover_text("While stopped, each frame you move to plays that frame's bit of the song (for lip-sync and beat timing).");
+            .on_hover_text("While stopped, moving to a frame plays that bit of the song");
         ui.horizontal(|ui| {
             if ui.button("Replace song…").clicked() {
                 self.load_dialog("audio");
@@ -427,13 +427,13 @@ impl App {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.dnd_drag_source(ui.make_persistent_id(("drag_group", gid)), Drag::Group(gid), handle).response.on_hover_text("Drag into another group");
-                if chevron(ui, !open, if open { "Fold (no shortcut)" } else { "Unfold (no shortcut)" }) {
+                if chevron(ui, !open, if open { "Fold" } else { "Unfold" }) {
                     ops.push(Op::OpenGroup(gid, !open));
                 }
                 let (ir, _) = ui.allocate_exact_size(vec2(16.0, 18.0), Sense::hover());
                 icons::paint(ui, icons::FOLDER_OPEN, ir, 15.0, theme::KEY);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let more = icons::icon_button(ui, icons::MORE, "More: rename, new group inside, move, ungroup, delete (no shortcut)", false);
+                    let more = icons::icon_button(ui, icons::MORE, "More: rename, new group inside, move, ungroup, delete", false);
                     egui::Popup::menu(&more).show(|ui| {
                         if ui.button("Rename").clicked() {
                             ops.push(Op::RenameGroup(gid));
@@ -465,7 +465,7 @@ impl App {
                             ui.close();
                         }
                     });
-                    if eye(ui, vis, if vis { "Hide everything in this group (no shortcut)" } else { "Show this group (no shortcut)" }) {
+                    if eye(ui, vis, if vis { "Hide everything in this group" } else { "Show this group" }) {
                         ops.push(Op::ToggleGroup(gid));
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -544,7 +544,7 @@ impl App {
         let (clicked, toggled) = card_shell(ui, ui.make_persistent_id(("model_card", id)), color, kind_icon, &format!("{kind} · {ext}"), &name, sel, collapsed, Some((ui.make_persistent_id(("drag_obj", id)), Drag::Object(id))), |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let more = icons::icon_button(ui, icons::MORE, "More: rename, duplicate, reset pose, move to group, delete (no shortcut)", false);
+                    let more = icons::icon_button(ui, icons::MORE, "More: rename, duplicate, reset pose, move to group, delete", false);
                     egui::Popup::menu(&more).show(|ui| {
                         if ui.button("Rename").clicked() {
                             ops.push(Op::Object("rename", id));
@@ -581,7 +581,7 @@ impl App {
                             ui.close();
                         }
                     });
-                    if eye(ui, vis, if vis { "Hide (no shortcut)" } else { "Show (no shortcut)" }) {
+                    if eye(ui, vis, if vis { "Hide" } else { "Show" }) {
                         ops.push(Op::Object("toggle", id));
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -608,7 +608,7 @@ impl App {
                     ui.label(RichText::new("Animation").size(11.0).strong());
                     ui.add(egui::Label::new(RichText::new(&anim).size(10.5).color(theme::TEXT_DIM)).truncate());
                 });
-                if icons::icon_text_button(ui, icons::FOLDER_OPEN, "Load animation file…", "A dance (.vmd / .hmo) or pose (.vpd) for this object (no shortcut)").clicked() {
+                if icons::icon_text_button(ui, icons::FOLDER_OPEN, "Load animation file…", "A dance (.vmd / .hmo) or pose (.vpd) for this object").clicked() {
                     load_anim = true;
                 }
             }

@@ -282,16 +282,16 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 // Gizmo
                 let cur = if self.gizmo == GizmoMode::Move { 1 } else { 0 };
-                match icons::segmented(ui, &[(icons::ROTATE, "Rotate (R)"), (icons::MOVE, "Move (T)")], cur) {
+                match icons::segmented(ui, &[(icons::ROTATE, "Rotate · R"), (icons::MOVE, "Move · T")], cur) {
                     Some(0) => self.gizmo = GizmoMode::Rotate,
                     Some(1) => self.gizmo = GizmoMode::Move,
                     _ => {}
                 }
-                icons::icon_toggle(ui, &mut self.gizmo_local, icons::LOCAL_AXES, "Local axes: the gizmo follows the bone's own axes (no shortcut)");
+                icons::icon_toggle(ui, &mut self.gizmo_local, icons::LOCAL_AXES, "Local axes: the gizmo follows the bone's own axes");
                 theme::toolbar_sep(ui);
                 // Keying: a record-style red dot while auto-key is on
                 {
-                    let r = icons::icon_button(ui, icons::AUTO_KEY, "Auto key: every pose edit becomes a keyframe (K)", self.auto_key);
+                    let r = icons::icon_button(ui, icons::AUTO_KEY, "Auto key: every pose edit becomes a keyframe · K", self.auto_key);
                     if self.auto_key {
                         icons::paint(ui, icons::AUTO_KEY, r.rect, icons::ICON, theme::RECORD);
                     }
@@ -301,18 +301,18 @@ impl App {
                 }
                 theme::toolbar_sep(ui);
                 // Overlays
-                if icons::icon_toggle(ui, &mut self.onion, icons::ONION_SKIN, "Onion skin: see-through poses at the previous (blue) and next (orange) keys of the selected bones, or of all bones when none is selected (O)").changed() {
+                if icons::icon_toggle(ui, &mut self.onion, icons::ONION_SKIN, "Onion skin: ghosts at the previous (blue) and next (orange) keys · O").changed() {
                     self.onion_cache = None;
                 }
-                if icons::icon_toggle(ui, &mut self.motion_path, icons::MOTION_PATH, "Motion path: where the selected bone travels over the play range, with a dot on each key (P)").changed() {
+                if icons::icon_toggle(ui, &mut self.motion_path, icons::MOTION_PATH, "Motion path: where the selected bone travels, a dot per key · P").changed() {
                     self.path_cache = None;
                 }
                 theme::toolbar_sep(ui);
                 // Settings (menus keep their labels)
-                if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics: gravity, wind, sudden-move protection (no shortcut)", self.show_physics).clicked() {
+                if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics: gravity, wind, sudden-move protection", self.show_physics).clicked() {
                     self.show_physics = !self.show_physics;
                 }
-                let disp = icons::icon_text_button(ui, icons::DISPLAY, "Display…", "What the view shows: bones, physics shapes, shadows, outlines, floor… (no shortcut)");
+                let disp = icons::icon_text_button(ui, icons::DISPLAY, "Display…", "What the view shows: bones, physics shapes, shadows, outlines, floor…");
                 egui::Popup::menu(&disp).show(|ui| {
                     ui.checkbox(&mut self.scene.stage.show_physics_bones, "Physics bones (hair, skirt…)");
                     ui.checkbox(&mut self.scene.stage.show_bones, "Bones");
@@ -334,7 +334,7 @@ impl App {
                     ui.label(RichText::new(format!("{n} bones selected")).size(11.0).color(theme::KEY));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::icon_button(ui, icons::RESET_VIEW, "Reset view: target 0, 10, 0 · angle 0, 0, 0 (no shortcut)", false).clicked() {
+                    if icons::icon_button(ui, icons::RESET_VIEW, "Reset view: target 0, 10, 0 · angle 0, 0, 0", false).clicked() {
                         self.scene.camera = crate::scene::CameraState::default();
                         self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
                     }
@@ -353,7 +353,7 @@ impl App {
         {
             let w = ui.available_width();
             let (r, resp) = ui.allocate_exact_size(vec2(w, 9.0), Sense::click_and_drag());
-            let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text("Drag to give the scene list or the bones more room (no shortcut; double-click to reset)");
+            let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text("Drag to give the scene list or the bones more room · double-click to reset");
             let hot = resp.hovered() || resp.dragged();
             let p = ui.painter();
             p.line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { theme::ACCENT } else { theme::BG3 }));
@@ -636,13 +636,13 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             let label = if selected.len() > 1 { format!("Key {} bones", selected.len()) } else { "Register key".to_string() };
-            if crate::ui::icons::key_button(ui, &label, Some("Enter"), "Register a key for the selected bones at this frame (Enter)").clicked() {
+            if crate::ui::icons::key_button(ui, &label, Some("Enter"), "Register a key for the selected bones at this frame · Enter").clicked() {
                 self.register_selected();
             }
-            if ui.button("Reset rot").on_hover_text("Reset rotation of the selected bones (Alt+R)").clicked() {
+            if ui.button("Reset rot").on_hover_text("Reset rotation of the selected bones · Alt+R").clicked() {
                 self.reset_selected(false, true);
             }
-            if ui.button("Reset pos").on_hover_text("Reset position of the selected bones (Alt+G)").clicked() {
+            if ui.button("Reset pos").on_hover_text("Reset position of the selected bones · Alt+G").clicked() {
                 self.reset_selected(true, false);
             }
             let name = self.scene.models[mi].data.bones[bi].name.clone();
@@ -673,7 +673,7 @@ impl App {
                     let name = data.morphs[i].name.clone();
                     ui.horizontal(|ui| {
                         let keyed = self.scene.models[mi].motion.morph_key_at(&name, frame);
-                        let (src, tip) = if keyed { (crate::ui::icons::KEY, "Keyed at this frame: click to key again (no shortcut)") } else { (crate::ui::icons::KEY_OUTLINE, "Register a key for this expression (no shortcut)") };
+                        let (src, tip) = if keyed { (crate::ui::icons::KEY, "Keyed at this frame: click to key again") } else { (crate::ui::icons::KEY_OUTLINE, "Register a key for this expression") };
                         let r = crate::ui::icons::icon_button(ui, src, tip, false);
                         if keyed {
                             crate::ui::icons::paint(ui, crate::ui::icons::KEY, r.rect, 13.0, theme::KEY);
@@ -847,8 +847,8 @@ impl App {
                 });
             });
             ui.horizontal(|ui| {
-                key = crate::ui::icons::key_button(ui, "Key camera", Some("Enter"), "Register a camera key at this frame (Enter)").clicked();
-                let tip = if cam_keyed { "Delete the camera key at this frame (no shortcut)" } else { "No camera key at this frame" };
+                key = crate::ui::icons::key_button(ui, "Key camera", Some("Enter"), "Register a camera key at this frame · Enter").clicked();
+                let tip = if cam_keyed { "Delete the camera key at this frame" } else { "No camera key at this frame" };
                 delete = ui.add_enabled_ui(cam_keyed, |ui| crate::ui::icons::icon_text_button(ui, crate::ui::icons::TRASH, "Delete camera key", tip)).inner.clicked();
             });
         });
@@ -953,7 +953,7 @@ impl App {
             if crate::ui::icons::key_button(ui, "Key light", Some("Enter"), "Register a light key at this frame (Enter keys it too when you changed the light)").clicked() {
                 self.key_light();
             }
-            let tip = if light_keyed { "Delete the light key at this frame (no shortcut)" } else { "No light key at this frame" };
+            let tip = if light_keyed { "Delete the light key at this frame" } else { "No light key at this frame" };
             if ui.add_enabled_ui(light_keyed, |ui| crate::ui::icons::icon_text_button(ui, crate::ui::icons::TRASH, "Delete light key", tip)).inner.clicked() {
                 self.checkpoint();
                 self.scene.camera_motion.delete_key(&TrackId::Light, frame);
@@ -1029,16 +1029,16 @@ impl App {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let sel = self.prefs.curve_editor_follows == CurveFollow::SelectedKey;
             let tip = if sel {
-                "Curve editor shows: the selected key (the one clicked last), wherever the playhead is. Click to show the key at the playhead instead (also in Preferences → Animation; no shortcut)"
+                "Curve editor follows the selected key · click: follow the playhead instead"
             } else {
-                "Curve editor shows: the key at the playhead. Click to show the selected key instead (also in Preferences → Animation; no shortcut)"
+                "Curve editor follows the playhead · click: follow the selected key instead"
             };
             if crate::ui::icons::icon_button(ui, crate::ui::icons::KEY_OUTLINE, tip, sel).clicked() {
                 self.prefs.curve_editor_follows = if sel { CurveFollow::Playhead } else { CurveFollow::SelectedKey };
             }
             if let Some(f) = frame {
                 let here = self.scene.frame.round() as u32 == f;
-                if ui.add_enabled(!here, egui::Button::new(RichText::new("Go to key").size(11.0))).on_hover_text(format!("Move the playhead to frame {f} (no shortcut)")).clicked() {
+                if ui.add_enabled(!here, egui::Button::new(RichText::new("Go to key").size(11.0))).on_hover_text(format!("Move the playhead to frame {f}")).clicked() {
                     *go = Some(f);
                 }
             }
@@ -1067,7 +1067,7 @@ impl App {
         let out = theme::card(ui, |ui| {
             ui.horizontal(|ui| self.curve_header_extras(ui, key_frame, &mut go));
             let out = curve_edit(ui, "bone_curve", &what, &mut curves, &["X move", "Y move", "Z move", "Rotation"], &mut ch, &mut link, "Same curve for move & rotate", "Also in Preferences → Animation");
-            if n_sel > 1 && ui.button(format!("Apply this curve to all {n_sel} selected keys")).on_hover_text("Bone keys get these 4 curves; camera keys get X, Y, Z, rotation and the rotation curve for distance and FOV; expression and light keys have no curves (no shortcut)").clicked() {
+            if n_sel > 1 && ui.button(format!("Apply this curve to all {n_sel} selected keys")).on_hover_text("Give every selected key this curve (bone and camera keys only)").clicked() {
                 apply_all = true;
             }
             out
@@ -1119,7 +1119,7 @@ impl App {
         let out = theme::card(ui, |ui| {
             ui.horizontal(|ui| self.curve_header_extras(ui, target, &mut go));
             let out = curve_edit(ui, "camera_curve", &what, &mut curves, &CAMERA_CHANNELS, &mut ch, &mut link, "Same curve for all", "Edit all six channels together (like MMD's link button)");
-            if n_sel > 1 && ui.button(format!("Apply this curve to all {n_sel} selected keys")).on_hover_text("Camera keys get these 6 curves; bone keys get X, Y, Z and rotation; expression and light keys have no curves (no shortcut)").clicked() {
+            if n_sel > 1 && ui.button(format!("Apply this curve to all {n_sel} selected keys")).on_hover_text("Give every selected key this curve (camera and bone keys only)").clicked() {
                 apply_all = true;
             }
             out

@@ -154,7 +154,7 @@ impl App {
                     let text = slot.as_deref().map(short).unwrap_or_else(|| "none".into());
                     ui.label(RichText::new(text).size(11.0).color(if slot.is_some() { Color32::WHITE } else { theme::TEXT_DIM }));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if slot.is_some() && crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Clear this picture (no shortcut)", false).clicked() {
+                        if slot.is_some() && crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Clear this picture", false).clicked() {
                             *slot = None;
                         }
                         if ui.small_button("Pick…").clicked() {
@@ -279,7 +279,7 @@ impl App {
         theme::card(ui, |ui| {
             if fx.graph.is_none() {
                 theme::hint(ui, "Open a node editor to wire textures, colours, noise and maths into this material.");
-                if ui.button("Open in node editor").on_hover_text("Wire textures, colours, noise and maths into this material (no shortcut)").clicked() {
+                if ui.button("Open in node editor").on_hover_text("Wire textures, colours, noise and maths into this material").clicked() {
                     fx.graph = Some(MatGraph::starter());
                     self.mat_nodes_open = true;
                 }
@@ -565,7 +565,7 @@ impl App {
                     ui.label(RichText::new("Add node").strong());
                     for k in MatNodeKind::ADDABLE {
                         let info = k.info();
-                        if ui.button(info.title).on_hover_text(info.about).clicked() {
+                        if ui.button(info.title).on_hover_text(theme::one_line(info.about)).clicked() {
                             let wp = (at.to_vec2() - rect.min.to_vec2() - self.mnodes.pan) / z;
                             let id = g.add(*k, [wp.x, wp.y]);
                             self.mnodes.selected = Some(id);

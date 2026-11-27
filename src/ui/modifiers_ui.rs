@@ -118,13 +118,13 @@ impl App {
                 });
             });
             r.response.on_hover_text(match owner {
-                ModOwner::Camera => "Add a live change to the camera motion; the keys stay as they are (no shortcut)",
-                ModOwner::Model(_) => "Add a live change to the selected bones (all bones when none is selected); the keys stay as they are (no shortcut)",
+                ModOwner::Camera => "Add a live change to the camera motion; the keys stay as they are",
+                ModOwner::Model(_) => "Add a live change to the selected bones (or all); the keys stay as they are",
             });
             if !list.is_empty() {
                 let r = ui.add(egui::Button::new("Compare").sense(egui::Sense::click_and_drag()));
                 let held = r.is_pointer_button_down_on();
-                r.on_hover_text("Hold to see the motion without its modifiers (no shortcut)");
+                r.on_hover_text("Hold to see the motion without its modifiers");
                 self.scene.mods_bypass = held;
             }
         });
@@ -147,14 +147,14 @@ impl App {
                 theme::card(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        changed |= ui.checkbox(&mut m.enabled, "").on_hover_text("Turn this modifier on or off (no shortcut)").changed();
+                        changed |= ui.checkbox(&mut m.enabled, "").on_hover_text("Turn this modifier on or off").changed();
                         ui.label(RichText::new(m.kind.name()).strong().color(if m.enabled { theme::ACCENT } else { theme::TEXT_DIM }));
                         ui.label(RichText::new(m.target_summary()).size(10.5).color(theme::TEXT_DIM));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if icons::icon_button(ui, icons::TRASH, "Delete this modifier (no shortcut)", false).clicked() {
+                            if icons::icon_button(ui, icons::TRASH, "Delete this modifier", false).clicked() {
                                 act = Some(CardAct::Delete(k));
                             }
-                            if k > 0 && ui.small_button("↑").on_hover_text("Move up: modifiers run from top to bottom (no shortcut)").clicked() {
+                            if k > 0 && ui.small_button("↑").on_hover_text("Move up: modifiers run from top to bottom").clicked() {
                                 act = Some(CardAct::MoveUp(k));
                             }
                         });
@@ -189,11 +189,11 @@ impl App {
                                 }
                             });
                         });
-                        changed |= ui.checkbox(&mut m.include_physics, "Also physics bones (hair, skirt)").on_hover_text("Off: bones moved by physics are left to the physics (no shortcut)").changed();
+                        changed |= ui.checkbox(&mut m.include_physics, "Also physics bones (hair, skirt)").on_hover_text("Off: bones moved by physics are left to the physics").changed();
                     }
                     ui.horizontal(|ui| {
                         let mut ranged = m.range.is_some();
-                        if ui.checkbox(&mut ranged, "Only frames").on_hover_text("Work on part of the motion, fading in and out over 6 frames (no shortcut)").changed() {
+                        if ui.checkbox(&mut ranged, "Only frames").on_hover_text("Work on part of the motion, fading in and out over 6 frames").changed() {
                             m.range = ranged.then_some((play_start, play_end.max(play_start + 1)));
                             changed = true;
                         }
@@ -257,8 +257,8 @@ fn smooth_params(ui: &mut egui::Ui, p: &mut SmoothParams, cam_cuts: Option<usize
     let mut ch = false;
     ui.horizontal(|ui| {
         for (mode, label, tip) in [
-            (SmoothMode::Spring, "Spring", "Eases into poses and overshoots a little at the ends of moves (no shortcut)"),
-            (SmoothMode::Gaussian, "Remove jitter", "Averages nearby frames: smooths shaky motion, no overshoot (no shortcut)"),
+            (SmoothMode::Spring, "Spring", "Eases into poses and overshoots a little at the ends of moves"),
+            (SmoothMode::Gaussian, "Remove jitter", "Averages nearby frames: smooths shaky motion, no overshoot"),
         ] {
             if ui.add(egui::Button::selectable(p.mode == mode, label).min_size(vec2(0.0, 22.0))).on_hover_text(tip).clicked() && p.mode != mode {
                 p.mode = mode;
@@ -330,7 +330,7 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
             ch = true;
         }
         ch |= theme::num(ui, egui::DragValue::new(&mut p.seed).range(0..=99999)).on_hover_text("Each number gives a different wobble; the same number always gives the same one").changed();
-        if ui.small_button("New").on_hover_text("Pick another seed: a different wobble (no shortcut)").clicked() {
+        if ui.small_button("New").on_hover_text("Pick another seed: a different wobble").clicked() {
             p.seed = (p.seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 8) % 100_000;
             ch = true;
         }
@@ -338,14 +338,14 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
         for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
             let col = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z][k];
             let b = egui::Button::selectable(p.axes[k], RichText::new(*a).color(if p.axes[k] { col } else { theme::TEXT_DIM }).strong());
-            if ui.add(b).on_hover_text(format!("Wobble on the {a} axis (no shortcut)")).clicked() {
+            if ui.add(b).on_hover_text(format!("Wobble on the {a} axis")).clicked() {
                 p.axes[k] = !p.axes[k];
                 ch = true;
             }
         }
     });
     if camera {
-        ch |= ui.checkbox(&mut p.restart_at_cuts, "Restart at cuts").on_hover_text("Off: one wobble runs on through every shot. On: each shot after a cut gets a fresh wobble (no shortcut)").changed();
+        ch |= ui.checkbox(&mut p.restart_at_cuts, "Restart at cuts").on_hover_text("Give each shot after a camera cut a fresh wobble").changed();
     }
     ch
 }
@@ -530,11 +530,11 @@ impl App {
             ui.label(RichText::new("Bake modifiers to keys").strong()).on_hover_text("Turns modifiers into a few clean, editable keys, then turns them off");
             theme::hint(ui, "Turns the modifiers into normal, editable keys (a few clean ones, not one per frame), then turns the modifiers off.");
             ui.horizontal_wrapped(|ui| {
-                let tip = if has_mods { "Bake every frame of the motion (no shortcut)" } else { "No modifier is on" };
+                let tip = if has_mods { "Bake every frame of the motion" } else { "No modifier is on" };
                 if ui.add_enabled(has_mods, egui::Button::new("Whole motion")).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
                     bake = Some(None);
                 }
-                if ui.add_enabled(has_mods && b > a, egui::Button::new(format!("Play range {a}–{b}"))).on_hover_text("Bake only the play range; keys outside it stay as they are (no shortcut)").clicked() {
+                if ui.add_enabled(has_mods && b > a, egui::Button::new(format!("Play range {a}–{b}"))).on_hover_text("Bake only the play range; keys outside it stay as they are").clicked() {
                     bake = Some(Some((a, b)));
                 }
             });

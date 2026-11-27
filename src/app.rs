@@ -862,7 +862,7 @@ impl App {
                 for i in 0..nu {
                     let s = &self.undo[i];
                     let cur = i + 1 == nu;
-                    let txt = format!("{}  ·  {}", name(&s.label, s.frame), ago(s.at));
+                    let txt = format!("{}  ( {})", name(&s.label, s.frame), ago(s.at));
                     let mark = crate::ui::icons::img(crate::ui::icons::CHEVRON_RIGHT, 12.0, if cur { theme::ACCENT } else { Color32::TRANSPARENT });
                     let rt = if cur { RichText::new(txt).strong() } else { RichText::new(txt) };
                     if ui.add(egui::Button::selectable(cur, (mark, rt))).on_hover_text("Go to the state right after this step (Ctrl+Z / Ctrl+Y move one step)").clicked() {
@@ -871,7 +871,7 @@ impl App {
                 }
                 for j in (0..nr).rev() {
                     let s = &self.redo[j];
-                    let txt = format!("{}  ·  {}", name(&s.label, s.frame), ago(s.at));
+                    let txt = format!("{}  ( {})", name(&s.label, s.frame), ago(s.at));
                     if ui.selectable_label(false, RichText::new(txt).color(theme::TEXT_DIM)).on_hover_text("Undone: click to redo up to here (Ctrl+Y redoes one step)").clicked() {
                         target = Some(nu + (nr - j));
                     }
@@ -1951,13 +1951,13 @@ impl App {
                         use crate::ui::icons;
                         ui.spacing_mut().item_spacing.x = 4.0;
                         theme::toolbar_sep(ui);
-                        if ui.add_enabled_ui(!self.undo.is_empty(), |ui| icons::icon_button(ui, icons::UNDO, "Undo (Ctrl+Z)", false)).inner.clicked() {
+                        if ui.add_enabled_ui(!self.undo.is_empty(), |ui| icons::icon_button(ui, icons::UNDO, "Undo · Ctrl+Z", false)).inner.clicked() {
                             self.do_undo();
                         }
-                        if ui.add_enabled_ui(!self.redo.is_empty(), |ui| icons::icon_button(ui, icons::REDO, "Redo (Ctrl+Y)", false)).inner.clicked() {
+                        if ui.add_enabled_ui(!self.redo.is_empty(), |ui| icons::icon_button(ui, icons::REDO, "Redo · Ctrl+Y", false)).inner.clicked() {
                             self.do_redo();
                         }
-                        if icons::icon_button(ui, icons::HISTORY, "Undo history (Ctrl+H)", self.show_history).clicked() {
+                        if icons::icon_button(ui, icons::HISTORY, "Undo history · Ctrl+H", self.show_history).clicked() {
                             self.show_history = !self.show_history;
                         }
                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -2006,7 +2006,7 @@ impl App {
                         } else {
                             ui.painter().circle_stroke(dot, 3.0, egui::Stroke::new(1.0, theme::TEXT_DIM));
                         }
-                        let tip = if mcp_on { "AI connection (MCP): listening. Click for details (no shortcut)" } else { "AI connection (MCP): off. Click for details (no shortcut)" };
+                        let tip = if mcp_on { "AI connection (MCP): listening. Click for details" } else { "AI connection (MCP): off. Click for details" };
                         if resp.on_hover_text(tip).clicked() {
                             self.show_mcp = true;
                         }
@@ -2053,7 +2053,7 @@ impl App {
                 self.save_project_dialog(true);
             }
             let auto = crate::project::autosave_path(self.project_path.as_deref());
-            if ui.add_enabled(auto.exists(), egui::Button::new("Open last autosave…")).on_hover_text("Projects are backed up automatically every few minutes while they have unsaved changes").clicked() {
+            if ui.add_enabled(auto.exists(), egui::Button::new("Open last autosave…")).on_hover_text("Automatic backup every few minutes while there are unsaved changes").clicked() {
                 ui.close();
                 self.open_autosave(auto);
             }
@@ -2101,12 +2101,12 @@ impl App {
                 ui.close();
                 self.do_redo();
             }
-            if ui.button("Undo history…  (Ctrl+H)").on_hover_text("Every animation edit you can go back to (Ctrl+H)").clicked() {
+            if ui.button("Undo history…  (Ctrl+H)").on_hover_text("Every animation edit you can go back to · Ctrl+H").clicked() {
                 ui.close();
                 self.show_history = !self.show_history;
             }
             ui.separator();
-            if ui.button("Preferences…  (Ctrl+,)").on_hover_text("App settings that follow you, not the project (Ctrl+,)").clicked() {
+            if ui.button("Preferences…  (Ctrl+,)").on_hover_text("App settings that follow you, not the project · Ctrl+,").clicked() {
                 ui.close();
                 self.show_prefs = true;
             }
@@ -2140,7 +2140,7 @@ impl App {
             ui.checkbox(&mut st.msaa, "Anti-aliasing (4×)");
             ui.separator();
             let mut full = self.inspector_full;
-            if ui.checkbox(&mut full, "Right panel full height").on_hover_text("Animation page: the right panel uses the whole right side, next to the timeline (no shortcut)").changed() {
+            if ui.checkbox(&mut full, "Right panel full height").on_hover_text("Animation page: the right panel uses the whole right side, next to the timeline").changed() {
                 self.set_inspector_full(full);
             }
             if let Some(r) = self.renderer.as_mut() {

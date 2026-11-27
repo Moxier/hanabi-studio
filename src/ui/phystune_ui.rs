@@ -134,11 +134,11 @@ impl App {
         let resp = egui::Window::new("Physics").open(&mut open).default_width(440.0).default_height(620.0).resizable(true).show(ctx, |ui| {
             // Undo / redo for everything in this window
             ui.horizontal(|ui| {
-                let ul = self.phys_undo.last().map(|s| format!("Undo: {} (Ctrl+Z)", s.label)).unwrap_or_else(|| "Nothing to undo".into());
+                let ul = self.phys_undo.last().map(|s| format!("Undo: {} · Ctrl+Z", s.label)).unwrap_or_else(|| "Nothing to undo".into());
                 if ui.add_enabled(!self.phys_undo.is_empty(), egui::Button::new("⟲ Undo")).on_hover_text(ul).clicked() {
                     action = Some(true);
                 }
-                let rl = self.phys_redo.last().map(|s| format!("Redo: {} (Ctrl+Y)", s.label)).unwrap_or_else(|| "Nothing to redo".into());
+                let rl = self.phys_redo.last().map(|s| format!("Redo: {} · Ctrl+Y", s.label)).unwrap_or_else(|| "Nothing to redo".into());
                 if ui.add_enabled(!self.phys_redo.is_empty(), egui::Button::new("⟳ Redo")).on_hover_text(rl).clicked() {
                     action = Some(false);
                 }
@@ -194,7 +194,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.scene.stage.physics, "Simulate physics");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("⟲ Reset to animation pose").on_hover_text("Put every hair, skirt and prop part back on its bone at the current frame, then let it settle").clicked() {
+                    if ui.button("⟲ Reset to animation pose").on_hover_text("Put every physics part back on its bone at this frame, then let it settle").clicked() {
                         self.scene.force_reset_physics();
                     }
                 });
@@ -286,7 +286,7 @@ impl App {
                 }
             })
             .response
-            .on_hover_text("Follow frame rate: each frame's time is split into sub-steps.\nFixed: the simulation always advances in equal steps, whatever the frame rate.");
+            .on_hover_text("Follow frame rate: sub-steps per frame · Fixed: equal steps at any frame rate");
         });
         let follow = c.fixed_step <= 0.0;
         ui.horizontal(|ui| {
@@ -409,7 +409,7 @@ impl App {
                 ui.label(RichText::new(format!("{n_tweaks} part(s) changed · saved with the project")).size(11.5).color(theme::KEY));
             }
             ui.horizontal_wrapped(|ui| {
-                if n_tweaks > 0 && ui.button("Revert all to the model's values").on_hover_text("Undo every part change for this model (no shortcut)").clicked() {
+                if n_tweaks > 0 && ui.button("Revert all to the model's values").on_hover_text("Undo every part change for this model").clicked() {
                     let m = &mut self.scene.models[mi];
                     m.phys_tweaks = Default::default();
                     m.rebuild_physics();
@@ -419,7 +419,7 @@ impl App {
                 // the reusable library (physics-presets/): matched to the model file's contents
                 if ui
                     .add_enabled(key.is_some() && n_tweaks > 0, egui::Button::new("Save as preset…"))
-                    .on_hover_text("Keep these tweaks in your preset library; they're applied when you load this model into another project (no shortcut)")
+                    .on_hover_text("Save these tweaks to your library; they apply when this model is loaded again")
                     .clicked()
                 {
                     if let Some(k) = &key {
@@ -432,7 +432,7 @@ impl App {
                 let has_preset = key.as_ref().map(|k| crate::phystune::preset_path(k).is_file()).unwrap_or(false);
                 if ui
                     .button("Load preset…")
-                    .on_hover_text(if has_preset { "Use this model's preset from your library, or pick another preset file (no shortcut)" } else { "Pick a preset file (this model has none in your library yet) (no shortcut)" })
+                    .on_hover_text(if has_preset { "Use this model's preset from your library, or pick another preset file" } else { "Pick a preset file (this model has none in your library yet)" })
                     .clicked()
                 {
                     let picked = if has_preset {
@@ -460,7 +460,7 @@ impl App {
                         }
                     }
                 }
-                if ui.button("Open preset folder").on_hover_text("The library of saved physics presets (no shortcut)").clicked() {
+                if ui.button("Open preset folder").on_hover_text("The library of saved physics presets").clicked() {
                     let d = crate::phystune::preset_dir();
                     let _ = std::fs::create_dir_all(&d);
                     crate::ui::links::open_external(d.as_os_str());

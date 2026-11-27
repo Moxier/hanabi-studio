@@ -52,7 +52,7 @@ pub fn node_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::ap
             _ => {}
         })
         .response
-        .on_hover_text(spec.help);
+        .on_hover_text(theme::one_line(spec.help));
     }
     if info.params.is_empty() {
         ui.label(RichText::new("No settings.").color(theme::TEXT_DIM));
@@ -126,7 +126,7 @@ impl App {
 
     pub fn fx_view_switch(&mut self, ui: &mut egui::Ui) {
         ui.selectable_value(&mut self.fx_simple, true, "Simple panels");
-        if ui.button((crate::ui::icons::img(crate::ui::icons::WS_GRAPH, 14.0, ui.visuals().text_color()), "Project graph")).on_hover_text("See and edit the whole project as nodes (F5)").clicked() {
+        if ui.button((crate::ui::icons::img(crate::ui::icons::WS_GRAPH, 14.0, ui.visuals().text_color()), "Project graph")).on_hover_text("See and edit the whole project as nodes · F5").clicked() {
             self.ws = crate::app::Workspace::Graph;
             self.fx_simple = true;
         }
@@ -253,7 +253,7 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let open = state.is_open();
-                    if crate::ui::icons::icon_button(ui, if open { crate::ui::icons::CHEVRON_DOWN } else { crate::ui::icons::CHEVRON_RIGHT }, if open { "Fold (no shortcut)" } else { "Unfold (no shortcut)" }, false).clicked() {
+                    if crate::ui::icons::icon_button(ui, if open { crate::ui::icons::CHEVRON_DOWN } else { crate::ui::icons::CHEVRON_RIGHT }, if open { "Fold" } else { "Unfold" }, false).clicked() {
                         state.toggle(ui);
                     }
                     ui.checkbox(&mut node.enabled, "");
@@ -262,7 +262,7 @@ impl App {
                         state.toggle(ui);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove this effect (no shortcut)", false).clicked() {
+                        if crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Remove this effect", false).clicked() {
                             action = Some(FxAction::Remove(id));
                         }
                         if let Some((i, n)) = pos {
@@ -301,7 +301,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 for k in stage_kinds {
                     let info = k.info();
-                    if ui.button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), info.title)).on_hover_text(info.about).clicked() {
+                    if ui.button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), info.title)).on_hover_text(theme::one_line(info.about)).clicked() {
                         self.graph.append_before_output(k);
                         self.graph.preset_name = "Custom".into();
                     }
@@ -337,7 +337,7 @@ impl App {
                         ui.menu_button(c, |ui| {
                             for k in NodeKind::ALL.iter().filter(|k| k.info().category == c && k.info().output == Some(Socket::Image) && **k != NodeKind::SceneRender) {
                                 let info = k.info();
-                                if ui.button(info.title).on_hover_text(info.about).clicked() {
+                                if ui.button(info.title).on_hover_text(theme::one_line(info.about)).clicked() {
                                     self.graph.append_before_output(*k);
                                     self.graph.preset_name = "Custom".into();
                                     ui.close();
@@ -350,7 +350,7 @@ impl App {
                     let mut pick = None;
                     ui.label(RichText::new("Built-in looks (add)").strong());
                     for p in presets() {
-                        if ui.button(p.name).on_hover_text(p.about).clicked() {
+                        if ui.button(p.name).on_hover_text(theme::one_line(p.about)).clicked() {
                             pick = Some((p.name.to_string(), false, false));
                             ui.close();
                         }
@@ -368,7 +368,7 @@ impl App {
                     ui.separator();
                     ui.menu_button("Replace everything with…", |ui| {
                         for p in presets() {
-                            if ui.button(p.name).on_hover_text(p.about).clicked() {
+                            if ui.button(p.name).on_hover_text(theme::one_line(p.about)).clicked() {
                                 pick = Some((p.name.to_string(), true, false));
                                 ui.close();
                             }

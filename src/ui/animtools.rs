@@ -396,9 +396,9 @@ impl App {
                 theme::hint(ui, "Ctrl+click toggles, Shift+click adds (list or view)");
                 ui.horizontal_wrapped(|ui| {
                     for (op, label, tip) in [
-                        (SelOp::All, "All", "Every bone you can pose (A)"),
-                        (SelOp::None, "None", "Clear the selection (Alt+A)"),
-                        (SelOp::Invert, "Invert", "Swap selected and unselected (Ctrl+I)"),
+                        (SelOp::All, "All", "Every bone you can pose · A"),
+                        (SelOp::None, "None", "Clear the selection · Alt+A"),
+                        (SelOp::Invert, "Invert", "Swap selected and unselected · Ctrl+I"),
                         (SelOp::Mirror, "+ Mirror", "Add the other side's bones (left ↔ right)"),
                         (SelOp::Children, "+ Children", "Add every bone below the selected ones"),
                         (SelOp::Parent, "+ Parent", "Add the parent of each selected bone"),
@@ -417,7 +417,7 @@ impl App {
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    if crate::ui::icons::key_button(ui, "Key selected", Some("Enter"), "Register keys for the selected bones at this frame (Enter)").clicked() {
+                    if crate::ui::icons::key_button(ui, "Key selected", Some("Enter"), "Register keys for the selected bones at this frame · Enter").clicked() {
                         self.register_selected();
                     }
                     if ui.button("Key all bones").clicked() {
@@ -428,10 +428,10 @@ impl App {
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(nsel > 0, egui::Button::new("Reset rotation")).on_hover_text("Selected bones (Alt+R)").clicked() {
+                    if ui.add_enabled(nsel > 0, egui::Button::new("Reset rotation")).on_hover_text("Selected bones · Alt+R").clicked() {
                         self.reset_selected(false, true);
                     }
-                    if ui.add_enabled(nsel > 0, egui::Button::new("Reset position")).on_hover_text("Selected bones (Alt+G)").clicked() {
+                    if ui.add_enabled(nsel > 0, egui::Button::new("Reset position")).on_hover_text("Selected bones · Alt+G").clicked() {
                         self.reset_selected(true, false);
                     }
                     if ui.button("Reset whole pose").clicked() {

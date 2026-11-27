@@ -204,9 +204,9 @@ pub fn fold_header(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>
     let y = r.bottom() + 2.0;
     p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
     ui.add_space(if open { 6.0 } else { 2.0 });
-    let how = if open { "Click: fold · Alt+click: fold all in this tab" } else { "Click: open · Alt+click: open all in this tab" };
+    let how = if open { "Click: fold · Alt+click: fold all" } else { "Click: open · Alt+click: open all" };
     match tip {
-        Some(t) => resp.on_hover_text(format!("{t}\n{how}")),
+        Some(t) => resp.on_hover_text(format!("{t} · {how}")),
         None => resp.on_hover_text(how),
     }
 }
