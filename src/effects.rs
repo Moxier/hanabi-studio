@@ -72,6 +72,9 @@ const fn tg(name: &'static str, d: bool, help: &'static str) -> ParamSpec {
 }
 
 pub const STYLES: &[&str] = &["Classic toon", "Polished toon", "Realistic light", "Bright anime"];
+/// Depth of field: what stays sharp.
+pub const FOCUS_MODES: &[&str] = &["Model", "Camera target", "Fixed distance"];
+
 pub const PARTICLE_KINDS: &[&str] = &["Sparkles", "Snow", "Petals", "Embers", "Bubbles", "Confetti", "Fireflies"];
 pub const TONEMAPS: &[&str] = &["None", "Filmic", "ACES-like", "Soft (Reinhard)", "Punchy"];
 pub const MIX_MODES: &[&str] = &["Blend", "Add", "Screen", "Multiply"];
@@ -306,13 +309,18 @@ impl NodeKind {
                 img(),
                 Some(Socket::Image),
                 vec![
-                    tg("Auto focus", true, "Keep the camera target sharp"),
-                    fl("Focus distance", 1.0, 300.0, 42.0, "Used when auto focus is off"),
+                    // values are stored by position: older projects have the first 7 (see
+                    // Node::upgrade), new settings are added at the end
+                    ch("Focus on", FOCUS_MODES, 0, "What stays sharp"),
+                    fl("Focus distance", 1.0, 300.0, 42.0, "Distance from the camera that stays sharp"),
                     fl("F-stop", 0.95, 22.0, 2.0, "Smaller number = more blur"),
                     fl("Lens (mm)", 14.0, 200.0, 85.0, "Longer lens = more blur"),
                     ch("Bokeh shape", &["Circle", "Hexagon", "Octagon"], 1, "Shape of out-of-focus highlights"),
                     fl("Bokeh brightness", 0.0, 4.0, 1.5, "How strongly bright spots bloom into discs"),
                     fl("Max blur", 2.0, 40.0, 18.0, "Largest blur in pixels"),
+                    ch("Focus model", &[], 0, "The model to keep sharp"),
+                    ch("Focus bone", &[], 0, "The bone to keep sharp (Auto: head, neck or centre)"),
+                    fl("Focus offset", -20.0, 20.0, 0.0, "Move the focus in front of (−) or behind (+) the point"),
                 ],
             ),
             LightShafts => (
@@ -459,6 +467,26 @@ impl Node {
     pub fn b(&self, name: &str) -> bool {
         matches!(self.idx(name).and_then(|i| self.values.get(i)), Some(PVal::B(true)))
     }
+    /// Bring a node saved by an older version up to date: values for settings added since are
+    /// filled in (old projects get the values that keep their old look), and an old Depth of
+    /// Field "Auto focus" switch becomes "Focus on" (on → Camera target, off → Fixed distance).
+    pub fn upgrade(&mut self) {
+        let params = self.kind.info().params;
+        if self.kind == NodeKind::DepthOfField {
+            if let Some(PVal::B(auto)) = self.values.first().cloned() {
+                self.values[0] = PVal::I(if auto { 1 } else { 2 });
+            }
+        }
+        for p in params.iter().skip(self.values.len()) {
+            self.values.push(match p.kind {
+                PKind::Float(_, _, d) => PVal::F(d),
+                PKind::Color(c) => PVal::C(c),
+                PKind::Choice(_, d) => PVal::I(d),
+                PKind::Toggle(b) => PVal::B(b),
+            });
+        }
+    }
+
     pub fn set(&mut self, name: &str, v: PVal) -> bool {
         if let Some(i) = self.idx(name) {
             if i < self.values.len() {
@@ -663,6 +691,13 @@ pub struct Pass {
 pub const SCENE: usize = usize::MAX;
 
 impl EffectGraph {
+    /// See `Node::upgrade` (cheap; run on every frame so loaded projects and presets are current).
+    pub fn upgrade(&mut self) {
+        for n in &mut self.nodes {
+            n.upgrade();
+        }
+    }
+
     pub fn empty() -> Self {
         let mut g = Self { nodes: vec![], links: vec![], next_id: 1, preset_name: "Custom".into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new() };
         let s = g.add(NodeKind::SceneRender, [40.0, 160.0]);

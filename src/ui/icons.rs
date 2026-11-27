@@ -19,6 +19,7 @@ pub const CURVE_EASE: ImageSource<'static> = egui::include_image!("../../assets/
 pub const CURVE_LINEAR: ImageSource<'static> = egui::include_image!("../../assets/icons/curve-linear.svg");
 pub const DISPLAY: ImageSource<'static> = egui::include_image!("../../assets/icons/display.svg");
 pub const EYE_OFF: ImageSource<'static> = egui::include_image!("../../assets/icons/eye-off.svg");
+pub const EYEDROPPER: ImageSource<'static> = egui::include_image!("../../assets/icons/eyedropper.svg");
 pub const FILTER_KEYED: ImageSource<'static> = egui::include_image!("../../assets/icons/filter-keyed.svg");
 pub const FILTER_SELECTED: ImageSource<'static> = egui::include_image!("../../assets/icons/filter-selected.svg");
 pub const FIT_RANGE: ImageSource<'static> = egui::include_image!("../../assets/icons/fit-range.svg");

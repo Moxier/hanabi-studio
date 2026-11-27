@@ -379,12 +379,23 @@ impl ModelInstance {
     /// unregistered edits, hair and skirts follow their bones stiffly. For onion skins and
     /// motion paths; the live skeleton is not touched.
     pub fn skeleton_at(&self, frame: f32, skel: &mut Skeleton) {
+        self.posed_at(frame, skel, false);
+    }
+
+    /// Like `skeleton_at`; with `mods` the motion's modifiers are applied too.
+    pub fn posed_at(&self, frame: f32, skel: &mut Skeleton, mods: bool) {
         let d = &self.data;
         skel.reset_anim();
         for (i, b) in d.bones.iter().enumerate() {
             if let Some((p, r)) = self.motion.eval_bone(&b.name, frame) {
                 skel.states[i].anim_pos = p;
                 skel.states[i].anim_rot = r;
+            }
+            if mods {
+                if let Some((dp, dq)) = self.mod_cache.bone_delta(i, frame) {
+                    skel.states[i].anim_pos += dp;
+                    skel.states[i].anim_rot = (dq * skel.states[i].anim_rot).normalize();
+                }
             }
         }
         let (_, iks) = self.motion.eval_visible(frame);

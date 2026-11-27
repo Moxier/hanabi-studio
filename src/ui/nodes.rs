@@ -194,6 +194,7 @@ impl App {
             theme::hint(ui, "• Drag from a socket to another to connect. Drag on empty space to box-select, Shift-click to add to the selection, Ctrl+G to group, double-click a group title to fold it. Right-click the canvas to add nodes. Delete removes the selection.");
             return;
         };
+        let mut nctx = self.node_ctx();
         let Some(node) = self.graph.node_mut(id) else {
             self.nodes.selected = None;
             return;
@@ -213,39 +214,9 @@ impl App {
             });
             theme::hint(ui, info.about);
             ui.separator();
-            for (pi, spec) in info.params.iter().enumerate() {
-                let Some(v) = node.values.get_mut(pi) else { continue };
-                ui.horizontal(|ui| {
-                    match (&spec.kind, v) {
-                        (PKind::Float(min, max, d), PVal::F(x)) => {
-                            let r = ui.add(egui::Slider::new(x, *min..=*max).logarithmic(*max / min.max(0.001) > 200.0 && *min > 0.0));
-                            changed |= r.changed();
-                            changed |= vlabel!(ui, fixes, spec.name, 0.0, *x, *d, [] |a| crate::ui::fxstack::param_f(a, nid, pi));
-                        }
-                        (PKind::Color(d), PVal::C(c)) => {
-                            changed |= ui.color_edit_button_rgb(c).changed();
-                            changed |= vlabel!(ui, fixes, spec.name, 0.0, *c, *d, [] |a| crate::ui::fxstack::param_c(a, nid, pi));
-                        }
-                        (PKind::Choice(opts, _), PVal::I(i)) => {
-                            egui::ComboBox::from_label(spec.name).selected_text(opts.get(*i).copied().unwrap_or("?")).show_ui(ui, |ui| {
-                                for (k, o) in opts.iter().enumerate() {
-                                    changed |= ui.selectable_value(i, k, *o).changed();
-                                }
-                            });
-                        }
-                        (PKind::Toggle(_), PVal::B(b)) => {
-                            changed |= ui.checkbox(b, spec.name).changed();
-                        }
-                        _ => {}
-                    }
-                })
-                .response
-                .on_hover_text(theme::one_line(spec.help));
-            }
-            if info.params.is_empty() {
-                ui.label(RichText::new("No settings.").color(theme::TEXT_DIM));
-            }
+            changed |= crate::ui::fxstack::node_params(ui, node, &mut fixes, &mut nctx);
         });
+        self.after_node_params(&nctx, id);
         self.apply_value_fixes(fixes);
         if changed {
             self.graph.preset_name = format!("{} (edited)", self.graph.preset_name.trim_end_matches(" (edited)"));

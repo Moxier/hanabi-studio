@@ -19,6 +19,7 @@ mod demo;
 mod effects;
 mod export;
 mod findfile;
+mod focus;
 mod formats;
 mod grade;
 mod keyfit;

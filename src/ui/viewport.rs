@@ -126,6 +126,36 @@ impl App {
             }
         }
         let resp = ui.interact(rect, ui.scope_id().with("viewport"), Sense::click_and_drag());
+        // Depth of Field eyedropper: a click sets a fixed focus distance there
+        let mut picking = false;
+        if let Some(nid) = self.dof_pick {
+            picking = true;
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.dof_pick = None;
+                self.set_status("Focus pick cancelled");
+            } else if resp.clicked() {
+                self.dof_pick = None;
+                let at = resp.interact_pointer_pos().map(|p| ((p.x - rect.left()) / rect.width(), (p.y - rect.top()) / rect.height()));
+                let ortho = self.scene.camera.ortho;
+                let depth = match (at, frame.gl().cloned(), self.renderer.as_ref()) {
+                    (Some((u, v)), Some(gl), Some(r)) => r.depth_at(&gl, u, v, ortho),
+                    _ => None,
+                };
+                match depth {
+                    Some(d) => {
+                        if let Some(n) = self.graph.node_mut(nid) {
+                            n.set("Focus on", crate::effects::PVal::I(2));
+                            n.set("Focus distance", crate::effects::PVal::F(d.clamp(1.0, 300.0)));
+                        }
+                        self.set_status(format!("Focus set to {d:.1} (fixed distance)"));
+                    }
+                    None => self.set_status("Nothing there to focus on (sky) · pick again"),
+                }
+            }
+        }
 
         // --- camera navigation
         let cam_scale = {
@@ -223,7 +253,9 @@ impl App {
             self.draw_motion_path(&proj, &painter);
         }
         if tools {
-            self.gizmo_and_bones(ui, &resp, &proj, &painter, rect);
+            if !picking {
+                self.gizmo_and_bones(ui, &resp, &proj, &painter, rect);
+            }
         }
         // Physics wireframes: rigid bodies (orange = simulated, blue = following a bone,
         // green = simulated with the bone's position) and joints, with the part selected in the

@@ -851,14 +851,16 @@ impl App {
                 }
             }
             PgKind::Fx(id) | PgKind::Effect(id) => {
+                let mut nctx = self.node_ctx();
                 if let Some(node) = self.graph.node_mut(id) {
                     let info = node.kind.info();
                     theme::hint(ui, info.about);
                     ui.checkbox(&mut node.enabled, "On").on_hover_text(theme::one_line(info.about));
-                    if crate::ui::fxstack::node_params(ui, node, &mut pending) {
+                    if crate::ui::fxstack::node_params(ui, node, &mut pending, &mut nctx) {
                         self.graph.preset_name = format!("{} (edited)", self.graph.preset_name.trim_end_matches(" (edited)"));
                     }
                 }
+                self.after_node_params(&nctx, id);
                 if ui.button("Remove").clicked() {
                     self.pg_delete(&key);
                 }

@@ -1642,11 +1642,12 @@ impl Renderer {
                     NodeKind::Sharpen => (5, Vec4::new(node.f("Amount"), 0.0, 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
                     NodeKind::Fxaa => (6, Vec4::ZERO, Vec4::ZERO, Vec4::ZERO),
                     NodeKind::DepthOfField => {
-                        let focus = if node.b("Auto focus") { scene.camera.distance.abs().max(1.0) } else { node.f("Focus distance") };
+                        let dof = crate::focus::Dof::of(node);
+                        let focus = crate::focus::focus_distance(scene, &dof, &view);
                         // Thin lens in scene units (1 unit ≈ 8 cm): f = mm / 80, aperture = f / N,
                         // blur on a 24 mm-high sensor scaled to the picture height in pixels.
-                        let f = node.f("Lens (mm)") / 80.0;
-                        let aperture = f / node.f("F-stop").max(0.5);
+                        let f = dof.lens_mm / 80.0;
+                        let aperture = f / dof.fstop.max(0.5);
                         let sensor = 24.0 / 80.0;
                         let k = aperture * f / (focus - f).max(0.05) / sensor * h as f32 * 0.5;
                         let blades = match node.i("Bokeh shape") {
@@ -1794,6 +1795,25 @@ impl Renderer {
     }
 
     /// Read back the last output (top row first), RGBA8.
+    /// View-space depth (scene units from the camera) at a point of the last viewport picture,
+    /// given as 0..1 across and down. None over the sky.
+    pub fn depth_at(&self, gl: &glow::Context, u: f32, v: f32, ortho: bool) -> Option<f32> {
+        let t = self.scene_t.as_ref()?;
+        let x = ((u * t.w as f32) as i32).clamp(0, t.w - 1);
+        let y = (((1.0 - v) * t.h as f32) as i32).clamp(0, t.h - 1);
+        let mut buf = [0u8; 4];
+        unsafe {
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.fbo));
+            gl.read_pixels(x, y, 1, 1, glow::DEPTH_COMPONENT, glow::FLOAT, glow::PixelPackData::Slice(Some(&mut buf)));
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+        }
+        let d = f32::from_le_bytes(buf);
+        if !d.is_finite() || d >= 0.99999 {
+            return None;
+        }
+        Some(lin_depth(d, ortho))
+    }
+
     pub fn read_output(&self, gl: &glow::Context) -> (u32, u32, Vec<u8>) {
         let Some(out) = &self.output else { return (0, 0, vec![]) };
         let (w, h) = (out.w as usize, out.h as usize);
@@ -1837,5 +1857,19 @@ impl Renderer {
 
     pub fn quad_vbo(&self) -> glow::Buffer {
         self.quad_vbo
+    }
+}
+
+/// Near and far planes of every camera projection (see CameraState::proj).
+pub const NEAR: f32 = 0.5;
+pub const FAR: f32 = 4000.0;
+
+/// A depth-buffer value (0..1) as view-space depth, like the shaders' lin_depth().
+pub fn lin_depth(d01: f32, ortho: bool) -> f32 {
+    if ortho {
+        NEAR + d01 * (FAR - NEAR)
+    } else {
+        let z = d01 * 2.0 - 1.0;
+        2.0 * NEAR * FAR / (FAR + NEAR - z * (FAR - NEAR))
     }
 }

@@ -305,6 +305,8 @@ pub struct App {
     /// this frame and the last one, the edit count the caches last saw, and the grey ghost of
     /// the motion without modifiers.
     pub mod_drag: bool,
+    /// Depth of Field eyedropper: the effect node waiting for a click in the view.
+    pub dof_pick: Option<u32>,
     /// Reduce keys / Bake: the allowed difference, and the background key count.
     pub reduce_tol: crate::keyfit::Tolerance,
     pub reduce_preview: Option<crate::ui::modifiers_ui::ReducePreview>,
@@ -648,6 +650,7 @@ impl App {
             motion_path: false,
             path_cache: None,
             mod_drag: false,
+            dof_pick: None,
             reduce_tol: Default::default(),
             reduce_preview: None,
             vmd_ask: None,
@@ -2307,6 +2310,8 @@ impl eframe::App for App {
         }
         self.label_pending = false;
         self.prefs_tick(&ctx);
+        // effect settings saved by older versions are brought up to date
+        self.graph.upgrade();
         // one switch for every beginner hint in the panels (theme::hint)
         crate::ui::theme::HINTS.store(self.prefs.show_hints, std::sync::atomic::Ordering::Relaxed);
         self.check_active_key();
