@@ -36,6 +36,7 @@ pub mod anim;
 pub mod animtools;
 pub mod color;
 pub mod fxstack;
+pub mod hands_ui;
 pub mod home;
 pub mod inspector;
 pub mod layers_ui;

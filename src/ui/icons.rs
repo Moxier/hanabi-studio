@@ -31,6 +31,7 @@ pub const FRAME_GUIDE: ImageSource<'static> = egui::include_image!("../../assets
 pub const FRAME_ONLY: ImageSource<'static> = egui::include_image!("../../assets/icons/frame-only.svg");
 pub const FULL_HEIGHT: ImageSource<'static> = egui::include_image!("../../assets/icons/full-height.svg");
 pub const GRIP: ImageSource<'static> = egui::include_image!("../../assets/icons/grip.svg");
+pub const HAND: ImageSource<'static> = egui::include_image!("../../assets/icons/hand.svg");
 pub const HELP: ImageSource<'static> = egui::include_image!("../../assets/icons/help.svg");
 pub const HISTORY: ImageSource<'static> = egui::include_image!("../../assets/icons/history.svg");
 pub const IMPORT: ImageSource<'static> = egui::include_image!("../../assets/icons/import.svg");

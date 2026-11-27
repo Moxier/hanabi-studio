@@ -1,0 +1,207 @@
+//! The Hands tab: a Fist slider and per-finger Curl / Spread (and the thumb's Across palm)
+//! for one or both hands, ready-made hand shapes, mirror to the other hand, and Key hands.
+//! Sliders show the current pose when scrubbing, and edit the finger bones at the playhead
+//! (on the active layer, with auto key or Key hands · Enter).
+
+use crate::app::App;
+use crate::hands::{presets, HandPose, HandRig, FINGERS};
+use crate::ui::{icons, theme};
+use egui::{vec2, RichText};
+
+impl App {
+    /// The selected model's two hand rigs (worked out once per model).
+    fn hand_rigs(&mut self, mi: usize) -> (Option<HandRig>, Option<HandRig>) {
+        let id = self.scene.models[mi].id;
+        if self.hand_rigs.as_ref().map(|r| r.0 != id).unwrap_or(true) {
+            let d = &self.scene.models[mi].data;
+            self.hand_rigs = Some((id, HandRig::find(d, true), HandRig::find(d, false)));
+        }
+        let r = self.hand_rigs.as_ref().unwrap();
+        (r.1.clone(), r.2.clone())
+    }
+
+    fn read_hand(&self, mi: usize, rig: &HandRig) -> HandPose {
+        let m = &self.scene.models[mi];
+        HandPose::read(rig, |b| m.bone_pose(b).1)
+    }
+
+    /// Pose a hand's finger bones (keyed at the playhead when auto key is on).
+    fn apply_hand(&mut self, mi: usize, rig: &HandRig, pose: &HandPose) {
+        for (bi, q) in pose.rotations(rig) {
+            let p = self.scene.models[mi].bone_pose(bi).0;
+            self.edit_bone(mi, bi, p, q);
+        }
+    }
+
+    /// Key the finger bones (both hands, or the side shown) at the playhead.
+    pub fn key_hands(&mut self) {
+        let Some(mi) = self.scene.selected.filter(|&i| i < self.scene.models.len()) else { return };
+        let (l, r) = self.hand_rigs(mi);
+        let sides: Vec<HandRig> = [l, r].into_iter().flatten().filter(|h| self.hands_both || h.left == self.hands_left).collect();
+        if sides.is_empty() {
+            return;
+        }
+        let frame = self.scene.frame.round() as u32;
+        let curves = [self.default_curve; 4];
+        self.checkpoint();
+        let mut n = 0;
+        for h in &sides {
+            for b in h.all_bones() {
+                self.scene.models[mi].register_bone_key(b, frame, curves);
+                n += 1;
+            }
+        }
+        self.set_status(format!("Keyed {n} finger bones at frame {frame}"));
+    }
+
+    pub fn hands_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
+        let (l, r) = self.hand_rigs(mi);
+        if l.is_none() && r.is_none() {
+            ui.add_space(6.0);
+            ui.label(RichText::new("No finger bones found on this model").color(theme::TEXT_DIM));
+            return;
+        }
+        if let Some(t) = self.scene.models[mi].editing_layer_label() {
+            ui.label(RichText::new(t).size(10.5).color(theme::ACCENT2));
+        }
+        // which hand
+        ui.horizontal(|ui| {
+            for (left, label) in [(true, "Left hand"), (false, "Right hand")] {
+                let has = if left { l.is_some() } else { r.is_some() };
+                let on = !self.hands_both && self.hands_left == left;
+                if ui.add_enabled(has, egui::Button::selectable(on, label)).on_hover_text(if left { "Edit the model's left hand (左)" } else { "Edit the model's right hand (右)" }).clicked() {
+                    self.hands_left = left;
+                    self.hands_both = false;
+                }
+            }
+            let both_ok = l.is_some() && r.is_some();
+            if ui.add_enabled(both_ok, egui::Button::selectable(self.hands_both, "Both")).on_hover_text("Both hands at once (the same shape, mirrored)").clicked() {
+                self.hands_both = !self.hands_both;
+            }
+        });
+        let main = if self.hands_both || self.hands_left { l.clone().or(r.clone()) } else { r.clone().or(l.clone()) };
+        let Some(main) = main else { return };
+        let other = if main.left { r.clone() } else { l.clone() };
+        let cur = self.read_hand(mi, &main);
+        let mut pose = cur;
+        let mut changed = false;
+        let mut begin = false;
+        let mut track = |resp: egui::Response, changed: &mut bool, begin: &mut bool| {
+            if resp.drag_started() || (resp.changed() && !resp.dragged()) {
+                *begin = true;
+            }
+            *changed |= resp.changed();
+        };
+        // presets
+        if self.fold(ui, "hands.presets", "Hand shapes", None, true) {
+            ui.horizontal_wrapped(|ui| {
+                for (name, tip, p) in presets() {
+                    let resp = ui.add(egui::Button::new(RichText::new(name).size(12.0)).min_size(vec2(0.0, 24.0))).on_hover_text(tip);
+                    if resp.clicked() {
+                        pose = p;
+                        changed = true;
+                        begin = true;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(other.is_some(), egui::Button::new("Mirror to other hand")).on_hover_text("Give the other hand this hand's shape").clicked() {
+                    if let Some(o) = &other {
+                        self.checkpoint_if_auto_key();
+                        let p = cur;
+                        self.apply_hand(mi, o, &p);
+                        self.set_status(format!("Mirrored the {} hand to the {}", if main.left { "left" } else { "right" }, if main.left { "right" } else { "left" }));
+                    }
+                }
+                if crate::ui::icons::key_button(ui, "Key hands", Some("Enter"), "Key the finger bones at this frame · Enter (in this tab)").clicked() {
+                    self.key_hands();
+                }
+            });
+        }
+        // the sliders
+        if self.fold(ui, "hands.fingers", "Fingers", None, true) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let fist_now = (1..5).filter(|&f| main.has(f)).map(|f| cur.curl[f]).sum::<f32>() / (1..5).filter(|&f| main.has(f)).count().max(1) as f32;
+                let mut fist = fist_now * 100.0;
+                ui.horizontal(|ui| {
+                    let resp = ui.add(egui::Slider::new(&mut fist, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Close the whole hand");
+                    track(resp.clone(), &mut changed, &mut begin);
+                    if resp.changed() {
+                        pose = HandPose { spread: pose.spread, ..HandPose::fist(fist / 100.0) };
+                    }
+                    if let Some(v) = theme::value_label(ui, "Fist", 0.0, fist, 0.0) {
+                        pose = HandPose::fist(v / 100.0);
+                        changed = true;
+                        begin = true;
+                    }
+                });
+                ui.separator();
+                for f in 0..5 {
+                    if !main.has(f) {
+                        continue;
+                    }
+                    ui.label(RichText::new(FINGERS[f]).size(11.5).strong());
+                    ui.horizontal(|ui| {
+                        let mut c = pose.curl[f] * 100.0;
+                        let resp = ui.add(egui::Slider::new(&mut c, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bend the finger (spread over its three joints)");
+                        track(resp.clone(), &mut changed, &mut begin);
+                        if resp.changed() {
+                            pose.curl[f] = c / 100.0;
+                        }
+                        if let Some(v) = theme::value_label(ui, "Curl", 0.0, c, 0.0) {
+                            pose.curl[f] = v / 100.0;
+                            changed = true;
+                            begin = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if f == 0 {
+                            let mut a = pose.across * 100.0;
+                            let resp = ui.add(egui::Slider::new(&mut a, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bring the thumb over the palm");
+                            track(resp.clone(), &mut changed, &mut begin);
+                            if resp.changed() {
+                                pose.across = a / 100.0;
+                            }
+                            if let Some(v) = theme::value_label(ui, "Across palm", 0.0, a, 0.0) {
+                                pose.across = v / 100.0;
+                                changed = true;
+                                begin = true;
+                            }
+                        } else {
+                            let mut s = pose.spread[f] * 100.0;
+                            let resp = ui.add(egui::Slider::new(&mut s, -100.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Fan the finger away from (+) or toward (−) the middle finger");
+                            track(resp.clone(), &mut changed, &mut begin);
+                            if resp.changed() {
+                                pose.spread[f] = s / 100.0;
+                            }
+                            if let Some(v) = theme::value_label(ui, "Spread", 0.0, s, 0.0) {
+                                pose.spread[f] = v / 100.0;
+                                changed = true;
+                                begin = true;
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        if changed {
+            if begin {
+                self.checkpoint_if_auto_key();
+            }
+            self.apply_hand(mi, &main, &pose);
+            if self.hands_both {
+                if let Some(o) = &other {
+                    self.apply_hand(mi, o, &pose);
+                }
+            }
+        }
+    }
+
+    /// With auto key on, an edit writes keys: one undo step for it.
+    fn checkpoint_if_auto_key(&mut self) {
+        if self.auto_key {
+            self.checkpoint();
+        }
+    }
+}

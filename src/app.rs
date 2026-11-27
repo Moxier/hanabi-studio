@@ -318,6 +318,11 @@ pub struct App {
     pub mod_drag: bool,
     /// Depth of Field eyedropper: the effect node waiting for a click in the view.
     pub dof_pick: Option<u32>,
+    /// Hands tab: the selected model's hand rigs (model id, left, right), both hands at once,
+    /// and which hand when not.
+    pub hand_rigs: Option<(u64, Option<crate::hands::HandRig>, Option<crate::hands::HandRig>)>,
+    pub hands_both: bool,
+    pub hands_left: bool,
     /// Layers: locked active layers' keys as they must stay (model id, layer id), the edit
     /// count last checked, and the panel's switches as of the last frame (for undo).
     pub lock_copies: Vec<((u64, u64), Motion, u64)>,
@@ -671,6 +676,9 @@ impl App {
             path_cache: None,
             mod_drag: false,
             dof_pick: None,
+            hand_rigs: None,
+            hands_both: false,
+            hands_left: true,
             lock_copies: Vec::new(),
             lock_rev: 0,
             layers_seen: None,
@@ -752,13 +760,14 @@ impl App {
             Some("prefs") => app.show_prefs = true,
             Some("video-help") => app.show_video_help = true,
             Some("physics") => app.show_physics = true,
-            Some("pose") | Some("tools") | Some("expressions") | Some("modifiers") => {
+            Some("pose") | Some("tools") | Some("expressions") | Some("modifiers") | Some("hands") => {
                 // Animation inspector tabs with a few bones picked (for pictures).
                 use crate::ui::inspector::{InspCtx, InspTab};
                 let t = match args.show.as_deref() {
                     Some("tools") => InspTab::Tools,
                     Some("expressions") => InspTab::Expressions,
                     Some("modifiers") => InspTab::Modifiers,
+                    Some("hands") => InspTab::Hands,
                     _ => InspTab::Pose,
                 };
                 app.set_insp_tab(InspCtx::Bone, t);
@@ -1920,6 +1929,8 @@ impl App {
                     }
                     self.tl.scale_open = false;
                 }
+                // in the Hands tab Enter keys just the finger bones
+                Key::Enter if self.ws == Workspace::Animation && self.insp_ctx() == crate::ui::inspector::InspCtx::Bone && self.insp_tab(crate::ui::inspector::InspCtx::Bone) == crate::ui::inspector::InspTab::Hands => self.key_hands(),
                 Key::Enter => self.register_selected(),
                 // Over the Physics window, undo / redo apply to physics edits.
                 Key::Z if cmd && self.phys_hovered(ctx) => {
