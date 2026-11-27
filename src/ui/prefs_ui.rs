@@ -13,7 +13,7 @@ const SECTIONS: [&str; 7] = ["General", "Interface", "Animation", "Viewport", "R
 /// The settings in each section (also what the search box looks through).
 const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
-    &["UI scale"],
+    &["UI scale", "Show hints"],
     &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead"],
     &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom"],
     &["ffmpeg location", "Render folder for new projects"],
@@ -115,7 +115,10 @@ impl App {
                 p.autosave_minutes = d.autosave_minutes;
                 p.undo_steps = d.undo_steps;
             }
-            1 => p.ui_scale = d.ui_scale,
+            1 => {
+                p.ui_scale = d.ui_scale;
+                p.show_hints = d.show_hints;
+            }
             2 => {
                 p.new_key_curve = d.new_key_curve;
                 p.same_curve_move_rotate = d.same_curve_move_rotate;
@@ -208,6 +211,14 @@ impl App {
                         if ui.add(egui::Slider::new(&mut pct, 90.0..=150.0).step_by(5.0).suffix(" %")).on_hover_text("Size of everything in the window (Ctrl +/- also changes it)").changed() {
                             self.prefs.ui_scale = pct / 100.0;
                         }
+                    });
+                }
+                if show("Show hints") {
+                    ui.horizontal(|ui| {
+                        if let Some(v) = theme::value_label(ui, "Show hints", NAME_W, self.prefs.show_hints, d.show_hints) {
+                            self.prefs.show_hints = v;
+                        }
+                        ui.checkbox(&mut self.prefs.show_hints, "").on_hover_text("Short how-to and description lines under panel sections, for beginners");
                     });
                 }
             }

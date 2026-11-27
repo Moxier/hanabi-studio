@@ -2307,6 +2307,8 @@ impl eframe::App for App {
         }
         self.label_pending = false;
         self.prefs_tick(&ctx);
+        // one switch for every beginner hint in the panels (theme::hint)
+        crate::ui::theme::HINTS.store(self.prefs.show_hints, std::sync::atomic::Ordering::Relaxed);
         self.check_active_key();
         self.ui_state_tick(&ctx);
         self.handle_shortcuts(&ctx);

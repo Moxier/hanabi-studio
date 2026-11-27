@@ -60,6 +60,8 @@ pub struct Preferences {
     // ── Interface
     /// 0.9 – 1.5.
     pub ui_scale: f32,
+    /// Beginner hints: short how-to and description lines under panel sections (default off).
+    pub show_hints: bool,
     // ── Animation
     /// Name of the curve preset new keys get.
     pub new_key_curve: String,
@@ -94,6 +96,7 @@ impl Default for Preferences {
             autosave_minutes: 3.0,
             undo_steps: 80,
             ui_scale: 1.0,
+            show_hints: false,
             new_key_curve: "Smooth".into(),
             same_curve_move_rotate: true,
             curve_editor_follows: CurveFollow::SelectedKey,
