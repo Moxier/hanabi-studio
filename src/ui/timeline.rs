@@ -181,7 +181,7 @@ impl App {
                             Some((TrackId::Morph(mo.name.clone()), mo.name.clone()))
                         } else {
                             let b = m.data.bones.get(i)?;
-                            let keyed = m.motion.bones.get(&b.name).is_some_and(|v| !v.is_empty());
+                            let keyed = if self.tl.show_other_layers { m.bone_keyed_any(&b.name) } else { m.motion.bones.get(&b.name).is_some_and(|v| !v.is_empty()) };
                             if !self.scene.stage.show_physics_bones && m.physics_bones.get(i).copied().unwrap_or(false) && !m.motion.bones.contains_key(&b.name) {
                                 return None;
                             }
@@ -468,6 +468,9 @@ impl App {
         }
         let scale_preview = self.tl.scale_drag.map(|(piv, _, s)| move |f: u32| (piv as f32 + (f as f32 - piv as f32) * s).round().max(0.0));
 
+        // Layers (the selected model's motion layers), above the tracks
+        self.layers_panel(ui, full.width());
+
         // Rows
         let rows = self.build_rows();
         let audio_h = if self.scene.audio.is_some() { 34.0 } else { 0.0 };
@@ -598,6 +601,30 @@ impl App {
                     let c = pos2(x + shift, rect.center().y);
                     let col = if is_sel { theme::ACCENT } else if is_group { theme::KEY.linear_multiply(0.6) } else { theme::KEY };
                     pk.add(egui::Shape::convex_polygon(diamond(c), col, Stroke::new(1.0, Color32::from_black_alpha(160))));
+                }
+                // the other layers' keys, small and dim (Layers panel → show other layers)
+                if self.tl.show_other_layers {
+                    if let Some(m) = self.scene.selected.and_then(|mi| self.scene.models.get(mi)).filter(|m| m.layered()) {
+                        let mut others: Vec<u32> = Vec::new();
+                        for li in (0..m.layers.len()).filter(|&li| li != m.active_layer) {
+                            for t in tracks.iter().filter(|t| matches!(t, TrackId::Bone(_) | TrackId::Morph(_))) {
+                                others.extend(m.layer_motion(li).track_frames_in(t, vis_from, vis_to));
+                            }
+                        }
+                        others.sort_unstable();
+                        others.dedup();
+                        let mut last = f32::MIN;
+                        for f in others {
+                            let x = fx(f as f32);
+                            if x - last < 3.0 || x < keys_left - 4.0 || x > rect.right() + 4.0 {
+                                continue;
+                            }
+                            last = x;
+                            let c = pos2(x, rect.center().y + 5.0);
+                            let s = 2.5;
+                            pk.add(egui::Shape::convex_polygon(vec![c + vec2(0.0, -s), c + vec2(s, 0.0), c + vec2(0.0, s), c + vec2(-s, 0.0)], theme::TEXT_DIM.linear_multiply(0.7), Stroke::NONE));
+                        }
+                    }
                 }
                 // interaction
                 let mp = resp.interact_pointer_pos();

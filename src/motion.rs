@@ -141,6 +141,41 @@ pub struct Motion {
     pub modifiers: Vec<crate::modifiers::Modifier>,
 }
 
+/// A quick fingerprint of a motion's keys and modifiers (to notice any change).
+pub fn fingerprint(m: &Motion) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut add = |v: u64| h = (h.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+    for (n, keys) in &m.bones {
+        add(n.len() as u64);
+        for b in n.bytes() {
+            add(b as u64);
+        }
+        for k in keys {
+            add(k.frame as u64);
+            for v in [k.pos.x, k.pos.y, k.pos.z, k.rot.x, k.rot.y, k.rot.z, k.rot.w] {
+                add(v.to_bits() as u64);
+            }
+            for c in &k.curves {
+                add(u32::from_le_bytes([c.x1, c.y1, c.x2, c.y2]) as u64);
+            }
+        }
+    }
+    for (n, keys) in &m.morphs {
+        add(n.len() as u64);
+        for k in keys {
+            add(k.frame as u64);
+            add(k.weight.to_bits() as u64);
+        }
+    }
+    add(m.modifiers.len() as u64);
+    for md in &m.modifiers {
+        for b in serde_json::to_string(md).unwrap_or_default().bytes() {
+            add(b as u64);
+        }
+    }
+    h
+}
+
 fn find_span<T>(keys: &[T], frame: f32, f: impl Fn(&T) -> u32) -> (usize, usize, f32) {
     if keys.len() == 1 || frame <= f(&keys[0]) as f32 {
         return (0, 0, 0.0);

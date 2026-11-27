@@ -94,6 +94,27 @@ pub fn run(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) ->
         (full.0 - 10.0).abs() < 0.05 && (full.1 - 10.0).abs() < 0.05 && (half.0 - 5.0).abs() < 0.05 && (half.1 - 5.0).abs() < 0.05 && muted_exact && others_same,
         format!("2  additive 右腕 +10°: {:.2}–{:.2}° all through · 50%: {:.2}–{:.2}° · muted: exactly the original: {muted_exact} · other bones unchanged: {others_same}", full.0, full.1, half.0, half.1),
     );
+    // Editing on a layer: the inspector shows the final pose; a key on the active layer is
+    // worked out so the final pose becomes what was posed (here with weight 60%, an additive
+    // layer above it, on frame 200).
+    let top = add_layer(&mut scene, "Above", Blend::Additive, {
+        let mut m = Motion::default();
+        m.set_bone_key("右腕", BoneKey { frame: 0, pos: Vec3::ZERO, rot: Quat::from_rotation_x(0.2), curves: [Curve::LINEAR; 4] });
+        m
+    });
+    scene.models[0].layers[li].weight = 0.6;
+    scene.models[0].set_active_layer(li);
+    let f = 200.0;
+    scene.frame = f;
+    scene.evaluate();
+    let want = (scene.models[0].skel.states[arm].anim_pos, (Quat::from_rotation_y(0.5) * scene.models[0].skel.states[arm].anim_rot).normalize());
+    let (kp, kr) = scene.models[0].layer_key_for(arm, f, want);
+    scene.models[0].motion.set_bone_key("右腕", BoneKey { frame: f as u32, pos: kp, rot: kr, curves: [Curve::LINEAR; 4] });
+    let got = local_pose(&mut scene, f)[arm];
+    let err = got.1.angle_between(want.1).to_degrees().max((got.0 - want.0).length() * 100.0);
+    line(&mut fails, err < 0.05, format!("2b posing on a layer (60% weight, a layer above): the final pose becomes what was posed, within {err:.3}°"));
+    scene.models[0].set_active_layer(0);
+    scene.models[0].layers.truncate(top);
     scene.models[0].layers.truncate(li);
 
     // 3. Override layer with keys only on the fingers: the hands follow it, the body follows Base.

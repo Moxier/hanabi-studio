@@ -565,6 +565,9 @@ impl App {
             if selected.len() > 1 {
                 ui.label(RichText::new(format!("+ {} more selected", selected.len() - 1)).size(10.5).color(theme::KEY)).on_hover_text("Keys and resets apply to all selected bones");
             }
+            if let Some(t) = m.editing_layer_label() {
+                ui.label(RichText::new(t).size(10.5).color(theme::ACCENT2)).on_hover_text("The values show the final pose of all layers; keys go into this layer");
+            }
             let (p, r) = m.bone_pose(bi);
             let mut e = euler_deg(r);
             let mut pp = p;
@@ -661,6 +664,9 @@ impl App {
         let data = self.scene.models[mi].data.clone();
         if data.morphs.is_empty() {
             ui.label(RichText::new("This model has no expressions").color(theme::TEXT_DIM));
+        }
+        if let Some(t) = self.scene.models[mi].editing_layer_label() {
+            ui.label(RichText::new(t).size(10.5).color(theme::ACCENT2)).on_hover_text("The sliders show the final weights of all layers; keys go into this layer");
         }
         theme::hint(ui, "Click the key icon to key · double-click a name to reset it to 0");
         for (panel, title) in [(1u8, "Eyebrows"), (2, "Eyes"), (3, "Mouth"), (4, "Other"), (0, "System")] {
@@ -1201,7 +1207,7 @@ fn channel_bar(ui: &mut egui::Ui, names: &[&str], sel: usize, enabled: bool, lin
     let mut out = None;
     for (i, nm) in names.iter().enumerate() {
         let r = Rect::from_min_size(pos2(rect.left() + seg * i as f32, rect.top()), vec2(seg, rect.height()));
-        let resp = ui.interact(r, ui.id().with(("curve_ch", i)), if enabled { Sense::click() } else { Sense::hover() });
+        let resp = ui.interact(r, ui.scope_id().with(("curve_ch", i)), if enabled { Sense::click() } else { Sense::hover() });
         let on = enabled && i == sel;
         if on {
             p.rect_filled(r.shrink(1.0), theme::RADIUS, theme::ACCENT.linear_multiply(0.35));

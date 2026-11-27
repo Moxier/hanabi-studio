@@ -77,9 +77,33 @@ pub fn blend_morph(below: f32, layer: f32, blend: Blend, w: f32) -> f32 {
 /// The local value an edit stores in a layer so the final pose becomes `want`, given the pose
 /// of the layers below (`below`). Additive layers store the difference, Override the value.
 pub fn layer_value_for(want: (Vec3, Quat), below: (Vec3, Quat), blend: Blend) -> (Vec3, Quat) {
+    invert_blend(want, below, blend, 1.0)
+}
+
+/// A rotation scaled: `t` times as far around the same axis.
+fn qpow(q: Quat, t: f32) -> Quat {
+    let q = if q.w < 0.0 { -q } else { q };
+    Quat::from_scaled_axis(q.to_scaled_axis() * t)
+}
+
+/// The layer value that, blended onto `below` with this weight, gives `after`.
+pub fn invert_blend(after: (Vec3, Quat), below: (Vec3, Quat), blend: Blend, w: f32) -> (Vec3, Quat) {
+    let w = w.clamp(0.01, 1.0);
     match blend {
-        Blend::Override => want,
-        Blend::Additive => (want.0 - below.0, (below.1.inverse() * want.1).normalize()),
+        Blend::Override => (below.0 + (after.0 - below.0) / w, (below.1 * qpow(below.1.inverse() * after.1, 1.0 / w)).normalize()),
+        Blend::Additive => ((after.0 - below.0) / w, qpow(below.1.inverse() * after.1, 1.0 / w).normalize()),
+    }
+}
+
+/// The pose before a layer was blended on, given the pose after it and the layer's value.
+/// (An Override layer at full weight hides what's below: then `after` is returned.)
+pub fn unblend(after: (Vec3, Quat), layer: (Vec3, Quat), blend: Blend, w: f32) -> (Vec3, Quat) {
+    let w = w.clamp(0.0, 1.0);
+    match blend {
+        Blend::Override if w >= 0.999 => after,
+        // slerp(a, b, w) = b · (b⁻¹a)^(1−w)  ⇒  a = b · (b⁻¹·after)^(1/(1−w))
+        Blend::Override => ((after.0 - layer.0 * w) / (1.0 - w), (layer.1 * qpow(layer.1.inverse() * after.1, 1.0 / (1.0 - w))).normalize()),
+        Blend::Additive => (after.0 - layer.0 * w, (after.1 * Quat::IDENTITY.slerp(layer.1, w).inverse()).normalize()),
     }
 }
 
@@ -105,6 +129,16 @@ mod tests {
             let v = layer_value_for(want, below, b);
             let back = blend_bone(below, v, b, 1.0);
             assert!((back.0 - want.0).length() < 1e-5 && back.1.angle_between(want.1) < 1e-4);
+        }
+        // at part weight, and undoing a layer above
+        for b in [Blend::Override, Blend::Additive] {
+            let v = invert_blend(want, below, b, 0.4);
+            let back = blend_bone(below, v, b, 0.4);
+            assert!((back.0 - want.0).length() < 1e-4 && back.1.angle_between(want.1) < 1e-3, "{b:?}");
+            let top = (Vec3::new(0.5, 0.0, 0.0), Quat::from_rotation_y(0.4));
+            let after = blend_bone(want, top, b, 0.6);
+            let before = unblend(after, top, b, 0.6);
+            assert!((before.0 - want.0).length() < 1e-4 && before.1.angle_between(want.1) < 1e-3, "unblend {b:?}");
         }
         assert_eq!(blend_morph(0.8, 0.5, Blend::Additive, 1.0), 1.0);
         assert!((blend_morph(0.2, 1.0, Blend::Override, 0.5) - 0.6).abs() < 1e-6);

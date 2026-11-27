@@ -123,6 +123,11 @@ pub struct HandleDrag {
 }
 
 pub struct TimelineState {
+    /// Layers panel: open, other layers' keys shown, the row being dragged, the row renamed.
+    pub layers_open: bool,
+    pub show_other_layers: bool,
+    pub layer_drag: Option<usize>,
+    pub layer_rename: Option<(usize, String)>,
     pub px_per_frame: f32,
     pub scroll: f32,
     pub collapsed: std::collections::HashSet<String>,
@@ -167,6 +172,10 @@ pub struct TimelineState {
 impl Default for TimelineState {
     fn default() -> Self {
         Self {
+            layers_open: true,
+            show_other_layers: false,
+            layer_drag: None,
+            layer_rename: None,
             px_per_frame: 6.0,
             scroll: 0.0,
             collapsed: Default::default(),
@@ -309,6 +318,11 @@ pub struct App {
     pub mod_drag: bool,
     /// Depth of Field eyedropper: the effect node waiting for a click in the view.
     pub dof_pick: Option<u32>,
+    /// Layers: locked active layers' keys as they must stay (model id, layer id), the edit
+    /// count last checked, and the panel's switches as of the last frame (for undo).
+    pub lock_copies: Vec<((u64, u64), Motion, u64)>,
+    pub lock_rev: u64,
+    pub layers_seen: Option<(u64, Vec<crate::ui::layers_ui::LayerSettings>)>,
     /// Reduce keys / Bake: the allowed difference, and the background key count.
     pub reduce_tol: crate::keyfit::Tolerance,
     pub reduce_preview: Option<crate::ui::modifiers_ui::ReducePreview>,
@@ -653,6 +667,9 @@ impl App {
             path_cache: None,
             mod_drag: false,
             dof_pick: None,
+            lock_copies: Vec::new(),
+            lock_rev: 0,
+            layers_seen: None,
             reduce_tol: Default::default(),
             reduce_preview: None,
             vmd_ask: None,
@@ -2421,6 +2438,7 @@ impl eframe::App for App {
             self.dialogs(&ctx);
             self.confirm_window(&ctx);
             self.vmd_bake_window(&ctx);
+        self.lock_guard_tick(&ctx);
             self.screenshot_tick(&ctx);
             ctx.request_repaint();
             return;
@@ -2437,6 +2455,7 @@ impl eframe::App for App {
         self.dialogs(&ctx);
         self.confirm_window(&ctx);
         self.vmd_bake_window(&ctx);
+        self.lock_guard_tick(&ctx);
         self.screenshot_tick(&ctx);
         ctx.request_repaint();
     }

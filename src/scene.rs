@@ -538,6 +538,128 @@ impl ModelInstance {
         pose
     }
 
+    /// The pose layer `li` contributes to a bone at a frame (its keys plus its modifiers), and
+    /// whether it has keys there. None when the layer doesn't touch the bone.
+    fn layer_bone(&self, li: usize, bi: usize, name: &str, frame: f32) -> Option<(Option<(Vec3, Quat)>, Option<(Vec3, Quat)>)> {
+        if !self.layer_plays(li) || self.layers[li].masks(name) {
+            return None;
+        }
+        let delta = self.layer_cache(li).and_then(|c| c.bone_delta(bi, frame));
+        let keys = self.layer_motion(li).eval_bone(name, frame).map(|(mut p, mut r)| {
+            if let Some((dp, dq)) = delta {
+                p += dp;
+                r = (dq * r).normalize();
+            }
+            (p, r)
+        });
+        if keys.is_none() && delta.is_none() {
+            return None;
+        }
+        Some((keys, delta))
+    }
+
+    fn layer_blend(&self, li: usize) -> (crate::layers::Blend, f32) {
+        let l = &self.layers[li];
+        (if li == 0 { crate::layers::Blend::Override } else { l.blend }, l.weight)
+    }
+
+    /// The key the active layer needs at `frame` so that the final pose (all layers) of bone
+    /// `bi` becomes `fin`: the layers above are taken off, then the active layer's blend is
+    /// undone against the layers below, and its modifiers are taken off.
+    pub fn layer_key_for(&self, bi: usize, frame: f32, fin: (Vec3, Quat)) -> (Vec3, Quat) {
+        let name = self.data.bones[bi].name.clone();
+        let a = self.active_layer;
+        let mut pose = fin;
+        for li in (a + 1..self.layers.len()).rev() {
+            match self.layer_bone(li, bi, &name, frame) {
+                Some((Some(lp), _)) => {
+                    let (b, w) = self.layer_blend(li);
+                    pose = crate::layers::unblend(pose, lp, b, w);
+                }
+                Some((None, Some((dp, dq)))) => pose = (pose.0 - dp, (dq.inverse() * pose.1).normalize()),
+                _ => {}
+            }
+        }
+        let below = self.eval_bone_below(bi, &name, frame, a);
+        let (b, w) = self.layer_blend(a);
+        let (mut p, mut r) = crate::layers::invert_blend(pose, below, b, w);
+        if let Some((dp, dq)) = self.mod_cache.bone_delta(bi, frame) {
+            p -= dp;
+            r = (dq.inverse() * r).normalize();
+        }
+        (p, r)
+    }
+
+    /// The expression key the active layer needs so the final weight becomes `fin`.
+    pub fn layer_morph_key_for(&self, name: &str, frame: f32, fin: f32) -> f32 {
+        let a = self.active_layer;
+        let mut w = fin;
+        for li in (a + 1..self.layers.len()).rev() {
+            if !self.layer_plays(li) {
+                continue;
+            }
+            if let Some(v) = self.layer_motion(li).eval_morph(name, frame) {
+                let (b, lw) = self.layer_blend(li);
+                w = match b {
+                    crate::layers::Blend::Additive => w - v * lw,
+                    crate::layers::Blend::Override if lw < 0.999 => (w - v * lw) / (1.0 - lw),
+                    crate::layers::Blend::Override => w,
+                };
+            }
+        }
+        let mut below = 0.0;
+        for li in 0..a {
+            if self.layer_plays(li) {
+                if let Some(v) = self.layer_motion(li).eval_morph(name, frame) {
+                    let (b, lw) = self.layer_blend(li);
+                    below = crate::layers::blend_morph(below, v, b, lw);
+                }
+            }
+        }
+        let (b, lw) = self.layer_blend(a);
+        let lw = lw.max(0.01);
+        match b {
+            crate::layers::Blend::Override => (below + (w - below) / lw).clamp(0.0, 1.0),
+            crate::layers::Blend::Additive => ((w - below) / lw).clamp(-1.0, 1.0),
+        }
+    }
+
+    /// Put every layer's keys in `layers` (the active one too) for list operations, run `f`, then
+    /// take the active layer's keys back out. `f` may reorder, add or remove layers and change the
+    /// active index.
+    pub fn with_layers<R>(&mut self, f: impl FnOnce(&mut Vec<crate::layers::MotionLayer>, &mut usize) -> R) -> R {
+        self.layer_caches.resize_with(self.layers.len(), Default::default);
+        let a = self.active_layer.min(self.layers.len() - 1);
+        std::mem::swap(&mut self.motion, &mut self.layers[a].motion);
+        let mut active = a;
+        let r = f(&mut self.layers, &mut active);
+        if self.layers.is_empty() {
+            self.layers.push(crate::layers::MotionLayer::base());
+        }
+        let active = active.min(self.layers.len() - 1);
+        std::mem::swap(&mut self.motion, &mut self.layers[active].motion);
+        self.active_layer = active;
+        // modifier results are worked out again for the new order
+        self.mod_cache = Default::default();
+        self.layer_caches = (0..self.layers.len()).map(|_| Default::default()).collect();
+        r
+    }
+
+    /// "Editing layer: Hands (Additive)" when there is more than the Base.
+    pub fn editing_layer_label(&self) -> Option<String> {
+        if !self.layered() {
+            return None;
+        }
+        let l = &self.layers[self.active_layer];
+        let kind = if self.active_layer == 0 { "Base" } else { l.blend.name() };
+        Some(format!("Editing layer: {} ({kind}){}", l.name, if l.lock { " · locked" } else { "" }))
+    }
+
+    /// Does any layer key this bone?
+    pub fn bone_keyed_any(&self, name: &str) -> bool {
+        (0..self.layers.len()).any(|i| self.layer_motion(i).bones.get(name).is_some_and(|v| !v.is_empty()))
+    }
+
     /// An expression's weight from every playing layer.
     pub fn eval_morph_layers(&self, name: &str, frame: f32) -> Option<f32> {
         let mut w = 0.0;
@@ -583,7 +705,9 @@ impl ModelInstance {
     /// bakes a modifier in by accident.
     pub fn bone_pose(&self, i: usize) -> (Vec3, Quat) {
         let s = &self.skel.states[i];
-        if self.pose_edit.contains_key(&i) || !self.mod_cache.is_active() {
+        // with layers the values show the final pose of all layers; a key on the active layer
+        // is worked out from it (layer_key_for)
+        if self.pose_edit.contains_key(&i) || !self.mod_cache.is_active() || self.layered() {
             return (s.anim_pos, s.anim_rot);
         }
         match self.mod_cache.bone_delta(i, self.mod_frame) {
@@ -593,15 +717,18 @@ impl ModelInstance {
     }
 
     pub fn register_bone_key(&mut self, i: usize, frame: u32, curves: [Curve; 4]) {
-        let (p, r) = self.bone_pose(i);
+        let (mut p, mut r) = self.bone_pose(i);
+        if self.layered() {
+            (p, r) = self.layer_key_for(i, frame as f32, (p, r));
+        }
         let name = self.data.bones[i].name.clone();
         self.motion.set_bone_key(&name, BoneKey { frame, pos: p, rot: r, curves });
         self.pose_edit.remove(&i);
     }
 
     pub fn register_morph_key(&mut self, i: usize, frame: u32) {
-        let w = self.morph_weights[i];
         let name = self.data.morphs[i].name.clone();
+        let w = if self.layered() { self.layer_morph_key_for(&name, frame as f32, self.morph_weights[i]) } else { self.morph_weights[i] };
         self.motion.set_morph_key(&name, MorphKey { frame, weight: w });
         self.morph_edit.remove(&i);
     }

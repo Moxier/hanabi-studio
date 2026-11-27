@@ -198,14 +198,14 @@ impl App {
             // width so the layout doesn't jump)
             let t = tabs[0];
             let r = Rect::from_min_size(pos2(strip.left() + 2.0, strip.top() + 8.0), vec2(28.0, 28.0));
-            let resp = ui.interact(r, ui.id().with(("insp_tab", t.key())), egui::Sense::hover());
+            let resp = ui.interact(r, ui.scope_id().with(("insp_tab", t.key())), egui::Sense::hover());
             icons::paint(ui, t.icon(), r, 17.0, theme::TEXT_DIM.linear_multiply(0.55));
             resp.on_hover_text(format!("{}: {}", t.name(), t.what(c)));
             return None;
         }
         for (i, &t) in tabs.iter().enumerate() {
             let r = Rect::from_min_size(pos2(strip.left() + 2.0, strip.top() + 8.0 + i as f32 * 32.0), vec2(28.0, 28.0));
-            let resp = ui.interact(r, ui.id().with(("insp_tab", t.key())), egui::Sense::click());
+            let resp = ui.interact(r, ui.scope_id().with(("insp_tab", t.key())), egui::Sense::click());
             let sel = t == cur;
             if sel {
                 p.rect_filled(r, theme::RADIUS, theme::ACCENT.linear_multiply(0.3));

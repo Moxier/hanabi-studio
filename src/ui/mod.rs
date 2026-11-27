@@ -38,6 +38,7 @@ pub mod color;
 pub mod fxstack;
 pub mod home;
 pub mod inspector;
+pub mod layers_ui;
 pub mod lights;
 pub mod materials;
 pub mod modifiers_ui;

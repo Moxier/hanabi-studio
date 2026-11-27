@@ -89,6 +89,8 @@ pub enum ConfirmAction {
     MaterialAuto(String),
     RemoveAudio,
     ClearMotion(u64),
+    /// (model id, layer id)
+    DeleteLayer(u64, u64),
     ClearCameraMotion,
     SetLights(Vec<SceneLight>, String),
 }
@@ -118,6 +120,7 @@ impl App {
 
     pub fn run_confirmed(&mut self, action: ConfirmAction) {
         match action {
+            ConfirmAction::DeleteLayer(m, l) => self.delete_layer(m, l),
             ConfirmAction::DeleteModel(id) => {
                 if let Some(i) = self.scene.model_by_id(id) {
                     let name = self.scene.models[i].name().to_string();
