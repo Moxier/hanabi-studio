@@ -39,6 +39,7 @@ mod render;
 mod scene;
 mod selftest;
 mod selftest_mods;
+mod selftest_dof;
 mod skeleton;
 mod tools;
 mod ui;

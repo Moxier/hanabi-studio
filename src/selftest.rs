@@ -458,6 +458,7 @@ pub fn run(root: &Path, deep: bool) -> i32 {
         let ds: Vec<(String, std::sync::Arc<crate::model::ModelData>)> = dancers.iter().filter_map(|m| Some((short(root, &m.path), m.data.clone()?))).collect();
         let ms: Vec<(String, crate::motion::Motion)> = dances.iter().map(|(p, m)| (short(root, p), m.clone())).collect();
         failures += crate::selftest_mods::run(&ds, &ms);
+        failures += crate::selftest_dof::run(root, &ds);
     }
     // Crowd: five dancers with physics on the biggest stage, all on one timeline.
     if dancers.len() >= 2 && !dances.is_empty() {
