@@ -328,6 +328,10 @@ pub struct App {
     pub reduce_preview: Option<crate::ui::modifiers_ui::ReducePreview>,
     /// A VMD export waiting for the "bake modifiers?" answer: (file, camera motion).
     pub vmd_ask: Option<(std::path::PathBuf, bool)>,
+    /// VMD export without baking: the active layer's keys (true) or the Base's.
+    pub export_active_only: bool,
+    /// A dance being imported onto a model that already moves: replace the Base or add a layer?
+    pub import_ask: Option<std::path::PathBuf>,
     pub mods_panel_seen: bool,
     pub mods_panel_seen_prev: bool,
     pub mods_seen_rev: u64,
@@ -673,6 +677,8 @@ impl App {
             reduce_tol: Default::default(),
             reduce_preview: None,
             vmd_ask: None,
+            export_active_only: false,
+            import_ask: None,
             mods_panel_seen: false,
             mods_panel_seen_prev: false,
             mods_seen_rev: u64::MAX,
@@ -1191,9 +1197,6 @@ impl App {
             return;
         }
         let is_motion = matches!(ext.as_str(), "vmd" | "hmo");
-        if is_motion {
-            self.checkpoint();
-        }
         // A dance or pose goes onto the selected model; if the selection isn't a model (a stage,
         // a prop, the camera, the song or nothing) and there is exactly one model, onto that one.
         if is_motion || ext == "vpd" {
@@ -1205,6 +1208,16 @@ impl App {
                     self.scene.selected = Some(models[0]);
                 }
             }
+        }
+        // a dance onto a model that already moves: ask whether it replaces the Base or becomes a layer
+        if is_motion {
+            let target = self.scene.selected.and_then(|i| self.scene.models.get(i)).filter(|m| !m.is_accessory() && m.key_count_all() > 0);
+            let camera_only = crate::layerops::read_motion_file(p).map(|m| m.is_camera_motion()).unwrap_or(true);
+            if target.is_some() && !camera_only {
+                self.import_ask = Some(p.to_path_buf());
+                return;
+            }
+            self.checkpoint();
         }
         match self.scene.load_path(p) {
             Ok(msg) => {
@@ -1279,6 +1292,9 @@ impl App {
 
     /// Does the motion that would be saved have modifiers on?
     pub fn motion_has_modifiers(&self, camera: bool) -> bool {
+        if !camera && self.scene.selected.and_then(|i| self.scene.models.get(i)).map(|m| m.needs_layer_bake()).unwrap_or(false) {
+            return true;
+        }
         if camera {
             !crate::modifiers::active(&self.scene.camera_motion.modifiers, true).is_empty()
         } else {
@@ -1299,7 +1315,16 @@ impl App {
         } else {
             let i = self.scene.selected.ok_or("Select a model first")?;
             let md = &self.scene.models[i];
-            let mut m = if baking { crate::modifiers::baked_copy(&md.motion, Some((&md.data, &md.physics_bones)), fps, to, tol) } else { md.motion.clone() };
+            let mut m = if baking && md.layered() {
+                // every layer and its modifiers, sampled and fitted
+                md.baked_layers(to.max(md.max_frame()), tol)
+            } else if baking {
+                crate::modifiers::baked_copy(&md.motion, Some((&md.data, &md.physics_bones)), fps, to, tol)
+            } else if md.layered() && !self.export_active_only {
+                md.layer_motion(0).clone()
+            } else {
+                md.motion.clone()
+            };
             m.model_name = md.data.name.clone();
             m
         };
@@ -2438,6 +2463,7 @@ impl eframe::App for App {
             self.dialogs(&ctx);
             self.confirm_window(&ctx);
             self.vmd_bake_window(&ctx);
+        self.import_layer_window(&ctx);
         self.lock_guard_tick(&ctx);
             self.screenshot_tick(&ctx);
             ctx.request_repaint();
@@ -2455,6 +2481,7 @@ impl eframe::App for App {
         self.dialogs(&ctx);
         self.confirm_window(&ctx);
         self.vmd_bake_window(&ctx);
+        self.import_layer_window(&ctx);
         self.lock_guard_tick(&ctx);
         self.screenshot_tick(&ctx);
         ctx.request_repaint();

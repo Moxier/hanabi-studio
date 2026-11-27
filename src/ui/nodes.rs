@@ -1,7 +1,7 @@
 //! Effects workspace: preset gallery, node editor canvas and node inspector.
 
 use crate::app::App;
-use crate::effects::{presets, NodeKind, PKind, PVal, Socket};
+use crate::effects::{presets, NodeKind, Socket};
 use crate::ui::theme;
 use egui::{pos2, vec2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke};
 

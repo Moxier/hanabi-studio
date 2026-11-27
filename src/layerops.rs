@@ -257,3 +257,71 @@ impl ModelInstance {
         n
     }
 }
+
+/// Read a motion file (.vmd, or Hanabi's own .hmo).
+pub fn read_motion_file(path: &std::path::Path) -> Result<Motion, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    if crate::formats::kind_of(path) == crate::formats::FileKind::Motion {
+        crate::formats::vmd::read(&data)
+    } else {
+        crate::motion::load_own(&String::from_utf8_lossy(&data))
+    }
+}
+
+impl ModelInstance {
+    /// Do the other layers (or modifiers) add anything beyond the Base's own keys?
+    pub fn needs_layer_bake(&self) -> bool {
+        (1..self.layers.len()).any(|i| self.layer_motion(i).key_count() > 0 || !crate::modifiers::active(&self.layer_motion(i).modifiers, false).is_empty())
+    }
+
+    /// Every layer (and their modifiers) as one motion, for a file other programs read: each
+    /// bone any layer moves is sampled on every frame up to `to` and fitted to a few keys;
+    /// expressions are exact at the frames any layer keys them. The Base's other tracks
+    /// (visibility / IK switches) are kept.
+    pub fn baked_layers(&self, to: u32, tol: Tolerance) -> Motion {
+        use rayon::prelude::*;
+        let base = self.layer_motion(0);
+        let mut out = Motion { model_name: base.model_name.clone(), show_ik: base.show_ik.clone(), ..Default::default() };
+        // bones: those any layer keys, or a modifier moves
+        let mut names: Vec<(usize, String)> = Vec::new();
+        for (bi, b) in self.data.bones.iter().enumerate() {
+            let keyed = (0..self.layers.len()).any(|li| self.layer_motion(li).bones.get(&b.name).is_some_and(|v| !v.is_empty()));
+            let moved = (0..self.layers.len()).any(|li| self.layer_cache_any(li).and_then(|c| c.bone_delta(bi, 0.0)).is_some());
+            if keyed || moved {
+                names.push((bi, b.name.clone()));
+            }
+        }
+        let samples: Vec<(String, Vec<Vec3>, Vec<Quat>)> = names
+            .iter()
+            .map(|(bi, n)| {
+                let (mut pos, mut rot) = (Vec::with_capacity(to as usize + 1), Vec::with_capacity(to as usize + 1));
+                let mut prev = Quat::IDENTITY;
+                for f in 0..=to {
+                    let (p, mut r) = self.eval_bone_layers(*bi, n, f as f32, true).unwrap_or((Vec3::ZERO, Quat::IDENTITY));
+                    if r.dot(prev) < 0.0 {
+                        r = -r;
+                    }
+                    prev = r;
+                    pos.push(p);
+                    rot.push(r);
+                }
+                (n.clone(), pos, rot)
+            })
+            .collect();
+        let fitted: Vec<(String, Vec<crate::motion::BoneKey>)> = samples.into_par_iter().map(|(n, pos, rot)| (n, crate::keyfit::fit_bone(0, &pos, &rot, tol))).collect();
+        out.bones = fitted.into_iter().collect();
+        let mut morphs: std::collections::BTreeMap<String, Vec<u32>> = Default::default();
+        for li in 0..self.layers.len() {
+            for (n, keys) in &self.layer_motion(li).morphs {
+                morphs.entry(n.clone()).or_default().extend(keys.iter().map(|k| k.frame));
+            }
+        }
+        for (n, mut frames) in morphs {
+            frames.sort_unstable();
+            frames.dedup();
+            let keys = frames.into_iter().map(|f| MorphKey { frame: f, weight: self.eval_morph_layers(&n, f as f32).unwrap_or(0.0) }).collect();
+            out.morphs.insert(n, keys);
+        }
+        out
+    }
+}

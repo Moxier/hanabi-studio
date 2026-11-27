@@ -624,18 +624,24 @@ impl App {
     pub fn vmd_bake_window(&mut self, ctx: &egui::Context) {
         let Some((path, camera)) = self.vmd_ask.clone() else { return };
         let mut answer: Option<Option<bool>> = None;
+        let layered = !camera && self.scene.selected.and_then(|i| self.scene.models.get(i)).map(|m| m.layered()).unwrap_or(false);
         egui::Modal::new(Id::NULL.with("vmd_bake_ask")).show(ctx, |ui| {
             ui.set_width(400.0);
-            ui.label(RichText::new("Bake modifiers into the exported file?").strong().size(16.0));
+            ui.label(RichText::new(if layered { "Bake all layers into the exported file?" } else { "Bake modifiers into the exported file?" }).strong().size(16.0));
             ui.add_space(4.0);
-            ui.label("This motion has modifiers on (Smooth, Noise…). MMD doesn't know them, so to play the same motion there they need to be baked into keys. Only the exported file changes, not your project.");
+            ui.label(if layered { "MMD plays one motion: the layers (and any modifiers) are baked into a few keys. Only the exported file changes, not your project." } else { "MMD doesn't know modifiers (Smooth, Noise…): they're baked into a few keys. Only the exported file changes, not your project." });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let yes = ui.add(egui::Button::new(RichText::new("Bake (recommended)").color(egui::Color32::WHITE)).fill(theme::ACCENT));
                 if yes.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     answer = Some(Some(true));
                 }
-                if ui.button("Keys only").on_hover_text("Write the keys without the modifiers").clicked() {
+                if layered {
+                    if ui.button("Active layer only").on_hover_text("Write the keys of the layer you're editing, as they are").clicked() {
+                        self.export_active_only = true;
+                        answer = Some(Some(false));
+                    }
+                } else if ui.button("Keys only").on_hover_text("Write the keys without the modifiers").clicked() {
                     answer = Some(Some(false));
                 }
                 if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -651,6 +657,7 @@ impl App {
                     Err(e) => self.set_error(e),
                 }
             }
+            self.export_active_only = false;
         }
     }
 }
@@ -663,6 +670,59 @@ impl ReduceResult {
                 ReduceResult::Camera(c, a, n)
             }
             x => x,
+        }
+    }
+}
+
+impl App {
+    /// Asked when a dance is dropped or loaded onto a model that already moves.
+    pub fn import_layer_window(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.import_ask.clone() else { return };
+        let mut answer: Option<Option<bool>> = None;
+        let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        egui::Modal::new(Id::NULL.with("import_layer_ask")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.label(RichText::new(format!("Load “{name}”")).strong().size(16.0));
+            ui.add_space(4.0);
+            ui.label("This model already has motion.");
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let yes = ui.add(egui::Button::new(RichText::new("Add as new layer").color(egui::Color32::WHITE)).fill(theme::ACCENT)).on_hover_text("On top of the motion, as an Override layer · Enter");
+                if yes.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    answer = Some(Some(true));
+                }
+                if ui.button("Replace base").on_hover_text("The Base layer's keys become this motion").clicked() {
+                    answer = Some(Some(false));
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    answer = Some(None);
+                }
+            });
+        });
+        let Some(a) = answer else { return };
+        self.import_ask = None;
+        let Some(as_layer) = a else { return };
+        let Some(mi) = self.scene.selected.filter(|&i| i < self.scene.models.len()) else { return };
+        match crate::layerops::read_motion_file(&path) {
+            Ok(mut mo) if as_layer => self.add_motion_layer(mi, &path, &mut mo),
+            Ok(mut mo) => {
+                self.checkpoint();
+                let data = self.scene.models[mi].data.clone();
+                mo.fit_to_model(&data);
+                if !mo.camera.is_empty() || !mo.light.is_empty() {
+                    let cam = crate::motion::Motion { camera: std::mem::take(&mut mo.camera), light: std::mem::take(&mut mo.light), ..Default::default() };
+                    self.scene.camera_motion.merge(&cam, 0);
+                }
+                let keys = mo.key_count();
+                let m = &mut self.scene.models[mi];
+                let mods = std::mem::take(&mut m.layer_motion_mut(0).modifiers);
+                *m.layer_motion_mut(0) = crate::motion::Motion { modifiers: mods, ..mo };
+                m.motion_files.push(path.clone());
+                self.scene.sources.push(path.clone());
+                self.scene.mods_check = true;
+                self.set_status(format!("Replaced the Base layer with {name} ({keys} keys)"));
+            }
+            Err(e) => self.set_error(format!("Can't read {name}: {e}")),
         }
     }
 }

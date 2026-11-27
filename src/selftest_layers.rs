@@ -183,6 +183,42 @@ pub fn run(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) ->
     );
     scene.models[0].motion = motion.clone();
 
+    // 7. Export with layers: baked into one motion, written as VMD and read back, it plays the
+    //    same within the export tolerance.
+    let mut wave = Motion::default();
+    for (k, f) in [0u32, 300, 600, 900].iter().enumerate() {
+        let a = if k % 2 == 0 { 12f32 } else { -12.0 };
+        wave.set_bone_key("右腕", BoneKey { frame: *f, pos: Vec3::ZERO, rot: Quat::from_rotation_z(a.to_radians()), curves: [Curve::EASE_IN_OUT; 4] });
+    }
+    add_layer(&mut scene, "Wave", Blend::Additive, wave);
+    let mut fist = Motion::default();
+    for n in &fingers {
+        fist.set_bone_key(n, BoneKey { frame: 0, pos: Vec3::ZERO, rot: Quat::from_rotation_x(0.5), curves: [Curve::LINEAR; 4] });
+    }
+    add_layer(&mut scene, "Fist", Blend::Override, fist);
+    let to = 1000;
+    let tol = crate::keyfit::Tolerance::default();
+    let baked = scene.models[0].baked_layers(to, tol);
+    let back = crate::formats::vmd::read(&crate::formats::vmd::write(&baked));
+    let (mut wp, mut wr, mut checked) = (0.0f32, 0.0f32, 0);
+    if let Ok(back) = &back {
+        for (bi, b) in data.bones.iter().enumerate() {
+            if !back.bones.contains_key(&b.name) {
+                continue;
+            }
+            checked += 1;
+            for f in (0..=to).step_by(5) {
+                let want = scene.models[0].eval_bone_layers(bi, &b.name, f as f32, true).unwrap_or((Vec3::ZERO, Quat::IDENTITY));
+                let got = back.eval_bone(&b.name, f as f32).unwrap();
+                wp = wp.max((want.0 - got.0).abs().max_element());
+                wr = wr.max(want.1.angle_between(got.1).to_degrees());
+            }
+        }
+    }
+    line(&mut fails, back.is_ok() && checked > 40 && wp <= tol.pos + 1e-3 && wr <= tol.rot_deg + 0.06, format!("7  export with 3 layers → VMD → read back: {checked} bones within {wp:.3} units / {wr:.2}° (allowed {} / {}°)", tol.pos, tol.rot_deg));
+    scene.models[0].layers.truncate(1);
+    scene.models[0].set_active_layer(0);
+
     // 5 layers on a long dance: playback with physics keeps its speed. Saving keeps the stack.
     for (k, blend) in [Blend::Additive, Blend::Override, Blend::Additive, Blend::Additive].into_iter().enumerate() {
         let mut m = Motion::default();
