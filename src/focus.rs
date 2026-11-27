@@ -28,6 +28,8 @@ pub struct Dof {
     pub lens_mm: f32,
     /// The focal length follows the camera's field of view (else `lens_mm`).
     pub lens_from_camera: bool,
+    /// Depth around the focus with no blur at all.
+    pub sharp_zone: f32,
 }
 
 /// Focal length (mm) that gives a vertical field of view (degrees) on a 24 mm-high sensor.
@@ -64,6 +66,7 @@ impl Dof {
             lens_mm: node.f("Lens (mm)"),
             // an old node (no Lens setting yet) used the manual lens
             lens_from_camera: node.values.len() > 10 && node.i("Lens") == 0,
+            sharp_zone: if node.values.len() > 11 { node.f("Sharp zone").max(0.0) } else { 0.0 },
         }
     }
 }

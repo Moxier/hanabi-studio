@@ -821,6 +821,10 @@ float lin_depth(vec2 uv) {
     float d = texture(u_depth, uv).r * 2.0 - 1.0;
     return 2.0 * u_near * u_far / (u_far + u_near - d * (u_far - u_near));
 }
+// how far a depth lies outside the sharp zone around the focus (signed: near < 0 < far)
+float dof_off(float z, float focus, float hz) {
+    return z > focus ? max(z - focus - hz, 0.0) : min(z - focus + hz, 0.0);
+}
 vec3 view_pos(vec2 uv) {
     float d = texture(u_depth, uv).r * 2.0 - 1.0;
     vec4 p = u_inv_proj * vec4(uv * 2.0 - 1.0, d, 1.0);
@@ -882,8 +886,9 @@ void main() {
     } else if (u_kind == 7) { // lens depth of field: p0 focus, aperture*focal (px scale), max px, blades ; p1.x highlight boost
         // circle of confusion from a thin-lens model, in pixels (signed: near < 0 < far)
         float focus = u_p0.x;
+        float hz = u_p1.y; // half the sharp zone: no blur within focus ± hz
         float z = lin_depth(v_uv);
-        float coc = clamp(u_p0.y * (z - focus) / max(z, 0.01), -u_p0.z, u_p0.z);
+        float coc = clamp(u_p0.y * dof_off(z, focus, hz) / max(z, 0.01), -u_p0.z, u_p0.z);
         float blades = u_p0.w;
         float boost = u_p1.x;
         vec3 acc = vec3(0.0);
@@ -902,7 +907,7 @@ void main() {
             vec2 off = vec2(cos(a), sin(a)) * rr * maxr;
             vec2 suv = v_uv + off * u_texel;
             float zs = lin_depth(suv);
-            float cs = clamp(u_p0.y * (zs - focus) / max(zs, 0.01), -u_p0.z, u_p0.z);
+            float cs = clamp(u_p0.y * dof_off(zs, focus, hz) / max(zs, 0.01), -u_p0.z, u_p0.z);
             float dist = rr * maxr;
             // a sample contributes if its own blur reaches this pixel; nearer blur spills over focus
             float reach = (zs < z) ? abs(cs) : min(abs(cs), abs(coc));

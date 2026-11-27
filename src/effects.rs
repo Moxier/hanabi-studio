@@ -322,6 +322,7 @@ impl NodeKind {
                     ch("Focus bone", &[], 0, "The bone to keep sharp (Auto: head, neck or centre)"),
                     fl("Focus offset", -20.0, 20.0, 0.0, "Move the focus in front of (−) or behind (+) the point"),
                     ch("Lens", &["From camera", "Manual"], 0, "From camera: the focal length follows the camera's field of view"),
+                    fl("Sharp zone", 0.0, 30.0, 4.0, "Depth around the focus that stays fully sharp"),
                 ],
             ),
             LightShafts => (
@@ -483,6 +484,7 @@ impl Node {
             if self.kind == NodeKind::DepthOfField {
                 if let Some(v) = match p.name {
                     "Lens" => Some(PVal::I(1)),
+                    "Sharp zone" => Some(PVal::F(0.0)),
                     _ => None,
                 } {
                     self.values.push(v);
