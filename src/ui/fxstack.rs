@@ -135,6 +135,7 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
     }
     changed |= param_row(ui, node, pidx(node, "Focus offset"), fixes);
     changed |= param_row(ui, node, pidx(node, "Sharp zone"), fixes);
+    changed |= param_row(ui, node, pidx(node, "Focus pull"), fixes);
     changed |= param_row(ui, node, pidx(node, "F-stop"), fixes);
     ui.horizontal(|ui| {
         changed |= param_row(ui, node, pidx(node, "Lens"), fixes);

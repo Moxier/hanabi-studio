@@ -323,6 +323,7 @@ impl NodeKind {
                     fl("Focus offset", -20.0, 20.0, 0.0, "Move the focus in front of (−) or behind (+) the point"),
                     ch("Lens", &["From camera", "Manual"], 0, "From camera: the focal length follows the camera's field of view"),
                     fl("Sharp zone", 0.0, 30.0, 4.0, "Depth around the focus that stays fully sharp"),
+                    fl("Focus pull", 0.0, 20.0, 0.0, "Frames the focus takes to follow (snaps at camera cuts)"),
                 ],
             ),
             LightShafts => (

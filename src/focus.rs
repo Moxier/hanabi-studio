@@ -30,6 +30,8 @@ pub struct Dof {
     pub lens_from_camera: bool,
     /// Depth around the focus with no blur at all.
     pub sharp_zone: f32,
+    /// Frames the focus takes to follow its point (0 = at once).
+    pub pull: f32,
 }
 
 /// Focal length (mm) that gives a vertical field of view (degrees) on a 24 mm-high sensor.
@@ -67,6 +69,7 @@ impl Dof {
             // an old node (no Lens setting yet) used the manual lens
             lens_from_camera: node.values.len() > 10 && node.i("Lens") == 0,
             sharp_zone: if node.values.len() > 11 { node.f("Sharp zone").max(0.0) } else { 0.0 },
+            pull: node.f("Focus pull").max(0.0),
         }
     }
 }
@@ -138,7 +141,50 @@ pub fn target_at(scene: &Scene, d: &Dof, frame: u32) -> f32 {
     }
 }
 
-/// The focus distance to use this frame.
+/// First frames of the camera's shots (after cuts); empty when the camera isn't keyed.
+fn shot_starts(scene: &Scene) -> Vec<usize> {
+    if !scene.camera_follows_motion || scene.camera_motion.camera.is_empty() {
+        return Vec::new();
+    }
+    crate::modifiers::shot_starts(&crate::keyfit::camera_cuts(&scene.camera_motion.camera))
+}
+
+/// The frame a shot containing `frame` starts at.
+fn shot_start(starts: &[usize], frame: i64) -> i64 {
+    starts.iter().map(|&s| s as i64).filter(|&s| s <= frame).max().unwrap_or(0)
+}
+
+/// Focus pulled over the last `n` frames of the shot: a weighted average of where focus should
+/// be (recent frames count more), so it follows a move over about `n` frames. Only frames of
+/// the same shot count, so it snaps at a camera cut.
+pub fn pulled_at(scene: &Scene, d: &Dof, frame: i64, n: usize, start: i64) -> f32 {
+    let (mut sum, mut wsum) = (0.0f32, 0.0f32);
+    for i in 0..=n as i64 {
+        let f = frame - i;
+        if f < start.max(0) {
+            break;
+        }
+        let w = (n as i64 + 1 - i) as f32;
+        sum += w * target_at(scene, d, f as u32);
+        wsum += w;
+    }
+    if wsum > 0.0 { sum / wsum } else { target_at(scene, d, frame.max(0) as u32) }
+}
+
+/// The focus distance to use this frame. Worked out from the frame number only (a video render
+/// gets the same focus as the viewport).
 pub fn focus_distance(scene: &Scene, d: &Dof, view: &Mat4) -> f32 {
-    (target_now(scene, d, view) + d.offset).max(0.5)
+    let n = d.pull.round() as usize;
+    let raw = if n == 0 || d.mode == FocusMode::Fixed {
+        target_now(scene, d, view)
+    } else {
+        let f = scene.frame.max(0.0);
+        let a = f.floor() as i64;
+        let t = f - a as f32;
+        let starts = shot_starts(scene);
+        let sa = shot_start(&starts, a);
+        let pa = pulled_at(scene, d, a, n, sa);
+        if t > 1e-4 && shot_start(&starts, a + 1) == sa { pa + (pulled_at(scene, d, a + 1, n, sa) - pa) * t } else { pa }
+    };
+    (raw + d.offset).max(0.5)
 }
