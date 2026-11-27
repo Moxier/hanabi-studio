@@ -1622,8 +1622,9 @@ impl Renderer {
                 p.tex(gl, "u_depth", 2, depth);
                 p.v2(gl, "u_texel", texel);
                 p.f(gl, "u_time", fp.time);
-                p.f(gl, "u_near", 0.5);
-                p.f(gl, "u_far", 4000.0);
+                p.f(gl, "u_near", NEAR);
+                p.f(gl, "u_far", FAR);
+                p.i(gl, "u_ortho", scene.camera.ortho as i32);
                 p.m4(gl, "u_inv_proj", &inv_proj);
                 p.m4(gl, "u_proj", &proj);
                 p.m4(gl, "u_view", &view);

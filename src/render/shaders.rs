@@ -808,6 +808,7 @@ uniform vec2 u_texel;
 uniform float u_time;
 uniform float u_near;
 uniform float u_far;
+uniform int u_ortho;
 uniform mat4 u_inv_proj;
 uniform mat4 u_proj;
 uniform mat4 u_view;
@@ -817,8 +818,11 @@ uniform sampler2D u_gbuf;
 uniform int u_has_gbuf;
 out vec4 o;
 
+// view-space depth: perspective depth is non-linear, an orthographic camera's is linear
 float lin_depth(vec2 uv) {
-    float d = texture(u_depth, uv).r * 2.0 - 1.0;
+    float d01 = texture(u_depth, uv).r;
+    if (u_ortho == 1) return u_near + d01 * (u_far - u_near);
+    float d = d01 * 2.0 - 1.0;
     return 2.0 * u_near * u_far / (u_far + u_near - d * (u_far - u_near));
 }
 // how far a depth lies outside the sharp zone around the focus (signed: near < 0 < far)
