@@ -845,7 +845,7 @@ impl App {
         let mut target: Option<usize> = None;
         let (nu, nr) = (self.undo.len(), self.redo.len());
         egui::Window::new("Undo history").open(&mut open).default_width(300.0).default_height(360.0).show(ctx, |ui| {
-            ui.label(RichText::new("Click a step to go back or forward to it. Animation edits only (keys, markers, beat grid); physics tweaks have their own undo in the Physics window.").size(11.0).color(theme::TEXT_DIM));
+            theme::hint(ui, "Click a step to go back or forward to it. Animation edits only (keys, markers, beat grid); physics tweaks have their own undo in the Physics window.");
             ui.label(RichText::new(format!("{} step(s){}", nu + nr, if nr > 0 { format!(" · {nr} undone (grey)") } else { String::new() })).size(11.0));
             ui.separator();
             let ago = |t: std::time::Instant| {
@@ -2012,7 +2012,7 @@ impl App {
                         }
                         ui.label(RichText::new(format!("{:.0} fps", self.fps)).size(12.0).color(theme::TEXT_DIM).monospace());
                         // the GPU line only when it fits (narrow windows keep the tabs clear)
-                        if let Some(r) = self.renderer.as_ref().filter(|_| ui.available_width() > 250.0) {
+                        if let Some(r) = self.renderer.as_ref().filter(|_| self.prefs.show_timings && ui.available_width() > 250.0) {
                             ui.label(RichText::new(format!("{:.1} ms GPU · {} draws · {}k tris", r.stats.gpu_ms, r.stats.draw_calls, r.stats.triangles / 1000)).size(11.5).color(theme::TEXT_DIM));
                         }
                     });

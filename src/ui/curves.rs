@@ -67,7 +67,7 @@ impl App {
                 None => Vec::new(),
             };
             if names.is_empty() {
-                ui.label(RichText::new("Curves of the selected bones").size(11.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new("No bone selected · pick bones to see their curves").size(11.5).color(theme::TEXT_DIM));
             } else {
                 let more = bones.len().saturating_sub(MAX_BONES);
                 let mut t = names.join(", ");
@@ -91,7 +91,7 @@ impl App {
                     }
                 });
             }
-            ui.label(RichText::new("Drag a key: sideways = frame, up / down = value. Shift: no snapping.").size(10.5).color(theme::TEXT_DIM));
+            theme::hint(ui, "Drag a key: sideways = frame, up / down = value. Shift: no snapping.");
         })(&mut col);
 
         // ── plot background: beats, markers
@@ -259,6 +259,8 @@ impl App {
         let resp = ui.interact(plot, ui.scope_id().with("curves_plot"), Sense::click_and_drag());
         if let Some(h) = &hover {
             resp.clone().on_hover_text(format!("{} · {} · frame {}", h.0, CH_NAMES[h.2], h.1));
+        } else {
+            resp.clone().on_hover_text("Drag a key: sideways = frame, up/down = value · Shift: no snapping");
         }
         let mods = ui.input(|i| i.modifiers);
         if resp.clicked() {
@@ -410,7 +412,7 @@ impl App {
                     }
                 });
             }
-            ui.label(RichText::new("Drag a key: up/down = value, sideways = frame. Select a key for its curve handles.").size(10.5).color(theme::TEXT_DIM));
+            theme::hint(ui, "Drag a key: up/down = value, sideways = frame. Select a key for its curve handles.");
         })(&mut col);
         let pp = ui.painter_at(plot);
         for &(x, bar) in grid {
@@ -591,6 +593,8 @@ impl App {
         } else if let Some(h) = hover_key {
             let shared = if (3..6).contains(&h.1) { " (uses the Rotation curve, shared by all 3 axes)" } else { "" };
             resp.clone().on_hover_text(format!("Camera · {} · frame {}{shared}", CAM_NAMES[h.1], h.0));
+        } else {
+            resp.clone().on_hover_text("Drag a key: up/down = value, sideways = frame · select a key for its handles");
         }
         let mods = ui.input(|i| i.modifiers);
         if resp.clicked() {

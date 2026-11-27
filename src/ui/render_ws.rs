@@ -205,33 +205,25 @@ impl App {
         });
 
         // ── Video frame rate
-        theme::section(ui, "Video frame rate");
+        theme::section_tip(ui, "Video frame rate", &format!("Frames per second of the video · the animation's own rate ({anim_fps} fps) is on the timeline"));
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 for v in [24.0, 30.0, 60.0] {
-                    let label = format!("{v} fps");
-                    if ui.add(egui::Button::selectable(s.fps == v, RichText::new(label).size(13.0)).min_size(vec2(70.0, 26.0))).clicked() {
+                    let label = if (v - anim_fps).abs() < 0.01 { format!("{v} fps (= animation)") } else { format!("{v} fps") };
+                    let tip = if (v - anim_fps).abs() < 0.01 {
+                        "One video frame for every animation frame".to_string()
+                    } else if v > anim_fps {
+                        format!("Smoother: frames between the {anim_fps} fps keys are calculated")
+                    } else {
+                        format!("Fewer frames than the {anim_fps} fps animation; same speed and length")
+                    };
+                    if ui.add(egui::Button::selectable(s.fps == v, RichText::new(label).size(13.0)).min_size(vec2(70.0, 26.0))).on_hover_text(tip).clicked() {
                         s.fps = v;
                     }
                 }
             });
-            let (icon, text) = if (s.fps - anim_fps).abs() < 0.01 {
-                ("=", format!("Same as your animation ({anim_fps} fps): one video frame for every animation frame."))
-            } else if s.fps > anim_fps {
-                ("↑", format!("Smoother than the animation. It's keyed at {anim_fps} fps, and the frames in between (motion, camera, physics) are calculated, so the speed and length stay the same."))
-            } else {
-                ("↓", format!("Fewer frames than the animation ({anim_fps} fps): some are skipped, but the speed and length stay the same."))
-            };
-            egui::Frame::new().fill(theme::BG1).corner_radius(egui::CornerRadius::same(5)).inner_margin(egui::Margin::same(7)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_top(|ui| {
-                    ui.label(RichText::new(icon).strong().color(theme::ACCENT2));
-                    ui.add(egui::Label::new(RichText::new(text).size(11.0)).wrap());
-                });
-            });
             ui.label(RichText::new(format!("→ {} video frames", s.video_frames())).size(11.0).color(theme::TEXT_DIM));
-            ui.label(RichText::new(format!("The animation's own rate ({anim_fps} fps) is set on the timeline; keep it at 30 for VMD dances.")).size(10.5).color(theme::TEXT_DIM));
         });
 
         // ── Output
@@ -247,15 +239,14 @@ impl App {
                 let enabled = f == OutFormat::PngSequence || has_ff;
                 ui.add_enabled_ui(enabled, |ui| {
                     ui.horizontal(|ui| {
-                        if ui.radio(s.format == f, f.label()).clicked() {
+                        if ui.radio(s.format == f, f.label()).on_hover_text(what).clicked() {
                             set_format(s, f);
                         }
                     });
-                    ui.label(RichText::new(format!("      {what}")).size(10.5).color(theme::TEXT_DIM));
                 });
             }
             if !has_ff {
-                ui.label(RichText::new("Video files need the free program ffmpeg. PNG frames work now.").size(11.0).color(theme::KEY));
+                ui.label(RichText::new("Video files need ffmpeg · PNG frames work now").size(11.0).color(theme::KEY));
             }
             if matches!(s.format, OutFormat::Mp4 | OutFormat::WebM) {
                 ui.add_space(4.0);
@@ -281,7 +272,7 @@ impl App {
             if !has_song {
                 ui.label(RichText::new("No song in this project.").size(10.5).color(theme::TEXT_DIM));
             } else if song_muted {
-                ui.label(RichText::new("The song is muted (Scene → Audio), so it's left out.").size(10.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new("Song muted · left out of the video").size(10.5).color(theme::TEXT_DIM));
             }
             ui.add_space(4.0);
             ui.label(RichText::new(if s.format == OutFormat::PngSequence { "Folder" } else { "File" }).size(11.0).color(theme::TEXT_DIM));
@@ -304,8 +295,7 @@ impl App {
             self.show_video_help = true;
         }
 
-        ui.add_space(8.0);
-        ui.label(RichText::new("Frames are drawn on the GPU as fast as possible (not in real time), with physics stepped once per video frame, so the result matches playback.").size(10.5).color(theme::TEXT_DIM));
+        theme::hint(ui, "Frames are drawn on the GPU as fast as possible (not in real time), with physics stepped once per video frame, so the result matches playback.");
         self.apply_value_fixes(fixes);
     }
 
@@ -332,7 +322,7 @@ impl App {
         let can_render = !busy && self.renderer.is_some() && (s.format == OutFormat::PngSequence || has_ff);
         ui.add_enabled_ui(can_render, |ui| {
             let b = egui::Button::new((crate::ui::icons::img(crate::ui::icons::WS_RENDER, 18.0, Color32::WHITE), RichText::new("Render animation").size(15.0).color(Color32::WHITE))).fill(theme::ACCENT).min_size(vec2(ui.available_width(), 36.0));
-            if ui.add(b).clicked() {
+            if ui.add(b).on_hover_text("Draws every frame on the GPU, physics stepped per frame, so it matches playback").clicked() {
                 self.start_render_job();
             }
         });

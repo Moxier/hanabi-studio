@@ -17,7 +17,7 @@ const ROWS: [&[&str]; 7] = [
     &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead"],
     &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom"],
     &["ffmpeg location", "Render folder for new projects"],
-    &["AI connection (MCP)", "MCP port", "Config folder", "Export / import"],
+    &["AI connection (MCP)", "MCP port", "Show timings", "Config folder", "Export / import"],
     &[],
 ];
 
@@ -56,9 +56,6 @@ impl App {
                 if !self.prefs_search.is_empty() && ui.small_button("Clear").on_hover_text("Show all settings again (no shortcut)").clicked() {
                     self.prefs_search.clear();
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("Changes apply at once and are saved for you.").size(11.0).color(theme::TEXT_DIM));
-                });
             });
             ui.separator();
             let q = self.prefs_search.trim().to_lowercase();
@@ -141,6 +138,7 @@ impl App {
             5 => {
                 p.mcp_enabled = d.mcp_enabled;
                 p.mcp_port = d.mcp_port;
+                p.show_timings = d.show_timings;
             }
             _ => {}
         }
@@ -261,8 +259,7 @@ impl App {
                                 let label = if v == 30.0 { "30 fps (VMD standard)".to_string() } else { format!("{v} fps") };
                                 ui.selectable_value(&mut self.prefs.new_project_fps, v, label);
                             }
-                        });
-                        ui.label(RichText::new("a project's own rate wins when you open it").size(11.0).color(theme::TEXT_DIM));
+                        }).response.on_hover_text("Frame rate for new projects · a project keeps its own rate when opened");
                     });
                 }
                 if show("Snap dragged keys") {
@@ -388,7 +385,15 @@ impl App {
                     });
                 }
                 if restart && (show("AI connection (MCP)") || show("MCP port")) {
-                    ui.label(RichText::new("Restart Hanabi Studio to use the new AI connection setting.").size(11.0).color(theme::KEY));
+                    ui.label(RichText::new("Restart to use the new AI connection setting").size(11.0).color(theme::KEY));
+                }
+                if show("Show timings") {
+                    ui.horizontal(|ui| {
+                        if let Some(v) = theme::value_label(ui, "Show timings", NAME_W, self.prefs.show_timings, d.show_timings) {
+                            self.prefs.show_timings = v;
+                        }
+                        ui.checkbox(&mut self.prefs.show_timings, "").on_hover_text("GPU time, draw calls and how long modifiers take, in the panels");
+                    });
                 }
                 if show("Config folder") {
                     ui.horizontal(|ui| {
@@ -430,7 +435,7 @@ impl App {
             }
             // ── Shortcuts (read-only for now)
             _ => {
-                ui.label(RichText::new("Changing keys comes later.").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("Shortcuts can't be changed yet").size(11.0).color(theme::TEXT_DIM));
                 egui::Grid::new("pref_keys").striped(true).show(ui, |ui| {
                     for &(k, dsc) in crate::app::SHORTCUTS.iter().filter(|(k, dsc)| matches(q, k) || matches(q, dsc)) {
                         ui.label(RichText::new(k).monospace().color(theme::KEY));

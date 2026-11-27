@@ -52,8 +52,8 @@ impl App {
                 });
             });
         }
-        ui.label(RichText::new("Materials matter most with the Realistic look; special kinds (glass, water, fur…) work in every look.").size(10.5).color(theme::TEXT_DIM));
-        theme::section(ui, "Parts (materials)");
+        theme::hint(ui, "Materials matter most with the Realistic look; special kinds (glass, water, fur…) work in every look.");
+        theme::section_tip(ui, "Parts (materials)", "What each part is made of · matters most with the Realistic look");
         let models: Vec<(usize, String, Vec<String>)> = self
             .scene
             .models
@@ -62,7 +62,7 @@ impl App {
             .map(|(i, m)| (i, m.name().to_string(), m.data.materials.iter().map(|x| x.name.clone()).collect()))
             .collect();
         if models.is_empty() {
-            ui.label(RichText::new("Load a model to edit its materials.").color(theme::TEXT_DIM));
+            ui.label(RichText::new("No model loaded · add one in Animation").color(theme::TEXT_DIM));
         }
         for (mi, mname, mats) in models {
             egui::CollapsingHeader::new(RichText::new(&mname).strong()).id_salt(("mlist", mi)).default_open(true).show(ui, |ui| {
@@ -90,7 +90,7 @@ impl App {
     pub fn material_editor(&mut self, ui: &mut egui::Ui) {
         let Some(name) = self.selected_material_name() else {
             theme::section(ui, "Material");
-            ui.label(RichText::new("Pick a part on the left to edit what it's made of.").color(theme::TEXT_DIM));
+            ui.label(RichText::new("No part selected · pick one on the left").color(theme::TEXT_DIM));
             return;
         };
         theme::section(ui, "Material");
@@ -146,7 +146,7 @@ impl App {
             });
         });
 
-        theme::section(ui, "Your texture maps");
+        theme::section_tip(ui, "Your texture maps", "Your own maps, laid out on the model's own texture layout (UVs)");
         theme::card(ui, |ui| {
             let mut row = |ui: &mut egui::Ui, label: &str, tip: &str, slot: &mut Option<String>| {
                 ui.horizontal(|ui| {
@@ -185,7 +185,7 @@ impl App {
                 ui.add(egui::Slider::new(&mut fx.uv_scale, 0.1..=20.0).logarithmic(true));
                 vlabel!(ui, fixes, "Map tiling", 0.0, fx.uv_scale, md.uv_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.uv_scale));
             });
-            ui.label(RichText::new("Maps use the model's own texture layout (UVs).").size(10.5).color(theme::TEXT_DIM));
+            theme::hint(ui, "Maps use the model's own texture layout (UVs).");
         });
 
         match fx.special {
@@ -256,7 +256,7 @@ impl App {
             }
             Special::Glow => {}
         }
-        theme::section(ui, "Glow / luminous");
+        theme::section_tip(ui, "Glow / luminous", "A part that gives light · its glow spreads with Bloom (Camera & Screen)");
         theme::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.color_edit_button_rgb(&mut fx.emissive_color);
@@ -272,14 +272,14 @@ impl App {
                     vlabel!(ui, fixes, "Light reach", 0.0, fx.light_range, md.light_range, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.light_range));
                 });
             }
-            ui.label(RichText::new("Bright glow spreads with a Bloom effect in Camera & Screen.").size(10.5).color(theme::TEXT_DIM));
+            theme::hint(ui, "Bright glow spreads with a Bloom effect in Camera & Screen.");
         });
 
         theme::section(ui, "Build it yourself");
         theme::card(ui, |ui| {
             if fx.graph.is_none() {
-                ui.label(RichText::new("Open a node editor to wire textures, colours, noise and maths into this material.").size(11.0));
-                if ui.button("Open in node editor").clicked() {
+                theme::hint(ui, "Open a node editor to wire textures, colours, noise and maths into this material.");
+                if ui.button("Open in node editor").on_hover_text("Wire textures, colours, noise and maths into this material (no shortcut)").clicked() {
                     fx.graph = Some(MatGraph::starter());
                     self.mat_nodes_open = true;
                 }
@@ -308,7 +308,7 @@ impl App {
                         let info = n.kind.info();
                         ui.separator();
                         ui.label(RichText::new(info.title).strong());
-                        ui.label(RichText::new(info.about).size(10.5).color(theme::TEXT_DIM));
+                        theme::hint(ui, info.about);
                         for (i, (pn, mn, mx, dv)) in info.params.iter().enumerate() {
                             ui.horizontal(|ui| {
                                 ui.add(egui::Slider::new(&mut n.f[i], *mn..=*mx));
@@ -427,7 +427,6 @@ impl App {
             x += gs;
         }
         painter.text(rect.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, format!("Material nodes · {name}"), egui::FontId::proportional(12.0), theme::TEXT_DIM);
-        painter.text(rect.right_top() + vec2(-10.0, 8.0), egui::Align2::RIGHT_TOP, "drag outputs to inputs · right-click: add node · middle-drag: pan · wheel: zoom", egui::FontId::proportional(11.0), theme::TEXT_DIM);
         let to_screen = |p: [f32; 2]| pos2(origin.x + p[0] * z, origin.y + p[1] * z);
         struct G {
             id: u32,

@@ -149,9 +149,44 @@ pub fn section_with_note(ui: &mut egui::Ui, title: &str, note: Option<(&str, Col
     ui.add_space(6.0);
 }
 
+/// A beginner's hint sentence (how-to or a description) under a section. Panels show state,
+/// not instructions, so this draws nothing unless hints are switched on.
+pub fn hint(ui: &mut egui::Ui, text: &str) {
+    if !HINTS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    ui.label(egui::RichText::new(text).size(10.5).color(TEXT_DIM));
+}
+
+/// A description cut to one tooltip line: its first sentence, at most about 80 characters.
+pub fn one_line(text: &str) -> String {
+    let first = text.split_inclusive(". ").next().unwrap_or(text).trim().trim_end_matches('.');
+    if first.chars().count() <= 80 {
+        return first.to_string();
+    }
+    let cut: String = first.chars().take(78).collect();
+    let cut = cut.rsplit_once(' ').map(|(a, _)| a).unwrap_or(&cut).trim_end_matches([',', ';', ':', '—', '-', ' ']);
+    format!("{cut}…")
+}
+
+/// Whether `hint` draws (set once per frame from the preferences).
+pub static HINTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A plain section header whose title explains itself on hover (one line).
+pub fn section_tip(ui: &mut egui::Ui, title: &str, tip: &str) {
+    ui.add_space(12.0);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 15.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.text(r.left_center(), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(10.5), TEXT_DIM);
+    let y = r.bottom() + 2.5;
+    p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
+    ui.add_space(6.0);
+    resp.on_hover_text(tip);
+}
+
 /// A section header that folds its section: chevron, title and an optional note on the right.
 /// Returns the header's response (clicked = toggle).
-pub fn fold_header(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>, open: bool) -> egui::Response {
+pub fn fold_header(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>, open: bool, tip: Option<&str>) -> egui::Response {
     ui.add_space(10.0);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::click());
     let hovered = resp.hovered();
@@ -169,7 +204,11 @@ pub fn fold_header(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>
     let y = r.bottom() + 2.0;
     p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
     ui.add_space(if open { 6.0 } else { 2.0 });
-    resp.on_hover_text(if open { "Click to fold this section · Alt+click: fold every section in this tab" } else { "Click to open this section · Alt+click: open every section in this tab" })
+    let how = if open { "Click: fold · Alt+click: fold all in this tab" } else { "Click: open · Alt+click: open all in this tab" };
+    match tip {
+        Some(t) => resp.on_hover_text(format!("{t}\n{how}")),
+        None => resp.on_hover_text(how),
+    }
 }
 
 /// Width of value labels in the inspector, so every row lines up.

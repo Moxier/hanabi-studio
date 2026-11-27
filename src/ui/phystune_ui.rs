@@ -157,7 +157,6 @@ impl App {
                 egui::Frame::new().fill(Color32::from_rgb(55, 45, 25)).stroke(egui::Stroke::new(1.0, theme::KEY)).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.add(egui::Label::new(RichText::new(format!("⚠ Part of a skirt or hair turned over and stayed there (frame {:.0}): {}", self.scene.frame, parts.join(", "))).color(Color32::from_rgb(255, 225, 160))).selectable(true));
-                    ui.label(RichText::new("Usually the legs or arms push it up. In Parts, try “no collision” with the legs' group for the upper rows, or let the joints swing further.").size(10.5).color(theme::TEXT_DIM));
                     ui.horizontal(|ui| {
                         if ui.button("⟲ Reset to animation pose").clicked() {
                             self.scene.force_reset_physics();
@@ -405,7 +404,7 @@ impl App {
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             if n_tweaks == 0 {
-                ui.label(RichText::new("Using the model's own physics. Changes you make here are saved with the project; the model file is never changed.").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("Using the model's own physics").size(11.0).color(theme::TEXT_DIM)).on_hover_text("Changes are saved with the project; the model file is never changed");
             } else {
                 ui.label(RichText::new(format!("{n_tweaks} part(s) changed · saved with the project")).size(11.5).color(theme::KEY));
             }
@@ -468,7 +467,7 @@ impl App {
                 }
             });
             if key.is_none() {
-                ui.label(RichText::new("This model wasn't loaded from a file, so it can't have a library preset (its tweaks are still saved with the project).").size(10.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new("No library preset (not loaded from a file)").size(10.5).color(theme::TEXT_DIM)).on_hover_text("Its tweaks are still saved with the project");
             }
         });
         // List
@@ -495,7 +494,7 @@ impl App {
                     let sel = self.phys_sel == Some((cur_id, false, i));
                     let tweaked = m.phys_tweaks.bodies.contains_key(&i);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("●").color(mode_color(rb.mode)).size(10.0));
+                        ui.label(RichText::new("●").color(mode_color(rb.mode)).size(10.0)).on_hover_text(mode_name(rb.mode));
                         if ui.selectable_label(sel, format!("{}{}", rb.name, if tweaked { "  •" } else { "" })).clicked() {
                             pick = Some((cur_id, false, i));
                         }
@@ -517,13 +516,13 @@ impl App {
         if let Some(p) = pick {
             self.phys_sel = Some(p);
         }
-        ui.label(RichText::new("● physics   ● follows its bone   ● physics + bone position   • changed").size(10.0).color(theme::TEXT_DIM));
+        theme::hint(ui, "● physics   ● follows its bone   ● physics + bone position   • changed");
         ui.separator();
         match self.phys_sel {
             Some((id, false, i)) if id == cur_id && i < self.scene.models[mi].data.rigid_bodies.len() => self.body_editor(ui, mi, i),
             Some((id, true, i)) if id == cur_id && i < self.scene.models[mi].data.joints.len() => self.joint_editor(ui, mi, i),
             _ => {
-                ui.label(RichText::new("Pick a part above to edit it. The selected part is outlined in white in the view.").color(theme::TEXT_DIM));
+                ui.label(RichText::new("No part selected · pick one above").color(theme::TEXT_DIM));
             }
         }
     }
@@ -646,7 +645,7 @@ impl App {
                 changed = true;
             }
         });
-        ui.label(RichText::new("Collides with groups (click to switch off: “no collision with X”)").size(10.5).color(theme::TEXT_DIM));
+        ui.label(RichText::new("Collides with groups").size(10.5).color(theme::TEXT_DIM)).on_hover_text("Click a group to switch it off (“no collision with X”)");
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             for g in 0..16u16 {
@@ -740,7 +739,7 @@ impl App {
         let mut changed = false;
         ui.label(RichText::new(&j.name).strong().size(14.0));
         ui.label(RichText::new(format!("joins {a_name} ↔ {b_name}")).size(10.5).color(theme::TEXT_DIM));
-        ui.label(RichText::new("Same min and max locks an axis; min bigger than max leaves it free.").size(10.5).color(theme::TEXT_DIM));
+        theme::hint(ui, "Same min and max locks an axis; min bigger than max leaves it free.");
         // value names reset to the model's own value (turn limits shown in degrees)
         let j0 = base.clone().unwrap_or_else(|| orig.clone());
         let deg = |v: Vec3| Vec3::new(v.x.to_degrees(), v.y.to_degrees(), v.z.to_degrees());

@@ -258,7 +258,7 @@ impl App {
                     }
                     ui.checkbox(&mut node.enabled, "");
                     let title = RichText::new(info.title).strong().color(if node.enabled { Color32::WHITE } else { theme::TEXT_DIM });
-                    if ui.add(egui::Label::new(title).sense(egui::Sense::click())).on_hover_text(info.about).clicked() {
+                    if ui.add(egui::Label::new(title).sense(egui::Sense::click())).on_hover_text(theme::one_line(info.about)).clicked() {
                         state.toggle(ui);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -276,7 +276,7 @@ impl App {
                     });
                 });
                 state.show_body_unindented(ui, |ui| {
-                    ui.label(RichText::new(info.about).size(10.5).color(theme::TEXT_DIM));
+                    theme::hint(ui, info.about);
                     if node_params(ui, node, &mut fixes) && action.is_none() {
                         action = Some(FxAction::Edited);
                     }
@@ -314,7 +314,7 @@ impl App {
                 .filter(|id| !matches!(self.graph.node(*id).map(|n| n.kind), Some(NodeKind::ShadingStyle) | Some(NodeKind::RayLighting) | Some(NodeKind::Sky)))
                 .collect();
             if fx.is_empty() {
-                ui.label(RichText::new("Nothing on stage yet — add particles, light beams, water or a mirror floor above.").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("Nothing on stage yet · add an effect above").size(11.0).color(theme::TEXT_DIM));
             }
             for id in &fx {
                 if let Some(a) = self.fx_row(ui, *id, None) {
@@ -323,7 +323,7 @@ impl App {
                 ui.add_space(2.0);
             }
         } else {
-            theme::section(ui, "Camera & screen effects (top runs first)");
+            theme::section_tip(ui, "Camera & screen effects (top runs first)", "Built-in GPU effects (MME effect files are not supported)");
             ui.horizontal(|ui| {
                 ui.menu_button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), "Add effect"), |ui| {
                     let mut cats: Vec<&str> = Vec::new();
@@ -427,7 +427,7 @@ impl App {
                 }
             });
             if chain.is_empty() {
-                ui.label(RichText::new("None — add depth of field, bloom, tone map, reflections… with Add effect.").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("No screen effects yet · use Add effect").size(11.0).color(theme::TEXT_DIM));
             }
             let n = chain.len();
             for (i, id) in chain.iter().enumerate() {
@@ -438,24 +438,23 @@ impl App {
             }
             let side = self.graph.nodes.iter().filter(|nd| nd.kind != NodeKind::SceneRender && nd.kind.info().output == Some(Socket::Image) && !chain.contains(&nd.id)).count();
             if side > 0 {
-                ui.label(RichText::new(format!("{side} more effect(s) sit on side branches — open the node graph to see them.")).size(10.5).color(theme::KEY));
+                ui.label(RichText::new(format!("{side} more on side branches · see the node graph")).size(10.5).color(theme::KEY));
             }
         }
         self.apply_fx_actions(actions, &chain);
         ui.add_space(8.0);
-        if let Some(r) = &self.renderer {
+        if let Some(r) = self.renderer.as_ref().filter(|_| self.prefs.show_timings) {
             ui.label(RichText::new(format!("{:.2} ms per frame · {} draw calls · {} particles", r.stats.gpu_ms, r.stats.draw_calls, r.stats.particles)).size(10.5).color(theme::TEXT_DIM));
         }
-        ui.label(RichText::new("Built-in GPU effects only; MME effect files are not supported.").size(10.5).color(theme::TEXT_DIM));
     }
 
     /// Per-model look and per-material type, the way effects are assigned to objects.
     pub fn assign_looks(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, "Assign looks");
-        ui.label(RichText::new("Give each model its own look. Materials say what each part is made of (used by the Realistic look).").size(11.0).color(theme::TEXT_DIM));
+        theme::section_tip(ui, "Assign looks", "Give each model its own look");
+        theme::hint(ui, "Give each model its own look. Materials say what each part is made of (used by the Realistic look).");
         let names: Vec<String> = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| m.name().to_string()).collect();
         if names.is_empty() {
-            ui.label(RichText::new("Load a model to assign looks.").color(theme::TEXT_DIM));
+            ui.label(RichText::new("No model loaded · add one in Animation").color(theme::TEXT_DIM));
         }
         for name in &names {
             theme::card(ui, |ui| {

@@ -232,12 +232,17 @@ impl App {
     /// A foldable section header in the right panel (`id` names it in ui-state.json). Returns
     /// whether the section is open. Alt+click folds or opens every section of the current tab.
     pub fn fold(&mut self, ui: &mut egui::Ui, id: &str, title: &str, note: Option<(&str, Color32)>, default_open: bool) -> bool {
+        self.fold_tip(ui, id, title, note, default_open, None)
+    }
+
+    /// `fold` with a one-line description of the section on its header's tooltip.
+    pub fn fold_tip(&mut self, ui: &mut egui::Ui, id: &str, title: &str, note: Option<(&str, Color32)>, default_open: bool, tip: Option<&str>) -> bool {
         let open = self.sections_open.get(id).copied().unwrap_or(default_open);
         let ids = self.fold_ids.entry(self.fold_scope.clone()).or_default();
         if !ids.iter().any(|i| i == id) {
             ids.push(id.to_string());
         }
-        let r = theme::fold_header(ui, title, note, open);
+        let r = theme::fold_header(ui, title, note, open, tip);
         if r.clicked() {
             let to = !open;
             if ui.input(|i| i.modifiers.alt) {
@@ -283,7 +288,7 @@ impl App {
     /// Nothing selected: the stage and physics for the whole scene.
     fn scene_tab(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.label(RichText::new("Nothing selected. Pick a model, Camera & Light or the song in the Scene list.").size(11.0).color(theme::TEXT_DIM));
+        ui.label(RichText::new("Nothing selected · pick something in the Scene list").size(11.0).color(theme::TEXT_DIM));
         self.stage_section(ui);
         if !self.fold(ui, "scene.physics", "Physics", None, true) {
             return;

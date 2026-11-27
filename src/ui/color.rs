@@ -177,7 +177,7 @@ impl App {
     }
 
     fn grade_side(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, "Grading");
+        theme::section_tip(ui, "Grading", "The last step for every frame, in the view and in final renders");
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.grade.enabled, "Enabled");
             ui.checkbox(&mut self.grade.split_compare, "Before / after split");
@@ -185,7 +185,7 @@ impl App {
         if ui.button("Reset all").clicked() {
             self.grade = ColorGrade { split_compare: self.grade.split_compare, ..Default::default() };
         }
-        theme::section(ui, "Scopes");
+        theme::section_tip(ui, "Scopes", "RGB histogram of the graded picture");
         theme::card(ui, |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 110.0), Sense::hover());
             let p = ui.painter_at(rect);
@@ -205,7 +205,6 @@ impl App {
                 }
                 p.add(mesh);
             }
-            ui.label(RichText::new("RGB histogram of the graded picture").size(10.5).color(theme::TEXT_DIM));
         });
         theme::section(ui, "Look");
         theme::card(ui, |ui| {
@@ -264,8 +263,8 @@ impl App {
                     }
                 }
                 None => {
-                    ui.label(RichText::new("Apply a colour look-up table from a grading app or LUT pack. It's applied after the controls above, in the view and in renders.").size(11.0).color(theme::TEXT_DIM));
-                    if ui.button("Load LUT (.cube)…").clicked() {
+                    theme::hint(ui, "Apply a colour look-up table from a grading app or LUT pack. It's applied after the controls above, in the view and in renders.");
+                    if ui.button("Load LUT (.cube)…").on_hover_text("A colour table from a grading app, applied after the controls above (no shortcut)").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Colour LUT", &["cube", "CUBE"]).pick_file() {
                             self.grade.lut = Some(p);
                             self.grade.lut_strength = 1.0;
@@ -273,7 +272,6 @@ impl App {
                     }
                 }
             }
-            ui.label(RichText::new("Tip: LUTs made for camera log footage look too strong on rendered scenes; lower the strength.").size(10.5).color(theme::TEXT_DIM));
         });
         theme::section(ui, "Grade presets");
         ui.horizontal_wrapped(|ui| {
@@ -289,7 +287,5 @@ impl App {
                 }
             }
         });
-        ui.add_space(8.0);
-        ui.label(RichText::new("Grading is the last step for every frame, in the viewport and in final renders.").size(11.0).color(theme::TEXT_DIM));
     }
 }

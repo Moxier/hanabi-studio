@@ -182,7 +182,7 @@ impl App {
         ui.add_space(4.0);
         let empty = self.scene.models.is_empty() && self.scene.groups.is_empty() && self.scene.audio.is_none() && !self.camera_card_visible();
         if empty {
-            ui.label(RichText::new("Nothing here yet. Load a model, then a dance and a song, or drop files onto the window.").size(11.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Nothing here yet · drop files or + Add").size(11.0).color(theme::TEXT_DIM));
         }
 
         // ── Pinned: camera & light, then the song
@@ -242,7 +242,7 @@ impl App {
                 icons::paint(ui, icons::CAMERA, ir, 16.0, Color32::WHITE);
                 ui.label(RichText::new("Camera & Light").strong().color(Color32::WHITE));
             });
-            ui.label(RichText::new(if cam + light == 0 { "No camera keys yet: select this and press Enter to key the camera.".to_string() } else { format!("{cam} camera keys (to frame {last}) · {light} light keys") }).size(10.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new(if cam + light == 0 { "No camera keys yet · select and press Enter".to_string() } else { format!("{cam} camera keys (to frame {last}) · {light} light keys") }).size(10.5).color(theme::TEXT_DIM));
             if icons::icon_text_button(ui, icons::FOLDER_OPEN, "Load camera motion…", "A camera / light motion file (.vmd) (no shortcut)").clicked() {
                 load = true;
             }
@@ -407,7 +407,7 @@ impl App {
                 ui.indent(("group_body", gid), |ui| {
                     self.object_tree(ui, Some(gid), choices, ops);
                     if self.scene.group_object_count(gid) == 0 && !self.scene.groups.iter().any(|g| g.parent == Some(gid)) {
-                        ui.label(RichText::new("Empty: drag objects here").size(10.5).color(theme::TEXT_DIM));
+                        ui.label(RichText::new("Empty group · drag objects in").size(10.5).color(theme::TEXT_DIM));
                     }
                 });
             }

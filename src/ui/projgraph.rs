@@ -635,14 +635,9 @@ impl App {
 
     fn pg_inspector(&mut self, ui: &mut egui::Ui) {
         let Some(key) = self.pg.selected.clone() else {
-            theme::section(ui, "Project graph");
-            ui.label("Everything in your project is a node here:");
-            ui.label("• Animation: each model's motion, the camera motion and the song.");
-            ui.label("• Scene: models, props, camera, sun, lights, looks and stage effects.");
-            ui.label("• Materials: each model's parts (click a model's “parts” to show them).");
-            ui.label("• Render: Scene Render → screen effects → Colour Grade → Output.");
-            ui.add_space(6.0);
-            ui.label(RichText::new("Click a node to edit it here. The other workspaces edit the same things.").color(theme::TEXT_DIM));
+            theme::section_tip(ui, "Project graph", "Everything in your project as nodes: animation, scene, materials and render");
+            ui.label(RichText::new("No node selected · click one in the graph").color(theme::TEXT_DIM));
+            theme::hint(ui, "Animation: each model's motion, the camera motion and the song. Scene: models, props, camera, sun, lights, looks and stage effects. Materials: each model's parts (click a model's “parts” to show them). Render: Scene Render → screen effects → Colour Grade → Output. The other workspaces edit the same things.");
             return;
         };
         let mut pending: Vec<crate::app::ValueFix> = Vec::new();
@@ -858,8 +853,8 @@ impl App {
             PgKind::Fx(id) | PgKind::Effect(id) => {
                 if let Some(node) = self.graph.node_mut(id) {
                     let info = node.kind.info();
-                    ui.label(RichText::new(info.about).size(11.0).color(theme::TEXT_DIM));
-                    ui.checkbox(&mut node.enabled, "On");
+                    theme::hint(ui, info.about);
+                    ui.checkbox(&mut node.enabled, "On").on_hover_text(theme::one_line(info.about));
                     if crate::ui::fxstack::node_params(ui, node, &mut pending) {
                         self.graph.preset_name = format!("{} (edited)", self.graph.preset_name.trim_end_matches(" (edited)"));
                     }
@@ -878,7 +873,7 @@ impl App {
                     vlabel!(ui, pending, "Background", 0.0, st.background, crate::scene::StageSettings::default().background, [] |a| Some(&mut a.scene.stage.background));
                     ui.color_edit_button_rgb(&mut st.background);
                 });
-                ui.label(RichText::new("Plug looks and stage effects into “Looks & stage”; screen effects run from its output.").size(11.0).color(theme::TEXT_DIM));
+                theme::hint(ui, "Plug looks and stage effects into “Looks & stage”; screen effects run from its output.");
             }
             PgKind::Grade => {
                 let g = &mut self.grade;

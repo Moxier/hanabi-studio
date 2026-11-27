@@ -82,6 +82,8 @@ pub struct Preferences {
     // ── Advanced
     pub mcp_enabled: bool,
     pub mcp_port: u16,
+    /// Show build times and GPU numbers in panels (debug info; off by default).
+    pub show_timings: bool,
 }
 
 impl Default for Preferences {
@@ -106,6 +108,7 @@ impl Default for Preferences {
             render_folder: None,
             mcp_enabled: true,
             mcp_port: 7860,
+            show_timings: false,
         }
     }
 }

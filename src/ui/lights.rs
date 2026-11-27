@@ -10,7 +10,7 @@ impl App {
     pub fn lights_section(&mut self, ui: &mut egui::Ui) {
         self.lighting_style(ui);
 
-        theme::section(ui, "Main light (sun)");
+        theme::section_tip(ui, "Main light (sun)", "The sun casts the shadows · key it in Animation → Camera & Light");
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let ld = crate::scene::LightState::default();
         theme::card(ui, |ui| {
@@ -35,11 +35,11 @@ impl App {
                     self.scene.light_edited = true;
                 }
             });
-            ui.label(RichText::new("The sun casts the shadows. Key it in Animation → Camera & Light.").size(10.5).color(theme::TEXT_DIM));
+            theme::hint(ui, "The sun casts the shadows. Key it in Animation → Camera & Light.");
         });
         self.apply_value_fixes(fixes);
 
-        theme::section(ui, "Light sources");
+        theme::section_tip(ui, "Light sources", "Extra lights: drag their icons in the view · they don't cast shadows");
         ui.horizontal(|ui| {
             for k in LightKind::ALL {
                 if ui.button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), k.label())).clicked() {
@@ -53,7 +53,7 @@ impl App {
             }
         });
         if self.graph.lights.is_empty() {
-            ui.label(RichText::new("No extra lights. Add point lights, spotlights or directional lights above, or load a rig below.").size(11.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new("No extra lights · add one above or load a rig").size(11.0).color(theme::TEXT_DIM));
         }
         let mut remove = None;
         let mut dup = None;
@@ -134,7 +134,7 @@ impl App {
                                 vlabel!(ui, fixes, "Edge softness", 0.0, l.softness, ld.softness, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.softness));
                             });
                         }
-                        ui.label(RichText::new("Drag the light's icon in the view to move it. Extra lights don't cast shadows.").size(10.5).color(theme::TEXT_DIM));
+                        theme::hint(ui, "Drag the light's icon in the view to move it. Extra lights don't cast shadows.");
                     }
                 });
             ui.add_space(2.0);

@@ -49,12 +49,12 @@ fn start_card(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, text: &str, s
                 ui.add(crate::ui::icons::img(icon, 20.0, theme::ACCENT));
                 ui.vertical(|ui| {
                     ui.label(RichText::new(text).size(14.0).strong().color(Color32::WHITE));
-                    ui.label(RichText::new(sub).size(11.0).color(theme::TEXT_DIM));
                 });
             });
         })
         .response
-        .interact(Sense::click());
+        .interact(Sense::click())
+        .on_hover_text(sub);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         ui.painter().rect_stroke(resp.rect, 8.0, Stroke::new(1.0, theme::ACCENT.linear_multiply(0.7)), egui::StrokeKind::Inside);
@@ -112,7 +112,7 @@ impl App {
                 if start_card(ui, crate::ui::icons::WS_EFFECTS, "Sample project", "The demo mannequin with a short dance") {
                     self.open_sample();
                 }
-                ui.label(RichText::new("Tip: drop model, motion, pose and song files onto the window to open them.").size(10.5).color(theme::TEXT_DIM));
+                theme::hint(ui, "Tip: drop model, motion, pose and song files onto the window to open them.");
 
                 // Links at the bottom of the panel
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -157,7 +157,7 @@ impl App {
             });
             if missing > 0 {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{missing} project file(s) can't be found (moved or deleted).")).size(11.0).color(theme::TEXT_DIM));
+                    ui.label(RichText::new(format!("{missing} project file(s) missing (moved or deleted)")).size(11.0).color(theme::TEXT_DIM));
                     if ui.small_button("Remove them from the list").clicked() {
                         self.recent.retain(|r| r.path.exists());
                         save_recent(&self.recent);
@@ -170,8 +170,8 @@ impl App {
                 egui::Frame::new().fill(theme::BG1).stroke(Stroke::new(1.0, theme::BG3)).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(28)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("No projects yet").size(16.0).strong().color(Color32::WHITE));
-                        ui.label(RichText::new("Projects you save or open appear here with a picture of the scene.").color(theme::TEXT_DIM));
+                        ui.label(RichText::new("No recent projects").size(16.0).strong().color(Color32::WHITE));
+                        theme::hint(ui, "Projects you save or open appear here with a picture of the scene.");
                         ui.add_space(10.0);
                         if ui.add(egui::Button::new((crate::ui::icons::img(crate::ui::icons::PLUS, 15.0, Color32::WHITE), RichText::new("New project").color(Color32::WHITE))).fill(theme::ACCENT).min_size(vec2(160.0, 30.0))).clicked() {
                             self.new_project();

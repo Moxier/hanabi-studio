@@ -62,8 +62,8 @@ impl App {
     }
 
     fn preset_gallery(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, "Graph");
-        ui.label(RichText::new("Every graph starts from Scene Render → Output. Add nodes below, or pull a ready-made look from the preset drawer.").size(11.5).color(theme::TEXT_DIM));
+        theme::section_tip(ui, "Graph", "Every graph starts from Scene Render → Output");
+        theme::hint(ui, "Every graph starts from Scene Render → Output. Add nodes below, or pull a ready-made look from the preset drawer.");
         if ui.button("Clear graph (Scene Render → Output)").clicked() {
             self.ask("Clear the whole graph?", "Every effect node will be removed, leaving only Scene Render → Output.", "Clear", crate::ui::home::ConfirmAction::ClearGraph);
         }
@@ -72,7 +72,7 @@ impl App {
             .id_salt("preset_drawer")
             .default_open(false)
             .show(ui, |ui| {
-                ui.label(RichText::new("Click to add a preset's nodes as a group. Right-click to replace the whole graph.").size(11.0).color(theme::TEXT_DIM));
+                theme::hint(ui, "Click to add a preset's nodes as a group. Right-click to replace the whole graph.");
                 for p in presets() {
                     let resp = egui::Frame::new()
                         .fill(theme::BG2)
@@ -82,10 +82,10 @@ impl App {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(RichText::new(p.name).strong().color(Color32::WHITE));
-                            ui.label(RichText::new(p.about).size(10.5).color(theme::TEXT_DIM));
                         })
                         .response
-                        .interact(Sense::click());
+                        .interact(Sense::click())
+                        .on_hover_text(format!("{} · click: add as a group · right-click: replace the graph", theme::one_line(p.about)));
                     if resp.clicked() {
                         self.apply_preset(p.name, false);
                     }
@@ -111,7 +111,7 @@ impl App {
                 }
             });
         ui.add_space(6.0);
-        theme::section(ui, "Add a node");
+        theme::section_tip(ui, "Add a node", "Built-in GPU nodes (MME effect files are not supported)");
         let mut cats: Vec<&str> = Vec::new();
         for k in NodeKind::ALL {
             let c = k.info().category;
@@ -133,8 +133,6 @@ impl App {
                 }
             });
         }
-        ui.add_space(6.0);
-        ui.label(RichText::new("Not compatible with MME effect files: everything here is built in and runs on the GPU.").size(10.5).color(theme::TEXT_DIM));
     }
 
     fn node_inspector(&mut self, ui: &mut egui::Ui) {
@@ -190,12 +188,10 @@ impl App {
         }
         theme::section(ui, "Node");
         let Some(id) = self.nodes.selected else {
-            ui.label(RichText::new("Click a node in the graph to edit it.").color(theme::TEXT_DIM));
-            ui.add_space(8.0);
-            theme::section(ui, "How it works");
-            ui.label("• Scene look nodes (blue sockets) plug into Scene Render and change how the stage is drawn: shading style, particles, beams, water, sky, mirror floor.");
-            ui.label("• Image nodes (yellow sockets) are chained from Scene Render to Output and run one after another.");
-            ui.label("• Drag from a socket to another to connect. Drag on empty space to box-select, Shift-click to add to the selection, Ctrl+G to group, double-click a group title to fold it. Right-click the canvas to add nodes. Delete removes the selection.");
+            ui.label(RichText::new("No node selected · click one in the graph").color(theme::TEXT_DIM));
+            theme::hint(ui, "• Scene look nodes (blue sockets) plug into Scene Render and change how the stage is drawn: shading style, particles, beams, water, sky, mirror floor.");
+            theme::hint(ui, "• Image nodes (yellow sockets) are chained from Scene Render to Output and run one after another.");
+            theme::hint(ui, "• Drag from a socket to another to connect. Drag on empty space to box-select, Shift-click to add to the selection, Ctrl+G to group, double-click a group title to fold it. Right-click the canvas to add nodes. Delete removes the selection.");
             return;
         };
         let Some(node) = self.graph.node_mut(id) else {
@@ -215,7 +211,7 @@ impl App {
                     }
                 });
             });
-            ui.label(RichText::new(info.about).size(11.5).color(theme::TEXT_DIM));
+            theme::hint(ui, info.about);
             ui.separator();
             for (pi, spec) in info.params.iter().enumerate() {
                 let Some(v) = node.values.get_mut(pi) else { continue };
@@ -272,9 +268,8 @@ impl App {
     /// Material type picker for Ray Lighting: one row per material of every model on stage.
     pub fn material_types(&mut self, ui: &mut egui::Ui) {
         use crate::effects::MatPreset;
-        theme::section(ui, "Materials");
+        theme::section_tip(ui, "Materials", "What each part is made of · “Auto” guesses from the material's name");
         let auto = self.graph.fx_of(NodeKind::RayLighting).map(|n| n.b("Auto materials")).unwrap_or(true);
-        ui.label(RichText::new("What each part is made of. “Auto” guesses from the material's name.").size(11.0).color(theme::TEXT_DIM));
         let models: Vec<(String, Vec<String>)> = self
             .scene
             .models
@@ -759,8 +754,6 @@ impl App {
                         close = true;
                     }
                 }
-                ui.separator();
-                ui.label(RichText::new("Right-click a preset in the drawer to replace the graph.").size(10.5).color(theme::TEXT_DIM));
             });
         });
         if let Some((name, replace)) = pick {

@@ -129,9 +129,10 @@ impl App {
             }
         });
         if list.is_empty() {
-            ui.label(RichText::new("Smooth and more: live changes on top of the keys. Turn one off to compare; the keys never change.").size(10.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new("No modifiers · use + Add modifier").size(10.5).color(theme::TEXT_DIM));
+            theme::hint(ui, "Smooth and more: live changes on top of the keys. Turn one off to compare; the keys never change.");
         } else if matches!(owner, ModOwner::Model(_)) {
-            ui.label(RichText::new("The grey ghost shows the motion without modifiers.").size(10.0).color(theme::TEXT_DIM));
+            theme::hint(ui, "The grey ghost shows the motion without modifiers.");
         }
 
         // camera cuts (keys one frame apart), counted the way Smooth and Bake find them
@@ -206,8 +207,8 @@ impl App {
             });
             ui.add_space(4.0);
         }
-        // the work it does, so a slow rebuild is visible
-        if n > 0 {
+        // the work it does, so a slow rebuild is visible (debug info: Preferences → Show timings)
+        if n > 0 && self.prefs.show_timings {
             let (ms, what) = match owner {
                 ModOwner::Model(mi) => {
                     let c = &self.scene.models[mi].mod_cache;
@@ -526,8 +527,8 @@ impl App {
         let d = crate::keyfit::Tolerance::default();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Bake modifiers to keys").strong());
-            ui.label(RichText::new("Turns the modifiers into normal, editable keys (a few clean ones, not one per frame), then turns the modifiers off.").size(10.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Bake modifiers to keys").strong()).on_hover_text("Turns modifiers into a few clean, editable keys, then turns them off");
+            theme::hint(ui, "Turns the modifiers into normal, editable keys (a few clean ones, not one per frame), then turns the modifiers off.");
             ui.horizontal_wrapped(|ui| {
                 let tip = if has_mods { "Bake every frame of the motion (no shortcut)" } else { "No modifier is on" };
                 if ui.add_enabled(has_mods, egui::Button::new("Whole motion")).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
@@ -538,7 +539,7 @@ impl App {
                 }
             });
             ui.separator();
-            ui.label(RichText::new("Reduce keys").strong());
+            ui.label(RichText::new("Reduce keys").strong()).on_hover_text("Fewer keys for dense motion (a key on every frame), within the tolerance");
             let what = match owner {
                 ModOwner::Camera => "camera keys".to_string(),
                 ModOwner::Model(mi) => {
@@ -547,7 +548,7 @@ impl App {
                     if n > 0 { format!("keys of the {n} selected bones") } else { "keys of every bone".to_string() }
                 }
             };
-            ui.label(RichText::new(format!("Replaces dense {what} (captured motion, a key on every frame) with as few as keep the motion within the tolerance.")).size(10.5).color(theme::TEXT_DIM));
+            theme::hint(ui, &format!("Replaces dense {what} (captured motion, a key on every frame) with as few as keep the motion within the tolerance."));
             let mut tol = self.reduce_tol;
             let mut ch = false;
             ui.horizontal(|ui| {

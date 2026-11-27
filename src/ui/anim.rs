@@ -375,7 +375,7 @@ impl App {
         }
         // Bones by display frame
         let Some(mi) = self.scene.selected.filter(|_| !self.sel_camera) else {
-            ui.label(RichText::new(if self.sel_camera { "Camera selected: bones are hidden. Pick a model to pose it." } else { "Select a model to see its bones." }).color(theme::TEXT_DIM));
+            ui.label(RichText::new(if self.sel_camera { "Camera selected · pick a model to pose it" } else { "No model selected · pick one above" }).color(theme::TEXT_DIM));
             return;
         };
         if mi >= self.scene.models.len() {
@@ -545,8 +545,8 @@ impl App {
         let Some(bi) = self.sel_bone.filter(|&b| b < self.scene.models[mi].data.bones.len()) else {
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("No bone selected").strong());
-                ui.label(RichText::new("Click a bone in the view or in the list. Ctrl+click or Shift+click to pick several; A selects all.").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("No bone selected").strong()).on_hover_text("Click a bone in the view or list · Ctrl/Shift+click: several · A: all");
+                theme::hint(ui, "Click a bone in the view or in the list. Ctrl+click or Shift+click to pick several; A selects all.");
             });
             return;
         };
@@ -563,7 +563,7 @@ impl App {
                 }
             });
             if selected.len() > 1 {
-                ui.label(RichText::new(format!("+ {} more selected (keys and resets apply to all)", selected.len() - 1)).size(10.5).color(theme::KEY));
+                ui.label(RichText::new(format!("+ {} more selected", selected.len() - 1)).size(10.5).color(theme::KEY)).on_hover_text("Keys and resets apply to all selected bones");
             }
             let (p, r) = m.bone_pose(bi);
             let mut e = euler_deg(r);
@@ -604,7 +604,7 @@ impl App {
                     ui.end_row();
                 }
             });
-            ui.label(RichText::new("Double-click a row's name to reset it to 0 (right-click: copy / paste).").size(10.0).color(theme::TEXT_DIM));
+            theme::hint(ui, "Double-click a row's name to reset it to 0 (right-click: copy / paste).");
             if b.ik.is_some() {
                 let mut on = m.skel.ik_enabled[bi];
                 if ui.checkbox(&mut on, "IK enabled").changed() {
@@ -660,9 +660,9 @@ impl App {
         let q = self.morph_search.trim().to_lowercase();
         let data = self.scene.models[mi].data.clone();
         if data.morphs.is_empty() {
-            ui.label(RichText::new("This model has no expressions (morphs)").color(theme::TEXT_DIM));
+            ui.label(RichText::new("This model has no expressions").color(theme::TEXT_DIM));
         }
-        ui.label(RichText::new("Click the key icon to key · double-click a slider to reset it to 0").size(10.0).color(theme::TEXT_DIM));
+        theme::hint(ui, "Click the key icon to key · double-click a name to reset it to 0");
         for (panel, title) in [(1u8, "Eyebrows"), (2, "Eyes"), (3, "Mouth"), (4, "Other"), (0, "System")] {
             let list: Vec<usize> = (0..data.morphs.len()).filter(|&i| data.morphs[i].panel == panel && (q.is_empty() || data.morphs[i].name.to_lowercase().contains(&q) || data.morphs[i].name_en.to_lowercase().contains(&q))).collect();
             if list.is_empty() {
@@ -906,7 +906,7 @@ impl App {
                 })
                 .inner;
             edited |= ui.checkbox(&mut c.ortho, "Orthographic").changed();
-            ui.label(RichText::new("Double-click a value's name to reset it (right-click: copy / paste).").size(10.0).color(theme::TEXT_DIM));
+            theme::hint(ui, "Double-click a value's name to reset it (right-click: copy / paste).");
         });
         self.apply_value_fixes(fixes);
         if edited {
@@ -914,7 +914,7 @@ impl App {
         }
         }
         self.camera_curve_editor(ui);
-        ui.label(RichText::new("Enter keys the camera (and the light too if you changed it). Keys are saved with the camera motion (File → Export camera & light motion).").size(10.5).color(theme::TEXT_DIM));
+        theme::hint(ui, "Enter keys the camera (and the light too if you changed it). Keys are saved with the camera motion.");
     }
 
     /// The light's colour, direction and key buttons.
@@ -1099,7 +1099,7 @@ impl App {
     /// Interpolation of a camera key (the selected one, or the one at the playhead), or of new
     /// camera keys.
     fn camera_curve_editor(&mut self, ui: &mut egui::Ui) {
-        if !self.fold(ui, "cam_interp", "Camera interpolation", None, true) {
+        if !self.fold_tip(ui, "cam_interp", "Camera interpolation", None, true, Some("How the camera eases into its keys · light keys are always linear")) {
             return;
         }
         let target = self.curve_camera_key();
@@ -1122,7 +1122,6 @@ impl App {
             if n_sel > 1 && ui.button(format!("Apply this curve to all {n_sel} selected keys")).on_hover_text("Camera keys get these 6 curves; bone keys get X, Y, Z and rotation; expression and light keys have no curves (no shortcut)").clicked() {
                 apply_all = true;
             }
-            ui.label(RichText::new("Light keys have no curves in MMD (always linear).").size(10.5).color(theme::TEXT_DIM));
             out
         });
         self.camera_curves_linked = link;

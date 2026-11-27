@@ -87,7 +87,6 @@ impl App {
         }
         ui.add_enabled_ui(has_sel, |ui| {
             ui.menu_button("Set curve", |ui| {
-                ui.label(RichText::new("How the motion eases into the selected keys").size(11.0).color(theme::TEXT_DIM));
                 ui.set_min_width(170.0);
                 for (n, c) in Curve::presets() {
                     let clicked = crate::ui::anim::curve_choice(ui, c, false, n).on_hover_text(format!("Give the selected keys the “{n}” curve (no shortcut)")).clicked();
@@ -103,7 +102,6 @@ impl App {
             let cam = self.sel_keys.iter().any(|k| k.0 == TrackId::Camera);
             if cam {
                 ui.menu_button("Set curve for…", |ui| {
-                    ui.label(RichText::new("One channel of the selected camera keys").size(11.0).color(theme::TEXT_DIM));
                     for (ch, cn) in crate::ui::anim::CAMERA_CHANNELS.iter().enumerate() {
                         ui.menu_button(*cn, |ui| {
                             ui.set_min_width(170.0);
@@ -1056,7 +1054,7 @@ impl App {
             let mut open = true;
             let has_song = self.scene.audio.is_some();
             egui::Window::new("Beat grid").open(&mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_BOTTOM).default_pos(anchor).show(ctx, |ui| {
-                ui.label(RichText::new("Draws a line on every beat of the song, so keys can be placed on the beat.").size(11.0).color(theme::TEXT_DIM));
+                theme::hint(ui, "Draws a line on every beat of the song, so keys can be placed on the beat.");
                 egui::Grid::new("beats").num_columns(2).spacing(vec2(8.0, 6.0)).show(ui, |ui| {
                     ui.label("Tempo");
                     let mut bpm = self.scene.bpm;
@@ -1119,7 +1117,7 @@ impl App {
             .default_pos(anchor)
             .show(ctx, |ui| {
                 if n == 0 {
-                    ui.label(RichText::new("Select keys in the timeline first (click, Shift+click or drag a box).").color(theme::TEXT_DIM));
+                    ui.label(RichText::new("No keys selected · select some in the timeline").color(theme::TEXT_DIM)).on_hover_text("Click, Shift+click or drag a box over keys");
                     return;
                 }
                 ui.label(format!("{n} selected key(s), around the playhead (frame {cur})"));
@@ -1285,7 +1283,6 @@ impl App {
             .width(48.0)
             .selected_text(if slow { label.color(theme::KEY) } else { label })
             .show_ui(ui, |ui| {
-                ui.label(RichText::new("Preview speed. The song is muted when it isn't 1×; videos always render at full speed.").size(11.0).color(theme::TEXT_DIM));
                 for v in [0.25f32, 0.5, 1.0] {
                     if ui.selectable_label((speed - v).abs() < 1e-3, format!("{}×", crate::app::fmt_speed(v))).clicked() {
                         pick = Some(v);
@@ -1293,7 +1290,7 @@ impl App {
                 }
             })
             .response
-            .on_hover_text("Playback speed: 0.25×, 0.5× or 1× (no shortcut). The song is muted when it isn't 1×.");
+            .on_hover_text("Preview speed · the song is muted unless 1× · renders use full speed");
         if let Some(v) = pick {
             self.set_speed(v);
         }
@@ -1311,14 +1308,13 @@ impl App {
             .width(64.0)
             .selected_text(format!("{} fps", self.scene.fps))
             .show_ui(ui, |ui| {
-                ui.label(RichText::new("Keyframe rate of the animation. VMD dances and cameras are made at 30 fps: keep 30 for them, or they play faster or slower.\nThe video's frame rate is set separately on the Render page.").size(11.0).color(theme::TEXT_DIM));
                 for v in [24.0, 30.0, 60.0] {
                     let label = if v == 30.0 { "30 fps (VMD standard)".to_string() } else { format!("{v} fps") };
                     ui.selectable_value(&mut self.scene.fps, v, label);
                 }
             })
             .response
-            .on_hover_text("Animation frame rate (keyframes per second; no shortcut). The video frame rate is chosen on the Render page.");
+            .on_hover_text("Keyframes per second · keep 30 for VMD dances · video fps is on Render");
     }
 
     /// Timeline zoom slider with the zoom icon.

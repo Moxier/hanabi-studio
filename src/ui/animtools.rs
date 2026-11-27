@@ -384,7 +384,7 @@ impl App {
 
     pub fn tools_panel(&mut self, ui: &mut egui::Ui) {
         let Some(mi) = self.anim_model() else {
-            ui.label(RichText::new("Select a model to use the animation tools.").color(theme::TEXT_DIM));
+            ui.label(RichText::new("No model selected · pick one in the Scene list").color(theme::TEXT_DIM));
             return;
         };
         let nsel = self.selected_bones().len();
@@ -392,7 +392,8 @@ impl App {
         if self.fold(ui, "tools.select", "Bone selection", None, true) {
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(format!("{nsel} selected · Ctrl+click toggles, Shift+click adds (list or view)")).size(10.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new(format!("{nsel} selected")).size(10.5).color(theme::TEXT_DIM)).on_hover_text("Ctrl+click toggles, Shift+click adds (list or view)");
+                theme::hint(ui, "Ctrl+click toggles, Shift+click adds (list or view)");
                 ui.horizontal_wrapped(|ui| {
                     for (op, label, tip) in [
                         (SelOp::All, "All", "Every bone you can pose (A)"),
