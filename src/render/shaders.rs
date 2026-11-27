@@ -924,6 +924,11 @@ void main() {
         }
         float self_w = 1.0 / (1.0 + abs(coc));
         c = (acc + c * self_w) / (wsum + self_w);
+        if (u_p1.z > 0.5) { // focus check: sharp = green, blur in front = red, behind = blue
+            float amt = clamp(abs(coc) / max(u_p0.z, 1.0), 0.0, 1.0);
+            vec3 tint = abs(coc) < 0.5 ? vec3(0.2, 1.0, 0.3) : (coc < 0.0 ? vec3(1.0, 0.25, 0.2) : vec3(0.25, 0.45, 1.0));
+            c = mix(c, tint * max(dot(c, vec3(0.333)), 0.25), abs(coc) < 0.5 ? 0.55 : 0.35 + 0.4 * amt);
+        }
     } else if (u_kind == 8) { // ssao: radius, strength
         vec3 p = view_pos(v_uv);
         if (texture(u_depth, v_uv).r < 0.9999) {

@@ -146,7 +146,7 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
     if node.i("Lens") == 1 {
         changed |= param_row(ui, node, pidx(node, "Lens (mm)"), fixes);
     }
-    for name in ["Bokeh shape", "Bokeh brightness", "Max blur"] {
+    for name in ["Bokeh shape", "Bokeh brightness", "Max blur", "Show focus"] {
         changed |= param_row(ui, node, pidx(node, name), fixes);
     }
     changed

@@ -1657,7 +1657,9 @@ impl Renderer {
                             _ => 0.0,
                         };
                         let maxpx = node.f("Max blur") * (h as f32 / 1080.0).max(0.4);
-                        (7, Vec4::new(focus, k, maxpx, blades), Vec4::new(node.f("Bokeh brightness"), dof.sharp_zone * 0.5, 0.0, 0.0), Vec4::ZERO)
+                        // the focus check tint is for the viewport only, never in a render
+                        let show = (fp.slot == 0 && node.b("Show focus")) as i32 as f32;
+                        (7, Vec4::new(focus, k, maxpx, blades), Vec4::new(node.f("Bokeh brightness"), dof.sharp_zone * 0.5, show, 0.0), Vec4::ZERO)
                     }
                     NodeKind::Ssao => (8, Vec4::new(node.f("Radius"), node.f("Strength"), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
                     NodeKind::LightShafts => (
