@@ -224,6 +224,8 @@ pub struct ValueFix {
 
 pub struct Snapshot {
     pub motions: Vec<(u64, Motion)>,
+    /// Each model's other motion layers and which one is active.
+    pub layers: Vec<(u64, Vec<crate::layers::MotionLayer>, usize)>,
     pub camera: Motion,
     pub markers: Vec<crate::scene::Marker>,
     /// Beat grid (BPM, first-beat frame).
@@ -794,6 +796,7 @@ impl App {
         self.edit_rev += 1;
         let snap = Snapshot {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
+            layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
             camera: self.scene.camera_motion.clone(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
@@ -807,7 +810,7 @@ impl App {
         self.label_pending = true;
         // Each step copies every key; with dense captured motions (thousands of keys per bone)
         // 80 steps would take gigabytes, so keep as many as fit in about two million keys.
-        let keys = |s: &Snapshot| s.motions.iter().map(|(_, m)| m.key_count()).sum::<usize>() + s.camera.key_count();
+        let keys = |s: &Snapshot| s.motions.iter().map(|(_, m)| m.key_count()).sum::<usize>() + s.layers.iter().flat_map(|l| l.1.iter()).map(|l| l.motion.key_count()).sum::<usize>() + s.camera.key_count();
         let max_steps = self.prefs.undo_steps.max(2);
         while self.undo.len() > 2 && (self.undo.len() > max_steps || self.undo.iter().map(keys).sum::<usize>() > 2_000_000) {
             self.undo.remove(0);
@@ -821,6 +824,17 @@ impl App {
                 self.scene.models[i].motion = m;
             }
         }
+        for (id, layers, active) in s.layers {
+            if let Some(i) = self.scene.model_by_id(id) {
+                let md = &mut self.scene.models[i];
+                if md.layers.len() != layers.len() {
+                    md.layer_caches = (0..layers.len()).map(|_| Default::default()).collect();
+                }
+                md.layers = layers;
+                md.active_layer = active.min(md.layers.len().saturating_sub(1));
+            }
+        }
+        self.scene.mods_check = true;
         self.scene.camera_motion = s.camera;
         self.scene.markers = s.markers;
         (self.scene.bpm, self.scene.beat_offset) = s.beats;
@@ -829,6 +843,7 @@ impl App {
     fn current_snapshot(&self) -> Snapshot {
         Snapshot {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
+            layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
             camera: self.scene.camera_motion.clone(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
@@ -1409,6 +1424,14 @@ impl App {
                 let m = &mut scene.models[i];
                 m.motion = pm.motion.clone();
                 m.motion.modifiers = pm.modifiers.clone();
+                // layers (older projects: just the Base); the Base's keys are in `motion`
+                if pm.layers.len() > 1 {
+                    m.layers = pm.layers.iter().map(|l| l.to_layer()).collect();
+                    m.layers[0].motion = Motion::default();
+                    m.active_layer = 0;
+                    m.layer_caches = (0..m.layers.len()).map(|_| Default::default()).collect();
+                    m.set_active_layer(pm.active_layer.min(m.layers.len() - 1));
+                }
                 m.visible = pm.visible;
                 m.physics_enabled = pm.physics;
                 m.edge_width = pm.edge_width;

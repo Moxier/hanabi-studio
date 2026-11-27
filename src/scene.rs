@@ -82,6 +82,12 @@ pub struct ModelInstance {
     pub mod_cache: crate::modifiers::ModCache,
     /// The frame the modifiers were last applied at.
     pub mod_frame: f32,
+    /// Motion layers, bottom (Base) to top. The active layer's keys are in `motion`; its slot
+    /// here holds an empty placeholder (see layers.rs).
+    pub layers: Vec<crate::layers::MotionLayer>,
+    pub active_layer: usize,
+    /// Modifier results of the layers that aren't active (the active one uses `mod_cache`).
+    pub layer_caches: Vec<crate::modifiers::ModCache>,
 }
 
 impl ModelInstance {
@@ -141,6 +147,9 @@ impl ModelInstance {
             group_hidden: false,
             mod_cache: Default::default(),
             mod_frame: 0.0,
+            layers: vec![crate::layers::MotionLayer::base()],
+            active_layer: 0,
+            layer_caches: vec![Default::default()],
         }
     }
 
@@ -318,13 +327,19 @@ impl ModelInstance {
         self.skel.reset_anim();
         let mods = self.mod_cache.is_active();
         self.mod_frame = frame;
+        let layered = self.layered();
         for (i, b) in d.bones.iter().enumerate() {
-            if let Some((p, r)) = self.motion.eval_bone(&b.name, frame) {
+            if layered {
+                if let Some((p, r)) = self.eval_bone_layers(i, &b.name, frame, true) {
+                    self.skel.states[i].anim_pos = p;
+                    self.skel.states[i].anim_rot = r;
+                }
+            } else if let Some((p, r)) = self.motion.eval_bone(&b.name, frame) {
                 self.skel.states[i].anim_pos = p;
                 self.skel.states[i].anim_rot = r;
             }
             // modifiers run on the keyed pose, before IK and physics
-            if mods {
+            if mods && !layered {
                 if let Some((dp, dq)) = self.mod_cache.bone_delta(i, frame) {
                     let s = &mut self.skel.states[i];
                     s.anim_pos += dp;
@@ -337,13 +352,13 @@ impl ModelInstance {
             }
         }
         for (i, m) in d.morphs.iter().enumerate() {
-            self.morph_weights[i] = self.motion.eval_morph(&m.name, frame).unwrap_or(0.0);
+            self.morph_weights[i] = if layered { self.eval_morph_layers(&m.name, frame).unwrap_or(0.0) } else { self.motion.eval_morph(&m.name, frame).unwrap_or(0.0) };
             if let Some(&w) = self.morph_edit.get(&i) {
                 self.morph_weights[i] = w;
             }
         }
-        let (vis, iks) = self.motion.eval_visible(frame);
-        if !self.motion.show_ik.is_empty() {
+        let (vis, iks) = self.layer_motion(0).eval_visible(frame);
+        if !self.layer_motion(0).show_ik.is_empty() {
             self.visible = vis;
         }
         for (n, on) in iks {
@@ -386,7 +401,15 @@ impl ModelInstance {
     pub fn posed_at(&self, frame: f32, skel: &mut Skeleton, mods: bool) {
         let d = &self.data;
         skel.reset_anim();
+        let layered = self.layered();
         for (i, b) in d.bones.iter().enumerate() {
+            if layered {
+                if let Some((p, r)) = self.eval_bone_layers(i, &b.name, frame, mods) {
+                    skel.states[i].anim_pos = p;
+                    skel.states[i].anim_rot = r;
+                }
+                continue;
+            }
             if let Some((p, r)) = self.motion.eval_bone(&b.name, frame) {
                 skel.states[i].anim_pos = p;
                 skel.states[i].anim_rot = r;
@@ -398,7 +421,7 @@ impl ModelInstance {
                 }
             }
         }
-        let (_, iks) = self.motion.eval_visible(frame);
+        let (_, iks) = self.layer_motion(0).eval_visible(frame);
         for (n, on) in iks {
             if let Some(i) = d.bone_index(&n) {
                 skel.ik_enabled[i] = on;
@@ -406,6 +429,140 @@ impl ModelInstance {
         }
         skel.update(d, false);
         skel.update(d, true);
+    }
+
+    // ───────────────────────── motion layers
+
+    /// More than the Base layer?
+    pub fn layered(&self) -> bool {
+        self.layers.len() > 1
+    }
+
+    /// The keys of layer `i` (the active layer's are in `motion`).
+    pub fn layer_motion(&self, i: usize) -> &Motion {
+        if i == self.active_layer || i >= self.layers.len() { &self.motion } else { &self.layers[i].motion }
+    }
+
+    pub fn layer_motion_mut(&mut self, i: usize) -> &mut Motion {
+        if i == self.active_layer || i >= self.layers.len() { &mut self.motion } else { &mut self.layers[i].motion }
+    }
+
+    fn layer_cache(&self, i: usize) -> Option<&crate::modifiers::ModCache> {
+        if i == self.active_layer { Some(&self.mod_cache) } else { self.layer_caches.get(i) }
+    }
+
+    /// Make layer `i` the one edits go to.
+    pub fn set_active_layer(&mut self, i: usize) {
+        if i >= self.layers.len() || i == self.active_layer {
+            return;
+        }
+        self.layer_caches.resize_with(self.layers.len(), Default::default);
+        let a = self.active_layer;
+        std::mem::swap(&mut self.motion, &mut self.layers[a].motion);
+        std::mem::swap(&mut self.motion, &mut self.layers[i].motion);
+        std::mem::swap(&mut self.mod_cache, &mut self.layer_caches[a]);
+        std::mem::swap(&mut self.mod_cache, &mut self.layer_caches[i]);
+        self.active_layer = i;
+    }
+
+    /// Does layer `i` play (mute and solo)? With any layer soloed, only soloed layers and the
+    /// Base play.
+    pub fn layer_plays(&self, i: usize) -> bool {
+        let l = &self.layers[i];
+        if l.mute {
+            return false;
+        }
+        let any_solo = self.layers.iter().any(|l| l.solo);
+        !any_solo || l.solo || i == 0
+    }
+
+    /// A bone's pose from every playing layer, blended bottom to top (None: no layer moves it).
+    pub fn eval_bone_layers(&self, bi: usize, name: &str, frame: f32, mods: bool) -> Option<(Vec3, Quat)> {
+        let mut pose = (Vec3::ZERO, Quat::IDENTITY);
+        let mut any = false;
+        for li in 0..self.layers.len() {
+            if !self.layer_plays(li) {
+                continue;
+            }
+            let l = &self.layers[li];
+            if l.masks(name) {
+                continue;
+            }
+            let delta = if mods { self.layer_cache(li).and_then(|c| c.bone_delta(bi, frame)) } else { None };
+            match self.layer_motion(li).eval_bone(name, frame) {
+                Some((mut p, mut r)) => {
+                    if let Some((dp, dq)) = delta {
+                        p += dp;
+                        r = (dq * r).normalize();
+                    }
+                    // the Base is the pose itself; layers above blend onto what's below
+                    pose = if li == 0 { crate::layers::blend_bone(pose, (p, r), crate::layers::Blend::Override, l.weight) } else { crate::layers::blend_bone(pose, (p, r), l.blend, l.weight) };
+                    any = true;
+                }
+                // a modifier on a bone without keys in this layer (noise) moves it all the same
+                None => {
+                    if let Some((dp, dq)) = delta {
+                        pose = (pose.0 + dp, (dq * pose.1).normalize());
+                        any = true;
+                    }
+                }
+            }
+        }
+        any.then_some(pose)
+    }
+
+    /// The pose of the layers below layer `top` (for edits on that layer).
+    pub fn eval_bone_below(&self, bi: usize, name: &str, frame: f32, top: usize) -> (Vec3, Quat) {
+        let mut pose = (Vec3::ZERO, Quat::IDENTITY);
+        for li in 0..top.min(self.layers.len()) {
+            if !self.layer_plays(li) || self.layers[li].masks(name) {
+                continue;
+            }
+            let l = &self.layers[li];
+            let delta = self.layer_cache(li).and_then(|c| c.bone_delta(bi, frame));
+            match self.layer_motion(li).eval_bone(name, frame) {
+                Some((mut p, mut r)) => {
+                    if let Some((dp, dq)) = delta {
+                        p += dp;
+                        r = (dq * r).normalize();
+                    }
+                    pose = crate::layers::blend_bone(pose, (p, r), if li == 0 { crate::layers::Blend::Override } else { l.blend }, l.weight);
+                }
+                None => {
+                    if let Some((dp, dq)) = delta {
+                        pose = (pose.0 + dp, (dq * pose.1).normalize());
+                    }
+                }
+            }
+        }
+        pose
+    }
+
+    /// An expression's weight from every playing layer.
+    pub fn eval_morph_layers(&self, name: &str, frame: f32) -> Option<f32> {
+        let mut w = 0.0;
+        let mut any = false;
+        for li in 0..self.layers.len() {
+            if !self.layer_plays(li) {
+                continue;
+            }
+            let l = &self.layers[li];
+            if let Some(v) = self.layer_motion(li).eval_morph(name, frame) {
+                w = crate::layers::blend_morph(w, v, if li == 0 { crate::layers::Blend::Override } else { l.blend }, l.weight);
+                any = true;
+            }
+        }
+        any.then_some(w)
+    }
+
+    /// Last keyed frame over every layer.
+    pub fn max_frame(&self) -> u32 {
+        (0..self.layers.len()).map(|i| self.layer_motion(i).max_frame()).max().unwrap_or(0)
+    }
+
+    /// Keys over every layer.
+    pub fn key_count_all(&self) -> usize {
+        (0..self.layers.len()).map(|i| self.layer_motion(i).key_count()).sum()
     }
 
     /// Skinning matrices for the keyed pose at `frame` (see `skeleton_at`).
@@ -811,7 +968,7 @@ impl Scene {
     pub fn end_frame(&self) -> u32 {
         let mut e = self.camera_motion.max_frame();
         for m in &self.models {
-            e = e.max(m.motion.max_frame());
+            e = e.max(m.max_frame());
         }
         if let Some(a) = &self.audio {
             e = e.max((a.info.duration * self.fps) as u32);
@@ -924,6 +1081,17 @@ impl Scene {
         for m in self.models.iter_mut().filter(|m| !m.is_accessory()) {
             m.mod_cache.refresh(&m.motion, &m.data, &m.physics_bones, fps, end, check);
             m.mod_cache.bypass = self.mods_bypass;
+            // the other layers' modifiers
+            if m.layers.len() > 1 {
+                m.layer_caches.resize_with(m.layers.len(), Default::default);
+                for li in 0..m.layers.len() {
+                    if li != m.active_layer {
+                        let (layers, caches) = (&m.layers, &mut m.layer_caches);
+                        caches[li].refresh(&layers[li].motion, &m.data, &m.physics_bones, fps, end, check);
+                        caches[li].bypass = self.mods_bypass;
+                    }
+                }
+            }
         }
         self.cam_mod_cache.refresh(&self.camera_motion, fps, end, check);
         self.cam_mod_cache.bypass = self.mods_bypass;

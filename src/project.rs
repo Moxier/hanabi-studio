@@ -36,6 +36,52 @@ pub struct ProjModel {
     /// Live motion modifiers (Smooth, Noise…). The motion field above holds the keys only.
     #[serde(default)]
     pub modifiers: Vec<crate::modifiers::Modifier>,
+    /// Motion layers. The Base layer's keys and modifiers are `motion` and `modifiers` above
+    /// (so older versions still open the Base); its entry here holds only its settings.
+    /// Missing in older projects: they open with one Base layer.
+    #[serde(default)]
+    pub layers: Vec<ProjLayer>,
+    #[serde(default)]
+    pub active_layer: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ProjLayer {
+    pub name: String,
+    #[serde(with = "crate::motionbin")]
+    pub motion: Motion,
+    #[serde(default)]
+    pub modifiers: Vec<crate::modifiers::Modifier>,
+    pub blend: crate::layers::Blend,
+    pub weight: f32,
+    #[serde(default)]
+    pub mute: bool,
+    #[serde(default)]
+    pub solo: bool,
+    #[serde(default)]
+    pub lock: bool,
+    #[serde(default)]
+    pub mask: Option<Vec<String>>,
+}
+
+impl ProjLayer {
+    pub fn of(m: &crate::scene::ModelInstance, i: usize) -> Self {
+        let l = &m.layers[i];
+        let mo = m.layer_motion(i);
+        // the Base's keys are stored in ProjModel::motion
+        let motion = if i == 0 { Motion::default() } else { Motion { modifiers: Vec::new(), ..mo.clone() } };
+        Self { name: l.name.clone(), motion, modifiers: if i == 0 { Vec::new() } else { mo.modifiers.clone() }, blend: l.blend, weight: l.weight, mute: l.mute, solo: l.solo, lock: l.lock, mask: l.mask.clone() }
+    }
+    pub fn to_layer(&self) -> crate::layers::MotionLayer {
+        let mut l = crate::layers::MotionLayer::new(&self.name, self.blend);
+        l.motion = Motion { modifiers: self.modifiers.clone(), ..self.motion.clone() };
+        l.weight = self.weight;
+        l.mute = self.mute;
+        l.solo = self.solo;
+        l.lock = self.lock;
+        l.mask = self.mask.clone();
+        l
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -179,7 +225,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         .map(|m| ProjModel {
             path: m.data.path.clone(),
             demo: m.data.path.is_none(),
-            motion: m.motion.clone(),
+            motion: m.layer_motion(0).clone(),
             visible: m.visible,
             physics: m.physics_enabled,
             edge_width: m.edge_width,
@@ -194,7 +240,9 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             group: m.group.and_then(|g| scene.group_index(g)),
             name: (m.data.name != m.orig_name).then(|| m.data.name.clone()),
             physics_tweaks: (!m.is_accessory()).then(|| m.phys_tweaks.clone()),
-            modifiers: m.motion.modifiers.clone(),
+            modifiers: m.layer_motion(0).modifiers.clone(),
+            layers: if m.layered() { (0..m.layers.len()).map(|i| ProjLayer::of(m, i)).collect() } else { Vec::new() },
+            active_layer: m.active_layer,
         })
         .collect();
     let p = Project {
@@ -256,12 +304,13 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         markers: &'a [crate::scene::Marker],
         beats: (f32, f32),
         modifiers: Vec<&'a [crate::modifiers::Modifier]>,
+        layers: Vec<(String, crate::layers::Blend, f32, bool, bool, bool)>,
     }
     let l = Light {
         models: scene
             .models
             .iter()
-            .map(|m| (m.data.path.as_deref(), m.visible, m.physics_enabled, m.edge_width, m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.data.name.as_str(), m.motion.key_count()))
+            .map(|m| (m.data.path.as_deref(), m.visible, m.physics_enabled, m.edge_width, m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.data.name.as_str(), m.key_count_all()))
             .collect(),
         effects,
         grade,
@@ -279,7 +328,8 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         tweaks: scene.models.iter().map(|m| &m.phys_tweaks).collect(),
         markers: &scene.markers,
         beats: (scene.bpm, scene.beat_offset),
-        modifiers: scene.models.iter().map(|m| m.motion.modifiers.as_slice()).chain([scene.camera_motion.modifiers.as_slice()]).collect(),
+        modifiers: scene.models.iter().flat_map(|m| (0..m.layers.len()).map(move |i| m.layer_motion(i).modifiers.as_slice())).chain([scene.camera_motion.modifiers.as_slice()]).collect(),
+        layers: scene.models.iter().flat_map(|m| m.layers.iter().map(|l| (l.name.clone(), l.blend, l.weight, l.mute, l.solo, l.lock))).collect(),
     };
     serde_json::to_string(&l).unwrap_or_default()
 }
