@@ -26,6 +26,20 @@ pub struct Dof {
     pub distance: f32,
     pub fstop: f32,
     pub lens_mm: f32,
+    /// The focal length follows the camera's field of view (else `lens_mm`).
+    pub lens_from_camera: bool,
+}
+
+/// Focal length (mm) that gives a vertical field of view (degrees) on a 24 mm-high sensor.
+pub fn focal_from_fov(fov_deg: f32) -> f32 {
+    12.0 / (fov_deg.clamp(1.0, 170.0).to_radians() * 0.5).tan()
+}
+
+impl Dof {
+    /// The focal length in use with a camera of this field of view.
+    pub fn focal_mm(&self, fov_deg: f32) -> f32 {
+        if self.lens_from_camera { focal_from_fov(fov_deg) } else { self.lens_mm }
+    }
 }
 
 impl Dof {
@@ -48,6 +62,8 @@ impl Dof {
             distance: node.f("Focus distance"),
             fstop: node.f("F-stop"),
             lens_mm: node.f("Lens (mm)"),
+            // an old node (no Lens setting yet) used the manual lens
+            lens_from_camera: node.values.len() > 10 && node.i("Lens") == 0,
         }
     }
 }

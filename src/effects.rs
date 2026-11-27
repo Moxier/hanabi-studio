@@ -321,6 +321,7 @@ impl NodeKind {
                     ch("Focus model", &[], 0, "The model to keep sharp"),
                     ch("Focus bone", &[], 0, "The bone to keep sharp (Auto: head, neck or centre)"),
                     fl("Focus offset", -20.0, 20.0, 0.0, "Move the focus in front of (−) or behind (+) the point"),
+                    ch("Lens", &["From camera", "Manual"], 0, "From camera: the focal length follows the camera's field of view"),
                 ],
             ),
             LightShafts => (
@@ -478,6 +479,16 @@ impl Node {
             }
         }
         for p in params.iter().skip(self.values.len()) {
+            // settings an old node didn't have get the value that keeps its old look
+            if self.kind == NodeKind::DepthOfField {
+                if let Some(v) = match p.name {
+                    "Lens" => Some(PVal::I(1)),
+                    _ => None,
+                } {
+                    self.values.push(v);
+                    continue;
+                }
+            }
             self.values.push(match p.kind {
                 PKind::Float(_, _, d) => PVal::F(d),
                 PKind::Color(c) => PVal::C(c),

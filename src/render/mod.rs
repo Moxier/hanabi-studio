@@ -1646,7 +1646,7 @@ impl Renderer {
                         let focus = crate::focus::focus_distance(scene, &dof, &view);
                         // Thin lens in scene units (1 unit ≈ 8 cm): f = mm / 80, aperture = f / N,
                         // blur on a 24 mm-high sensor scaled to the picture height in pixels.
-                        let f = dof.lens_mm / 80.0;
+                        let f = dof.focal_mm(scene.camera.fov) / 80.0;
                         let aperture = f / dof.fstop.max(0.5);
                         let sensor = 24.0 / 80.0;
                         let k = aperture * f / (focus - f).max(0.05) / sensor * h as f32 * 0.5;

@@ -134,7 +134,17 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
         changed |= param_row(ui, node, pidx(node, "Focus distance"), fixes);
     }
     changed |= param_row(ui, node, pidx(node, "Focus offset"), fixes);
-    for name in ["F-stop", "Lens (mm)", "Bokeh shape", "Bokeh brightness", "Max blur"] {
+    changed |= param_row(ui, node, pidx(node, "F-stop"), fixes);
+    ui.horizontal(|ui| {
+        changed |= param_row(ui, node, pidx(node, "Lens"), fixes);
+        if node.i("Lens") == 0 {
+            ui.label(RichText::new(format!("≈ {:.0} mm", crate::focus::focal_from_fov(ctx.fov))).size(11.0).color(theme::TEXT_DIM)).on_hover_text("Focal length from the camera's field of view (24 mm sensor)");
+        }
+    });
+    if node.i("Lens") == 1 {
+        changed |= param_row(ui, node, pidx(node, "Lens (mm)"), fixes);
+    }
+    for name in ["Bokeh shape", "Bokeh brightness", "Max blur"] {
         changed |= param_row(ui, node, pidx(node, name), fixes);
     }
     changed
