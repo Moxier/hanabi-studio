@@ -23,6 +23,7 @@ mod focus;
 mod formats;
 mod grade;
 mod keyfit;
+mod layerops;
 mod layers;
 mod lut;
 mod material;

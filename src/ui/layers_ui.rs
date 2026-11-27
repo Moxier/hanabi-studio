@@ -41,6 +41,9 @@ enum LayerAct {
     Delete(usize),
     Move(usize, usize),
     Rename(usize, String),
+    MergeDown(usize, bool),
+    Flatten,
+    SplitBones,
 }
 
 impl App {
@@ -163,6 +166,23 @@ impl App {
                         ui.menu_button(icons::img(icons::MORE, 14.0, Color32::from_gray(200)), |ui| {
                             if ui.button("Duplicate").clicked() {
                                 act = Some(LayerAct::Duplicate(li));
+                                ui.close();
+                            }
+                            if ui.add_enabled(li > 0, egui::Button::new("Merge down")).on_hover_text("Bake this layer into the one below (a few editable keys)").clicked() {
+                                act = Some(LayerAct::MergeDown(li, false));
+                                ui.close();
+                            }
+                            let (a, b) = (self.scene.play_start, self.scene.play_end);
+                            if ui.add_enabled(li > 0, egui::Button::new(format!("Merge down, frames {a}–{b}"))).on_hover_text("Only the play range; the layer keeps its keys outside it").clicked() {
+                                act = Some(LayerAct::MergeDown(li, true));
+                                ui.close();
+                            }
+                            if ui.add_enabled(n > 1, egui::Button::new("Flatten all")).on_hover_text("Merge every layer that isn't muted into the Base").clicked() {
+                                act = Some(LayerAct::Flatten);
+                                ui.close();
+                            }
+                            if ui.add_enabled(li == active, egui::Button::new("Split selected bones to a new layer")).on_hover_text("Move the selected bones' keys out of this layer into a new one").clicked() {
+                                act = Some(LayerAct::SplitBones);
                                 ui.close();
                             }
                             ui.separator();
@@ -296,6 +316,12 @@ impl App {
                 });
                 self.set_status("Moved the layer");
             }
+            LayerAct::MergeDown(li, ranged) => {
+                let r = ranged.then_some((self.scene.play_start, self.scene.play_end));
+                self.merge_layer_down(mi, li, r);
+            }
+            LayerAct::Flatten => self.flatten_layers(mi),
+            LayerAct::SplitBones => self.split_bones_to_layer(mi),
             LayerAct::Rename(li, t) => {
                 let t = t.trim().to_string();
                 if !t.is_empty() && t != self.scene.models[mi].layers[li].name {
@@ -306,6 +332,78 @@ impl App {
             }
         }
         self.scene.mods_check = true;
+    }
+
+    fn layer_locked(&mut self, mi: usize, layers: &[usize]) -> bool {
+        let m = &self.scene.models[mi];
+        if let Some(l) = layers.iter().filter_map(|&i| m.layers.get(i)).find(|l| l.lock) {
+            let msg = format!("Layer “{}” is locked · unlock it in the Layers panel first", l.name);
+            self.set_error(msg);
+            return true;
+        }
+        false
+    }
+
+    pub fn merge_layer_down(&mut self, mi: usize, li: usize, range: Option<(u32, u32)>) {
+        if li == 0 || self.layer_locked(mi, &[li, li - 1]) {
+            return;
+        }
+        self.checkpoint();
+        let (top, low) = (self.scene.models[mi].layers[li].name.clone(), self.scene.models[mi].layers[li - 1].name.clone());
+        let st = self.scene.models[mi].merge_down(li, range);
+        self.scene.mods_check = true;
+        self.set_status(format!("Merged “{top}” into “{low}”: {} bones, {} keys over {} frames", st.bones, st.keys, st.frames));
+    }
+
+    pub fn flatten_layers(&mut self, mi: usize) {
+        let locked: Vec<usize> = (0..self.scene.models[mi].layers.len()).filter(|&i| !self.scene.models[mi].layers[i].mute).collect();
+        if self.layer_locked(mi, &locked) {
+            return;
+        }
+        self.checkpoint();
+        let st = self.scene.models[mi].flatten();
+        self.scene.mods_check = true;
+        self.set_status(format!("Flattened into the Base: {} bones, {} keys", st.bones, st.keys));
+    }
+
+    pub fn split_bones_to_layer(&mut self, mi: usize) {
+        let a = self.scene.models[mi].active_layer;
+        if self.layer_locked(mi, &[a]) {
+            return;
+        }
+        let names: Vec<String> = self.selected_bones().into_iter().filter_map(|b| self.scene.models[mi].data.bones.get(b).map(|b| b.name.clone())).collect();
+        if names.is_empty() {
+            self.set_error("Select the bones to split off first (e.g. all finger bones)");
+            return;
+        }
+        self.checkpoint();
+        let n = self.scene.models[mi].split_bones(&names, "Split");
+        if n == 0 {
+            self.undo.pop();
+            self.set_error("The selected bones have no keys on this layer");
+            return;
+        }
+        self.scene.mods_check = true;
+        self.set_status(format!("Moved {n} bone track(s) to a new layer “Split” (rename it with a double-click)"));
+    }
+
+    /// Right-click on keys → Move / Copy to layer.
+    pub fn selected_keys_to_layer(&mut self, target: usize, keep: bool) {
+        let Some(mi) = self.layer_model() else { return };
+        let a = self.scene.models[mi].active_layer;
+        let check: Vec<usize> = if keep { vec![target] } else { vec![target, a] };
+        if self.layer_locked(mi, &check) {
+            return;
+        }
+        let keys = self.sel_keys.clone();
+        self.checkpoint();
+        let n = self.scene.models[mi].keys_to_layer(&keys, target, keep);
+        let name = self.scene.models[mi].layers[target].name.clone();
+        if !keep {
+            self.sel_keys.clear();
+        }
+        self.scene.mods_check = true;
+        self.set_status(format!("{} {n} key(s) to layer “{name}”", if keep { "Copied" } else { "Moved" }));
     }
 
     pub fn delete_layer(&mut self, model_id: u64, layer_id: u64) {

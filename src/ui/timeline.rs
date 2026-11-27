@@ -30,6 +30,8 @@ enum MenuAct {
     CameraCurve(usize, &'static str, Curve),
     SelectTrack(Vec<TrackId>),
     SelectFrame(u32),
+    /// (layer, keep a copy in this layer)
+    ToLayer(usize, bool),
 }
 
 impl App {
@@ -84,6 +86,33 @@ impl App {
         }
         if ui.add_enabled(has_sel, egui::Button::new("Delete").shortcut_text("Del")).on_hover_text("Delete the selected keys · Del").clicked() {
             *act = Some(MenuAct::Delete);
+        }
+        // keys of the active layer to another layer of the selected model
+        let layer_names: Vec<(usize, String)> = self.scene.selected.and_then(|mi| self.scene.models.get(mi)).filter(|m| m.layered()).map(|m| m.layers.iter().enumerate().filter(|(i, _)| *i != m.active_layer).map(|(i, l)| (i, l.name.clone())).collect()).unwrap_or_default();
+        let model_keys = self.sel_keys.iter().any(|k| matches!(k.0, TrackId::Bone(_) | TrackId::Morph(_)));
+        if !layer_names.is_empty() {
+            ui.add_enabled_ui(has_sel && model_keys, |ui| {
+                ui.menu_button("Move to layer", |ui| {
+                    for (i, n) in &layer_names {
+                        if ui.button(n).clicked() {
+                            *act = Some(MenuAct::ToLayer(*i, false));
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Move the selected keys to another layer, as they are");
+                ui.menu_button("Copy to layer", |ui| {
+                    for (i, n) in &layer_names {
+                        if ui.button(n).clicked() {
+                            *act = Some(MenuAct::ToLayer(*i, true));
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Copy the selected keys to another layer, as they are");
+            });
         }
         ui.add_enabled_ui(has_sel, |ui| {
             ui.menu_button("Set curve", |ui| {
@@ -913,6 +942,7 @@ impl App {
                     self.set_status(format!("{} curve “{n}” set on {count} camera key(s)", crate::ui::anim::CAMERA_CHANNELS[ch]));
                 }
             }
+            Some(MenuAct::ToLayer(li, keep)) => self.selected_keys_to_layer(li, keep),
             Some(MenuAct::SelectTrack(tracks)) => {
                 self.sel_keys = tracks.iter().flat_map(|t| self.track_frames(t).into_iter().map(move |f| (t.clone(), f))).collect();
                 self.set_status(format!("Selected {} key(s) on the row", self.sel_keys.len()));

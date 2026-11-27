@@ -139,6 +139,50 @@ pub fn run(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) ->
     line(&mut fails, hands_ok && body_ok, format!("3  override layer on {} finger bones: the hands follow it: {hands_ok} · the rest follows Base exactly: {body_ok}", fidx.len()));
     scene.models[0].layers.truncate(hl);
 
+    // 5. Split by bones (the fingers) → a new layer; playback is identical.
+    scene.models[0].set_active_layer(0);
+    let n = scene.models[0].split_bones(&fingers, "Hands");
+    let split: Vec<Vec<(Vec3, Quat)>> = frames.iter().map(|&f| local_pose(&mut scene, f)).collect();
+    let base_has = fingers.iter().any(|f| scene.models[0].layer_motion(0).bones.contains_key(f));
+    line(&mut fails, n > 0 && !base_has && split == base && scene.models[0].layers.len() == 2, format!("5  split {n} finger tracks into layer “Hands”: none left on Base: {} · playback identical: {}", !base_has, split == base));
+
+    // 6. Merge down and Flatten keep the motion (within 0.1°) as a few editable keys.
+    let wave = {
+        let mut m = Motion::default();
+        for (k, f) in [0u32, 400, 800, 1200, 1600].iter().enumerate() {
+            let a = if k % 2 == 0 { 8f32 } else { -8.0 };
+            m.set_bone_key("右腕", BoneKey { frame: *f, pos: Vec3::ZERO, rot: Quat::from_rotation_z(a.to_radians()), curves: [Curve::EASE_IN_OUT; 4] });
+            m.set_bone_key("上半身", BoneKey { frame: *f, pos: Vec3::ZERO, rot: Quat::from_rotation_x((a * 0.5).to_radians()), curves: [Curve::EASE_IN_OUT; 4] });
+        }
+        m
+    };
+    add_layer(&mut scene, "Wave", Blend::Additive, wave);
+    let before: Vec<Vec<(Vec3, Quat)>> = frames.iter().map(|&f| local_pose(&mut scene, f)).collect();
+    let worst = |a: &[Vec<(Vec3, Quat)>], b: &[Vec<(Vec3, Quat)>]| -> f32 {
+        let mut w = 0.0f32;
+        for (x, y) in a.iter().zip(b) {
+            for (p, q) in x.iter().zip(y) {
+                let d = p.1.inverse() * q.1;
+                let ang = 2.0 * glam::Vec3::new(d.x, d.y, d.z).length().min(1.0).asin();
+                w = w.max(ang.to_degrees()).max((p.0 - q.0).length() * 10.0);
+            }
+        }
+        w
+    };
+    let st = scene.models[0].merge_down(2, None);
+    let merged: Vec<Vec<(Vec3, Quat)>> = frames.iter().map(|&f| local_pose(&mut scene, f)).collect();
+    let e_merge = worst(&before, &merged);
+    let st2 = scene.models[0].flatten();
+    let flat: Vec<Vec<(Vec3, Quat)>> = frames.iter().map(|&f| local_pose(&mut scene, f)).collect();
+    let e_flat = worst(&before, &flat);
+    let editable = st.keys * 5 < st.frames.max(1) && scene.models[0].layers.len() == 1;
+    line(
+        &mut fails,
+        e_merge <= 0.1 && e_flat <= 0.1 && editable,
+        format!("6  merge down: {} bones, {} keys for {} frames, worst {e_merge:.3}° · flatten all: {} keys, worst {e_flat:.3}° · one layer left: {}", st.bones, st.keys, st.frames, st2.keys, scene.models[0].layers.len() == 1),
+    );
+    scene.models[0].motion = motion.clone();
+
     // 5 layers on a long dance: playback with physics keeps its speed. Saving keeps the stack.
     for (k, blend) in [Blend::Additive, Blend::Override, Blend::Additive, Blend::Additive].into_iter().enumerate() {
         let mut m = Motion::default();
