@@ -508,6 +508,24 @@ impl App {
                 });
             });
         }
+        // ── In-between
+        if self.fold(ui, "tools.tween", "In-between", None, true) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let mut t = self.tween_amount * 100.0;
+                    let r = ui.add(egui::Slider::new(&mut t, -50.0..=150.0).suffix(" %").fixed_decimals(0)).on_hover_text("0 % = the previous key's pose, 100 % = the next key's; outside overshoots or anticipates · keys at the playhead on release · hold B and drag in the view");
+                    if r.changed() {
+                        self.tween_amount = t / 100.0;
+                        self.tween_selected(self.tween_amount, r.drag_started() || !r.dragged());
+                    }
+                    if let Some(v) = theme::value_label(ui, "Breakdown", 0.0, t, 50.0) {
+                        self.tween_amount = v / 100.0;
+                        self.tween_selected(self.tween_amount, true);
+                    }
+                });
+            });
+        }
         // ── Timing
         if self.fold(ui, "tools.timing", "Timing", None, true) {
             theme::card(ui, |ui| {
@@ -564,5 +582,34 @@ impl App {
             });
         }
         self.operations_card(ui, crate::ui::modifiers_ui::ModOwner::Model(mi));
+    }
+
+    /// In-between of the selected bones at the playhead (see Motion::tween_bone), keyed on the
+    /// active layer. `begin` makes the undo step (a drag is one step).
+    pub fn tween_selected(&mut self, t: f32, begin: bool) {
+        let Some(mi) = self.anim_model() else { return };
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        let bones = self.selected_bones();
+        let names: Vec<String> = bones.iter().filter_map(|&b| self.scene.models[mi].data.bones.get(b).map(|b| b.name.clone())).collect();
+        let poses: Vec<(String, (Vec3, Quat))> = names.iter().filter_map(|n| self.scene.models[mi].motion.tween_bone(n, frame, t).map(|p| (n.clone(), p))).collect();
+        if poses.is_empty() {
+            if begin {
+                self.set_error("No key before and after the playhead on the selected bones (on this layer)");
+            }
+            return;
+        }
+        if begin {
+            self.checkpoint();
+        }
+        let curves = [self.default_curve; 4];
+        let m = &mut self.scene.models[mi];
+        for (n, (p, r)) in &poses {
+            m.motion.set_bone_key(n, crate::motion::BoneKey { frame, pos: *p, rot: *r, curves });
+            if let Some(b) = m.data.bone_index(n) {
+                m.pose_edit.remove(&b);
+            }
+        }
+        self.scene.mods_check = true;
+        self.set_status(format!("In-between {:.0}% on {} bone(s) at frame {frame}", t * 100.0, poses.len()));
     }
 }

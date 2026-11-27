@@ -323,6 +323,9 @@ pub struct App {
     pub hand_rigs: Option<(u64, Option<crate::hands::HandRig>, Option<crate::hands::HandRig>)>,
     pub hands_both: bool,
     pub hands_left: bool,
+    /// In-between amount (Tools tab), and the B-drag in the view (start x, amount at start).
+    pub tween_amount: f32,
+    pub tween_drag: Option<(f32, f32)>,
     /// Layers: locked active layers' keys as they must stay (model id, layer id), the edit
     /// count last checked, and the panel's switches as of the last frame (for undo).
     pub lock_copies: Vec<((u64, u64), Motion, u64)>,
@@ -679,6 +682,8 @@ impl App {
             hand_rigs: None,
             hands_both: false,
             hands_left: true,
+            tween_amount: 0.5,
+            tween_drag: None,
             lock_copies: Vec::new(),
             lock_rev: 0,
             layers_seen: None,
@@ -2625,6 +2630,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
     ("Ctrl+H", "Undo history: click a step to go back or forward to it"),
     ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab of the right panel"),
+    ("Hold B + drag in the view", "In-between: the selected bones between their previous and next keys (left / right)"),
     ("Ctrl+,", "Preferences"),
     ("F1–F4", "Animation / Effects / Color / Render"),
     ("Right drag", "Orbit camera"),
@@ -2678,6 +2684,12 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                 if let (Some(p), Some(dy)) = (pos(2), w.get(4).and_then(|v| v.parse::<f32>().ok())) {
                     out.push((at, egui::Event::PointerMoved(p)));
                     out.push((at, egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: egui::Modifiers::NONE }));
+                }
+            }
+            // hold a key: "N keydown B; M keyup B"
+            Some(b @ ("keydown" | "keyup")) => {
+                if let Some(key) = w.get(2).and_then(|n| egui::Key::from_name(&n.to_uppercase()).or_else(|| egui::Key::from_name(n))) {
+                    out.push((at, egui::Event::Key { key, physical_key: None, pressed: b == "keydown", repeat: false, modifiers: egui::Modifiers::NONE }));
                 }
             }
             Some("key") => {

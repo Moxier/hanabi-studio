@@ -272,6 +272,21 @@ impl Motion {
         Some((pos, rot))
     }
 
+    /// An in-between of a bone at `frame`: `t` = 0 is the previous key's pose, 1 the next key's,
+    /// and values outside overshoot or anticipate. None without a key on each side.
+    pub fn tween_bone(&self, name: &str, frame: u32, t: f32) -> Option<(Vec3, Quat)> {
+        let keys = self.bones.get(name)?;
+        let prev = keys.iter().rev().find(|k| k.frame < frame)?;
+        let next = keys.iter().find(|k| k.frame > frame)?;
+        let pos = prev.pos + (next.pos - prev.pos) * t;
+        let mut d = prev.rot.inverse() * next.rot;
+        if d.w < 0.0 {
+            d = -d;
+        }
+        let rot = (prev.rot * Quat::from_scaled_axis(d.to_scaled_axis() * t)).normalize();
+        Some((pos, rot))
+    }
+
     pub fn eval_morph(&self, name: &str, frame: f32) -> Option<f32> {
         let keys = self.morphs.get(name)?;
         if keys.is_empty() {
@@ -676,5 +691,27 @@ mod camera_curve_tests {
         assert_eq!(mid.target.x, 0.0);
         assert_eq!(mid.fov, 30.0);
         assert_eq!(m.eval_camera(91.0).unwrap().target.x, 50.0);
+    }
+}
+
+#[cfg(test)]
+mod tween_tests {
+    use super::*;
+
+    #[test]
+    fn tween_halfway_and_overshoot() {
+        let mut m = Motion::default();
+        let key = |frame: u32, x: f32, deg: f32| BoneKey { frame, pos: Vec3::new(x, 0.0, 0.0), rot: Quat::from_rotation_z(deg.to_radians()), curves: [Curve::EASE_IN_OUT; 4] };
+        m.set_bone_key("右腕", key(0, 0.0, 0.0));
+        m.set_bone_key("右腕", key(20, 2.0, 40.0));
+        let (p, r) = m.tween_bone("右腕", 10, 0.5).unwrap();
+        assert!((p.x - 1.0).abs() < 1e-5);
+        assert!((r.angle_between(Quat::IDENTITY).to_degrees() - 20.0).abs() < 1e-3);
+        let (p, r) = m.tween_bone("右腕", 10, 1.2).unwrap();
+        assert!((p.x - 2.4).abs() < 1e-5);
+        assert!((r.angle_between(Quat::IDENTITY).to_degrees() - 48.0).abs() < 1e-3, "past the next key");
+        let (_, r) = m.tween_bone("右腕", 10, -0.25).unwrap();
+        assert!((r.to_axis_angle().1.to_degrees() - 10.0).abs() < 1e-3 && r.z < 0.0, "anticipates the other way");
+        assert!(m.tween_bone("右腕", 25, 0.5).is_none(), "no key after");
     }
 }

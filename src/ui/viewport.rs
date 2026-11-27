@@ -126,6 +126,34 @@ impl App {
             }
         }
         let resp = ui.interact(rect, ui.scope_id().with("viewport"), Sense::click_and_drag());
+        // In-between: hold B and drag left / right (the selected bones, keyed at the playhead)
+        let b_down = tools && ui.input(|i| i.key_down(egui::Key::B)) && !ui.ctx().egui_wants_keyboard_input();
+        match (b_down, self.tween_drag) {
+            (true, None) if resp.hovered() => {
+                if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
+                    self.tween_drag = Some((p.x, 0.5));
+                    self.tween_amount = 0.5;
+                    self.tween_selected(0.5, true);
+                }
+            }
+            (true, Some((x0, t0))) => {
+                if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
+                    let t = (t0 + (p.x - x0) / rect.width().max(1.0) * 2.0).clamp(-0.5, 1.5);
+                    if (t - self.tween_amount).abs() > 0.004 {
+                        self.tween_amount = t;
+                        self.tween_selected(t, false);
+                    }
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    let fp = ui.painter_at(full_rect);
+                    let g = fp.layout_no_wrap(format!("In-between {:.0}%", t * 100.0), egui::FontId::proportional(13.0), Color32::WHITE);
+                    let r = Rect::from_min_size(p + vec2(14.0, -24.0), g.size()).expand(4.0);
+                    fp.rect_filled(r, theme::RADIUS, Color32::from_black_alpha(170));
+                    fp.galley(r.min + vec2(4.0, 4.0), g, Color32::WHITE);
+                }
+            }
+            (false, Some(_)) => self.tween_drag = None,
+            _ => {}
+        }
         // Depth of Field eyedropper: a click sets a fixed focus distance there
         let mut picking = false;
         if let Some(nid) = self.dof_pick {
