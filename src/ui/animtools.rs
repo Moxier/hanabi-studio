@@ -388,16 +388,21 @@ impl App {
             return;
         };
         let nsel = self.selected_bones().len();
+        use crate::ui::icons as ic;
         // ── Multiply / offset
         if self.fold(ui, "tools.xform", "Multiply & offset", None, true) {
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Apply to");
+                let (pa, pb) = (self.scene.play_start, self.scene.play_end);
+                theme::labelled_row(ui, "Apply to", "What of the selected bones changes", |ui| {
                     let t = &mut self.tool;
-                    ui.selectable_value(&mut t.scope, Scope::Pose, "Pose here").on_hover_text("The current pose of the selected bones");
-                    ui.selectable_value(&mut t.scope, Scope::Range, "Keys in range").on_hover_text(format!("Their keys from frame {} to {}", self.scene.play_start, self.scene.play_end));
-                    ui.selectable_value(&mut t.scope, Scope::All, "All keys");
+                    if let Some(i) = theme::chips(ui, &[
+                        ("Pose", "The current pose of the selected bones", t.scope == Scope::Pose),
+                        ("Range", &format!("Their keys from frame {pa} to {pb}"), t.scope == Scope::Range),
+                        ("All keys", "All their keys", t.scope == Scope::All),
+                    ]) {
+                        t.scope = [Scope::Pose, Scope::Range, Scope::All][i];
+                    }
                 });
                 let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
                 let t = &mut self.tool;
@@ -420,7 +425,7 @@ impl App {
                         }
                     });
                     ui.end_row();
-                    vlabel!(ui, fixes, "Rotation + (°)", theme::LABEL_COL, t.rot_add, Vec3::ZERO, [] |a| Some(&mut a.tool.rot_add));
+                    vlabel!(ui, fixes, "Rotation + °", theme::LABEL_COL, t.rot_add, Vec3::ZERO, [] |a| Some(&mut a.tool.rot_add));
                     ui.horizontal(|ui| {
                         for k in 0..3 {
                             theme::num(ui, egui::DragValue::new(&mut t.rot_add[k]).speed(0.5).max_decimals(2));
@@ -429,16 +434,24 @@ impl App {
                     ui.end_row();
                 });
                 self.apply_value_fixes(fixes);
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(nsel > 0, egui::Button::new("Apply to selected bones")).clicked() {
-                        self.transform_selected();
+                let mut op = 0u8;
+                theme::action_grid(ui, 2, |g| {
+                    if g.button(nsel > 0, ic::CHECK, "Apply", "Apply to the selected bones").clicked() {
+                        op = 1;
                     }
-                    if ui.small_button("Clear").on_hover_text("Back to ×1 and +0").clicked() {
+                    if g.button(true, ic::CLOSE, "Clear", "Back to ×1 and +0").clicked() {
+                        op = 2;
+                    }
+                });
+                match op {
+                    1 => self.transform_selected(),
+                    2 => {
                         let s = self.tool.scope;
                         self.tool = Default::default();
                         self.tool.scope = s;
                     }
-                });
+                    _ => {}
+                }
             });
         }
         // ── In-between
@@ -447,70 +460,84 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let mut t = self.tween_amount * 100.0;
+                    if let Some(v) = theme::value_label(ui, "Breakdown", theme::LABEL_COL, t, 50.0) {
+                        self.tween_amount = v / 100.0;
+                        self.tween_selected(self.tween_amount, true);
+                    }
                     let r = ui.add(egui::Slider::new(&mut t, -50.0..=150.0).suffix(" %").fixed_decimals(0)).on_hover_text("0 % = the previous key's pose, 100 % = the next key's; outside overshoots or anticipates · keys at the playhead on release · hold B and drag in the view");
                     if r.changed() {
                         self.tween_amount = t / 100.0;
                         self.tween_selected(self.tween_amount, r.drag_started() || !r.dragged());
                     }
-                    if let Some(v) = theme::value_label(ui, "Breakdown", 0.0, t, 50.0) {
-                        self.tween_amount = v / 100.0;
-                        self.tween_selected(self.tween_amount, true);
-                    }
                 });
             });
         }
-        // ── Timing
+        // ── Timing (labelled rows; buttons in equal cells, so nothing wraps)
         if self.fold(ui, "tools.timing", "Timing", None, true) {
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let ph = self.scene.frame.round() as u32;
                 let (a, b) = (self.scene.play_start, self.scene.play_end);
-                ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut self.tool.only_selected, "Selected bones only");
-                    ui.checkbox(&mut self.tool.with_camera, "Include camera & light");
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.add(egui::DragValue::new(&mut self.tool.frames).range(1..=10000).suffix(" frames"));
-                    let n = self.tool.frames;
-                    if ui.button("Insert at playhead").on_hover_text("Push every key at or after the playhead later").clicked() {
-                        self.retime(&format!("Inserted {n} frames at {ph}"), move |f| Some(if f >= ph { f + n } else { f }));
-                    }
-                    if ui.button("Delete at playhead").on_hover_text("Remove the keys in these frames and pull later keys earlier").clicked() {
-                        self.retime(&format!("Deleted {n} frames at {ph}"), move |f| if f < ph { Some(f) } else if f < ph + n { None } else { Some(f - n) });
+                theme::labelled_row(ui, "Applies to", "Which keys the timing changes move (all bones when Selected bones is off)", |ui| {
+                    match theme::chips(ui, &[
+                        ("Selected bones", "Only the selected bones' keys (off: every bone)", self.tool.only_selected),
+                        ("Camera & light", "Move the camera and light keys too", self.tool.with_camera),
+                    ]) {
+                        Some(0) => self.tool.only_selected = !self.tool.only_selected,
+                        Some(1) => self.tool.with_camera = !self.tool.with_camera,
+                        _ => {}
                     }
                 });
+                let n = self.tool.frames;
+                let mut op = 0u8;
+                theme::labelled_row(ui, "Frames", "How many frames to insert or delete at the playhead", |ui| {
+                    theme::num(ui, egui::DragValue::new(&mut self.tool.frames).range(1..=10000)).on_hover_text("Frames to insert or delete");
+                    theme::action_grid(ui, 2, |g| {
+                        if g.button(true, ic::PLUS, "Insert", &format!("Insert {n} frames at the playhead (frame {ph}): every key at or after it moves later")).clicked() {
+                            op = 1;
+                        }
+                        if g.button(true, ic::TRASH, "Delete", &format!("Delete {n} frames at the playhead (frame {ph}): their keys go and later keys move earlier")).clicked() {
+                            op = 2;
+                        }
+                    });
+                });
+                match op {
+                    1 => self.retime(&format!("Inserted {n} frames at {ph}"), move |f| Some(if f >= ph { f + n } else { f })),
+                    2 => self.retime(&format!("Deleted {n} frames at {ph}"), move |f| if f < ph { Some(f) } else if f < ph + n { None } else { Some(f - n) }),
+                    _ => {}
+                }
                 let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
-                ui.horizontal_wrapped(|ui| {
-                    vlabel!(ui, fixes, "Stretch", 0.0, self.tool.stretch, 1.0, [] |a| Some(&mut a.tool.stretch));
-                    ui.add(egui::DragValue::new(&mut self.tool.stretch).speed(0.01).range(0.05..=20.0).prefix("× ").max_decimals(3));
-                    let s = self.tool.stretch;
-                    if ui.button(format!("Stretch range {a}–{b}")).on_hover_text("Make the play range slower (>1) or faster (<1); later keys move to follow").clicked() && b > a {
-                        let shift = ((b - a) as f32 * (s - 1.0)).round() as i64;
-                        self.retime(&format!("Stretched frames {a}–{b} ×{s}"), move |f| {
-                            let nf = if f < a {
-                                f as i64
-                            } else if f <= b {
-                                a as i64 + ((f - a) as f32 * s).round() as i64
-                            } else {
-                                f as i64 + shift
-                            };
-                            Some(nf.max(0) as u32)
-                        });
-                    }
+                let mut stretch = false;
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Stretch", theme::LABEL_COL, self.tool.stretch, 1.0, [] |a| Some(&mut a.tool.stretch));
+                    theme::num(ui, egui::DragValue::new(&mut self.tool.stretch).speed(0.01).range(0.05..=20.0).prefix("× ").max_decimals(2)).on_hover_text("Slower (above 1) or faster (below 1)");
+                    theme::action_grid(ui, 1, |g| {
+                        stretch = g.button(b > a, ic::SCALE_TIME, &format!("Apply to {a}–{b}"), "Make the play range slower (×1 and up) or faster; later keys move to follow").clicked();
+                    });
                 });
                 self.apply_value_fixes(fixes);
-                if ui.button(format!("Reverse range {a}–{b}")).on_hover_text("Play the keys in the range backwards").clicked() && b > a {
-                    self.retime(&format!("Reversed frames {a}–{b}"), move |f| Some(if f >= a && f <= b { a + b - f } else { f }));
+                if stretch {
+                    let s = self.tool.stretch;
+                    let shift = ((b - a) as f32 * (s - 1.0)).round() as i64;
+                    self.retime(&format!("Stretched frames {a}–{b} ×{s}"), move |f| {
+                        let nf = if f < a {
+                            f as i64
+                        } else if f <= b {
+                            a as i64 + ((f - a) as f32 * s).round() as i64
+                        } else {
+                            f as i64 + shift
+                        };
+                        Some(nf.max(0) as u32)
+                    });
                 }
-                if ui.add_enabled(nsel > 0, egui::Button::new("Smooth selected bones' keys")).on_hover_text("Softens jittery captured motion").clicked() {
-                    self.checkpoint();
-                    let names: Vec<String> = self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect();
-                    for name in &names {
-                        if let Some(v) = self.scene.models[mi].motion.bones.get_mut(name) {
-                            crate::tools::smooth_track(v, 0.8);
-                        }
-                    }
-                    self.set_status(format!("Smoothed the keys of {} bone(s)", names.len()));
+                let mut reverse = false;
+                theme::labelled_row(ui, "Reverse", "Play the keys in the play range backwards", |ui| {
+                    theme::action_grid(ui, 1, |g| {
+                        reverse = g.button(b > a, ic::REVERSE, &format!("Reverse {a}–{b}"), "Play the keys in the play range backwards").clicked();
+                    });
+                });
+                if reverse {
+                    self.retime(&format!("Reversed frames {a}–{b}"), move |f| Some(if f >= a && f <= b { a + b - f } else { f }));
                 }
             });
         }

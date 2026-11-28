@@ -546,6 +546,8 @@ impl App {
         if !self.fold(ui, id, title, None, true) {
             return;
         }
+        let nsel = if owner == ModOwner::Camera { 0 } else { self.selected_bones().len() };
+        let mut smooth = false;
         let has_mods = !active(self.mod_list(owner), owner == ModOwner::Camera).is_empty();
         let (a, b) = (self.scene.play_start, self.scene.play_end);
         let mut bake: Option<Option<(u32, u32)>> = None;
@@ -556,12 +558,13 @@ impl App {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("Bake modifiers to keys").strong()).on_hover_text("Turns modifiers into a few clean, editable keys, then turns them off");
             theme::hint(ui, "Turns the modifiers into normal, editable keys (a few clean ones, not one per frame), then turns the modifiers off.");
-            ui.horizontal_wrapped(|ui| {
+            theme::action_grid(ui, 2, |g| {
                 let tip = if has_mods { "Bake every frame of the motion" } else { "No modifier is on" };
-                if ui.add_enabled(has_mods, egui::Button::new("Whole motion")).on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
+                if g.button(has_mods, crate::ui::icons::BAKE, "Whole motion", tip).clicked() {
                     bake = Some(None);
                 }
-                if ui.add_enabled(has_mods && b > a, egui::Button::new(format!("Play range {a}–{b}"))).on_hover_text("Bake only the play range; keys outside it stay as they are").clicked() {
+                let tip = if has_mods { "Bake only the play range; keys outside it stay as they are" } else { "No modifier is on" };
+                if g.button(has_mods && b > a, crate::ui::icons::BAKE, &format!("Range {a}–{b}"), tip).clicked() {
                     bake = Some(Some((a, b)));
                 }
             });
@@ -579,34 +582,38 @@ impl App {
             let mut tol = self.reduce_tol;
             let mut ch = false;
             ui.horizontal(|ui| {
-                ch |= ui.add(egui::Slider::new(&mut tol.pos, 0.005..=0.5).logarithmic(true).fixed_decimals(3)).on_hover_text("Largest allowed difference in position (model units)").changed();
-                if let Some(v) = theme::value_label(ui, "Move", 0.0, tol.pos, d.pos) {
+                if let Some(v) = theme::value_label(ui, "Move", theme::LABEL_COL, tol.pos, d.pos) {
                     tol.pos = v;
                     ch = true;
                 }
+                ch |= ui.add(egui::Slider::new(&mut tol.pos, 0.005..=0.5).logarithmic(true).fixed_decimals(3)).on_hover_text("Largest allowed difference in position (model units)").changed();
             });
             ui.horizontal(|ui| {
-                ch |= ui.add(egui::Slider::new(&mut tol.rot_deg, 0.05..=3.0).logarithmic(true).fixed_decimals(2).suffix("°")).on_hover_text("Largest allowed difference in angle").changed();
-                if let Some(v) = theme::value_label(ui, "Turn", 0.0, tol.rot_deg, d.rot_deg) {
+                if let Some(v) = theme::value_label(ui, "Turn", theme::LABEL_COL, tol.rot_deg, d.rot_deg) {
                     tol.rot_deg = v;
                     ch = true;
                 }
+                ch |= ui.add(egui::Slider::new(&mut tol.rot_deg, 0.05..=3.0).logarithmic(true).fixed_decimals(2).suffix("°")).on_hover_text("Largest allowed difference in angle").changed();
             });
             if ch {
                 fixes_tol = Some(tol);
             }
-            ui.horizontal(|ui| {
-                let dragging = ui.ctx().input(|i| i.pointer.any_down());
-                let preview = if dragging { None } else { self.reduce_preview(owner, ui.ctx()) };
-                let (txt, can) = match preview.as_ref().map(|r| r.counts()) {
-                    Some((x, y)) if y < x => (format!("{} → {} keys", thousands(x), thousands(y)), true),
-                    Some((x, _)) => (format!("{} keys: already as few as this allows", thousands(x)), false),
-                    None => ("counting…".to_string(), true),
-                };
-                if ui.add_enabled(can, egui::Button::new("Reduce")).on_hover_text("Replace the keys (Ctrl+Z goes back; no shortcut)").clicked() {
+            let dragging = ui.ctx().input(|i| i.pointer.any_down());
+            let preview = if dragging { None } else { self.reduce_preview(owner, ui.ctx()) };
+            let (txt, can) = match preview.as_ref().map(|r| r.counts()) {
+                Some((x, y)) if y < x => (format!("{} → {} keys", thousands(x), thousands(y)), true),
+                Some((x, _)) => (format!("{} keys: already as few as this allows", thousands(x)), false),
+                None => ("counting…".to_string(), true),
+            };
+            ui.label(RichText::new(txt).size(11.0).color(theme::TEXT_DIM));
+            let model = owner != ModOwner::Camera;
+            theme::action_grid(ui, if model { 2 } else { 1 }, |g| {
+                if g.button(can, crate::ui::icons::REDUCE, "Reduce keys", "Replace the keys with fewer (Ctrl+Z goes back; no shortcut)").clicked() {
                     reduce = true;
                 }
-                ui.label(RichText::new(txt).size(11.0).color(theme::TEXT_DIM));
+                if model && g.button(nsel > 0, crate::ui::icons::CURVE_EASE, "Smooth keys", "Smooth the selected bones' keys: softens jittery captured motion").clicked() {
+                    smooth = true;
+                }
             });
         });
         if let Some(t) = fixes_tol {
@@ -617,6 +624,17 @@ impl App {
         }
         if reduce {
             self.reduce_keys(owner);
+        }
+        if let (true, ModOwner::Model(mi)) = (smooth, owner) {
+            self.checkpoint();
+            let names: Vec<String> = self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect();
+            for name in &names {
+                if let Some(v) = self.scene.models[mi].motion.bones.get_mut(name) {
+                    crate::tools::smooth_track(v, 0.8);
+                }
+            }
+            self.scene.mods_check = true;
+            self.set_status(format!("Smoothed the keys of {} bone(s)", names.len()));
         }
     }
 

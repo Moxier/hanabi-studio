@@ -456,12 +456,12 @@ fn paint_action(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, icon: eg
     };
     let p = ui.painter();
     p.rect_filled(rect, RADIUS, fill.linear_multiply(k));
-    let icon_r = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 0.0), egui::vec2(14.0, rect.height()));
+    let icon_r = egui::Rect::from_min_size(rect.min + egui::vec2(7.0, 0.0), egui::vec2(14.0, rect.height()));
     crate::ui::icons::paint(ui, icon, icon_r, 14.0, fg.linear_multiply(k));
     let hint_g = hint.map(|h| action_galley(ui, h, 60.0, if key { Color32::from_black_alpha(140) } else { TEXT_DIM }));
     let hint_w = hint_g.as_ref().map(|g| g.size().x + 10.0).unwrap_or(0.0);
-    let tx = rect.left() + 8.0 + 14.0 + 6.0;
-    let g = action_galley(ui, label, rect.right() - 8.0 - hint_w - tx, fg.linear_multiply(k));
+    let tx = rect.left() + 7.0 + 14.0 + 5.0;
+    let g = action_galley(ui, label, rect.right() - 6.0 - hint_w - tx, fg.linear_multiply(k));
     p.galley(egui::pos2(tx, rect.center().y - g.size().y * 0.5), g, fg.linear_multiply(k));
     if let Some(h) = hint_g {
         p.galley(egui::pos2(rect.right() - 8.0 - h.size().x, rect.center().y - h.size().y * 0.5), h, Color32::BLACK);
@@ -541,4 +541,48 @@ pub fn action_grid<R>(ui: &mut egui::Ui, cols: usize, add: impl FnOnce(&mut Acti
     let used = egui::Rect::from_min_size(origin, egui::vec2(width, rows * ACTION_H + (rows - 1.0) * ACTION_GAP));
     g.ui.advance_cursor_after_rect(used);
     r
+}
+
+/// A labelled row: the name in the fixed label column (like the value rows), then `add`.
+pub fn labelled_row<R>(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(LABEL_COL, ACTION_H), egui::Sense::hover());
+        // the same look as the value rows' names (11.5 pt, dim), so the columns line up
+        let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), TEXT_DIM);
+        ui.painter().galley(egui::pos2(r.left() + 2.0, r.center().y - g.size().y * 0.5), g, TEXT_DIM);
+        if !tip.is_empty() {
+            resp.on_hover_text(tip);
+        }
+        add(ui)
+    })
+    .inner
+}
+
+/// Toggle chips in equal cells over the rest of the row: (label, tooltip, on). Returns the
+/// one clicked.
+pub fn chips(ui: &mut egui::Ui, items: &[(&str, &str, bool)]) -> Option<usize> {
+    let n = items.len().max(1) as f32;
+    let w = ((ui.available_width() - ACTION_GAP * (n - 1.0)) / n).max(30.0);
+    let mut out = None;
+    for (i, (label, tip, on)) in items.iter().enumerate() {
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H - 2.0), egui::Sense::click());
+        let hot = resp.hovered();
+        let p = ui.painter();
+        if *on {
+            p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(if hot { 0.38 } else { 0.28 }));
+            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8)), egui::StrokeKind::Inside);
+        } else {
+            p.rect_filled(rect, RADIUS, if hot { Color32::from_rgb(56, 60, 72) } else { BG3 });
+        }
+        let col = if *on { Color32::WHITE } else { Color32::from_gray(200) };
+        let g = action_galley(ui, label, w - 12.0, col);
+        ui.painter().galley(rect.center() - g.size() * 0.5, g, col);
+        if resp.on_hover_text(*tip).clicked() {
+            out = Some(i);
+        }
+        if i + 1 < items.len() {
+            ui.add_space(ACTION_GAP - ui.spacing().item_spacing.x);
+        }
+    }
+    out
 }
