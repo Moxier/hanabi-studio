@@ -909,6 +909,9 @@ pub struct Scene {
     /// keys again. They also do once a second on their own.
     pub mods_check: bool,
     mods_clock: f32,
+    /// Physics step while the playhead stands still (follows real time, so hair settles and a
+    /// shake test plays at the same speed on any screen).
+    pub still_step: f32,
     /// While set (the Compare button is held) modifiers are skipped and the original shows.
     pub mods_bypass: bool,
 }
@@ -955,6 +958,7 @@ impl Scene {
             cam_mod_cache: Default::default(),
             mods_check: true,
             mods_clock: 0.0,
+            still_step: 1.0 / 60.0,
             mods_bypass: false,
         }
     }
@@ -1188,6 +1192,7 @@ impl Scene {
     /// Advance and evaluate everything. `dt` is wall-clock time since last update.
     pub fn update(&mut self, dt: f32) {
         self.mods_clock += dt;
+        self.still_step = dt.clamp(1.0 / 240.0, 1.0 / 20.0);
         if self.playing {
             let mut f = self.frame + dt * self.fps * self.speed.clamp(0.05, 4.0);
             if f > self.play_end as f32 {
@@ -1223,7 +1228,7 @@ impl Scene {
                 p.substeps = substeps;
             }
             // When paused on the same frame, keep simulating gently so hair settles while posing.
-            let s = if still { Some(1.0 / 60.0) } else { step };
+            let s = if still { Some(self.still_step) } else { step };
             m.evaluate(frame, s, physics, &cfg, frame / fps);
         }
         let mut worlds = Vec::new();

@@ -472,6 +472,10 @@ pub struct App {
     pub phys_pick: crate::physparts::PhysPick,
     /// Tint physics shapes by collision group in the view.
     pub phys_tint_groups: bool,
+    /// A shake test running: (model id, seconds so far, the bones' edits before it, physics on before).
+    pub phys_shake: Option<(u64, f32, Vec<(usize, Option<(glam::Vec3, glam::Quat)>, (glam::Vec3, glam::Quat))>, bool)>,
+    /// Loop 2 s here: the play range and loop setting to put back.
+    pub phys_loop: Option<(u32, u32, bool)>,
     /// The physics chains of a model: (model id, chains key, chains).
     pub phys_chains: Option<(u64, u64, std::sync::Arc<crate::physparts::Chains>)>,
     pub phys_tab: u8,
@@ -713,6 +717,8 @@ impl App {
             phys_sel: None,
             phys_pick: Default::default(),
             phys_tint_groups: false,
+            phys_shake: None,
+            phys_loop: None,
             phys_chains: None,
             phys_tab: 0,
             phys_search: String::new(),
@@ -2571,6 +2577,7 @@ impl eframe::App for App {
                 self.mods_seen_rev = self.edit_rev;
                 self.scene.mods_check = true;
             }
+            self.phys_test_tick(dt);
             let was_playing = self.scene.playing;
             self.scene.update(dt);
             if was_playing && !self.scene.playing {

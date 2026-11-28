@@ -168,14 +168,8 @@ impl App {
                     });
                 });
             }
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.scene.stage.physics, "Simulate physics");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("⟲ Reset to animation pose").on_hover_text("Put every physics part back on its bone at this frame, then let it settle").clicked() {
-                        self.scene.force_reset_physics();
-                    }
-                });
-            });
+            ui.checkbox(&mut self.scene.stage.physics, "Simulate physics");
+            self.phys_test_buttons(ui);
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.scene.stage.show_rigid, "Show rigid bodies");
                 ui.checkbox(&mut self.scene.stage.show_joints, "Show joints");

@@ -42,6 +42,7 @@ pub const LAYER: ImageSource<'static> = egui::include_image!("../../assets/icons
 pub const LAYER_ADD: ImageSource<'static> = egui::include_image!("../../assets/icons/layer-add.svg");
 pub const LIGHT: ImageSource<'static> = egui::include_image!("../../assets/icons/light.svg");
 pub const LOCAL_AXES: ImageSource<'static> = egui::include_image!("../../assets/icons/local-axes.svg");
+pub const SHAKE: ImageSource<'static> = egui::include_image!("../../assets/icons/shake.svg");
 pub const RESET: ImageSource<'static> = egui::include_image!("../../assets/icons/reset.svg");
 pub const MIRROR: ImageSource<'static> = egui::include_image!("../../assets/icons/mirror.svg");
 pub const BAKE: ImageSource<'static> = egui::include_image!("../../assets/icons/bake.svg");
