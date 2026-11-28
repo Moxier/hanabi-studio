@@ -42,6 +42,7 @@ pub enum InspTab {
     Layers,
     Modifiers,
     Hands,
+    PoseLib,
     Expressions,
     Tools,
     Placement,
@@ -52,7 +53,7 @@ pub enum InspTab {
     Scene,
 }
 
-const ALL_TABS: [InspTab; 12] = [InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::Expressions, InspTab::Tools, InspTab::Placement, InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Song, InspTab::Scene];
+const ALL_TABS: [InspTab; 13] = [InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools, InspTab::Placement, InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Song, InspTab::Scene];
 
 impl InspTab {
     pub fn key(self) -> &'static str {
@@ -61,6 +62,7 @@ impl InspTab {
             InspTab::Layers => "layers",
             InspTab::Modifiers => "modifiers",
             InspTab::Hands => "hands",
+            InspTab::PoseLib => "poselib",
             InspTab::Expressions => "expressions",
             InspTab::Tools => "tools",
             InspTab::Placement => "placement",
@@ -80,6 +82,7 @@ impl InspTab {
             InspTab::Layers => "Layers",
             InspTab::Modifiers => "Modifiers",
             InspTab::Hands => "Hands",
+            InspTab::PoseLib => "Pose library",
             InspTab::Expressions => "Expressions",
             InspTab::Tools => "Tools",
             InspTab::Placement => "Placement",
@@ -97,8 +100,9 @@ impl InspTab {
             InspTab::Layers => "motion layers: order, blend, weight, mute, solo, lock",
             InspTab::Modifiers => "Smooth, Noise and other live changes",
             InspTab::Hands => "finger curl and spread, hand shapes",
+            InspTab::PoseLib => "saved poses: apply, mirror, blend, save and import",
             InspTab::Expressions => "morph sliders",
-            InspTab::Tools => "selection, multiply / offset, timing, bake and reduce keys",
+            InspTab::Tools => "timing, multiply / offset, in-between, bake and reduce keys",
             InspTab::Placement => "where the prop sits and what it follows",
             InspTab::Camera => "camera values and interpolation",
             InspTab::Light => "light colour and direction",
@@ -113,6 +117,7 @@ impl InspTab {
             InspTab::Layers => icons::LAYER,
             InspTab::Modifiers => icons::MODIFIERS,
             InspTab::Hands => icons::HAND,
+            InspTab::PoseLib => icons::POSELIB,
             InspTab::Expressions => icons::MORPH,
             InspTab::Tools => icons::TOOLS,
             InspTab::Placement => icons::MOVE,
@@ -128,7 +133,7 @@ impl InspTab {
 /// The tabs a kind of selection shows, in order.
 pub fn tabs_for(c: InspCtx) -> &'static [InspTab] {
     match c {
-        InspCtx::Bone => &[InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::Expressions, InspTab::Tools],
+        InspCtx::Bone => &[InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools],
         InspCtx::Accessory => &[InspTab::Placement],
         InspCtx::Camera => &[InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Modifiers, InspTab::Tools],
         InspCtx::Song => &[InspTab::Song],
@@ -284,6 +289,7 @@ impl App {
             (InspCtx::Bone, InspTab::Modifiers, Some(mi)) => self.modifiers_section(ui, ModOwner::Model(mi)),
             (InspCtx::Bone, InspTab::Layers, Some(mi)) => self.layers_tab(ui, mi),
             (InspCtx::Bone, InspTab::Hands, Some(mi)) => self.hands_tab(ui, mi),
+            (InspCtx::Bone, InspTab::PoseLib, Some(_)) => self.pose_library_section(ui),
             (InspCtx::Bone, InspTab::Expressions, Some(mi)) => self.morph_tab(ui, mi),
             (InspCtx::Bone, InspTab::Tools, Some(_)) => self.tools_panel(ui),
             (InspCtx::Accessory, _, Some(mi)) => self.accessory_inspector(ui, mi),

@@ -832,7 +832,7 @@ impl App {
             Some("prefs") => app.show_prefs = true,
             Some("video-help") => app.show_video_help = true,
             Some("physics") => app.show_physics = true,
-            Some("pose") | Some("tools") | Some("expressions") | Some("modifiers") | Some("hands") | Some("layers") => {
+            Some("pose") | Some("tools") | Some("expressions") | Some("modifiers") | Some("hands") | Some("layers") | Some("poselib") => {
                 // Animation inspector tabs with a few bones picked (for pictures).
                 use crate::ui::inspector::{InspCtx, InspTab};
                 let t = match args.show.as_deref() {
@@ -841,6 +841,7 @@ impl App {
                     Some("modifiers") => InspTab::Modifiers,
                     Some("hands") => InspTab::Hands,
                     Some("layers") => InspTab::Layers,
+                    Some("poselib") => InspTab::PoseLib,
                     _ => InspTab::Pose,
                 };
                 app.set_insp_tab(InspCtx::Bone, t);

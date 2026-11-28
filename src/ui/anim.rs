@@ -529,12 +529,25 @@ impl App {
 
     pub fn model_header(&mut self, ui: &mut egui::Ui, mi: usize) {
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+        let nsel = if self.sel_camera { 0 } else { self.selected_bones().len() };
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let m = &mut self.scene.models[mi];
             let mid = m.id;
             ui.horizontal(|ui| {
-                ui.add(egui::Label::new(RichText::new(m.name()).strong().size(14.0)).truncate().selectable(true));
+                // the selection count stays in sight on every tab (selection tools: the bone
+                // list's Select menu)
+                if nsel > 0 && !m.is_accessory() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(format!("{nsel} selected")).size(11.0).color(if nsel > 1 { theme::KEY } else { theme::TEXT_DIM }))
+                            .on_hover_text("Bones selected · Ctrl+click toggles, Shift+click adds · more in the bone list's Select menu");
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(m.name()).strong().size(14.0)).truncate().selectable(true));
+                        });
+                    });
+                } else {
+                    ui.add(egui::Label::new(RichText::new(m.name()).strong().size(14.0)).truncate().selectable(true));
+                }
             });
             // which layer edits go to, when it isn't the Base (stays at the top of every tab)
             if let Some(t) = m.editing_layer_label() {
@@ -570,6 +583,7 @@ impl App {
     pub fn pose_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
         let frame = self.key_frame(); // key state: frozen while playing
         let selected = self.selected_bones();
+        self.pose_actions(ui, mi, &selected, frame);
         let Some(bi) = self.sel_bone.filter(|&b| b < self.scene.models[mi].data.bones.len()) else {
             theme::card(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -662,24 +676,61 @@ impl App {
         if let Some((p, r)) = changed {
             self.edit_bone(mi, bi, p, r);
         }
-        ui.horizontal_wrapped(|ui| {
-            let label = if selected.len() > 1 { format!("Key {} bones", selected.len()) } else { "Register key".to_string() };
-            if crate::ui::icons::key_button(ui, &label, Some("Enter"), "Register a key for the selected bones at this frame · Enter").clicked() {
-                self.register_selected();
-            }
-            if ui.button("Reset rot").on_hover_text("Reset rotation of the selected bones · Alt+R").clicked() {
-                self.reset_selected(false, true);
-            }
-            if ui.button("Reset pos").on_hover_text("Reset position of the selected bones · Alt+G").clicked() {
-                self.reset_selected(true, false);
-            }
-            let name = self.scene.models[mi].data.bones[bi].name.clone();
-            let has_key = self.scene.models[mi].motion.bone_key_at(&name, frame);
-            if ui.add_enabled(has_key || selected.len() > 1, egui::Button::new("Delete key")).on_hover_text("Delete the selected bones' keys at this frame").clicked() {
-                self.delete_selected_bone_keys();
-            }
-        });
         self.curve_editor(ui, mi, bi);
+    }
+
+    /// The pose actions (once, at the top of the Pose tab): Key selected, then the others two
+    /// per row.
+    fn pose_actions(&mut self, ui: &mut egui::Ui, mi: usize, selected: &[usize], frame: u32) {
+        use crate::ui::icons as ic;
+        let n = selected.len();
+        let keyed_here = {
+            let m = &self.scene.models[mi];
+            selected.iter().any(|&b| m.data.bones.get(b).is_some_and(|x| m.motion.bone_key_at(&x.name, frame)))
+        };
+        let can_paste = self.pose_clip.is_some();
+        let mut act = 0u8;
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            theme::action_grid(ui, 2, |g| {
+            let label = if n > 1 { format!("Key {n} bones") } else { "Key selected".to_string() };
+            if g.key(&label, Some("Enter"), "Register a key for the selected bones at this frame · Enter").clicked() {
+                act = 1;
+            }
+            let rows: [(bool, egui::ImageSource<'static>, &str, &str); 9] = [
+                (true, ic::KEY_ADD, "Key all bones", "A key for every bone you can pose, at this frame"),
+                (keyed_here, ic::TRASH, "Delete keys here", "Delete the selected bones' keys at this frame"),
+                (n > 0, ic::RESET, "Reset rotation", "Selected bones back to no rotation · Alt+R"),
+                (n > 0, ic::RESET, "Reset position", "Selected bones back to their rest place · Alt+G"),
+                (true, ic::RESET, "Reset whole pose", "Every bone back to the rest pose"),
+                (true, ic::MIRROR, "Mirror pose", "Swap the left and right sides of the pose"),
+                (true, ic::COPY, "Copy pose", "Copy the pose · Ctrl+C with no keys selected"),
+                (can_paste, ic::PASTE, "Paste pose", "Paste the copied pose · Ctrl+V"),
+                (can_paste, ic::PASTE_MIRROR, "Paste mirrored", "Paste the copied pose, left ↔ right · Ctrl+Shift+V"),
+            ];
+            for (k, (on, icon, label, tip)) in rows.into_iter().enumerate() {
+                if g.button(on, icon, label, tip).clicked() {
+                    act = 2 + k as u8;
+                }
+            }
+            });
+        });
+        match act {
+            1 => self.register_selected(),
+            2 => self.key_all_bones(),
+            3 => self.delete_selected_bone_keys(),
+            4 => self.reset_selected(false, true),
+            5 => self.reset_selected(true, false),
+            6 => self.reset_pose(false),
+            7 => self.mirror_current_pose(),
+            8 => {
+                self.sel_keys.clear();
+                self.copy_keys_or_pose();
+            }
+            9 => self.paste_keys_or_pose(false),
+            10 => self.paste_keys_or_pose(true),
+            _ => {}
+        }
     }
 
     pub fn morph_tab(&mut self, ui: &mut egui::Ui, mi: usize) {

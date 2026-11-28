@@ -388,73 +388,6 @@ impl App {
             return;
         };
         let nsel = self.selected_bones().len();
-        // ── Selection
-        if self.fold(ui, "tools.select", "Bone selection", None, true) {
-            theme::card(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new(format!("{nsel} selected")).size(10.5).color(theme::TEXT_DIM)).on_hover_text("Ctrl+click toggles, Shift+click adds (list or view)");
-                theme::hint(ui, "Ctrl+click toggles, Shift+click adds (list or view)");
-                ui.horizontal_wrapped(|ui| {
-                    for (op, label, tip) in [
-                        (SelOp::All, "All", "Every bone you can pose · A"),
-                        (SelOp::None, "None", "Clear the selection · Alt+A"),
-                        (SelOp::Invert, "Invert", "Swap selected and unselected · Ctrl+I"),
-                        (SelOp::Mirror, "+ Mirror", "Add the other side's bones (left ↔ right)"),
-                        (SelOp::Children, "+ Children", "Add every bone below the selected ones"),
-                        (SelOp::Parent, "+ Parent", "Add the parent of each selected bone"),
-                        (SelOp::Group, "+ Group", "Add the bones in the same group as the active bone"),
-                        (SelOp::Keyed, "Keyed here", "Bones with a key at the playhead"),
-                    ] {
-                        if ui.small_button(label).on_hover_text(tip).clicked() {
-                            self.select_op(op);
-                        }
-                    }
-                });
-            });
-        }
-        // ── Pose
-        if self.fold(ui, "tools.pose", "Pose", None, true) {
-            theme::card(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    if crate::ui::icons::key_button(ui, "Key selected", Some("Enter"), "Register keys for the selected bones at this frame · Enter").clicked() {
-                        self.register_selected();
-                    }
-                    if ui.button("Key all bones").clicked() {
-                        self.key_all_bones();
-                    }
-                    if ui.add_enabled(nsel > 0, egui::Button::new("Delete keys here")).on_hover_text("Delete the selected bones' keys at the playhead").clicked() {
-                        self.delete_selected_bone_keys();
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(nsel > 0, egui::Button::new("Reset rotation")).on_hover_text("Selected bones · Alt+R").clicked() {
-                        self.reset_selected(false, true);
-                    }
-                    if ui.add_enabled(nsel > 0, egui::Button::new("Reset position")).on_hover_text("Selected bones · Alt+G").clicked() {
-                        self.reset_selected(true, false);
-                    }
-                    if ui.button("Reset whole pose").clicked() {
-                        self.reset_pose(false);
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("⇋ Mirror pose").on_hover_text("Swap left and right").clicked() {
-                        self.mirror_current_pose();
-                    }
-                    if ui.button("Copy pose").on_hover_text("Ctrl+C with no keys selected").clicked() {
-                        self.sel_keys.clear();
-                        self.copy_keys_or_pose();
-                    }
-                    if ui.add_enabled(self.pose_clip.is_some(), egui::Button::new("Paste")).clicked() {
-                        self.paste_keys_or_pose(false);
-                    }
-                    if ui.add_enabled(self.pose_clip.is_some(), egui::Button::new("Paste mirrored")).on_hover_text("Ctrl+Shift+V").clicked() {
-                        self.paste_keys_or_pose(true);
-                    }
-                });
-            });
-        }
         // ── Multiply / offset
         if self.fold(ui, "tools.xform", "Multiply & offset", None, true) {
             theme::card(ui, |ui| {
@@ -526,8 +459,6 @@ impl App {
                 });
             });
         }
-        // ── Pose library
-        self.pose_library_section(ui);
         // ── Timing
         if self.fold(ui, "tools.timing", "Timing", None, true) {
             theme::card(ui, |ui| {

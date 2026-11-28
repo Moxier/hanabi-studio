@@ -120,9 +120,7 @@ impl App {
     }
 
     pub fn pose_library_section(&mut self, ui: &mut egui::Ui) {
-        if !self.fold(ui, "tools.poselib", "Pose library", None, true) {
-            return;
-        }
+        ui.add_space(4.0);
         let Some(mi) = self.anim_model() else { return };
         let lib = self.pose_library();
         let nsel = self.selected_bones().len();
