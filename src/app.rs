@@ -372,6 +372,9 @@ pub struct App {
     pub lock_copies: Vec<((u64, u64), Motion, u64)>,
     pub lock_rev: u64,
     pub layers_seen: Option<(u64, Vec<crate::ui::layers_ui::LayerSettings>)>,
+    /// The frame the panels show key state for: the playhead when it's still, frozen at the
+    /// start frame while playing (so "keyed" labels and buttons don't flicker).
+    pub key_ui_frame: u32,
     /// Reduce keys / Bake: the allowed difference, and the background key count.
     pub reduce_tol: crate::keyfit::Tolerance,
     pub reduce_preview: Option<crate::ui::modifiers_ui::ReducePreview>,
@@ -734,6 +737,7 @@ impl App {
             lock_copies: Vec::new(),
             lock_rev: 0,
             layers_seen: None,
+            key_ui_frame: 0,
             reduce_tol: Default::default(),
             reduce_preview: None,
             vmd_ask: None,
@@ -862,6 +866,14 @@ impl App {
         app
     }
 
+    /// The frame for key-state display (see `key_ui_frame`).
+    pub fn key_frame(&self) -> u32 {
+        if self.scene.playing {
+            self.key_ui_frame
+        } else {
+            self.scene.frame.round() as u32
+        }
+    }
     pub fn set_status(&mut self, s: impl Into<String>) {
         self.status = s.into();
         self.status_err = false;
@@ -2448,6 +2460,9 @@ impl eframe::App for App {
         self.last_render_dt = dt;
         self.fps = self.fps * 0.92 + (1.0 / dt.max(1e-4)) * 0.08;
         self.frame_count += 1;
+        if !self.scene.playing {
+            self.key_ui_frame = self.scene.frame.round() as u32;
+        }
 
         // AI tool calls
         self.process_mcp(frame);

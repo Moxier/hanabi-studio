@@ -437,6 +437,8 @@ impl App {
         let mut hover_bone = None;
         if self.scene.stage.show_bones {
             let mut best = 10.0f32;
+            // the "keyed here" rings only when the playhead is still (no flicker while playing)
+            let rings = !self.scene.playing || self.prefs.key_rings_while_playing;
             for (i, b) in model.data.bones.iter().enumerate() {
                 if !b.visible || !b.operable || hidden(i) {
                     continue;
@@ -470,7 +472,7 @@ impl App {
                 let Some(sp) = screen[i] else { continue };
                 let sel = self.is_bone_selected(mi, i);
                 let hov = hover_bone == Some(i);
-                let keyed = model.motion.bone_key_at(&b.name, self.scene.frame.round() as u32);
+                let keyed = rings && model.motion.bone_key_at(&b.name, self.scene.frame.round() as u32);
                 let base = if b.ik.is_some() {
                     Color32::from_rgb(255, 160, 60)
                 } else if b.movable {

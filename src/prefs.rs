@@ -71,6 +71,8 @@ pub struct Preferences {
     pub new_project_fps: f32,
     pub snap_default: bool,
     pub follow_default: bool,
+    /// Draw the yellow "keyed here" ring on bones while playing (off: only when still).
+    pub key_rings_while_playing: bool,
     // ── Viewport (multipliers of today's feel)
     pub orbit_speed: f32,
     pub pan_speed: f32,
@@ -103,6 +105,7 @@ impl Default for Preferences {
             new_project_fps: 30.0,
             snap_default: true,
             follow_default: true,
+            key_rings_while_playing: false,
             orbit_speed: 1.0,
             pan_speed: 1.0,
             zoom_speed: 1.0,

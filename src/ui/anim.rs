@@ -405,7 +405,7 @@ impl App {
         });
         crate::ui::icons::search_field(ui, &mut self.bone_search, "Find bone or expression", f32::INFINITY);
         let q = self.bone_search.trim().to_lowercase();
-        let frame = self.scene.frame.round() as u32;
+        let frame = self.key_frame(); // key icons: frozen while playing
         let mods = ui.input(|i| i.modifiers);
         let mut clicked_bone = None;
         egui::ScrollArea::vertical().id_salt("bones").show(ui, |ui| {
@@ -544,7 +544,7 @@ impl App {
     }
 
     pub fn pose_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
-        let frame = self.scene.frame.round() as u32;
+        let frame = self.key_frame(); // key state: frozen while playing
         let selected = self.selected_bones();
         let Some(bi) = self.sel_bone.filter(|&b| b < self.scene.models[mi].data.bones.len()) else {
             theme::card(ui, |ui| {
@@ -660,6 +660,7 @@ impl App {
 
     pub fn morph_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
         let frame = self.scene.frame.round() as u32;
+        let kf = self.key_frame();
         crate::ui::icons::search_field(ui, &mut self.morph_search, "Find expression", f32::INFINITY);
         let q = self.morph_search.trim().to_lowercase();
         let data = self.scene.models[mi].data.clone();
@@ -676,7 +677,7 @@ impl App {
                 for i in list {
                     let name = data.morphs[i].name.clone();
                     ui.horizontal(|ui| {
-                        let keyed = self.scene.models[mi].motion.morph_key_at(&name, frame);
+                        let keyed = self.scene.models[mi].motion.morph_key_at(&name, kf);
                         let (src, tip) = if keyed { (crate::ui::icons::KEY, "Keyed at this frame: click to key again") } else { (crate::ui::icons::KEY_OUTLINE, "Register a key for this expression") };
                         let r = crate::ui::icons::icon_button(ui, src, tip, false);
                         if keyed {
@@ -833,7 +834,9 @@ impl App {
     /// there, and the Key camera / Delete camera key buttons.
     pub fn camera_header(&mut self, ui: &mut egui::Ui) {
         let frame = self.scene.frame.round() as u32;
-        let cam_keyed = self.scene.camera_motion.camera.iter().any(|k| k.frame == frame);
+        let kf = self.key_frame();
+        let playing = self.scene.playing;
+        let cam_keyed = self.scene.camera_motion.camera.iter().any(|k| k.frame == kf);
         let mut key = false;
         let mut delete = false;
         theme::card(ui, |ui| {
@@ -841,7 +844,11 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Camera · frame {frame}")).strong().size(14.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if cam_keyed {
+                    if playing {
+                        // no key state while playing (it would blink on every key); the
+                        // label keeps its height so nothing below moves
+                        ui.label(RichText::new(" ").size(11.0));
+                    } else if cam_keyed {
                         ui.label(RichText::new("● keyed").size(11.0).color(theme::KEY)).on_hover_text("The camera has a key at this frame");
                     } else if self.scene.camera_edited {
                         ui.label(RichText::new("● moved, not keyed").size(11.0).color(theme::KEY)).on_hover_text("Press Enter or Key camera to keep this view");
@@ -869,7 +876,7 @@ impl App {
     pub fn camera_tab(&mut self, ui: &mut egui::Ui) {
         let d = crate::scene::CameraState::default();
         // ── Camera
-        if self.fold(ui, "camera", "Camera", self.scene.camera_edited.then_some(("● moved, not keyed", theme::KEY)), true) {
+        if self.fold(ui, "camera", "Camera", (self.scene.camera_edited && !self.scene.playing).then_some(("● moved, not keyed", theme::KEY)), true) {
         let mut edited = false;
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
@@ -924,9 +931,9 @@ impl App {
     /// The light's colour, direction and key buttons.
     pub fn light_tab(&mut self, ui: &mut egui::Ui) {
         let frame = self.scene.frame.round() as u32;
-        let light_keyed = self.scene.camera_motion.light.iter().any(|k| k.frame == frame);
+        let light_keyed = self.scene.camera_motion.light.iter().any(|k| k.frame == self.key_frame());
         let ld = crate::scene::LightState::default();
-        if !self.fold(ui, "light", "Light", self.scene.light_edited.then_some(("● changed, not keyed", theme::KEY)), true) {
+        if !self.fold(ui, "light", "Light", (self.scene.light_edited && !self.scene.playing).then_some(("● changed, not keyed", theme::KEY)), true) {
             return;
         }
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
@@ -1005,7 +1012,9 @@ impl App {
                 return Some((bone, f));
             }
         }
-        let f = self.scene.frame.round() as u32;
+        // the key at the playhead (frozen at the start frame while playing, so the editor
+        // doesn't switch on every key)
+        let f = self.key_frame();
         has(&bone, f).then_some((bone, f))
     }
 
@@ -1023,7 +1032,7 @@ impl App {
                 return Some(f);
             }
         }
-        let f = self.scene.frame.round() as u32;
+        let f = self.key_frame();
         has(f).then_some(f)
     }
 
@@ -1041,7 +1050,7 @@ impl App {
                 self.prefs.curve_editor_follows = if sel { CurveFollow::Playhead } else { CurveFollow::SelectedKey };
             }
             if let Some(f) = frame {
-                let here = self.scene.frame.round() as u32 == f;
+                let here = self.key_frame() == f;
                 if ui.add_enabled(!here, egui::Button::new(RichText::new("Go to key").size(11.0))).on_hover_text(format!("Move the playhead to frame {f}")).clicked() {
                     *go = Some(f);
                 }
