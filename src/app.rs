@@ -2759,6 +2759,11 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                     out.push((at, egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: egui::Modifiers::NONE }));
                 }
             }
+            // type text: "N text Hello world" (the rest of the line)
+            Some("text") => {
+                let t = w[2..].join(" ");
+                out.push((at, egui::Event::Text(t)));
+            }
             // hold a key: "N keydown B; M keyup B"
             Some(b @ ("keydown" | "keyup")) => {
                 if let Some(key) = w.get(2).and_then(|n| egui::Key::from_name(&n.to_uppercase()).or_else(|| egui::Key::from_name(n))) {

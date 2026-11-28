@@ -228,15 +228,18 @@ impl App {
                 .inner_margin(egui::Margin::symmetric(8, 5))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
+                    let edit_id = ui.make_persistent_id(("layer_rename_edit", li));
+                    let row = ui.horizontal(|ui| {
                         let renaming = self.tl.layer_rename.as_ref().filter(|(i, _)| *i == li).is_some();
                         if renaming {
                             let mut done = None;
                             if let Some((_, text)) = self.tl.layer_rename.as_mut() {
-                                let t = ui.add(egui::TextEdit::singleline(text).desired_width(130.0));
-                                t.request_focus();
+                                let t = ui.add(egui::TextEdit::singleline(text).id(edit_id).desired_width(130.0));
                                 if t.lost_focus() {
                                     done = Some(text.clone());
+                                } else if !t.has_focus() && !ui.memory(|m| m.has_focus(edit_id)) {
+                                    // the box never got the keyboard (the first frame): ask again
+                                    ui.memory_mut(|m| m.request_focus(edit_id));
                                 }
                             }
                             if let Some(t) = done {
@@ -247,14 +250,9 @@ impl App {
                             }
                         } else {
                             let txt = RichText::new(&name).strong().color(if is_active { Color32::WHITE } else { Color32::from_gray(210) });
-                            let resp = ui.add(egui::Label::new(txt).sense(egui::Sense::click()).truncate()).on_hover_text(format!("{keys} keys · click: edit this layer · double-click: rename"));
-                            if resp.double_clicked() {
-                                self.tl.layer_rename = Some((li, name.clone()));
-                            } else if resp.clicked() {
-                                act = Some(LayerAct::Activate(li));
-                            }
+                            ui.add(egui::Label::new(txt).selectable(false).sense(egui::Sense::hover()).truncate());
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let icons_rect = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if li > 0 {
                                 ui.menu_button(icons::img(icons::MORE, 14.0, Color32::from_gray(200)), |ui| {
                                     if ui.add_enabled(li + 1 < n, egui::Button::new("Move up")).clicked() {
@@ -315,7 +313,26 @@ impl App {
                                 }
                             }
                         });
+                        (renaming, icons_rect.response.rect.min.x)
                     });
+                    // the whole name area (up to the icons) picks the layer; a double-click renames
+                    let (renaming, icons_left) = row.inner;
+                    if !renaming {
+                        let r = row.response.rect;
+                        let name_rect = egui::Rect::from_min_max(r.min, egui::pos2((icons_left - 4.0).max(r.min.x + 20.0), r.max.y));
+                        let resp = ui.interact(name_rect, ui.make_persistent_id(("layer_name_area", li)), egui::Sense::click()).on_hover_text(format!("{keys} keys · click: edit this layer · double-click: rename"));
+                        if resp.double_clicked() {
+                            self.tl.layer_rename = Some((li, name.clone()));
+                            // the whole name selected, so typing replaces it
+                            let mut st = egui::text_edit::TextEditState::default();
+                            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(name.chars().count()));
+                            st.cursor.set_char_range(Some(all));
+                            st.store(ui.ctx(), edit_id);
+                            ui.memory_mut(|m| m.request_focus(edit_id));
+                        } else if resp.clicked() {
+                            act = Some(LayerAct::Activate(li));
+                        }
+                    }
                     if li > 0 {
                         ui.horizontal(|ui| {
                             let l = &mut self.scene.models[mi].layers[li];
