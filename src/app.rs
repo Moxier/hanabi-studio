@@ -1756,6 +1756,12 @@ impl App {
         });
     }
 
+    /// Put the hair, skirts and other physics parts back on the animation pose.
+    pub fn reset_physics_now(&mut self) {
+        self.scene.force_reset_physics();
+        self.set_status("Physics reset");
+    }
+
     pub fn start_audio(&mut self) {
         self.audio_seek_rev = self.scene.seek_rev;
         self.audio_seek_at = None;
@@ -2132,6 +2138,7 @@ impl App {
                         crate::meshpick::SelectMethod::Both => "Select by bones and mesh: a dot wins, anywhere else on the model picks its bone",
                     });
                 }
+                Key::P if !cmd && m.alt => self.reset_physics_now(),
                 Key::C if !cmd && !m.alt => self.toggle_camera_follow(),
                 Key::P if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.motion_path = !self.motion_path;
@@ -2760,6 +2767,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Enter", "Register a key for the selected bone or morph"),
     ("R / T", "Rotate / move gizmo"),
     ("C", "Camera follows the camera motion (on / off)"),
+    ("Alt+P", "Reset physics to the animation pose"),
     ("Q", "Selection method: bones / mesh / both (click the model's surface to pick its bone)"),
     ("Alt + click (view)", "Select the parent bone (again: one more step up)"),
     ("Ctrl/Shift + click", "Select several bones (view or list)"),

@@ -325,6 +325,9 @@ impl App {
                 if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics: gravity, wind, sudden-move protection", self.show_physics).clicked() {
                     self.show_physics = !self.show_physics;
                 }
+                if icons::icon_button(ui, icons::PHYSICS_RESET, "Reset physics to the animation pose · Alt+P", false).clicked() {
+                    self.reset_physics_now();
+                }
                 {
                     // accent while the camera really is following a loaded camera motion
                     let on = self.scene.camera_follows_motion;

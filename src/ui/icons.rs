@@ -43,6 +43,7 @@ pub const LAYER_ADD: ImageSource<'static> = egui::include_image!("../../assets/i
 pub const LIGHT: ImageSource<'static> = egui::include_image!("../../assets/icons/light.svg");
 pub const LOCAL_AXES: ImageSource<'static> = egui::include_image!("../../assets/icons/local-axes.svg");
 pub const CAMERA_FOLLOW: ImageSource<'static> = egui::include_image!("../../assets/icons/camera-follow.svg");
+pub const PHYSICS_RESET: ImageSource<'static> = egui::include_image!("../../assets/icons/physics-reset.svg");
 pub const PICK_BONES: ImageSource<'static> = egui::include_image!("../../assets/icons/pick-bones.svg");
 pub const PICK_MESH: ImageSource<'static> = egui::include_image!("../../assets/icons/pick-mesh.svg");
 pub const PICK_BOTH: ImageSource<'static> = egui::include_image!("../../assets/icons/pick-both.svg");
