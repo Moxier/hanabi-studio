@@ -322,24 +322,6 @@ impl App {
                 }
                 theme::toolbar_sep(ui);
                 // Settings (menus keep their labels)
-                if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics: gravity, wind, sudden-move protection", self.show_physics).clicked() {
-                    self.show_physics = !self.show_physics;
-                }
-                if icons::icon_button(ui, icons::PHYSICS_RESET, "Reset physics to the animation pose · Alt+P", false).clicked() {
-                    self.reset_physics_now();
-                }
-                {
-                    // accent while the camera really is following a loaded camera motion
-                    let on = self.scene.camera_follows_motion;
-                    let live = on && !self.scene.camera_motion.camera.is_empty();
-                    let r = icons::icon_button(ui, icons::CAMERA_FOLLOW, "Camera follows the camera motion · C", on);
-                    if live {
-                        icons::paint(ui, icons::CAMERA_FOLLOW, r.rect, icons::ICON, theme::ACCENT);
-                    }
-                    if r.clicked() {
-                        self.toggle_camera_follow();
-                    }
-                }
                 let disp = icons::icon_text_button(ui, icons::DISPLAY, "Display…", "What the view shows: bones, physics shapes, shadows, outlines, floor…");
                 egui::Popup::menu(&disp).show(|ui| {
                     ui.checkbox(&mut self.scene.stage.show_physics_bones, "Physics bones (hair, skirt…)");
@@ -353,6 +335,12 @@ impl App {
                     ui.checkbox(&mut self.scene.stage.show_grid, "Grid");
                     ui.checkbox(&mut self.scene.stage.msaa, "Anti-aliasing");
                 });
+                if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics: gravity, wind, sudden-move protection", self.show_physics).clicked() {
+                    self.show_physics = !self.show_physics;
+                }
+                if icons::icon_button(ui, icons::PHYSICS_RESET, "Reset physics to the animation pose · Alt+P", false).clicked() {
+                    self.reset_physics_now();
+                }
                 let n = self.selected_bones().len();
                 if !self.sel_camera && n > 1 {
                     ui.label(RichText::new(format!("{n} bones selected")).size(11.0).color(theme::KEY));
@@ -361,6 +349,18 @@ impl App {
                     if icons::icon_button(ui, icons::RESET_VIEW, "Reset view: target 0, 10, 0 · angle 0, 0, 0", false).clicked() {
                         self.scene.camera = crate::scene::CameraState::default();
                         self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
+                    }
+                    {
+                        // accent while the camera really is following a loaded camera motion
+                        let on = self.scene.camera_follows_motion;
+                        let live = on && !self.scene.camera_motion.camera.is_empty();
+                        let r = icons::icon_button(ui, icons::CAMERA_FOLLOW, "Camera follows the camera motion · C", on);
+                        if live {
+                            icons::paint(ui, icons::CAMERA_FOLLOW, r.rect, icons::ICON, theme::ACCENT);
+                        }
+                        if r.clicked() {
+                            self.toggle_camera_follow();
+                        }
                     }
                 });
             });
