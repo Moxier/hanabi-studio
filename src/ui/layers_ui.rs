@@ -53,13 +53,15 @@ enum LayerAct {
 
 impl App {
     /// The model whose layers the panel shows (the selected model, not a prop).
+    /// The model whose layers apply: the timeline's model (none while the camera or the song is
+    /// selected, or a prop).
     fn layer_model(&self) -> Option<usize> {
-        self.anim_model().filter(|&i| !self.scene.models[i].is_accessory())
+        self.tl_model()
     }
 
     /// The layer chip in the timeline header: the active layer's name; a click opens the
     /// layers (to switch, mute, solo), new layers and Manage layers….
-    pub fn layer_chip(&mut self, ui: &mut egui::Ui) {
+    pub fn layer_chip(&mut self, ui: &mut egui::Ui, room: f32) {
         let Some(mi) = self.layer_model() else { return };
         let (n, active) = (self.scene.models[mi].layers.len(), self.scene.models[mi].active_layer);
         let (name, lock) = {
@@ -67,8 +69,14 @@ impl App {
             (l.name.clone(), l.lock)
         };
         let col = if n == 1 { theme::TEXT_DIM } else if active > 0 { theme::ACCENT } else { Color32::from_gray(220) };
-        // the header corner is narrow: a long name is cut (the tooltip has it whole)
-        let short: String = if name.chars().count() > 9 { format!("{}…", name.chars().take(8).collect::<String>()) } else { name.clone() };
+        // the whole name, cut ("…", tooltip) only when it really doesn't fit the room left
+        let font = egui::FontId::proportional(11.5);
+        let fits = |t: &str, ui: &egui::Ui| ui.painter().layout_no_wrap(t.to_string(), font.clone(), col).size().x + 13.0 + 10.0 + 2.0 * ui.spacing().item_spacing.x + 2.0 * ui.spacing().button_padding.x <= room;
+        let mut short = name.clone();
+        while !fits(&short, ui) && short.chars().count() > 2 {
+            let n = short.trim_end_matches('…').chars().count();
+            short = format!("{}…", name.chars().take(n - 1).collect::<String>());
+        }
         let mut atoms = egui::Atoms::new(());
         atoms.push_right(icons::img(if lock { icons::LOCK } else { icons::LAYER }, 13.0, col));
         atoms.push_right(RichText::new(short).size(11.5).color(col));

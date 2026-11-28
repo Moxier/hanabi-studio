@@ -212,7 +212,7 @@ impl App {
 
     /// The selected model whose tracks the timeline shows (not a prop, not with the camera or
     /// song selected).
-    fn tl_model(&self) -> Option<usize> {
+    pub fn tl_model(&self) -> Option<usize> {
         self.scene.selected.filter(|&i| i < self.scene.models.len() && !self.scene.models[i].is_accessory() && !self.sel_camera && !self.sel_audio)
     }
 
@@ -523,49 +523,62 @@ impl App {
                 self.set_status(format!("Deleted marker “{}”", m.name));
             }
         }
-        // Corner above the track names: one header row of icon buttons.
+        // Corner above the track names: Show, Curves and the layer chip on the left; ⋯ (markers,
+        // beat grid, full height) at the right end, laid out first so nothing overlaps it.
         {
             use crate::ui::icons;
             let hr = Rect::from_min_size(pos2(full.left() + 4.0, ruler.center().y - icons::BUTTON * 0.5), vec2(LABEL_W - 8.0, icons::BUTTON));
             // a detached child, so it doesn't move the timeline's layout cursor
-            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(hr).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            let mut c = ui.new_child(egui::UiBuilder::new().max_rect(hr).layout(egui::Layout::right_to_left(egui::Align::Center)));
             let ui = &mut c;
             ui.spacing_mut().item_spacing.x = 4.0;
-            if icons::icon_button(ui, icons::MARKER_ADD, "Add a marker at the playhead · M", false).clicked() {
-                self.add_marker();
-            }
-            let beats_tip = if self.scene.bpm > 0.5 {
+            let beats_on = self.scene.bpm > 0.5;
+            let more_tip = if beats_on {
                 let v = format!("{:.2}", self.scene.bpm);
-                format!("Beat grid: {} BPM. Tempo, first beat and snapping", v.trim_end_matches('0').trim_end_matches('.'))
+                format!("More: add marker, beat grid ({} BPM, on), right panel full height", v.trim_end_matches('0').trim_end_matches('.'))
             } else {
-                "Beat grid: tempo, first beat and snapping".to_string()
+                "More: add marker, beat grid, right panel full height".to_string()
             };
-            if icons::icon_button(ui, icons::BEATS, &beats_tip, self.tl.beats_open || self.scene.bpm > 0.5).clicked() {
-                self.tl.beats_open = !self.tl.beats_open;
+            let more = icons::icon_button(ui, icons::MORE, &more_tip, false);
+            if beats_on {
+                ui.painter().circle_filled(more.rect.right_top() + vec2(-5.0, 5.0), 3.0, theme::ACCENT);
             }
-            ui.add_space(2.0);
-            // one toggle: curves on, dope sheet off
-            let mut curves = self.tl.curves;
-            let was = curves;
-            if icons::icon_toggle(ui, &mut curves, icons::MODE_CURVES, if was { "Curves view: the selected bones' values over time · click for the dope sheet" } else { "Dope sheet (keys per track) · click for the curves view" }).changed() {
-                self.tl.curves = curves;
-                self.tl.curve_drag = None;
-                self.tl.curve_frozen = None;
-            }
-            ui.add_space(2.0);
-            let dot = self.show_hides_something();
-            let r = icons::icon_button(ui, icons::SHOW, if dot { "Show: what the timeline shows · some tracks with keys are hidden" } else { "Show: what the timeline shows" }, false);
-            if dot {
-                ui.painter().circle_filled(r.rect.right_top() + vec2(-5.0, 5.0), 3.0, theme::ACCENT);
-            }
-            egui::Popup::menu(&r).show(|ui| self.show_menu(ui));
-            ui.add_space(2.0);
-            self.layer_chip(ui);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let on = self.inspector_full;
-                if icons::icon_button(ui, icons::FULL_HEIGHT, "Right panel full height, beside the timeline · also in View", on).clicked() {
-                    self.set_inspector_full(!on);
+            egui::Popup::menu(&more).show(|ui| {
+                let tint = ui.visuals().text_color();
+                if ui.add(egui::Button::new((icons::img(icons::MARKER_ADD, 15.0, tint), "Add marker at the playhead")).shortcut_text("M")).clicked() {
+                    self.add_marker();
+                    ui.close();
                 }
+                let bt = if beats_on { "Beat grid… (on)" } else { "Beat grid…" };
+                if ui.add(egui::Button::selectable(self.tl.beats_open || beats_on, (icons::img(icons::BEATS, 15.0, tint), bt))).on_hover_text("Tempo, first beat and snapping").clicked() {
+                    self.tl.beats_open = !self.tl.beats_open;
+                    ui.close();
+                }
+                let on = self.inspector_full;
+                if ui.add(egui::Button::selectable(on, (icons::img(icons::FULL_HEIGHT, 15.0, tint), "Right panel full height"))).on_hover_text("Beside the timeline · also in View").clicked() {
+                    self.set_inspector_full(!on);
+                    ui.close();
+                }
+            });
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let dot = self.show_hides_something();
+                let r = icons::icon_button(ui, icons::SHOW, if dot { "Show: what the timeline shows · some tracks with keys are hidden" } else { "Show: what the timeline shows" }, false);
+                if dot {
+                    ui.painter().circle_filled(r.rect.right_top() + vec2(-5.0, 5.0), 3.0, theme::ACCENT);
+                }
+                egui::Popup::menu(&r).show(|ui| self.show_menu(ui));
+                // one toggle: curves on, dope sheet off
+                let mut curves = self.tl.curves;
+                let was = curves;
+                if icons::icon_toggle(ui, &mut curves, icons::MODE_CURVES, if was { "Curves view: the selected bones' values over time · click for the dope sheet" } else { "Dope sheet (keys per track) · click for the curves view" }).changed() {
+                    self.tl.curves = curves;
+                    self.tl.curve_drag = None;
+                    self.tl.curve_frozen = None;
+                }
+                ui.add_space(2.0);
+                // the chip gets what's left
+                let room = ui.available_width() - 4.0;
+                self.layer_chip(ui, room);
             });
         }
         if (rresp.clicked() || rresp.dragged()) && rresp.interact_pointer_pos().map(|p| ruler_keys.contains(p)).unwrap_or(false) {
