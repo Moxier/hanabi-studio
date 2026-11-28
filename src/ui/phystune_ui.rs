@@ -481,29 +481,15 @@ impl App {
         let q = self.phys_search.trim().to_lowercase();
         let joints = self.phys_list_joints;
         let mut pick = None;
+        let mut pick_set: Option<(Vec<usize>, Option<String>)> = None;
+        let chains = self.chains_of(mi);
         let scroll = std::mem::take(&mut self.phys_pick.scroll);
         let mods = ui.input(|i| i.modifiers);
-        egui::ScrollArea::vertical().id_salt("phys_parts").max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("phys_parts").max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
             let m = &self.scene.models[mi];
             let d = &m.data;
             if !joints {
-                for (i, rb) in d.rigid_bodies.iter().enumerate() {
-                    if !q.is_empty() && !rb.name.to_lowercase().contains(&q) {
-                        continue;
-                    }
-                    let sel = self.phys_pick.model == cur_id && self.phys_pick.bodies.contains(&i);
-                    let tweaked = m.phys_tweaks.bodies.contains_key(&i);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("●").color(mode_color(rb.mode)).size(10.0)).on_hover_text(mode_name(rb.mode));
-                        let r = ui.selectable_label(sel, format!("{}{}", rb.name, if tweaked { "  •" } else { "" }));
-                        if scroll && self.phys_sel == Some((cur_id, false, i)) {
-                            r.scroll_to_me(Some(egui::Align::Center));
-                        }
-                        if r.clicked() {
-                            pick = Some((cur_id, false, i));
-                        }
-                    });
-                }
+                pick_set = phys_tree(ui, d, &m.phys_tweaks, &chains, &self.phys_pick, cur_id, &q, scroll, self.phys_sel);
             } else {
                 for (i, j) in d.joints.iter().enumerate() {
                     if !q.is_empty() && !j.name.to_lowercase().contains(&q) {
@@ -521,6 +507,15 @@ impl App {
                 }
             }
         });
+        if let Some((parts, chain)) = pick_set {
+            if self.phys_pick.model != cur_id {
+                self.phys_pick = crate::physparts::PhysPick { model: cur_id, ..Default::default() };
+            }
+            self.phys_select_parts(cur_id, &parts, mods);
+            if let Some(c) = chain {
+                self.set_status(format!("{c}: {} parts selected", parts.len()));
+            }
+        }
         if let Some((_, joint, i)) = pick {
             if self.phys_pick.model != cur_id {
                 self.phys_pick = crate::physparts::PhysPick { model: cur_id, ..Default::default() };
@@ -529,7 +524,7 @@ impl App {
             self.phys_pick.scroll = false;
             // a joint picked in the list shows in the view even when joints are hidden
         }
-        theme::hint(ui, "● physics   ● follows its bone   ● physics + bone position   • changed");
+        theme::hint(ui, "Click a chain to pick all its parts · Shift adds, Ctrl toggles · in the view: click a part, Alt+click its chain · • changed");
         ui.separator();
         match self.phys_sel {
             Some((id, false, i)) if id == cur_id && i < self.scene.models[mi].data.rigid_bodies.len() => self.body_editor(ui, mi, i),
@@ -786,4 +781,123 @@ impl App {
             self.commit_part(mi, None, Some((i, j)));
         }
     }
+}
+
+/// The rigid bodies as a tree: Body (the shapes that follow bones), then the chains by kind
+/// (Hair, Skirt…), each chain's parts "1, 2, 3…" from root to tip (the original name in the
+/// tooltip). Returns the parts clicked (and the chain's name when a chain was clicked).
+#[allow(clippy::too_many_arguments)]
+fn phys_tree(
+    ui: &mut egui::Ui,
+    d: &crate::model::ModelData,
+    tweaks: &crate::phystune::PhysicsTweaks,
+    chains: &crate::physparts::Chains,
+    pick: &crate::physparts::PhysPick,
+    model: u64,
+    q: &str,
+    scroll: bool,
+    active: Option<(u64, bool, usize)>,
+) -> Option<(Vec<usize>, Option<String>)> {
+    use crate::physparts::{friendly, stem, Category};
+    let mut out = None;
+    let mine = pick.model == model;
+    let picked = |i: usize| mine && pick.bodies.contains(&i);
+    let active_part = active.filter(|a| a.0 == model && !a.1).map(|a| a.2);
+    let matches = |s: &str| q.is_empty() || s.to_lowercase().contains(q);
+    let part_row = |ui: &mut egui::Ui, i: usize, label: String, out: &mut Option<(Vec<usize>, Option<String>)>| {
+        let rb = &d.rigid_bodies[i];
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("●").color(mode_color(rb.mode)).size(9.0)).on_hover_text(mode_name(rb.mode));
+            let tw = if tweaks.bodies.contains_key(&i) { "  •" } else { "" };
+            let r = ui.selectable_label(picked(i), format!("{label}{tw}")).on_hover_text(format!("{} · {}", rb.name, mode_name(rb.mode)));
+            if scroll && active_part == Some(i) {
+                r.scroll_to_me(Some(egui::Align::Center));
+            }
+            if r.clicked() {
+                *out = Some((vec![i], None));
+            }
+        });
+    };
+    for cat in Category::ALL {
+        if cat == Category::Body {
+            let list: Vec<usize> = chains.body.iter().copied().filter(|&i| matches(&d.rigid_bodies[i].name) || matches(&friendly(&stem(&d.rigid_bodies[i].name))) || matches("body")).collect();
+            if list.is_empty() {
+                continue;
+            }
+            let id = ui.make_persistent_id(("phys_cat", model, "body"));
+            let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+            if (scroll && active_part.is_some_and(|a| list.contains(&a))) || !q.is_empty() {
+                st.set_open(true);
+            }
+            st.show_header(ui, |ui| {
+                ui.label(RichText::new(format!("Body · {} shapes", list.len())).strong()).on_hover_text("Collision shapes that follow the bones (the body the hair and skirt bump into)");
+            })
+            .body(|ui| {
+                for i in list {
+                    let n = &d.rigid_bodies[i].name;
+                    part_row(ui, i, format!("{} ({n})", friendly(&stem(n))), &mut out);
+                }
+            });
+            continue;
+        }
+        let list: Vec<usize> = (0..chains.chains.len())
+            .filter(|&c| chains.chains[c].category == cat)
+            .filter(|&c| {
+                let ch = &chains.chains[c];
+                matches(&ch.name) || matches(&ch.original) || matches(cat.label()) || ch.parts().iter().any(|&i| matches(&d.rigid_bodies[i].name))
+            })
+            .collect();
+        if list.is_empty() {
+            continue;
+        }
+        let id = ui.make_persistent_id(("phys_cat", model, cat.label()));
+        let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        if !q.is_empty() || (scroll && active_part.is_some_and(|a| chains.place[a].is_some_and(|p| list.contains(&p.0)))) {
+            st.set_open(true);
+        }
+        st.show_header(ui, |ui| {
+            ui.label(RichText::new(cat.label()).strong());
+        })
+        .body(|ui| {
+            for c in list {
+                let ch = &chains.chains[c];
+                let parts = ch.parts();
+                let all = !parts.is_empty() && parts.iter().all(|&i| picked(i));
+                let some = parts.iter().any(|&i| picked(i));
+                let cid = ui.make_persistent_id(("phys_chain", model, c));
+                let mut cs = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), cid, false);
+                if scroll && active_part.is_some_and(|a| chains.place[a].is_some_and(|p| p.0 == c)) && !all {
+                    cs.set_open(true);
+                }
+                cs.show_header(ui, |ui| {
+                    let tw = if parts.iter().any(|i| tweaks.bodies.contains_key(i)) { "  •" } else { "" };
+                    let text = RichText::new(format!("{}{tw}", ch.name)).color(if some && !all { theme::KEY } else { Color32::from_gray(225) });
+                    let r = ui.selectable_label(all, text).on_hover_text(format!("{} · {} parts · click: pick them all", ch.original, parts.len()));
+                    if scroll && all && active_part.is_some_and(|a| parts.contains(&a)) {
+                        r.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if r.clicked() {
+                        out = Some((parts.clone(), Some(ch.name.clone())));
+                    }
+                    ui.label(RichText::new(format!("{} · {}", ch.original, parts.len())).size(10.5).color(theme::TEXT_DIM));
+                })
+                .body(|ui| {
+                    for (si, sub) in ch.subs.iter().enumerate() {
+                        if ch.subs.len() > 1 {
+                            let r = ui.selectable_label(sub.parts.iter().all(|&i| picked(i)), RichText::new(format!("Strand {}", si + 1)).size(11.5)).on_hover_text("Click: pick this strand's parts");
+                            if r.clicked() {
+                                out = Some((sub.parts.clone(), Some(format!("{} · strand {}", ch.name, si + 1))));
+                            }
+                        }
+                        ui.indent(("strand", si), |ui| {
+                            for (pos, &i) in sub.parts.iter().enumerate() {
+                                part_row(ui, i, format!("{}", pos + 1), &mut out);
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+    out
 }

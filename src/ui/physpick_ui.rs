@@ -160,4 +160,23 @@ impl App {
         p.scroll = true;
         self.phys_sel = if self.phys_pick.has(joint, i) { Some((id, joint, i)) } else { self.phys_pick.bodies.iter().next().map(|&b| (id, false, b)) };
     }
+
+    /// Pick several parts at once (a chain from the list): plain = only these, Shift adds,
+    /// Ctrl toggles them.
+    pub fn phys_select_parts(&mut self, model: u64, parts: &[usize], mods: egui::Modifiers) {
+        let p = &mut self.phys_pick;
+        p.model = model;
+        if mods.command && parts.iter().all(|i| p.bodies.contains(i)) {
+            for i in parts {
+                p.bodies.remove(i);
+            }
+        } else {
+            if !(mods.shift || mods.command) {
+                p.bodies.clear();
+                p.joints.clear();
+            }
+            p.bodies.extend(parts.iter().copied());
+        }
+        self.phys_sel = parts.first().filter(|i| self.phys_pick.bodies.contains(i)).map(|&i| (model, false, i)).or_else(|| self.phys_pick.bodies.iter().next().map(|&i| (model, false, i)));
+    }
 }
