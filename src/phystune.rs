@@ -18,11 +18,14 @@ pub struct PhysicsTweaks {
     pub bodies: BTreeMap<usize, RigidBody>,
     #[serde(default)]
     pub joints: BTreeMap<usize, Joint>,
+    /// Feel sliders set on groups of parts (key: the part indices), so they show again.
+    #[serde(default)]
+    pub feel: BTreeMap<String, crate::physparts::Feel>,
 }
 
 impl PhysicsTweaks {
     pub fn is_empty(&self) -> bool {
-        self.bodies.is_empty() && self.joints.is_empty()
+        self.bodies.is_empty() && self.joints.is_empty() && self.feel.is_empty()
     }
 
     /// The model's own bodies and joints with these tweaks on top.

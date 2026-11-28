@@ -48,6 +48,7 @@ pub mod nodes;
 pub mod outliner;
 pub mod phystune_ui;
 pub mod physpick_ui;
+pub mod physfeel_ui;
 pub mod projgraph;
 pub mod render_ws;
 pub mod theme;

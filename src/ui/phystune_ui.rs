@@ -89,38 +89,27 @@ impl App {
         self.scene.force_reset_physics();
     }
 
-    /// Record an undo step (for changes made outside the Physics window, e.g. by the AI).
+    /// One step in the app's undo history for a physics change, holding the physics as it was
+    /// before: Ctrl+Z puts it back (and Ctrl+Y forward again), like any other edit.
+    pub fn phys_checkpoint(&mut self, label: &str, before: PhysState) {
+        self.checkpoint();
+        self.label_pending = false;
+        let mut held = before;
+        held.label = label.to_string();
+        if let Some(s) = self.undo.last_mut() {
+            s.label = format!("Physics: {label}");
+            s.value = Some(Box::new(move |a: &mut App| {
+                let now = a.phys_snapshot(&held.label);
+                a.phys_restore(&held);
+                held = now;
+            }));
+        }
+    }
+
+    /// Record an undo step before a change made outside the Physics tool (e.g. by the AI).
     pub fn phys_push_undo(&mut self, label: &str) {
         let st = self.phys_snapshot(label);
-        self.phys_undo.push(st);
-        if self.phys_undo.len() > 100 {
-            self.phys_undo.remove(0);
-        }
-        self.phys_redo.clear();
-    }
-
-    pub fn phys_undo(&mut self) {
-        let Some(prev) = self.phys_undo.pop() else {
-            self.set_status("Nothing to undo in physics");
-            return;
-        };
-        let cur = self.phys_snapshot(&prev.label);
-        self.phys_redo.push(cur);
-        self.phys_restore(&prev);
-        self.set_status(format!("Undid: {}", prev.label));
-    }
-
-    pub fn phys_redo(&mut self) {
-        let Some(next) = self.phys_redo.pop() else { return };
-        let cur = self.phys_snapshot(&next.label);
-        self.phys_undo.push(cur);
-        self.phys_restore(&next);
-        self.set_status(format!("Redid: {}", next.label));
-    }
-
-    /// Whether the mouse is over the Physics window (Ctrl+Z then undoes physics edits).
-    pub fn phys_hovered(&self, ctx: &egui::Context) -> bool {
-        self.show_physics && ctx.pointer_hover_pos().map(|p| self.phys_win_rect.contains(p)).unwrap_or(false)
+        self.phys_checkpoint(label, st);
     }
 
     pub fn physics_window(&mut self, ctx: &egui::Context) {
@@ -129,21 +118,9 @@ impl App {
             return;
         }
         let before = self.phys_snapshot("");
-        let mut action: Option<bool> = None; // Some(true) undo, Some(false) redo
+        let mut action: Option<bool> = None; // Some(true) undo, Some(false) redo (the app's history)
         let mut open = true;
         let resp = egui::Window::new("Physics").open(&mut open).default_width(440.0).default_height(620.0).resizable(true).show(ctx, |ui| {
-            // Undo / redo for everything in this window
-            ui.horizontal(|ui| {
-                let ul = self.phys_undo.last().map(|s| format!("Undo: {} · Ctrl+Z", s.label)).unwrap_or_else(|| "Nothing to undo".into());
-                if ui.add_enabled(!self.phys_undo.is_empty(), egui::Button::new("⟲ Undo")).on_hover_text(ul).clicked() {
-                    action = Some(true);
-                }
-                let rl = self.phys_redo.last().map(|s| format!("Redo: {} · Ctrl+Y", s.label)).unwrap_or_else(|| "Nothing to redo".into());
-                if ui.add_enabled(!self.phys_redo.is_empty(), egui::Button::new("⟳ Redo")).on_hover_text(rl).clicked() {
-                    action = Some(false);
-                }
-                ui.label(RichText::new(format!("{} step(s)", self.phys_undo.len())).size(10.5).color(theme::TEXT_DIM));
-            });
             // Flips: a skirt or hair chain stayed turned over (left as it is, but worth a look).
             let flips: u32 = self.scene.models.iter().filter_map(|m| m.physics.as_ref().map(|p| p.flip_events)).sum();
             if flips > self.phys_flips_seen {
@@ -178,7 +155,7 @@ impl App {
                     };
                     ui.add(egui::Label::new(RichText::new(format!("⚠ {text}")).color(Color32::from_rgb(255, 210, 170))).selectable(true));
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(!self.phys_undo.is_empty(), egui::Button::new("⟲ Undo last change")).clicked() {
+                        if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("⟲ Undo last change")).on_hover_text("Ctrl+Z").clicked() {
                             action = Some(true);
                         }
                         if ui.button("⟲ Reset to animation pose").clicked() {
@@ -239,13 +216,7 @@ impl App {
                         .collect();
                     format!("physics of {}", changed.join(", "))
                 };
-                let mut b = before;
-                b.label = label;
-                self.phys_undo.push(b);
-                if self.phys_undo.len() > 100 {
-                    self.phys_undo.remove(0);
-                }
-                self.phys_redo.clear();
+                self.phys_checkpoint(&label, before);
             }
             self.phys_edit_open = true;
         }
@@ -253,8 +224,8 @@ impl App {
             self.phys_edit_open = false;
         }
         match action {
-            Some(true) => self.phys_undo(),
-            Some(false) => self.phys_redo(),
+            Some(true) => self.do_undo(),
+            Some(false) => self.do_redo(),
             None => {}
         }
     }
@@ -449,7 +420,7 @@ impl App {
                             m.phys_tweaks = t;
                             m.rebuild_physics();
                             self.scene.force_reset_physics();
-                            self.set_status(format!("Loaded physics tweaks from {from} (Undo in this window takes them back)"));
+                            self.set_status(format!("Loaded physics tweaks from {from} (Ctrl+Z takes them back)"));
                         }
                         None => {
                             if has_preset {
@@ -526,6 +497,12 @@ impl App {
         }
         theme::hint(ui, "Click a chain to pick all its parts · Shift adds, Ctrl toggles · in the view: click a part, Alt+click its chain · • changed");
         ui.separator();
+        // several parts: tune them together
+        if self.phys_pick.model == cur_id && self.phys_pick.bodies.len() >= 2 {
+            self.feel_card(ui, mi);
+            self.multi_advanced(ui, mi);
+            return;
+        }
         match self.phys_sel {
             Some((id, false, i)) if id == cur_id && i < self.scene.models[mi].data.rigid_bodies.len() => self.body_editor(ui, mi, i),
             Some((id, true, i)) if id == cur_id && i < self.scene.models[mi].data.joints.len() => self.joint_editor(ui, mi, i),

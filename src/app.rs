@@ -484,8 +484,6 @@ pub struct App {
     pub test_input_end: u64,
     /// How the last video / image-sequence render ended (kept so it can't be missed).
     pub last_render: Option<Result<String, String>>,
-    pub phys_undo: Vec<crate::ui::phystune_ui::PhysState>,
-    pub phys_redo: Vec<crate::ui::phystune_ui::PhysState>,
     /// An undo step is being collected (mouse still down), so a drag counts once.
     pub phys_edit_open: bool,
     /// A physics change that failed the stability check: (model id, message).
@@ -722,8 +720,6 @@ impl App {
             test_input: args.test_input.as_deref().map(parse_test_input).unwrap_or_default(),
             test_input_end: args.test_input.as_deref().map(parse_test_input).and_then(|v| v.iter().map(|e| e.0).max()).unwrap_or(0),
             quit_at: args.quit_after.map(|s| Instant::now() + std::time::Duration::from_secs_f32(s)),
-            phys_undo: Vec::new(),
-            phys_redo: Vec::new(),
             phys_edit_open: false,
             phys_warning: None,
             phys_blowups_seen: 0,
@@ -2084,15 +2080,6 @@ impl App {
                 // in the Hands tab Enter keys just the finger bones
                 Key::Enter if self.ws == Workspace::Animation && self.insp_ctx() == crate::ui::inspector::InspCtx::Bone && self.insp_tab(crate::ui::inspector::InspCtx::Bone) == crate::ui::inspector::InspTab::Hands => self.key_hands(),
                 Key::Enter => self.register_selected(),
-                // Over the Physics window, undo / redo apply to physics edits.
-                Key::Z if cmd && self.phys_hovered(ctx) => {
-                    if m.shift {
-                        self.phys_redo()
-                    } else {
-                        self.phys_undo()
-                    }
-                }
-                Key::Y if cmd && self.phys_hovered(ctx) => self.phys_redo(),
                 Key::Z if cmd && m.shift => self.do_redo(),
                 Key::Z if cmd => self.do_undo(),
                 Key::Y if cmd => self.do_redo(),

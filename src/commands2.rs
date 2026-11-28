@@ -122,7 +122,7 @@ impl App {
                 "unsaved_changes": self.dirty,
                 "project": self.project_path.as_ref().map(|p| p.display().to_string()),
                 "animation_undo_steps": self.undo.len(), "animation_redo_steps": self.redo.len(),
-                "physics_undo_steps": self.phys_undo.len(), "physics_redo_steps": self.phys_redo.len(),
+                "physics_undo_steps": self.undo.len(), "physics_redo_steps": self.redo.len(),
                 "physics_warning": self.phys_warning.as_ref().map(|w| w.1.clone()),
                 "ffmpeg": crate::export::ffmpeg_path().map(|p| p.display().to_string()),
                 "sound_output": self.audio.backend,
@@ -660,7 +660,7 @@ impl App {
                     "blowups": m.physics.as_ref().map(|p| p.blowups).unwrap_or(0),
                     "failed": m.physics.as_ref().map(|p| p.failed).unwrap_or(false),
                 })}).collect::<Vec<_>>(),
-                "undo_steps": self.phys_undo.len(),
+                "undo_steps": self.undo.len(),
                 "warning": self.phys_warning.as_ref().map(|w| w.1.clone()),
             })),
             "set_physics" => (|| {
@@ -836,11 +836,11 @@ impl App {
                 Ok(json!("reverted"))
             })(),
             "physics_undo" => {
-                self.phys_undo();
+                self.do_undo();
                 Ok(json!(self.status.clone()))
             }
             "physics_redo" => {
-                self.phys_redo();
+                self.do_redo();
                 Ok(json!(self.status.clone()))
             }
             "reset_physics" => {
