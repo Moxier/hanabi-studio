@@ -512,6 +512,10 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add(egui::Label::new(RichText::new(m.name()).strong().size(14.0)).truncate().selectable(true));
             });
+            // which layer edits go to, when it isn't the Base (stays at the top of every tab)
+            if let Some(t) = m.editing_layer_label() {
+                ui.label(RichText::new(t).size(11.0).color(theme::ACCENT)).on_hover_text("Values show the final pose of all layers; keys go into this layer · switch layers with the chip in the timeline");
+            }
             egui::CollapsingHeader::new(RichText::new("Model settings").size(11.5)).id_salt(("model_settings", m.id)).show(ui, |ui| {
                 // model info can be selected and copied (author, notes, counts)
                 if !m.data.comment.is_empty() {
@@ -564,9 +568,6 @@ impl App {
             });
             if selected.len() > 1 {
                 ui.label(RichText::new(format!("+ {} more selected", selected.len() - 1)).size(10.5).color(theme::KEY)).on_hover_text("Keys and resets apply to all selected bones");
-            }
-            if let Some(t) = m.editing_layer_label() {
-                ui.label(RichText::new(t).size(10.5).color(theme::ACCENT2)).on_hover_text("The values show the final pose of all layers; keys go into this layer");
             }
             let (p, r) = m.bone_pose(bi);
             let mut e = euler_deg(r);
@@ -664,9 +665,6 @@ impl App {
         let data = self.scene.models[mi].data.clone();
         if data.morphs.is_empty() {
             ui.label(RichText::new("This model has no expressions").color(theme::TEXT_DIM));
-        }
-        if let Some(t) = self.scene.models[mi].editing_layer_label() {
-            ui.label(RichText::new(t).size(10.5).color(theme::ACCENT2)).on_hover_text("The sliders show the final weights of all layers; keys go into this layer");
         }
         theme::hint(ui, "Click the key icon to key · double-click a name to reset it to 0");
         for (panel, title) in [(1u8, "Eyebrows"), (2, "Eyes"), (3, "Mouth"), (4, "Other"), (0, "System")] {

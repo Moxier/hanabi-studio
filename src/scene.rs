@@ -645,14 +645,14 @@ impl ModelInstance {
         r
     }
 
-    /// "Editing layer: Hands (Additive)" when there is more than the Base.
+    /// "Editing layer: Hands · Additive" while a layer other than the Base is active (with only
+    /// the Base, or the Base active, there's nothing to say).
     pub fn editing_layer_label(&self) -> Option<String> {
-        if !self.layered() {
+        if self.active_layer == 0 || self.active_layer >= self.layers.len() {
             return None;
         }
         let l = &self.layers[self.active_layer];
-        let kind = if self.active_layer == 0 { "Base" } else { l.blend.name() };
-        Some(format!("Editing layer: {} ({kind}){}", l.name, if l.lock { " · locked" } else { "" }))
+        Some(format!("Editing layer: {} · {}{}", l.name, l.blend.name(), if l.lock { " · locked" } else { "" }))
     }
 
     /// Does any layer key this bone?

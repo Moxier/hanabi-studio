@@ -310,7 +310,7 @@ impl App {
             LayerAct::Activate(li) => {
                 self.scene.models[mi].set_active_layer(li);
                 let l = &self.scene.models[mi].layers[li];
-                let msg = format!("Editing layer: {} ({})", l.name, if li == 0 { "Base" } else { l.blend.name() });
+                let msg = if li == 0 { "Editing the Base layer".to_string() } else { format!("Editing layer: {} · {}", l.name, l.blend.name()) };
                 self.set_status(msg);
             }
             LayerAct::Add(blend) => {

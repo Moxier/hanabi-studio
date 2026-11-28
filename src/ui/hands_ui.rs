@@ -61,9 +61,6 @@ impl App {
             ui.label(RichText::new("No finger bones found on this model").color(theme::TEXT_DIM));
             return;
         }
-        if let Some(t) = self.scene.models[mi].editing_layer_label() {
-            ui.label(RichText::new(t).size(10.5).color(theme::ACCENT2));
-        }
         // which hand
         ui.horizontal(|ui| {
             for (left, label) in [(true, "Left hand"), (false, "Right hand")] {

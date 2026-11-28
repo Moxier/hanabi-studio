@@ -654,6 +654,7 @@ impl App {
         let vis_from = xf(keys_left - 8.0).floor().max(0.0) as u32;
         let vis_to = xf(full.right() + 8.0).ceil() as u32 + 1;
         let sel_set: std::collections::HashSet<(TrackId, u32)> = self.sel_keys.iter().cloned().collect();
+        let rows_top = ui.cursor().top();
         if self.tl.curves {
             self.curves_view(ui, rows_h, full, keys_left, ppf, scroll, &grid, &marker_lines);
         } else {
@@ -932,6 +933,11 @@ impl App {
             p.galley(tp + vec2(3.0, 0.5), g, theme::ACCENT);
         }
         // audio waveform
+        // editing a layer that isn't the Base: an accent outline round the keys, so it's never missed
+        if self.tl_model().map(|mi| self.scene.models[mi].active_layer > 0).unwrap_or(false) {
+            let r = Rect::from_min_max(pos2(keys_left + 1.0, rows_top + 1.0), pos2(full.right() - 1.0, rows_top + rows_h - 1.0));
+            ui.painter().rect_stroke(r, 2.0, Stroke::new(2.0, theme::ACCENT), egui::StrokeKind::Inside);
+        }
         if let Some(a) = self.scene.audio.as_ref().filter(|_| audio_shown) {
             let (r, aresp) = ui.allocate_exact_size(vec2(full.width(), audio_h - 4.0), Sense::click_and_drag());
             let p = ui.painter_at(r);
