@@ -11,7 +11,9 @@ const ROW_H: f32 = 22.0;
 const LANE_H: f32 = 14.0;
 
 enum Row {
-    Group { id: String, label: String, tracks: Vec<TrackId> },
+    /// A folding header. `key` names it for Show → always show / hide; `model` marks a folded
+    /// summary of a model that isn't selected (its keys all in one row; click to select it).
+    Group { id: String, key: String, label: String, tracks: Vec<TrackId>, model: Option<usize> },
     Track { id: TrackId, label: String },
 }
 
@@ -67,6 +69,25 @@ impl App {
     }
 
     fn timeline_menu(&mut self, ui: &mut egui::Ui, act: &mut Option<MenuAct>) {
+        if let Some((key, label)) = self.tl.ctx_group.clone() {
+            let always = self.tl.always_groups.contains(&key);
+            if ui.add(egui::Button::selectable(always, "Always show this")).on_hover_text(format!("Show “{label}” whatever Show's mode says")).clicked() {
+                if always {
+                    self.tl.always_groups.remove(&key);
+                } else {
+                    self.tl.always_groups.insert(key.clone());
+                    self.tl.hidden_groups.remove(&key);
+                }
+                ui.close();
+            }
+            if ui.button("Hide this").on_hover_text(format!("Hide “{label}” (Show lists it to bring it back)")).clicked() {
+                self.tl.hidden_groups.insert(key.clone());
+                self.tl.always_groups.remove(&key);
+                self.set_status(format!("Hid “{label}” · Show → Set by hand brings it back"));
+                ui.close();
+            }
+            return;
+        }
         let Some((tracks, frame)) = self.tl.ctx_target.clone() else {
             ui.close();
             return;
@@ -172,27 +193,88 @@ impl App {
         }
     }
 
+    /// Is a group folded? With nothing selected Camera & light starts folded (a click opens it).
+    fn is_folded(&self, id: &str) -> bool {
+        let nothing = self.tl_model().is_none() && !self.sel_camera;
+        self.tl.collapsed.contains(id) != (nothing && id == "stage")
+    }
+
+    /// Does a track pass Show → Tracks?
+    fn track_passes(&self, keyed: bool, selected: bool) -> bool {
+        use crate::app::TrackFilter::*;
+        match self.tl.tracks {
+            All => true,
+            Keyed => keyed,
+            Selected => selected,
+            KeyedSelected => keyed || selected,
+        }
+    }
+
+    /// The selected model whose tracks the timeline shows (not a prop, not with the camera or
+    /// song selected).
+    fn tl_model(&self) -> Option<usize> {
+        self.scene.selected.filter(|&i| i < self.scene.models.len() && !self.scene.models[i].is_accessory() && !self.sel_camera && !self.sel_audio)
+    }
+
+    /// Something with keys is hidden by Show (for the dot on its icon).
+    fn show_hides_something(&self) -> bool {
+        let rows = self.build_rows();
+        let shown = |k: &str| rows.iter().any(|r| matches!(r, Row::Group { key, .. } if key == k || key.starts_with(&format!("{k}/"))));
+        let cm = &self.scene.camera_motion;
+        if (!cm.camera.is_empty() || !cm.light.is_empty()) && !shown("stage") {
+            return true;
+        }
+        if self.scene.audio.is_some() && !self.tl.show_audio {
+            return true;
+        }
+        self.scene.models.iter().filter(|m| !m.is_accessory() && m.key_count_all() > 0).any(|m| !shown(&format!("m:{}", m.name())))
+    }
+
     fn build_rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
-        let (only_sel, only_keyed) = (self.tl.only_selected, self.tl.only_keyed);
+        let everything = self.tl.show_mode == crate::app::ShowMode::Everything;
+        let sel_model = self.tl_model();
+        let nothing = sel_model.is_none() && !self.sel_camera;
+        let hidden = |k: &str| self.tl.hidden_groups.contains(k);
+        let always = |k: &str| self.tl.always_groups.contains(k);
+        let folded = |id: &str| self.is_folded(id);
+        // Camera & light
         let cm = &self.scene.camera_motion;
-        let stage: Vec<(TrackId, &str)> = [(TrackId::Camera, "Camera", !cm.camera.is_empty()), (TrackId::Light, "Light", !cm.light.is_empty())]
-            .into_iter()
-            .filter(|(_, _, keyed)| !only_keyed || *keyed)
-            .filter(|_| !only_sel || self.sel_camera)
-            .map(|(t, l, _)| (t, l))
-            .collect();
-        let cam_id = "stage".to_string();
-        if !stage.is_empty() {
-            rows.push(Row::Group { id: cam_id.clone(), label: "Camera & light".into(), tracks: stage.iter().map(|t| t.0.clone()).collect() });
-            if !self.tl.collapsed.contains(&cam_id) {
-                for (t, l) in stage {
-                    rows.push(Row::Track { id: t, label: l.into() });
+        let cam_on = !hidden("stage") && (everything || self.sel_camera || nothing || self.tl.always_camera || always("stage"));
+        if cam_on {
+            let stage: Vec<(TrackId, &str)> = [(TrackId::Camera, "Camera", !cm.camera.is_empty()), (TrackId::Light, "Light", !cm.light.is_empty())]
+                .into_iter()
+                .filter(|(_, _, keyed)| self.track_passes(*keyed, self.sel_camera))
+                .map(|(t, l, _)| (t, l))
+                .collect();
+            let cam_id = "stage".to_string();
+            if !stage.is_empty() {
+                rows.push(Row::Group { id: cam_id.clone(), key: cam_id.clone(), label: "Camera & light".into(), tracks: stage.iter().map(|t| t.0.clone()).collect(), model: None });
+                if !folded(&cam_id) {
+                    for (t, l) in stage {
+                        rows.push(Row::Track { id: t, label: l.into() });
+                    }
                 }
             }
         }
-        if let Some((mi, m)) = self.scene.selected.and_then(|i| self.scene.models.get(i).map(|m| (i, m))).filter(|(_, m)| !m.is_accessory()) {
+        for (mi, m) in self.scene.models.iter().enumerate().filter(|(_, m)| !m.is_accessory()) {
+            let mkey = format!("m:{}", m.name());
+            if hidden(&mkey) {
+                continue;
+            }
+            if Some(mi) != sel_model {
+                // other models: one folded row each
+                if everything || nothing || always(&mkey) {
+                    let id = format!("model/{}", m.id);
+                    rows.push(Row::Group { id, key: mkey, label: m.name().to_string(), tracks: Vec::new(), model: Some(mi) });
+                }
+                continue;
+            }
             for (fi, fr) in m.data.frames.iter().enumerate() {
+                let gkey = format!("{mkey}/{}", fr.name);
+                if hidden(&gkey) {
+                    continue;
+                }
                 let tracks: Vec<(TrackId, String)> = fr
                     .items
                     .iter()
@@ -201,10 +283,8 @@ impl App {
                         let i = i as usize;
                         if is_morph {
                             let mo = m.data.morphs.get(i)?;
-                            if only_sel && self.sel_morph != Some(i) {
-                                return None;
-                            }
-                            if only_keyed && m.motion.morphs.get(&mo.name).is_none_or(|v| v.is_empty()) {
+                            let keyed = m.motion.morphs.get(&mo.name).is_some_and(|v| !v.is_empty());
+                            if !always(&gkey) && !self.track_passes(keyed, self.sel_morph == Some(i)) {
                                 return None;
                             }
                             Some((TrackId::Morph(mo.name.clone()), mo.name.clone()))
@@ -214,7 +294,7 @@ impl App {
                             if !self.scene.stage.show_physics_bones && m.physics_bones.get(i).copied().unwrap_or(false) && !m.motion.bones.contains_key(&b.name) {
                                 return None;
                             }
-                            if (only_sel && !self.is_bone_selected(mi, i)) || (only_keyed && !keyed) {
+                            if !always(&gkey) && !self.track_passes(keyed, self.is_bone_selected(mi, i)) {
                                 return None;
                             }
                             Some((TrackId::Bone(b.name.clone()), b.name.clone()))
@@ -225,7 +305,7 @@ impl App {
                     continue;
                 }
                 let gid = format!("{}/{fi}", m.id);
-                rows.push(Row::Group { id: gid.clone(), label: fr.name.clone(), tracks: tracks.iter().map(|t| t.0.clone()).collect() });
+                rows.push(Row::Group { id: gid.clone(), key: gkey, label: fr.name.clone(), tracks: tracks.iter().map(|t| t.0.clone()).collect(), model: None });
                 if !self.tl.collapsed.contains(&gid) {
                     for (t, l) in tracks {
                         rows.push(Row::Track { id: t, label: l });
@@ -234,6 +314,61 @@ impl App {
             }
         }
         rows
+    }
+
+    /// Key frames of a model that isn't selected (every layer, every track), in [from, to].
+    fn model_frames_in(&self, mi: usize, from: u32, to: u32) -> Vec<u32> {
+        let m = &self.scene.models[mi];
+        let mut v: Vec<u32> = Vec::new();
+        for li in 0..m.layers.len() {
+            let mo = m.layer_motion(li);
+            for n in mo.bones.keys() {
+                v.extend(mo.track_frames_in(&TrackId::Bone(n.clone()), from, to));
+            }
+            for n in mo.morphs.keys() {
+                v.extend(mo.track_frames_in(&TrackId::Morph(n.clone()), from, to));
+            }
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// The Show menu: which models, camera, audio, markers and tracks the timeline shows.
+    fn show_menu(&mut self, ui: &mut egui::Ui) {
+        use crate::app::{ShowMode, TrackFilter};
+        ui.set_min_width(220.0);
+        ui.label(RichText::new("Mode").size(11.0).color(theme::TEXT_DIM));
+        ui.radio_value(&mut self.tl.show_mode, ShowMode::Follow, "Follow selection").on_hover_text("The selected model's tracks, or Camera & light when the camera is selected");
+        ui.radio_value(&mut self.tl.show_mode, ShowMode::Everything, "Everything").on_hover_text("Camera & light and every model");
+        ui.separator();
+        ui.label(RichText::new("Always show").size(11.0).color(theme::TEXT_DIM));
+        ui.checkbox(&mut self.tl.always_camera, "Camera & light");
+        ui.checkbox(&mut self.tl.show_audio, "Audio waveform");
+        ui.checkbox(&mut self.tl.show_markers, "Marker lane");
+        ui.separator();
+        ui.label(RichText::new("Tracks").size(11.0).color(theme::TEXT_DIM));
+        ui.radio_value(&mut self.tl.tracks, TrackFilter::All, "All tracks");
+        ui.radio_value(&mut self.tl.tracks, TrackFilter::Keyed, "Keyed");
+        ui.radio_value(&mut self.tl.tracks, TrackFilter::Selected, "Selected");
+        ui.radio_value(&mut self.tl.tracks, TrackFilter::KeyedSelected, "Keyed + selected").on_hover_text("A selected bone gets its row even without keys, so it can be keyed");
+        if !self.tl.always_groups.is_empty() || !self.tl.hidden_groups.is_empty() {
+            ui.separator();
+            ui.label(RichText::new("Set by hand").size(11.0).color(theme::TEXT_DIM));
+            let mut drop: Option<String> = None;
+            for (k, what) in self.tl.always_groups.iter().map(|k| (k, "always shown")).chain(self.tl.hidden_groups.iter().map(|k| (k, "hidden"))) {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{} · {what}", group_label(k))).size(11.5));
+                    if ui.small_button("Undo").on_hover_text("Back to the Show settings above").clicked() {
+                        drop = Some(k.clone());
+                    }
+                });
+            }
+            if let Some(k) = drop {
+                self.tl.always_groups.remove(&k);
+                self.tl.hidden_groups.remove(&k);
+            }
+        }
     }
 
     pub fn timeline(&mut self, ui: &mut egui::Ui) {
@@ -423,8 +558,12 @@ impl App {
                 }
             }
             ui.add_space(2.0);
-            icons::icon_toggle(ui, &mut self.tl.only_selected, icons::FILTER_SELECTED, "Show only the tracks of the selected bones, expression or camera");
-            icons::icon_toggle(ui, &mut self.tl.only_keyed, icons::FILTER_KEYED, "Show only tracks that have keys");
+            let dot = self.show_hides_something();
+            let r = icons::icon_button(ui, icons::SHOW, if dot { "Show: what the timeline shows · some tracks with keys are hidden" } else { "Show: what the timeline shows" }, false);
+            if dot {
+                ui.painter().circle_filled(r.rect.right_top() + vec2(-5.0, 5.0), 3.0, theme::ACCENT);
+            }
+            egui::Popup::menu(&r).show(|ui| self.show_menu(ui));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let on = self.inspector_full;
                 if icons::icon_button(ui, icons::FULL_HEIGHT, "Right panel full height, beside the timeline · also in View", on).clicked() {
@@ -502,14 +641,16 @@ impl App {
 
         // Rows
         let rows = self.build_rows();
-        let audio_h = if self.scene.audio.is_some() { 34.0 } else { 0.0 };
+        let audio_shown = self.scene.audio.is_some() && self.tl.show_audio;
+        let audio_h = if audio_shown { 34.0 } else { 0.0 };
         // Rows + audio strip must add up to exactly the space left, or the panel grows every frame.
         let sp = ui.spacing().item_spacing.y;
-        let audio_total = if self.scene.audio.is_some() { audio_h - 4.0 + sp } else { 0.0 };
+        let audio_total = if audio_shown { audio_h - 4.0 + sp } else { 0.0 };
         const BAR_H: f32 = 12.0;
         let rows_h = (ui.available_height() - audio_total - (BAR_H + sp) - 1.0).max(20.0);
         let mut click_frame: Option<f32> = None;
         let mut toggle_group: Option<String> = None;
+        let mut pick_model: Option<usize> = None;
         let mut select: Option<(Vec<(TrackId, u32)>, bool)> = None;
         let mut drag_end: Option<i32> = None;
         let mut select_track: Option<TrackId> = None;
@@ -525,7 +666,7 @@ impl App {
         } else {
         egui::ScrollArea::vertical().id_salt("tl_rows").max_height(rows_h).auto_shrink([false, false]).show(ui, |ui| {
             if rows.is_empty() {
-                let why = if self.tl.only_selected { "Nothing selected has a track here. Pick a bone, or turn off “Selected” above." } else { "No track has keys yet. Turn off “Keyed” above to see every track." };
+                let why = "Nothing to show · pick a bone, or change what Show shows";
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
@@ -552,8 +693,14 @@ impl App {
                 }
                 // (label, tracks, selected, leading icon, indent)
                 let (label, tracks, selected_row, lead, indent) = match row {
-                    Row::Group { id, label, tracks } => {
-                        let ch = if self.tl.collapsed.contains(id) { crate::ui::icons::CHEVRON_RIGHT } else { crate::ui::icons::CHEVRON_DOWN };
+                    Row::Group { id, label, tracks, model, .. } => {
+                        let ch = if model.is_some() {
+                            crate::ui::icons::MODEL
+                        } else if self.is_folded(id) {
+                            crate::ui::icons::CHEVRON_RIGHT
+                        } else {
+                            crate::ui::icons::CHEVRON_DOWN
+                        };
                         (label.clone(), tracks.clone(), false, ch, 0.0)
                     }
                     Row::Track { id, label } => {
@@ -590,7 +737,10 @@ impl App {
                 }
                 p.line_segment([pos2(keys_left, rect.top()), pos2(keys_left, rect.bottom())], Stroke::new(1.0, theme::BG3));
                 // keys
-                let mut frames: Vec<u32> = tracks.iter().flat_map(|t| self.track_frames_in(t, vis_from, vis_to)).collect();
+                let mut frames: Vec<u32> = match row {
+                    Row::Group { model: Some(mi), .. } => self.model_frames_in(*mi, vis_from, vis_to),
+                    _ => tracks.iter().flat_map(|t| self.track_frames_in(t, vis_from, vis_to)).collect(),
+                };
                 if tracks.len() > 1 {
                     frames.sort_unstable();
                     frames.dedup();
@@ -661,6 +811,7 @@ impl App {
                     if let Some(mp) = mp {
                         if label_rect.contains(mp) {
                             match row {
+                                Row::Group { model: Some(mi), .. } => pick_model = Some(*mi),
                                 Row::Group { id, .. } => toggle_group = Some(id.clone()),
                                 Row::Track { id, .. } => select_track = Some(id.clone()),
                             }
@@ -687,6 +838,11 @@ impl App {
                 }
                 // Right-click: a key not yet selected becomes the selection, then the menu opens.
                 if resp.secondary_clicked() {
+                    // on a group's name: always show / hide it
+                    self.tl.ctx_group = match (row, mp) {
+                        (Row::Group { key, label, .. }, Some(p)) if label_rect.contains(p) => Some((key.clone(), label.clone())),
+                        _ => None,
+                    };
                     if let Some(mp) = mp {
                         let on_keys = key_rect.contains(mp);
                         let hit = if on_keys { frames.iter().copied().filter(|&f| (fx(f as f32) - mp.x).abs() < 6.0).min_by_key(|&f| ((fx(f as f32) - mp.x).abs() * 10.0) as i32) } else { None };
@@ -783,7 +939,7 @@ impl App {
             p.galley(tp + vec2(3.0, 0.5), g, theme::ACCENT);
         }
         // audio waveform
-        if let Some(a) = &self.scene.audio {
+        if let Some(a) = self.scene.audio.as_ref().filter(|_| audio_shown) {
             let (r, aresp) = ui.allocate_exact_size(vec2(full.width(), audio_h - 4.0), Sense::click_and_drag());
             let p = ui.painter_at(r);
             p.rect_filled(r, 0.0, theme::BG0);
@@ -881,6 +1037,15 @@ impl App {
             if !self.tl.collapsed.remove(&g) {
                 self.tl.collapsed.insert(g);
             }
+        }
+        if let Some(mi) = pick_model {
+            self.scene.selected = Some(mi);
+            self.sel_camera = false;
+            self.sel_audio = false;
+            self.sel_bone = None;
+            self.sel_keys.clear();
+            let n = self.scene.models[mi].name().to_string();
+            self.set_status(format!("Selected {n}"));
         }
         if let Some(t) = select_track {
             match t {
@@ -1424,4 +1589,12 @@ impl App {
             self.set_status(format!("New keys will use the “{n}” curve"));
         }
     }
+}
+
+/// "Camera & light", "Miku", "Miku › 腕" for a Show group key.
+fn group_label(key: &str) -> String {
+    if key == "stage" {
+        return "Camera & light".into();
+    }
+    key.trim_start_matches("m:").replacen('/', " › ", 1)
 }

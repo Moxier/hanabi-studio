@@ -122,6 +122,25 @@ pub struct HandleDrag {
     pub checkpointed: bool,
 }
 
+/// Timeline → Show → Mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShowMode {
+    /// The selected model's tracks (or Camera & light when the camera is selected; with nothing
+    /// selected, everything, folded).
+    Follow,
+    Everything,
+}
+
+/// Timeline → Show → Tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackFilter {
+    All,
+    Keyed,
+    Selected,
+    /// Keyed tracks, plus a selected bone even without keys (so it can be keyed).
+    KeyedSelected,
+}
+
 pub struct TimelineState {
     /// Layers panel: open, other layers' keys shown, the row being dragged, the row renamed.
     pub layers_open: bool,
@@ -146,8 +165,17 @@ pub struct TimelineState {
     /// Dragging an edge of the selection: (pivot frame, edge frame it started at, current factor).
     pub scale_drag: Option<(u32, f32, f32)>,
     /// Timeline filters: only the selected bones' (or camera's) tracks / only tracks with keys.
-    pub only_selected: bool,
-    pub only_keyed: bool,
+    /// Show menu: which models and the camera appear, what's always shown, which tracks, and
+    /// groups shown or hidden by hand (by their stable key, e.g. "stage", "m:Miku/腕").
+    pub show_mode: ShowMode,
+    pub always_camera: bool,
+    pub show_audio: bool,
+    pub show_markers: bool,
+    pub tracks: TrackFilter,
+    pub always_groups: std::collections::BTreeSet<String>,
+    pub hidden_groups: std::collections::BTreeSet<String>,
+    /// The group a right-click on its header asked about.
+    pub ctx_group: Option<(String, String)>,
     /// Marker being renamed: (index, text being typed).
     pub marker_edit: Option<(usize, String)>,
     /// The "Beat grid" box is open.
@@ -189,8 +217,14 @@ impl Default for TimelineState {
             scale_open: false,
             scale_pct: 200.0,
             scale_drag: None,
-            only_selected: false,
-            only_keyed: false,
+            show_mode: ShowMode::Follow,
+            always_camera: false,
+            show_audio: true,
+            show_markers: true,
+            tracks: TrackFilter::KeyedSelected,
+            always_groups: Default::default(),
+            hidden_groups: Default::default(),
+            ctx_group: None,
             marker_edit: None,
             beats_open: false,
             snap: true,
@@ -1031,8 +1065,18 @@ impl App {
             show_floor: st.show_floor,
             show_grid: st.show_grid,
             tl_zoom: self.tl.px_per_frame,
-            tl_only_selected: self.tl.only_selected,
-            tl_only_keyed: self.tl.only_keyed,
+            tl_show_everything: self.tl.show_mode == ShowMode::Everything,
+            tl_always_camera: self.tl.always_camera,
+            tl_show_audio: self.tl.show_audio,
+            tl_show_markers: self.tl.show_markers,
+            tl_tracks: match self.tl.tracks {
+                TrackFilter::All => 0,
+                TrackFilter::Keyed => 1,
+                TrackFilter::Selected => 2,
+                TrackFilter::KeyedSelected => 3,
+            },
+            tl_always_groups: self.tl.always_groups.iter().cloned().collect(),
+            tl_hidden_groups: self.tl.hidden_groups.iter().cloned().collect(),
             tl_curves: self.tl.curves,
             tl_curve_ch: self.tl.curve_ch,
             fx_simple: self.fx_simple,
@@ -1066,8 +1110,18 @@ impl App {
             _ => FrameMode::Guide,
         };
         self.tl.px_per_frame = u.tl_zoom;
-        self.tl.only_selected = u.tl_only_selected;
-        self.tl.only_keyed = u.tl_only_keyed;
+        self.tl.show_mode = if u.tl_show_everything { ShowMode::Everything } else { ShowMode::Follow };
+        self.tl.always_camera = u.tl_always_camera;
+        self.tl.show_audio = u.tl_show_audio;
+        self.tl.show_markers = u.tl_show_markers;
+        self.tl.tracks = match u.tl_tracks {
+            0 => TrackFilter::All,
+            1 => TrackFilter::Keyed,
+            2 => TrackFilter::Selected,
+            _ => TrackFilter::KeyedSelected,
+        };
+        self.tl.always_groups = u.tl_always_groups.iter().cloned().collect();
+        self.tl.hidden_groups = u.tl_hidden_groups.iter().cloned().collect();
         self.tl.curves = u.tl_curves;
         self.tl.curve_ch = u.tl_curve_ch;
         self.fx_simple = u.fx_simple;

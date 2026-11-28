@@ -70,6 +70,7 @@ pub const RESET_VIEW: ImageSource<'static> = egui::include_image!("../../assets/
 pub const ROTATE: ImageSource<'static> = egui::include_image!("../../assets/icons/rotate.svg");
 pub const SCALE_TIME: ImageSource<'static> = egui::include_image!("../../assets/icons/scale-time.svg");
 pub const SETTINGS: ImageSource<'static> = egui::include_image!("../../assets/icons/settings.svg");
+pub const SHOW: ImageSource<'static> = egui::include_image!("../../assets/icons/show.svg");
 pub const SKIP_END: ImageSource<'static> = egui::include_image!("../../assets/icons/skip-end.svg");
 pub const SKIP_START: ImageSource<'static> = egui::include_image!("../../assets/icons/skip-start.svg");
 pub const SNAP: ImageSource<'static> = egui::include_image!("../../assets/icons/snap.svg");

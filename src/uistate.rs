@@ -36,8 +36,15 @@ pub struct UiState {
     pub show_grid: bool,
     // Timeline
     pub tl_zoom: f32,
-    pub tl_only_selected: bool,
-    pub tl_only_keyed: bool,
+    /// Timeline → Show (missing in older files: the defaults below).
+    pub tl_show_everything: bool,
+    pub tl_always_camera: bool,
+    pub tl_show_audio: bool,
+    pub tl_show_markers: bool,
+    /// 0 all tracks, 1 keyed, 2 selected, 3 keyed + selected.
+    pub tl_tracks: u8,
+    pub tl_always_groups: Vec<String>,
+    pub tl_hidden_groups: Vec<String>,
     pub tl_curves: bool,
     pub tl_curve_ch: [bool; 6],
     // Effects page
@@ -76,8 +83,13 @@ impl Default for UiState {
             show_floor: true,
             show_grid: true,
             tl_zoom: 6.0,
-            tl_only_selected: false,
-            tl_only_keyed: false,
+            tl_show_everything: false,
+            tl_always_camera: false,
+            tl_show_audio: true,
+            tl_show_markers: true,
+            tl_tracks: 3,
+            tl_always_groups: Vec::new(),
+            tl_hidden_groups: Vec::new(),
             tl_curves: false,
             tl_curve_ch: [true; 6],
             fx_simple: true,
