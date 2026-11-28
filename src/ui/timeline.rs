@@ -413,11 +413,13 @@ impl App {
         let xf = move |x: f32| ((x - keys_left) / ppf + scroll).max(0.0);
 
         // Ruler
-        let (ruler, rresp) = ui.allocate_exact_size(vec2(full.width(), 22.0 + LANE_H), Sense::click_and_drag());
+        // the marker strip only when there are markers (and Show → Marker lane is on)
+        let lane_h = if self.tl.show_markers && !self.scene.markers.is_empty() { LANE_H } else { 0.0 };
+        let (ruler, rresp) = ui.allocate_exact_size(vec2(full.width(), 22.0 + lane_h), Sense::click_and_drag());
         let p = ui.painter_at(ruler);
         p.rect_filled(ruler, 0.0, theme::BG0);
         // The top strip of the ruler holds the markers; frame numbers sit below it.
-        let lane = Rect::from_min_max(ruler.min, pos2(ruler.right(), ruler.top() + LANE_H));
+        let lane = Rect::from_min_max(ruler.min, pos2(ruler.right(), ruler.top() + lane_h));
         let ruler_keys = Rect::from_min_max(pos2(keys_left, ruler.top()), ruler.max);
         p.line_segment([pos2(keys_left, lane.bottom()), pos2(ruler.right(), lane.bottom())], Stroke::new(1.0, theme::BG2));
         let step = if ppf >= 12.0 { 5 } else if ppf >= 5.0 { 10 } else if ppf >= 2.0 { 30 } else { 60 };
@@ -721,13 +723,21 @@ impl App {
                     let ir = Rect::from_min_size(pos2(ix, rect.top()), vec2(14.0, rect.height()));
                     crate::ui::icons::paint(ui, lead, ir, 14.0, if is_group { Color32::from_gray(200) } else { theme::TEXT_DIM });
                     let pl = ui.painter_at(label_rect);
-                    pl.text(
-                        pos2(ir.right() + 6.0, rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        label,
-                        if is_group { egui::FontId::proportional(12.5) } else { egui::FontId::proportional(12.0) },
-                        if is_group { Color32::WHITE } else { Color32::from_gray(200) },
-                    );
+                    // a long name (Japanese bone names often are) is cut, the whole name on hover
+                    let font = if is_group { egui::FontId::proportional(12.5) } else { egui::FontId::proportional(12.0) };
+                    let col = if is_group { Color32::WHITE } else { Color32::from_gray(200) };
+                    let room = label_rect.right() - ir.right() - 12.0;
+                    let mut shown = label.clone();
+                    let mut cut = false;
+                    while pl.layout_no_wrap(shown.clone(), font.clone(), col).size().x > room && shown.chars().count() > 2 {
+                        let n = shown.trim_end_matches('…').chars().count();
+                        shown = format!("{}…", label.chars().take(n - 1).collect::<String>());
+                        cut = true;
+                    }
+                    pl.text(pos2(ir.right() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, shown, font, col);
+                    if cut {
+                        ui.interact(label_rect, ui.scope_id().with(("tl_label", ri)), Sense::hover()).on_hover_text(label.clone());
+                    }
                 }
                 p.line_segment([pos2(keys_left, rect.top()), pos2(keys_left, rect.bottom())], Stroke::new(1.0, theme::BG3));
                 // keys
