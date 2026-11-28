@@ -426,3 +426,119 @@ fn label_button(ui: &mut egui::Ui, name: &str, width: f32, changed: bool) -> (eg
     ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 2.0, rect.center().y - g.size().y * 0.5), g, col);
     (resp, flash_id, now)
 }
+
+// ── Action buttons: one look for every "do something" button in the panels ──────────────
+
+/// Height of an action button.
+pub const ACTION_H: f32 = 26.0;
+const ACTION_GAP: f32 = 4.0;
+
+/// A label cut to `max_w` with "…" (one line).
+fn action_galley(ui: &egui::Ui, text: &str, max_w: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(12.5), color);
+    job.wrap.max_width = max_w.max(8.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
+/// Paint an action button in `rect` (BG3 fill, radius 6, 14 px icon + label; 40 % opacity when
+/// disabled). `key`: the yellow Key look, with `hint` (its shortcut) on the right.
+fn paint_action(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, icon: egui::ImageSource<'static>, label: &str, key: bool, hint: Option<&str>) {
+    let on = resp.enabled();
+    let hot = on && resp.hovered();
+    let k = if on { 1.0 } else { 0.4 };
+    let (fill, fg) = if key {
+        (if hot { KEY } else { KEY.linear_multiply(0.92) }, Color32::BLACK)
+    } else {
+        (if hot { Color32::from_rgb(56, 60, 72) } else { BG3 }, if hot { Color32::WHITE } else { Color32::from_gray(225) })
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, RADIUS, fill.linear_multiply(k));
+    let icon_r = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 0.0), egui::vec2(14.0, rect.height()));
+    crate::ui::icons::paint(ui, icon, icon_r, 14.0, fg.linear_multiply(k));
+    let hint_g = hint.map(|h| action_galley(ui, h, 60.0, if key { Color32::from_black_alpha(140) } else { TEXT_DIM }));
+    let hint_w = hint_g.as_ref().map(|g| g.size().x + 10.0).unwrap_or(0.0);
+    let tx = rect.left() + 8.0 + 14.0 + 6.0;
+    let g = action_galley(ui, label, rect.right() - 8.0 - hint_w - tx, fg.linear_multiply(k));
+    p.galley(egui::pos2(tx, rect.center().y - g.size().y * 0.5), g, fg.linear_multiply(k));
+    if let Some(h) = hint_g {
+        p.galley(egui::pos2(rect.right() - 8.0 - h.size().x, rect.center().y - h.size().y * 0.5), h, Color32::BLACK);
+    }
+}
+
+/// An action button sized to its label (follows `ui.is_enabled()`).
+pub fn action_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str, tooltip: &str) -> egui::Response {
+    let g = action_galley(ui, label, 400.0, Color32::WHITE);
+    let w = 8.0 + 14.0 + 6.0 + g.size().x + 12.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click());
+    paint_action(ui, rect, &resp, icon, label, false, None);
+    resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
+}
+
+/// Action buttons in equal-width columns, so rows line up and never wrap like text.
+pub struct ActionGrid<'u> {
+    ui: &'u mut egui::Ui,
+    cols: usize,
+    origin: egui::Pos2,
+    width: f32,
+    /// Next free cell (counting cells row by row).
+    cell: usize,
+    salt: egui::Id,
+}
+
+impl ActionGrid<'_> {
+    fn cell_w(&self) -> f32 {
+        (self.width - ACTION_GAP * (self.cols as f32 - 1.0)) / self.cols as f32
+    }
+    fn place(&mut self, span: usize) -> egui::Rect {
+        let span = span.clamp(1, self.cols);
+        // a wide button starts a new row when it doesn't fit in this one
+        if self.cell % self.cols + span > self.cols {
+            self.cell += self.cols - self.cell % self.cols;
+        }
+        let (row, col) = (self.cell / self.cols, self.cell % self.cols);
+        self.cell += span;
+        let w = self.cell_w();
+        egui::Rect::from_min_size(
+            self.origin + egui::vec2(col as f32 * (w + ACTION_GAP), row as f32 * (ACTION_H + ACTION_GAP)),
+            egui::vec2(w * span as f32 + ACTION_GAP * (span as f32 - 1.0), ACTION_H),
+        )
+    }
+    fn add(&mut self, span: usize, enabled: bool, icon: egui::ImageSource<'static>, label: &str, tooltip: &str, key: Option<Option<&str>>) -> egui::Response {
+        let rect = self.place(span);
+        let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+        let mut resp = self.ui.interact(rect, self.salt.with(label), sense);
+        if !enabled {
+            resp.flags.remove(egui::response::Flags::ENABLED);
+        }
+        paint_action(self.ui, rect, &resp, icon, label, key.is_some(), key.flatten());
+        resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
+    }
+    /// The next cell.
+    pub fn button(&mut self, enabled: bool, icon: egui::ImageSource<'static>, label: &str, tooltip: &str) -> egui::Response {
+        self.add(1, enabled, icon, label, tooltip, None)
+    }
+    /// A button over the whole row.
+    pub fn wide(&mut self, enabled: bool, icon: egui::ImageSource<'static>, label: &str, tooltip: &str) -> egui::Response {
+        self.add(self.cols, enabled, icon, label, tooltip, None)
+    }
+    /// The yellow Key button over the whole row (the main action), with its shortcut.
+    pub fn key(&mut self, label: &str, hint: Option<&str>, tooltip: &str) -> egui::Response {
+        self.add(self.cols, true, crate::ui::icons::KEY, label, tooltip, Some(hint))
+    }
+}
+
+/// Lay out action buttons `cols` per row over the available width.
+pub fn action_grid<R>(ui: &mut egui::Ui, cols: usize, add: impl FnOnce(&mut ActionGrid) -> R) -> R {
+    let origin = ui.cursor().min;
+    let width = ui.available_width();
+    let salt = ui.make_persistent_id(("action_grid", origin.y as i32));
+    let mut g = ActionGrid { ui, cols: cols.max(1), origin, width, cell: 0, salt };
+    let r = add(&mut g);
+    let rows = g.cell.div_ceil(g.cols).max(1) as f32;
+    let used = egui::Rect::from_min_size(origin, egui::vec2(width, rows * ACTION_H + (rows - 1.0) * ACTION_GAP));
+    g.ui.advance_cursor_after_rect(used);
+    r
+}
