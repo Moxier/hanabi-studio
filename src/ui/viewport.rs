@@ -338,10 +338,14 @@ impl App {
                     } else if is_sel {
                         Color32::WHITE
                     } else {
-                        let c = match mode {
-                            crate::model::RigidMode::FollowBone => Color32::from_rgba_unmultiplied(90, 200, 255, 120),
-                            crate::model::RigidMode::Physics => Color32::from_rgba_unmultiplied(255, 170, 60, 140),
-                            crate::model::RigidMode::PhysicsWithBonePosition => Color32::from_rgba_unmultiplied(140, 230, 120, 140),
+                        let c = if self.phys_tint_groups {
+                            crate::ui::physcoll_ui::group_color(m.data.rigid_bodies.get(i).map(|r| r.group).unwrap_or(0))
+                        } else {
+                            match mode {
+                                crate::model::RigidMode::FollowBone => Color32::from_rgba_unmultiplied(90, 200, 255, 120),
+                                crate::model::RigidMode::Physics => Color32::from_rgba_unmultiplied(255, 170, 60, 140),
+                                crate::model::RigidMode::PhysicsWithBonePosition => Color32::from_rgba_unmultiplied(140, 230, 120, 140),
+                            }
                         };
                         if dim { c.linear_multiply(0.3) } else { c }
                     };

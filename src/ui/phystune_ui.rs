@@ -180,6 +180,7 @@ impl App {
                 ui.checkbox(&mut self.scene.stage.show_rigid, "Show rigid bodies");
                 ui.checkbox(&mut self.scene.stage.show_joints, "Show joints");
                 ui.checkbox(&mut self.scene.stage.show_physics_bones, "Physics bones");
+                ui.checkbox(&mut self.phys_tint_groups, "Colour by group").on_hover_text("Tint every shape by its collision group");
             });
             ui.horizontal(|ui| {
                 for (t, label) in [(0u8, "Global"), (1u8, "Parts")] {
@@ -500,6 +501,13 @@ impl App {
         // several parts: tune them together
         if self.phys_pick.model == cur_id && self.phys_pick.bodies.len() >= 2 {
             self.feel_card(ui, mi);
+            if self.fold(ui, "phys.collisions", "Collisions", None, true) {
+                let parts: Vec<usize> = self.phys_pick.bodies.iter().copied().collect();
+                theme::card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.collisions_ui(ui, mi, &parts);
+                });
+            }
             self.multi_advanced(ui, mi);
             return;
         }
@@ -614,36 +622,7 @@ impl App {
             }
         });
         theme::section(ui, "Collisions");
-        ui.horizontal(|ui| {
-            ui.label("Own group");
-            let mut g = rb.group as u32 + 1;
-            if ui.add(egui::DragValue::new(&mut g).range(1..=16).clamp_existing_to_range(false)).changed() {
-                rb.group = (g - 1) as u8;
-                changed = true;
-            }
-            if ui.small_button("Collide with all").clicked() {
-                rb.mask = 0xFFFF;
-                changed = true;
-            }
-            if ui.small_button("No collision").on_hover_text("This part goes through everything").clicked() {
-                rb.mask = 0;
-                changed = true;
-            }
-        });
-        ui.label(RichText::new("Collides with groups").size(10.5).color(theme::TEXT_DIM)).on_hover_text("Click a group to switch it off (“no collision with X”)");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            for g in 0..16u16 {
-                let on = rb.mask & (1 << g) != 0;
-                let b = egui::Button::new(RichText::new(format!("{}", g + 1)).size(11.0).color(if on { Color32::WHITE } else { theme::TEXT_DIM }))
-                    .fill(if on { theme::ACCENT2.linear_multiply(0.45) } else { theme::BG1 })
-                    .min_size(vec2(24.0, 20.0));
-                if ui.add(b).on_hover_text(if on { format!("Collides with group {}", g + 1) } else { format!("No collision with group {}", g + 1) }).clicked() {
-                    rb.mask ^= 1 << g;
-                    changed = true;
-                }
-            }
-        });
+        self.collisions_ui(ui, mi, &[i]);
         theme::section(ui, "Shape and weight");
         // value names reset to the model's own value (through the physics undo, like any edit)
         let b0 = base.clone().unwrap_or_else(|| orig.clone());

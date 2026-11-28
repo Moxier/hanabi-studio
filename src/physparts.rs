@@ -645,3 +645,30 @@ pub fn chains_key(d: &ModelData) -> u64 {
     mix(d.rigid_bodies.len() as u64);
     h
 }
+
+/// "Fix clipping": the parts collide with the body groups (and those with them) and grow 8 %.
+/// None when the model has no body collision group.
+pub fn fix_clipping_changes(d: &ModelData, ch: &Chains, parts: &[usize]) -> Option<Vec<(usize, RigidBody)>> {
+    let names = group_names(d, ch);
+    let body_groups: Vec<usize> = used_groups(d).into_iter().filter(|&g| names[g].starts_with("Body")).collect();
+    if body_groups.is_empty() {
+        return None;
+    }
+    let body_mask: u16 = body_groups.iter().fold(0, |m, &g| m | (1 << g));
+    let own_mask: u16 = parts.iter().fold(0, |m, &i| m | (1 << d.rigid_bodies[i].group.min(15)));
+    let mut changes = Vec::new();
+    for &i in parts {
+        let mut b = d.rigid_bodies[i].clone();
+        b.mask |= body_mask;
+        b.size *= 1.08;
+        changes.push((i, b));
+    }
+    for (i, rb) in d.rigid_bodies.iter().enumerate() {
+        if body_groups.contains(&(rb.group as usize)) && rb.mask & own_mask != own_mask && !parts.contains(&i) {
+            let mut b = rb.clone();
+            b.mask |= own_mask;
+            changes.push((i, b));
+        }
+    }
+    Some(changes)
+}

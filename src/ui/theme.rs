@@ -586,3 +586,33 @@ pub fn chips(ui: &mut egui::Ui, items: &[(&str, &str, bool)]) -> Option<usize> {
     }
     out
 }
+
+/// One toggle chip sized to its label (for rows that wrap, like a list of groups). `on`:
+/// Some(true) on, Some(false) off, None mixed (some of the picked parts).
+pub fn chip(ui: &mut egui::Ui, label: &str, on: Option<bool>, tip: &str) -> egui::Response {
+    let mark = match on {
+        Some(true) => "✓ ",
+        Some(false) => "",
+        None => "– ",
+    };
+    let text = format!("{mark}{label}");
+    let g = action_galley(ui, &text, 300.0, Color32::WHITE);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, ACTION_H - 4.0), egui::Sense::click());
+    let hot = resp.hovered();
+    let p = ui.painter();
+    match on {
+        Some(true) => {
+            p.rect_filled(rect, RADIUS, ACCENT2.linear_multiply(if hot { 0.5 } else { 0.38 }));
+        }
+        None => {
+            p.rect_filled(rect, RADIUS, ACCENT2.linear_multiply(0.16));
+            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT2.linear_multiply(0.5)), egui::StrokeKind::Inside);
+        }
+        Some(false) => {
+            p.rect_filled(rect, RADIUS, if hot { Color32::from_rgb(56, 60, 72) } else { BG3 });
+        }
+    }
+    let col = if on == Some(false) { TEXT_DIM } else { Color32::WHITE };
+    ui.painter().galley(rect.center() - g.size() * 0.5, action_galley(ui, &text, 300.0, col), col);
+    resp.on_hover_text(tip)
+}

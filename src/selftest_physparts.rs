@@ -70,6 +70,27 @@ pub fn run(models: &[(String, Arc<ModelData>)]) -> i32 {
                 println!("FAIL  {name}: feel on {}: {changed} joint(s) changed, exact at 0: {exact}, all heavier: {all_heavier}, fades: {fades}", c.name);
             }
         }
+        // Fix clipping on the skirt: it and the body groups collide both ways afterwards
+        if let Some(sk) = ch.chains.iter().find(|c| c.category == Category::Skirt) {
+            let parts = sk.parts();
+            let names = group_names(d, &ch);
+            match crate::physparts::fix_clipping_changes(d, &ch, &parts) {
+                Some(changes) => {
+                    let mut bodies = d.rigid_bodies.clone();
+                    for (i, b) in changes {
+                        bodies[i] = b;
+                    }
+                    let body_groups: Vec<usize> = crate::physparts::used_groups(d).into_iter().filter(|&g| names[g].starts_with("Body")).collect();
+                    let collides = |a: &crate::model::RigidBody, b: &crate::model::RigidBody| a.mask & (1 << b.group) != 0 && b.mask & (1 << a.group) != 0;
+                    let ok = parts.iter().all(|&p| bodies.iter().filter(|b| body_groups.contains(&(b.group as usize))).all(|b| collides(&bodies[p], b)));
+                    if !ok {
+                        println!("FAIL  {name}: Fix clipping left the skirt going through the body");
+                        fails += 1;
+                    }
+                }
+                None => println!("note  {name}: no body collision group to fix clipping against"),
+            }
+        }
         let groups = group_names(d, &ch);
         let used = crate::physparts::used_groups(d);
         let gnames: Vec<String> = used.iter().map(|&g| groups[g].clone()).collect();
