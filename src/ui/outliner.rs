@@ -69,9 +69,15 @@ fn card_shell<R>(ui: &mut egui::Ui, id: egui::Id, color: Color32, kind_icon: egu
                             toggled = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(type_label).size(11.5).strong().color(Color32::WHITE));
-                            let (ir, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
-                            icons::paint(ui, kind_icon, ir, 14.0, Color32::WHITE);
+                            // a name that is its type ("Camera & Light") is said once: the name
+                            if type_label != title {
+                                ui.label(RichText::new(type_label).size(11.5).strong().color(Color32::WHITE));
+                                let (ir, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
+                                icons::paint(ui, kind_icon, ir, 14.0, Color32::WHITE);
+                            } else if collapsed {
+                                let (ir, _) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::hover());
+                                icons::paint(ui, kind_icon, ir, 14.0, Color32::WHITE);
+                            }
                             if collapsed {
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                     ui.add(egui::Label::new(RichText::new(title).size(12.0).color(Color32::WHITE)).truncate());
