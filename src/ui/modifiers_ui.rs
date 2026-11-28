@@ -543,7 +543,8 @@ impl App {
     /// Bake and Reduce keys, for a model (Tools tab) or the camera (camera panel).
     pub fn operations_card(&mut self, ui: &mut egui::Ui, owner: ModOwner) {
         let (id, title) = if owner == ModOwner::Camera { ("ops.camera", "Camera key tools") } else { ("ops.model", "Bake & reduce keys") };
-        if !self.fold(ui, id, title, None, true) {
+        // (closed at first in the model's Tools tab, where Timing comes first)
+        if !self.fold(ui, id, title, None, owner == ModOwner::Camera) {
             return;
         }
         let nsel = if owner == ModOwner::Camera { 0 } else { self.selected_bones().len() };

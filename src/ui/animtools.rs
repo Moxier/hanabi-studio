@@ -389,89 +389,6 @@ impl App {
         };
         let nsel = self.selected_bones().len();
         use crate::ui::icons as ic;
-        // ── Multiply / offset
-        if self.fold(ui, "tools.xform", "Multiply & offset", None, true) {
-            theme::card(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let (pa, pb) = (self.scene.play_start, self.scene.play_end);
-                theme::labelled_row(ui, "Apply to", "What of the selected bones changes", |ui| {
-                    let t = &mut self.tool;
-                    if let Some(i) = theme::chips(ui, &[
-                        ("Pose", "The current pose of the selected bones", t.scope == Scope::Pose),
-                        ("Range", &format!("Their keys from frame {pa} to {pb}"), t.scope == Scope::Range),
-                        ("All keys", "All their keys", t.scope == Scope::All),
-                    ]) {
-                        t.scope = [Scope::Pose, Scope::Range, Scope::All][i];
-                    }
-                });
-                let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
-                let t = &mut self.tool;
-                // the row names reset their row (double-click) and copy / paste it (right-click)
-                egui::Grid::new("xform").num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
-                    vlabel!(ui, fixes, "Position ×", theme::LABEL_COL, t.pos_mul, Vec3::ONE, [] |a| Some(&mut a.tool.pos_mul));
-                    ui.horizontal(|ui| {
-                        for k in 0..3 {
-                            theme::num(ui, egui::DragValue::new(&mut t.pos_mul[k]).speed(0.01).range(-10.0..=10.0).max_decimals(3)).on_hover_text(format!("{}: scale how far bones move (e.g. 0.5 = half the travel)", ["X", "Y", "Z"][k]));
-                        }
-                    });
-                    ui.end_row();
-                    vlabel!(ui, fixes, "Rotation ×", theme::LABEL_COL, t.rot_mul, 1.0, [] |a| Some(&mut a.tool.rot_mul));
-                    theme::num(ui, egui::DragValue::new(&mut t.rot_mul).speed(0.01).range(-5.0..=5.0).max_decimals(3)).on_hover_text("Scale how far bones turn (e.g. 1.2 = 20% bigger moves)");
-                    ui.end_row();
-                    vlabel!(ui, fixes, "Position +", theme::LABEL_COL, t.pos_add, Vec3::ZERO, [] |a| Some(&mut a.tool.pos_add));
-                    ui.horizontal(|ui| {
-                        for k in 0..3 {
-                            theme::num(ui, egui::DragValue::new(&mut t.pos_add[k]).speed(0.02).max_decimals(3));
-                        }
-                    });
-                    ui.end_row();
-                    vlabel!(ui, fixes, "Rotation + °", theme::LABEL_COL, t.rot_add, Vec3::ZERO, [] |a| Some(&mut a.tool.rot_add));
-                    ui.horizontal(|ui| {
-                        for k in 0..3 {
-                            theme::num(ui, egui::DragValue::new(&mut t.rot_add[k]).speed(0.5).max_decimals(2));
-                        }
-                    });
-                    ui.end_row();
-                });
-                self.apply_value_fixes(fixes);
-                let mut op = 0u8;
-                theme::action_grid(ui, 2, |g| {
-                    if g.button(nsel > 0, ic::CHECK, "Apply", "Apply to the selected bones").clicked() {
-                        op = 1;
-                    }
-                    if g.button(true, ic::CLOSE, "Clear", "Back to ×1 and +0").clicked() {
-                        op = 2;
-                    }
-                });
-                match op {
-                    1 => self.transform_selected(),
-                    2 => {
-                        let s = self.tool.scope;
-                        self.tool = Default::default();
-                        self.tool.scope = s;
-                    }
-                    _ => {}
-                }
-            });
-        }
-        // ── In-between
-        if self.fold(ui, "tools.tween", "In-between", None, true) {
-            theme::card(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let mut t = self.tween_amount * 100.0;
-                    if let Some(v) = theme::value_label(ui, "Breakdown", theme::LABEL_COL, t, 50.0) {
-                        self.tween_amount = v / 100.0;
-                        self.tween_selected(self.tween_amount, true);
-                    }
-                    let r = ui.add(egui::Slider::new(&mut t, -50.0..=150.0).suffix(" %").fixed_decimals(0)).on_hover_text("0 % = the previous key's pose, 100 % = the next key's; outside overshoots or anticipates · keys at the playhead on release · hold B and drag in the view");
-                    if r.changed() {
-                        self.tween_amount = t / 100.0;
-                        self.tween_selected(self.tween_amount, r.drag_started() || !r.dragged());
-                    }
-                });
-            });
-        }
         // ── Timing (labelled rows; buttons in equal cells, so nothing wraps)
         if self.fold(ui, "tools.timing", "Timing", None, true) {
             theme::card(ui, |ui| {
@@ -539,6 +456,89 @@ impl App {
                 if reverse {
                     self.retime(&format!("Reversed frames {a}–{b}"), move |f| Some(if f >= a && f <= b { a + b - f } else { f }));
                 }
+            });
+        }
+        // ── Multiply / offset
+        if self.fold(ui, "tools.xform", "Multiply & offset", None, false) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let (pa, pb) = (self.scene.play_start, self.scene.play_end);
+                theme::labelled_row(ui, "Apply to", "What of the selected bones changes", |ui| {
+                    let t = &mut self.tool;
+                    if let Some(i) = theme::chips(ui, &[
+                        ("Pose", "The current pose of the selected bones", t.scope == Scope::Pose),
+                        ("Range", &format!("Their keys from frame {pa} to {pb}"), t.scope == Scope::Range),
+                        ("All keys", "All their keys", t.scope == Scope::All),
+                    ]) {
+                        t.scope = [Scope::Pose, Scope::Range, Scope::All][i];
+                    }
+                });
+                let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+                let t = &mut self.tool;
+                // the row names reset their row (double-click) and copy / paste it (right-click)
+                egui::Grid::new("xform").num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
+                    vlabel!(ui, fixes, "Position ×", theme::LABEL_COL, t.pos_mul, Vec3::ONE, [] |a| Some(&mut a.tool.pos_mul));
+                    ui.horizontal(|ui| {
+                        for k in 0..3 {
+                            theme::num(ui, egui::DragValue::new(&mut t.pos_mul[k]).speed(0.01).range(-10.0..=10.0).max_decimals(3)).on_hover_text(format!("{}: scale how far bones move (e.g. 0.5 = half the travel)", ["X", "Y", "Z"][k]));
+                        }
+                    });
+                    ui.end_row();
+                    vlabel!(ui, fixes, "Rotation ×", theme::LABEL_COL, t.rot_mul, 1.0, [] |a| Some(&mut a.tool.rot_mul));
+                    theme::num(ui, egui::DragValue::new(&mut t.rot_mul).speed(0.01).range(-5.0..=5.0).max_decimals(3)).on_hover_text("Scale how far bones turn (e.g. 1.2 = 20% bigger moves)");
+                    ui.end_row();
+                    vlabel!(ui, fixes, "Position +", theme::LABEL_COL, t.pos_add, Vec3::ZERO, [] |a| Some(&mut a.tool.pos_add));
+                    ui.horizontal(|ui| {
+                        for k in 0..3 {
+                            theme::num(ui, egui::DragValue::new(&mut t.pos_add[k]).speed(0.02).max_decimals(3));
+                        }
+                    });
+                    ui.end_row();
+                    vlabel!(ui, fixes, "Rotation + °", theme::LABEL_COL, t.rot_add, Vec3::ZERO, [] |a| Some(&mut a.tool.rot_add));
+                    ui.horizontal(|ui| {
+                        for k in 0..3 {
+                            theme::num(ui, egui::DragValue::new(&mut t.rot_add[k]).speed(0.5).max_decimals(2));
+                        }
+                    });
+                    ui.end_row();
+                });
+                self.apply_value_fixes(fixes);
+                let mut op = 0u8;
+                theme::action_grid(ui, 2, |g| {
+                    if g.button(nsel > 0, ic::CHECK, "Apply", "Apply to the selected bones").clicked() {
+                        op = 1;
+                    }
+                    if g.button(true, ic::CLOSE, "Clear", "Back to ×1 and +0").clicked() {
+                        op = 2;
+                    }
+                });
+                match op {
+                    1 => self.transform_selected(),
+                    2 => {
+                        let s = self.tool.scope;
+                        self.tool = Default::default();
+                        self.tool.scope = s;
+                    }
+                    _ => {}
+                }
+            });
+        }
+        // ── In-between
+        if self.fold(ui, "tools.tween", "In-between", None, false) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let mut t = self.tween_amount * 100.0;
+                    if let Some(v) = theme::value_label(ui, "Breakdown", theme::LABEL_COL, t, 50.0) {
+                        self.tween_amount = v / 100.0;
+                        self.tween_selected(self.tween_amount, true);
+                    }
+                    let r = ui.add(egui::Slider::new(&mut t, -50.0..=150.0).suffix(" %").fixed_decimals(0)).on_hover_text("0 % = the previous key's pose, 100 % = the next key's; outside overshoots or anticipates · keys at the playhead on release · hold B and drag in the view");
+                    if r.changed() {
+                        self.tween_amount = t / 100.0;
+                        self.tween_selected(self.tween_amount, r.drag_started() || !r.dragged());
+                    }
+                });
             });
         }
         self.operations_card(ui, crate::ui::modifiers_ui::ModOwner::Model(mi));
