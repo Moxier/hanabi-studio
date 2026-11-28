@@ -42,6 +42,8 @@ enum LayerAct {
     Rename(usize, String),
     /// A mute / solo switch flipped in the chip's menu (already changed).
     Settings,
+    RecipeFixBone,
+    RecipeHands,
     /// Open the Layers tab.
     Manage,
     MergeDown(usize, bool),
@@ -129,8 +131,62 @@ impl App {
         }
     }
 
-    /// One-click recipes (added in the chip's menu); none yet.
-    fn layer_recipes(&mut self, _ui: &mut egui::Ui, _mi: usize, _act: &mut Option<LayerAct>) {}
+    /// One-click recipes in the chip's menu.
+    fn layer_recipes(&mut self, ui: &mut egui::Ui, mi: usize, act: &mut Option<LayerAct>) {
+        ui.separator();
+        let bone = self.sel_bone.and_then(|b| self.scene.models[mi].data.bones.get(b)).map(|b| b.name.clone());
+        let tip = match &bone {
+            Some(b) => format!("A new Additive layer “{b}”: whatever you rotate now applies to the whole song"),
+            None => "Select a bone first".to_string(),
+        };
+        if ui.add_enabled(bone.is_some(), egui::Button::new("Fix this bone across the whole song")).on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+            *act = Some(LayerAct::RecipeFixBone);
+        }
+        let hands = crate::hands::HandRig::find(&self.scene.models[mi].data, true).is_some() || crate::hands::HandRig::find(&self.scene.models[mi].data, false).is_some();
+        if ui.add_enabled(hands, egui::Button::new("Hands on their own layer")).on_hover_text("Move every finger key (both hands) into a layer “Hands” and open the Hands tab").on_disabled_hover_text("No finger bones found on this model").clicked() {
+            *act = Some(LayerAct::RecipeHands);
+        }
+    }
+
+    /// Recipe: an Additive layer named after the selected bone, active, with a zero key at the
+    /// playhead (so a rotation now applies to the whole song). One undo step.
+    fn recipe_fix_bone(&mut self, mi: usize) {
+        let Some(bi) = self.sel_bone.filter(|&b| b < self.scene.models[mi].data.bones.len()) else { return };
+        let name = self.scene.models[mi].data.bones[bi].name.clone();
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        self.checkpoint();
+        let mut layer = MotionLayer::new(&name, Blend::Additive);
+        layer.motion.set_bone_key(&name, crate::motion::BoneKey { frame, pos: glam::Vec3::ZERO, rot: glam::Quat::IDENTITY, curves: [crate::motion::Curve::LINEAR; 4] });
+        let m = &mut self.scene.models[mi];
+        m.pose_edit.remove(&bi);
+        m.with_layers(|layers, active| {
+            layers.push(layer);
+            *active = layers.len() - 1;
+        });
+        self.scene.mods_check = true;
+        self.set_status("Rotate the bone now · it applies to the whole song");
+    }
+
+    /// Recipe: every finger key (both hands) into a new layer “Hands”, active, Hands tab open.
+    /// One undo step.
+    fn recipe_hands(&mut self, mi: usize) {
+        let a = self.scene.models[mi].active_layer;
+        if self.layer_locked(mi, &[a]) {
+            return;
+        }
+        let d = self.scene.models[mi].data.clone();
+        let names: Vec<String> = [true, false].iter().filter_map(|&l| crate::hands::HandRig::find(&d, l)).flat_map(|h| h.all_bones()).map(|b| d.bones[b].name.clone()).collect();
+        self.checkpoint();
+        let n = self.scene.models[mi].split_bones(&names, "Hands");
+        if n == 0 {
+            self.undo.pop();
+            self.set_error("The fingers have no keys on this layer yet · make an empty layer instead");
+            return;
+        }
+        self.scene.mods_check = true;
+        self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Hands);
+        self.set_status(format!("Moved {n} finger tracks to layer “Hands” · finger work goes there now"));
+    }
 
     /// Inspector → Layers: every layer, top first, with its settings and actions.
     pub fn layers_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
@@ -358,6 +414,8 @@ impl App {
                 });
                 self.set_status("Moved the layer");
             }
+            LayerAct::RecipeFixBone => self.recipe_fix_bone(mi),
+            LayerAct::RecipeHands => self.recipe_hands(mi),
             LayerAct::Settings => {
                 self.layer_settings_undo(mi);
             }
