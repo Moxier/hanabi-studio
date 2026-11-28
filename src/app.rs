@@ -1740,6 +1740,22 @@ impl App {
         }
     }
 
+    /// The view's camera follows the camera motion, or stays where you put it.
+    pub fn toggle_camera_follow(&mut self) {
+        let on = !self.scene.camera_follows_motion;
+        self.scene.camera_follows_motion = on;
+        if on {
+            // back onto the motion right away
+            self.scene.camera_edited = false;
+        }
+        let has = !self.scene.camera_motion.camera.is_empty();
+        self.set_status(match (on, has) {
+            (true, true) => "Camera follows the camera motion",
+            (true, false) => "Camera follows the camera motion (none loaded yet)",
+            (false, _) => "Camera free: the camera motion is ignored in the view",
+        });
+    }
+
     pub fn start_audio(&mut self) {
         self.audio_seek_rev = self.scene.seek_rev;
         self.audio_seek_at = None;
@@ -2116,6 +2132,7 @@ impl App {
                         crate::meshpick::SelectMethod::Both => "Select by bones and mesh: a dot wins, anywhere else on the model picks its bone",
                     });
                 }
+                Key::C if !cmd && !m.alt => self.toggle_camera_follow(),
                 Key::P if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.motion_path = !self.motion_path;
                     self.set_status(if self.motion_path { "Motion path on: the selected bone's path over the play range" } else { "Motion path off" });
@@ -2742,6 +2759,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("↑ / ↓", "Next / previous key of the selected bone"),
     ("Enter", "Register a key for the selected bone or morph"),
     ("R / T", "Rotate / move gizmo"),
+    ("C", "Camera follows the camera motion (on / off)"),
     ("Q", "Selection method: bones / mesh / both (click the model's surface to pick its bone)"),
     ("Alt + click (view)", "Select the parent bone (again: one more step up)"),
     ("Ctrl/Shift + click", "Select several bones (view or list)"),

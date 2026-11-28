@@ -325,6 +325,18 @@ impl App {
                 if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics: gravity, wind, sudden-move protection", self.show_physics).clicked() {
                     self.show_physics = !self.show_physics;
                 }
+                {
+                    // accent while the camera really is following a loaded camera motion
+                    let on = self.scene.camera_follows_motion;
+                    let live = on && !self.scene.camera_motion.camera.is_empty();
+                    let r = icons::icon_button(ui, icons::CAMERA_FOLLOW, "Camera follows the camera motion · C", on);
+                    if live {
+                        icons::paint(ui, icons::CAMERA_FOLLOW, r.rect, icons::ICON, theme::ACCENT);
+                    }
+                    if r.clicked() {
+                        self.toggle_camera_follow();
+                    }
+                }
                 let disp = icons::icon_text_button(ui, icons::DISPLAY, "Display…", "What the view shows: bones, physics shapes, shadows, outlines, floor…");
                 egui::Popup::menu(&disp).show(|ui| {
                     ui.checkbox(&mut self.scene.stage.show_physics_bones, "Physics bones (hair, skirt…)");
@@ -337,10 +349,6 @@ impl App {
                     ui.checkbox(&mut self.scene.stage.show_floor, "Floor");
                     ui.checkbox(&mut self.scene.stage.show_grid, "Grid");
                     ui.checkbox(&mut self.scene.stage.msaa, "Anti-aliasing");
-                    let mut follow = self.scene.camera_follows_motion;
-                    if ui.checkbox(&mut follow, "Camera follows camera motion").changed() {
-                        self.scene.camera_follows_motion = follow;
-                    }
                 });
                 let n = self.selected_bones().len();
                 if !self.sel_camera && n > 1 {
