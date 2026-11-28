@@ -335,8 +335,16 @@ impl App {
                     ui.checkbox(&mut self.scene.stage.show_grid, "Grid");
                     ui.checkbox(&mut self.scene.stage.msaa, "Anti-aliasing");
                 });
-                if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics: gravity, wind, sudden-move protection", self.show_physics).clicked() {
-                    self.show_physics = !self.show_physics;
+                let phys_open = self.physics_tool_open();
+                if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics tool (a tab in the right panel): pick hair and skirt parts in the view, tune them, gravity, wind", phys_open).clicked() {
+                    if self.show_physics {
+                        self.show_physics = false;
+                    } else if phys_open {
+                        // back to the tab before
+                        self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Pose);
+                    } else {
+                        self.open_physics_tab();
+                    }
                 }
                 if icons::icon_button(ui, icons::PHYSICS_RESET, "Reset physics to the animation pose · Alt+P", false).clicked() {
                     self.reset_physics_now();

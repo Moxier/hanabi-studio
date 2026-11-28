@@ -134,11 +134,11 @@ impl App {
                     }
                 });
             }
-            theme::labelled_row(ui, "Strongest", "Where along the chain the change is strongest (hair is usually tuned root → tip)", |ui| {
+            theme::labelled_row(ui, "Strongest at", "Where along the chain the change is strongest (hair is usually tuned root → tip)", |ui| {
                 if let Some(i) = theme::chips(ui, &[
-                    ("Everywhere", "The same along the whole chain", feel.fade == Fade::Even),
-                    ("Root → tip", "Strongest at the root, fading to the tip", feel.fade == Fade::RootToTip),
-                    ("Tip → root", "Strongest at the tip, fading to the root", feel.fade == Fade::TipToRoot),
+                    ("Even", "The same along the whole chain", feel.fade == Fade::Even),
+                    ("Root", "Root → tip: strongest at the root, fading to the tip", feel.fade == Fade::RootToTip),
+                    ("Tip", "Tip → root: strongest at the tip, fading to the root", feel.fade == Fade::TipToRoot),
                 ]) {
                     feel.fade = [Fade::Even, Fade::RootToTip, Fade::TipToRoot][i];
                     changed = true;
@@ -186,16 +186,11 @@ impl App {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(format!("{} parts · {} joints · “—”: the parts differ", parts.len(), joints.len())).size(10.5).color(theme::TEXT_DIM));
             // type and shape
-            let modes = [RigidMode::Physics, RigidMode::PhysicsWithBonePosition, RigidMode::FollowBone];
             let cur_mode = bodies.iter().all(|b| b.mode == bodies[0].mode).then_some(bodies[0].mode);
             theme::labelled_row(ui, "Type", "How the parts move", |ui| {
-                if let Some(k) = theme::chips(ui, &[
-                    ("Physics", "Moved by physics", cur_mode == Some(modes[0])),
-                    ("+ bone pos.", "Physics, kept at the bone's position", cur_mode == Some(modes[1])),
-                    ("Follow bone", "Moves with its bone (a collision shape)", cur_mode == Some(modes[2])),
-                ]) {
+                if let Some(k) = crate::ui::phystune_ui::mode_segmented(ui, cur_mode) {
                     for b in &mut bodies {
-                        b.mode = modes[k];
+                        b.mode = k;
                     }
                     bch = true;
                 }

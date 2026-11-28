@@ -19,7 +19,8 @@ impl App {
     /// The Physics tool is showing (its tab, or its own window): clicks in the view pick
     /// physics parts.
     pub fn physics_tool_open(&self) -> bool {
-        self.show_physics
+        use crate::ui::inspector::{InspCtx, InspTab};
+        self.show_physics || (!self.home && self.ws == crate::app::Workspace::Animation && self.insp_ctx() == InspCtx::Bone && self.insp_tab(InspCtx::Bone) == InspTab::Physics)
     }
 
     /// The model the Physics tool works on: the selected one if it has physics parts, else the

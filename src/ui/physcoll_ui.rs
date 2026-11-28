@@ -101,5 +101,6 @@ impl App {
             .unwrap_or_else(|| format!("{} parts", parts.len()));
         self.commit_parts(mi, changes, Vec::new());
         self.set_status(format!("{what} now collides with the body"));
+        self.phys_note = Some(format!("{what} now collides with the body"));
     }
 }

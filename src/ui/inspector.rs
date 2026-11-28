@@ -45,6 +45,7 @@ pub enum InspTab {
     PoseLib,
     Expressions,
     Tools,
+    Physics,
     Placement,
     Camera,
     Light,
@@ -53,7 +54,7 @@ pub enum InspTab {
     Scene,
 }
 
-const ALL_TABS: [InspTab; 13] = [InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools, InspTab::Placement, InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Song, InspTab::Scene];
+const ALL_TABS: [InspTab; 14] = [InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools, InspTab::Physics, InspTab::Placement, InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Song, InspTab::Scene];
 
 impl InspTab {
     pub fn key(self) -> &'static str {
@@ -65,6 +66,7 @@ impl InspTab {
             InspTab::PoseLib => "poselib",
             InspTab::Expressions => "expressions",
             InspTab::Tools => "tools",
+            InspTab::Physics => "physics",
             InspTab::Placement => "placement",
             InspTab::Camera => "camera",
             InspTab::Light => "light",
@@ -85,6 +87,7 @@ impl InspTab {
             InspTab::PoseLib => "Pose library",
             InspTab::Expressions => "Expressions",
             InspTab::Tools => "Tools",
+            InspTab::Physics => "Physics",
             InspTab::Placement => "Placement",
             InspTab::Camera => "Camera",
             InspTab::Light => "Light",
@@ -103,6 +106,7 @@ impl InspTab {
             InspTab::PoseLib => "saved poses: apply, mirror, blend, save and import",
             InspTab::Expressions => "morph sliders",
             InspTab::Tools => "timing, multiply / offset, in-between, bake and reduce keys",
+            InspTab::Physics => "hair, skirt and other physics parts: pick them in the view, tune chains, collisions, scene settings",
             InspTab::Placement => "where the prop sits and what it follows",
             InspTab::Camera => "camera values and interpolation",
             InspTab::Light => "light colour and direction",
@@ -120,6 +124,7 @@ impl InspTab {
             InspTab::PoseLib => icons::POSELIB,
             InspTab::Expressions => icons::MORPH,
             InspTab::Tools => icons::TOOLS,
+            InspTab::Physics => icons::PHYSICS,
             InspTab::Placement => icons::MOVE,
             InspTab::Camera => icons::CAMERA,
             InspTab::Light => icons::LIGHT,
@@ -133,7 +138,7 @@ impl InspTab {
 /// The tabs a kind of selection shows, in order.
 pub fn tabs_for(c: InspCtx) -> &'static [InspTab] {
     match c {
-        InspCtx::Bone => &[InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools],
+        InspCtx::Bone => &[InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools, InspTab::Physics],
         InspCtx::Accessory => &[InspTab::Placement],
         InspCtx::Camera => &[InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Modifiers, InspTab::Tools],
         InspCtx::Song => &[InspTab::Song],
@@ -258,6 +263,7 @@ impl App {
             ids.push(id.to_string());
         }
         let r = theme::fold_header(ui, title, note, open, tip);
+        self.last_fold_rect = r.rect;
         if r.clicked() {
             let to = !open;
             if ui.input(|i| i.modifiers.alt) {
@@ -272,6 +278,24 @@ impl App {
             return to;
         }
         open
+    }
+
+    /// A section header with a reset icon at its right end: (open, reset clicked).
+    pub fn fold_reset(&mut self, ui: &mut egui::Ui, id: &str, title: &str, reset_tip: &str, can_reset: bool) -> (bool, bool) {
+        let open = self.fold(ui, id, title, None, true);
+        let h = self.last_fold_rect;
+        let r = Rect::from_center_size(pos2(h.right() - 9.0, h.center().y), vec2(18.0, 18.0));
+        let resp = ui.interact(r, ui.make_persistent_id(("fold_reset", id)), if can_reset { egui::Sense::click() } else { egui::Sense::hover() });
+        let col = if !can_reset {
+            theme::TEXT_DIM.linear_multiply(0.4)
+        } else if resp.hovered() {
+            Color32::WHITE
+        } else {
+            theme::TEXT_DIM
+        };
+        icons::paint(ui, icons::RESET, r, 12.0, col);
+        let resp = resp.on_hover_text(if can_reset { reset_tip.to_string() } else { "Already at the defaults".to_string() });
+        (open, can_reset && resp.clicked())
     }
 
     /// The tab's contents, each tab with its own scroll position.
@@ -292,6 +316,7 @@ impl App {
             (InspCtx::Bone, InspTab::PoseLib, Some(_)) => self.pose_library_section(ui),
             (InspCtx::Bone, InspTab::Expressions, Some(mi)) => self.morph_tab(ui, mi),
             (InspCtx::Bone, InspTab::Tools, Some(_)) => self.tools_panel(ui),
+            (InspCtx::Bone, InspTab::Physics, Some(_)) => self.physics_tab(ui),
             (InspCtx::Accessory, _, Some(mi)) => self.accessory_inspector(ui, mi),
             (InspCtx::Camera, InspTab::Camera, _) => self.camera_tab(ui),
             (InspCtx::Camera, InspTab::Light, _) => self.light_tab(ui),

@@ -13,9 +13,9 @@ use glam::Vec3;
 
 fn vec3_edit(ui: &mut egui::Ui, v: &mut Vec3, speed: f64, deg: bool) -> bool {
     let mut changed = false;
-    for (k, label) in ["x", "y", "z"].iter().enumerate() {
+    for k in 0..3 {
         let mut x = if deg { v[k].to_degrees() } else { v[k] };
-        let r = ui.add(egui::DragValue::new(&mut x).speed(speed).prefix(format!("{label} ")).max_decimals(3));
+        let r = theme::num(ui, egui::DragValue::new(&mut x).speed(speed).max_decimals(3)).on_hover_text(["x", "y", "z"][k]);
         if r.changed() {
             v[k] = if deg { x.to_radians() } else { x };
             changed = true;
@@ -112,90 +112,49 @@ impl App {
         self.phys_checkpoint(label, st);
     }
 
+    /// The Physics tool in its own window ("Pop out" in the tab's ⋯ menu).
     pub fn physics_window(&mut self, ctx: &egui::Context) {
         self.physics_apply_pending(ctx);
         if !self.show_physics {
             return;
         }
         let before = self.phys_snapshot("");
-        let mut action: Option<bool> = None; // Some(true) undo, Some(false) redo (the app's history)
         let mut open = true;
-        let resp = egui::Window::new("Physics").open(&mut open).default_width(440.0).default_height(620.0).resizable(true).show(ctx, |ui| {
-            // Flips: a skirt or hair chain stayed turned over (left as it is, but worth a look).
-            let flips: u32 = self.scene.models.iter().filter_map(|m| m.physics.as_ref().map(|p| p.flip_events)).sum();
-            if flips > self.phys_flips_seen {
-                let parts: Vec<String> = self
-                    .scene
-                    .models
-                    .iter()
-                    .filter_map(|m| m.physics.as_ref().filter(|p| p.flip_events > 0).map(|p| p.last_flip.iter().take(6).filter_map(|&b| m.data.bones.get(b).map(|x| x.name.clone())).collect::<Vec<_>>()))
-                    .flatten()
-                    .collect();
-                egui::Frame::new().fill(Color32::from_rgb(55, 45, 25)).stroke(egui::Stroke::new(1.0, theme::KEY)).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(format!("⚠ Part of a skirt or hair turned over and stayed there (frame {:.0}): {}", self.scene.frame, parts.join(", "))).color(Color32::from_rgb(255, 225, 160))).selectable(true));
-                    ui.horizontal(|ui| {
-                        if ui.button("⟲ Reset to animation pose").clicked() {
-                            self.scene.force_reset_physics();
-                        }
-                        if ui.button("Dismiss").clicked() {
-                            self.phys_flips_seen = flips;
-                        }
-                    });
-                });
-            }
-            // Warnings with a way back
-            let blown: u32 = self.scene.models.iter().filter_map(|m| m.physics.as_ref().map(|p| p.blowups)).sum();
-            if blown > self.phys_blowups_seen || self.phys_warning.is_some() {
-                egui::Frame::new().fill(Color32::from_rgb(70, 40, 30)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(255, 150, 90))).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let text = match &self.phys_warning {
-                        Some((_, w)) => w.clone(),
-                        None => format!("Parts flew off and were put back on their bones ({} time(s)). If this started after a change, undo it.", blown - self.phys_blowups_seen),
-                    };
-                    ui.add(egui::Label::new(RichText::new(format!("⚠ {text}")).color(Color32::from_rgb(255, 210, 170))).selectable(true));
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("⟲ Undo last change")).on_hover_text("Ctrl+Z").clicked() {
-                            action = Some(true);
-                        }
-                        if ui.button("⟲ Reset to animation pose").clicked() {
-                            self.scene.force_reset_physics();
-                        }
-                        if ui.button("Dismiss").clicked() {
-                            self.phys_warning = None;
-                            self.phys_blowups_seen = blown;
-                        }
-                    });
-                });
-            }
-            ui.checkbox(&mut self.scene.stage.physics, "Simulate physics");
-            self.phys_test_buttons(ui);
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.scene.stage.show_rigid, "Show rigid bodies");
-                ui.checkbox(&mut self.scene.stage.show_joints, "Show joints");
-                ui.checkbox(&mut self.scene.stage.show_physics_bones, "Physics bones");
-                ui.checkbox(&mut self.phys_tint_groups, "Colour by group").on_hover_text("Tint every shape by its collision group");
-            });
-            ui.horizontal(|ui| {
-                for (t, label) in [(0u8, "Global"), (1u8, "Parts")] {
-                    if ui.selectable_label(self.phys_tab == t, RichText::new(label).size(13.0)).clicked() {
-                        self.phys_tab = t;
-                    }
-                }
-            });
-            ui.separator();
+        let mut action = None;
+        let resp = egui::Window::new("Physics").open(&mut open).default_width(400.0).default_height(620.0).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                if self.phys_tab == 0 {
-                    self.physics_global_ui(ui);
-                } else {
-                    self.physics_parts_ui(ui);
-                }
+                action = self.physics_contents(ui, false);
             });
         });
         if let Some(r) = resp {
             self.phys_win_rect = r.response.rect;
         }
         self.show_physics = open;
+        self.phys_track(ctx, before, action);
+    }
+
+    /// The Physics tab in the right panel (the tool docked beside the view).
+    pub fn physics_tab(&mut self, ui: &mut egui::Ui) {
+        if self.show_physics {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("The Physics tool is in its own window").color(theme::TEXT_DIM));
+                theme::action_grid(ui, 1, |g| {
+                    if g.button(true, crate::ui::icons::PHYSICS, "Dock it here", "Close the window and show the tool in this tab").clicked() {
+                        self.show_physics = false;
+                    }
+                });
+            });
+            return;
+        }
+        let before = self.phys_snapshot("");
+        let action = self.physics_contents(ui, true);
+        self.phys_track(ui.ctx(), before, action);
+    }
+
+    /// After the tool's contents: a change becomes one undo step (a drag is one step), then
+    /// the warning's undo / redo runs.
+    fn phys_track(&mut self, ctx: &egui::Context, before: PhysState, action: Option<bool>) {
         let after = self.phys_snapshot("");
         if !after.same(&before) {
             if !self.phys_edit_open {
@@ -225,120 +184,269 @@ impl App {
         }
     }
 
+    /// Everything in the tool (tab or window). Returns an undo (true) / redo asked for by a
+    /// warning's button.
+    fn physics_contents(&mut self, ui: &mut egui::Ui, docked: bool) -> Option<bool> {
+        let mut action = None;
+        // Flips: a skirt or hair chain stayed turned over (left as it is, but worth a look).
+        let flips: u32 = self.scene.models.iter().filter_map(|m| m.physics.as_ref().map(|p| p.flip_events)).sum();
+        if flips > self.phys_flips_seen {
+            let parts: Vec<String> = self
+                .scene
+                .models
+                .iter()
+                .filter_map(|m| m.physics.as_ref().filter(|p| p.flip_events > 0).map(|p| p.last_flip.iter().take(6).filter_map(|&b| m.data.bones.get(b).map(|x| x.name.clone())).collect::<Vec<_>>()))
+                .flatten()
+                .collect();
+            egui::Frame::new().fill(Color32::from_rgb(55, 45, 25)).stroke(egui::Stroke::new(1.0, theme::KEY)).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(egui::Label::new(RichText::new(format!("⚠ Part of a skirt or hair turned over and stayed there (frame {:.0}): {}", self.scene.frame, parts.join(", "))).color(Color32::from_rgb(255, 225, 160))).selectable(true));
+                let (mut reset, mut dismiss) = (false, false);
+                theme::action_grid(ui, 2, |g| {
+                    reset = g.button(true, crate::ui::icons::RESET, "Reset pose", "Reset physics to the animation pose · Alt+P").clicked();
+                    dismiss = g.button(true, crate::ui::icons::CLOSE, "Dismiss", "Hide this note").clicked();
+                });
+                if reset {
+                    self.reset_physics_now();
+                }
+                if dismiss {
+                    self.phys_flips_seen = flips;
+                }
+            });
+        }
+        // Warnings with a way back
+        let blown: u32 = self.scene.models.iter().filter_map(|m| m.physics.as_ref().map(|p| p.blowups)).sum();
+        if blown > self.phys_blowups_seen || self.phys_warning.is_some() {
+            egui::Frame::new().fill(Color32::from_rgb(70, 40, 30)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(255, 150, 90))).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let text = match &self.phys_warning {
+                    Some((_, w)) => w.clone(),
+                    None => format!("Parts flew off and were put back on their bones ({} time(s)). If this started after a change, undo it.", blown - self.phys_blowups_seen),
+                };
+                ui.add(egui::Label::new(RichText::new(format!("⚠ {text}")).color(Color32::from_rgb(255, 210, 170))).selectable(true));
+                let (mut undo, mut reset, mut dismiss) = (false, false, false);
+                let can_undo = !self.undo.is_empty();
+                theme::action_grid(ui, 3, |g| {
+                    undo = g.button(can_undo, crate::ui::icons::UNDO, "Undo", "Undo the last change · Ctrl+Z").clicked();
+                    reset = g.button(true, crate::ui::icons::RESET, "Reset pose", "Reset physics to the animation pose · Alt+P").clicked();
+                    dismiss = g.button(true, crate::ui::icons::CLOSE, "Dismiss", "Hide this note").clicked();
+                });
+                if undo {
+                    action = Some(true);
+                }
+                if reset {
+                    self.reset_physics_now();
+                }
+                if dismiss {
+                    self.phys_warning = None;
+                    self.phys_blowups_seen = blown;
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.scene.stage.physics, "Simulate physics").on_hover_text("Hair, skirts and other parts move by themselves");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button(crate::ui::icons::img(crate::ui::icons::MORE, 14.0, Color32::from_gray(200)), |ui| {
+                    if docked {
+                        if ui.button("Pop out to a window").on_hover_text("The tool in its own window you can move anywhere").clicked() {
+                            self.show_physics = true;
+                            ui.close();
+                        }
+                    } else if ui.button("Dock in the right panel").on_hover_text("Close the window; the tool shows in the right panel's Physics tab").clicked() {
+                        self.show_physics = false;
+                        self.open_physics_tab();
+                        ui.close();
+                    }
+                });
+            });
+        });
+        self.phys_test_buttons(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            let st = &mut self.scene.stage;
+            for (on, label, tip) in [
+                (&mut st.show_rigid, "Shapes", "Show every rigid body's shape in the view (they always show while this tool is open)"),
+                (&mut st.show_joints, "Joints", "Show the joints (they're picked first in the view)"),
+                (&mut st.show_physics_bones, "Physics bones", "Show the bones physics moves in the bone list and view"),
+            ] {
+                if theme::chip(ui, label, Some(*on), tip).clicked() {
+                    *on = !*on;
+                }
+            }
+            if theme::chip(ui, "Colour by group", Some(self.phys_tint_groups), "Tint every shape by its collision group").clicked() {
+                self.phys_tint_groups = !self.phys_tint_groups;
+            }
+        });
+        ui.add_space(4.0);
+        let tab = self.phys_tab;
+        if let Some(i) = ui.horizontal(|ui| theme::chips(ui, &[("Parts", "Pick parts, chains, feel and collisions", tab == 1), ("Global", "Settings for the whole scene: gravity, wind, stability", tab == 0)])).inner {
+            self.phys_tab = if i == 0 { 1 } else { 0 };
+        }
+        if self.phys_tab == 0 {
+            self.physics_global_ui(ui);
+        } else {
+            self.physics_parts_ui(ui, docked);
+        }
+        action
+    }
+
+    /// Open the Physics tab in the right panel (selecting a model with physics if needed).
+    pub fn open_physics_tab(&mut self) {
+        if self.scene.selected.and_then(|i| self.scene.models.get(i)).is_none_or(|m| m.data.rigid_bodies.is_empty() || m.is_accessory()) {
+            if let Some(i) = self.phys_model() {
+                self.scene.selected = Some(i);
+            }
+        }
+        self.sel_camera = false;
+        self.sel_audio = false;
+        self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Physics);
+    }
+
     fn physics_global_ui(&mut self, ui: &mut egui::Ui) {
         let dflt = crate::physics::PhysicsCfg::default();
+        let sdef = crate::scene::StageSettings::default();
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
-        let c = &mut self.scene.physics_cfg;
-        theme::section(ui, "Simulation (live)");
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.gravity, 0.0..=300.0));
-            vlabel!(ui, fixes, "Gravity", 0.0, c.gravity, dflt.gravity, [] |a| Some(&mut a.scene.physics_cfg.gravity));
-        });
-        ui.horizontal(|ui| {
-            vlabel!(ui, fixes, "Gravity direction", 0.0, c.gravity_dir, dflt.gravity_dir, [] |a| Some(&mut a.scene.physics_cfg.gravity_dir));
-            for v in c.gravity_dir.iter_mut() {
-                ui.add(egui::DragValue::new(v).speed(0.02).range(-1.0..=1.0));
-            }
-            if ui.small_button("Down").clicked() {
-                c.gravity_dir = [0.0, -1.0, 0.0];
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Time step");
-            let label = |v: f32| if v <= 0.0 { "Follow frame rate".to_string() } else { format!("Fixed 1/{:.0} s", 1.0 / v) };
-            egui::ComboBox::from_id_salt("phys_step").selected_text(label(c.fixed_step)).show_ui(ui, |ui| {
-                for v in [0.0, 1.0 / 60.0, 1.0 / 120.0, 1.0 / 240.0] {
-                    ui.selectable_value(&mut c.fixed_step, v, label(v));
-                }
-            })
-            .response
-            .on_hover_text("Follow frame rate: sub-steps per frame · Fixed: equal steps at any frame rate");
-        });
-        let follow = c.fixed_step <= 0.0;
-        ui.horizontal(|ui| {
-            ui.add_enabled(follow, egui::Slider::new(&mut self.scene.stage.physics_substeps, 1..=8)).on_disabled_hover_text("Used with “Follow frame rate”");
-            vlabel!(ui, fixes, "Sub-steps per frame", 0.0, self.scene.stage.physics_substeps, crate::scene::StageSettings::default().physics_substeps, [] |a| Some(&mut a.scene.stage.physics_substeps));
-        });
-        let c = &mut self.scene.physics_cfg;
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.damping_mul, 0.0..=3.0).step_by(0.05)).on_hover_text("Multiplies every part's damping: higher = calmer, less swinging");
-            vlabel!(ui, fixes, "Damping ×", 0.0, c.damping_mul, dflt.damping_mul, [] |a| Some(&mut a.scene.physics_cfg.damping_mul));
-        });
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.spring_mul, 0.0..=4.0).step_by(0.05)).on_hover_text("Multiplies every joint spring: higher = parts spring back to shape faster");
-            vlabel!(ui, fixes, "Spring stiffness ×", 0.0, c.spring_mul, dflt.spring_mul, [] |a| Some(&mut a.scene.physics_cfg.spring_mul));
-        });
-        theme::section(ui, "Wind");
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.wind_strength, 0.0..=200.0));
-            vlabel!(ui, fixes, "Strength", 0.0, c.wind_strength, dflt.wind_strength, [] |a| Some(&mut a.scene.physics_cfg.wind_strength));
-        });
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.wind_dir, -180.0..=180.0));
-            vlabel!(ui, fixes, "Direction (°)", 0.0, c.wind_dir, dflt.wind_dir, [] |a| Some(&mut a.scene.physics_cfg.wind_dir));
-        });
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.wind_gusts, 0.0..=1.0));
-            vlabel!(ui, fixes, "Gusts (noise)", 0.0, c.wind_gusts, dflt.wind_gusts, [] |a| Some(&mut a.scene.physics_cfg.wind_gusts));
-        });
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.air_drag, 0.0..=1.0));
-            vlabel!(ui, fixes, "Air drag", 0.0, c.air_drag, dflt.air_drag, [] |a| Some(&mut a.scene.physics_cfg.air_drag));
-        });
-        theme::section(ui, "Stability");
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.max_speed, 20.0..=1000.0).logarithmic(true));
-            vlabel!(ui, fixes, "Speed limit", 0.0, c.max_speed, dflt.max_speed, [] |a| Some(&mut a.scene.physics_cfg.max_speed));
-        });
-        ui.horizontal(|ui| {
-            ui.label("After a sudden big move");
-            egui::ComboBox::from_id_salt("bigmove")
-                .selected_text(match c.big_move {
-                    BigMove::Snap => "Snap back",
-                    BigMove::Soften => "Carry along",
-                    BigMove::Off => "Do nothing",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut c.big_move, BigMove::Snap, "Snap back").on_hover_text("Put hair and cloth straight back on their bones");
-                    ui.selectable_value(&mut c.big_move, BigMove::Soften, "Carry along").on_hover_text("Move them with the character, keeping a little swing");
-                    ui.selectable_value(&mut c.big_move, BigMove::Off, "Do nothing");
-                });
-        });
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.big_move_dist, 0.5..=30.0));
-            vlabel!(ui, fixes, "Big move = more than (units/frame)", 0.0, c.big_move_dist, dflt.big_move_dist, [] |a| Some(&mut a.scene.physics_cfg.big_move_dist));
-        });
-        ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut c.settle_steps, 0..=200));
-            vlabel!(ui, fixes, "Settle steps after a jump", 0.0, c.settle_steps, dflt.settle_steps, [] |a| Some(&mut a.scene.physics_cfg.settle_steps));
-        });
-        self.apply_value_fixes(fixes);
-        ui.horizontal(|ui| {
-            if ui.button("Defaults").on_hover_text("Scene physics settings back to their defaults (part tweaks stay)").clicked() {
-                self.scene.physics_cfg = Default::default();
-                self.scene.stage.physics_substeps = 2;
-            }
-        });
-        let snaps: u32 = self.scene.models.iter().filter_map(|m| m.physics.as_ref().map(|p| p.snaps)).sum();
-        ui.label(RichText::new(format!("Sudden moves caught so far: {snaps}")).size(10.5).color(theme::TEXT_DIM));
-        theme::section(ui, "Per model");
-        for m in &mut self.scene.models {
-            if m.physics.is_some() {
-                let failed = m.physics.as_ref().map(|p| p.failed).unwrap_or(false);
+        ui.spacing_mut().slider_width = 110.0;
+        let lc = theme::LABEL_COL;
+        // ── Simulation
+        let c = self.scene.physics_cfg.clone();
+        let sim_default = c.gravity == dflt.gravity && c.gravity_dir == dflt.gravity_dir && c.fixed_step == dflt.fixed_step && c.damping_mul == dflt.damping_mul && c.spring_mul == dflt.spring_mul && self.scene.stage.physics_substeps == sdef.physics_substeps;
+        let (open, reset) = self.fold_reset(ui, "phys.sim", "Simulation", "Simulation settings back to their defaults", !sim_default);
+        if reset {
+            let c = &mut self.scene.physics_cfg;
+            (c.gravity, c.gravity_dir, c.fixed_step, c.damping_mul, c.spring_mul) = (dflt.gravity, dflt.gravity_dir, dflt.fixed_step, dflt.damping_mul, dflt.spring_mul);
+            self.scene.stage.physics_substeps = sdef.physics_substeps;
+        }
+        if open {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let c = &mut self.scene.physics_cfg;
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut m.physics_enabled, m.data.name.clone());
-                    if !m.phys_tweaks.is_empty() {
-                        ui.label(RichText::new(format!("{} tweaked parts", m.phys_tweaks.bodies.len() + m.phys_tweaks.joints.len())).size(10.5).color(theme::KEY));
+                    vlabel!(ui, fixes, "Gravity", lc, c.gravity, dflt.gravity, [] |a| Some(&mut a.scene.physics_cfg.gravity));
+                    ui.add(egui::Slider::new(&mut c.gravity, 0.0..=300.0)).on_hover_text("How strongly parts fall (98 = MMD's usual)");
+                });
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Direction", lc, c.gravity_dir, dflt.gravity_dir, [] |a| Some(&mut a.scene.physics_cfg.gravity_dir));
+                    for (k, v) in c.gravity_dir.iter_mut().enumerate() {
+                        theme::num(ui, egui::DragValue::new(v).speed(0.02).range(-1.0..=1.0)).on_hover_text(format!("Which way gravity pulls ({})", ["x", "y", "z"][k]));
                     }
-                    if failed {
-                        ui.label(RichText::new("physics stopped (bad data)").size(10.5).color(Color32::from_rgb(255, 130, 120)));
+                    if crate::ui::icons::icon_button(ui, crate::ui::icons::CHEVRON_DOWN, "Straight down", false).clicked() {
+                        c.gravity_dir = [0.0, -1.0, 0.0];
                     }
                 });
-            }
+                theme::labelled_row(ui, "Time step", "Follow frame rate: sub-steps per frame · Fixed: equal steps at any frame rate", |ui| {
+                    let label = |v: f32| if v <= 0.0 { "Follow frame rate".to_string() } else { format!("Fixed 1/{:.0} s", 1.0 / v) };
+                    egui::ComboBox::from_id_salt("phys_step").selected_text(label(c.fixed_step)).width(140.0).show_ui(ui, |ui| {
+                        for v in [0.0, 1.0 / 60.0, 1.0 / 120.0, 1.0 / 240.0] {
+                            ui.selectable_value(&mut c.fixed_step, v, label(v));
+                        }
+                    });
+                });
+                let follow = c.fixed_step <= 0.0;
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Sub-steps", lc, self.scene.stage.physics_substeps, sdef.physics_substeps, [] |a| Some(&mut a.scene.stage.physics_substeps));
+                    ui.add_enabled(follow, egui::Slider::new(&mut self.scene.stage.physics_substeps, 1..=8)).on_hover_text("Physics steps per frame: more = steadier, slower").on_disabled_hover_text("Only used with Time step “Follow frame rate”");
+                });
+                let c = &mut self.scene.physics_cfg;
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Damping ×", lc, c.damping_mul, dflt.damping_mul, [] |a| Some(&mut a.scene.physics_cfg.damping_mul));
+                    ui.add(egui::Slider::new(&mut c.damping_mul, 0.0..=3.0).step_by(0.05)).on_hover_text("Multiplies every part's damping: higher = calmer, less swinging");
+                });
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Springs ×", lc, c.spring_mul, dflt.spring_mul, [] |a| Some(&mut a.scene.physics_cfg.spring_mul));
+                    ui.add(egui::Slider::new(&mut c.spring_mul, 0.0..=4.0).step_by(0.05)).on_hover_text("Multiplies every joint spring: higher = parts spring back to shape faster");
+                });
+            });
+        }
+        // ── Wind
+        let c = self.scene.physics_cfg.clone();
+        let wind_default = c.wind_strength == dflt.wind_strength && c.wind_dir == dflt.wind_dir && c.wind_gusts == dflt.wind_gusts && c.air_drag == dflt.air_drag;
+        let (open, reset) = self.fold_reset(ui, "phys.wind", "Wind", "Wind back to its defaults (none)", !wind_default);
+        if reset {
+            let c = &mut self.scene.physics_cfg;
+            (c.wind_strength, c.wind_dir, c.wind_gusts, c.air_drag) = (dflt.wind_strength, dflt.wind_dir, dflt.wind_gusts, dflt.air_drag);
+        }
+        if open {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let c = &mut self.scene.physics_cfg;
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Strength", lc, c.wind_strength, dflt.wind_strength, [] |a| Some(&mut a.scene.physics_cfg.wind_strength));
+                    ui.add(egui::Slider::new(&mut c.wind_strength, 0.0..=200.0));
+                });
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Direction °", lc, c.wind_dir, dflt.wind_dir, [] |a| Some(&mut a.scene.physics_cfg.wind_dir));
+                    ui.add(egui::Slider::new(&mut c.wind_dir, -180.0..=180.0)).on_hover_text("Where the wind blows from, round the stage");
+                });
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Gusts", lc, c.wind_gusts, dflt.wind_gusts, [] |a| Some(&mut a.scene.physics_cfg.wind_gusts));
+                    ui.add(egui::Slider::new(&mut c.wind_gusts, 0.0..=1.0)).on_hover_text("How much the wind comes and goes");
+                });
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Air drag", lc, c.air_drag, dflt.air_drag, [] |a| Some(&mut a.scene.physics_cfg.air_drag));
+                    ui.add(egui::Slider::new(&mut c.air_drag, 0.0..=1.0)).on_hover_text("Slows parts moving through the air");
+                });
+            });
+        }
+        // ── Stability
+        let c = self.scene.physics_cfg.clone();
+        let stab_default = c.max_speed == dflt.max_speed && c.big_move == dflt.big_move && c.big_move_dist == dflt.big_move_dist && c.settle_steps == dflt.settle_steps;
+        let (open, reset) = self.fold_reset(ui, "phys.stability", "Stability", "Stability settings back to their defaults", !stab_default);
+        if reset {
+            let c = &mut self.scene.physics_cfg;
+            (c.max_speed, c.big_move, c.big_move_dist, c.settle_steps) = (dflt.max_speed, dflt.big_move, dflt.big_move_dist, dflt.settle_steps);
+        }
+        if open {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let c = &mut self.scene.physics_cfg;
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Speed limit", lc, c.max_speed, dflt.max_speed, [] |a| Some(&mut a.scene.physics_cfg.max_speed));
+                    ui.add(egui::Slider::new(&mut c.max_speed, 20.0..=1000.0).logarithmic(true)).on_hover_text("Fastest a part may move (stops parts flying off)");
+                });
+                theme::labelled_row(ui, "Big move", "What hair and cloth do after a sudden big move of the body (a cut or a teleport in the dance)", |ui| {
+                    if let Some(i) = theme::chips(ui, &[
+                        ("Snap back", "Put hair and cloth straight back on their bones", c.big_move == BigMove::Snap),
+                        ("Carry", "Move them with the character, keeping a little swing", c.big_move == BigMove::Soften),
+                        ("Nothing", "Let them be", c.big_move == BigMove::Off),
+                    ]) {
+                        c.big_move = [BigMove::Snap, BigMove::Soften, BigMove::Off][i];
+                    }
+                });
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Big = over", lc, c.big_move_dist, dflt.big_move_dist, [] |a| Some(&mut a.scene.physics_cfg.big_move_dist));
+                    ui.add(egui::Slider::new(&mut c.big_move_dist, 0.5..=30.0)).on_hover_text("A move counts as big above this many units in one frame");
+                });
+                ui.horizontal(|ui| {
+                    vlabel!(ui, fixes, "Settle steps", lc, c.settle_steps, dflt.settle_steps, [] |a| Some(&mut a.scene.physics_cfg.settle_steps));
+                    ui.add(egui::Slider::new(&mut c.settle_steps, 0..=200)).on_hover_text("Steps the physics settles for after a jump to another frame");
+                });
+            });
+        }
+        self.apply_value_fixes(fixes);
+        // ── Per model
+        if self.fold(ui, "phys.models", "Per model", None, true) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for m in &mut self.scene.models {
+                    if m.physics.is_some() {
+                        let failed = m.physics.as_ref().map(|p| p.failed).unwrap_or(false);
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut m.physics_enabled, m.data.name.clone()).on_hover_text("Physics on for this model");
+                            if !m.phys_tweaks.is_empty() {
+                                ui.label(RichText::new(format!("{} changed parts", m.phys_tweaks.bodies.len() + m.phys_tweaks.joints.len())).size(10.5).color(theme::KEY));
+                            }
+                            if failed {
+                                ui.label(RichText::new("physics stopped (bad data)").size(10.5).color(Color32::from_rgb(255, 130, 120)));
+                            }
+                        });
+                    }
+                }
+            });
         }
     }
 
-    fn physics_parts_ui(&mut self, ui: &mut egui::Ui) {
+    fn physics_parts_ui(&mut self, ui: &mut egui::Ui, docked: bool) {
         let with_phys: Vec<(u64, String)> = self.scene.models.iter().filter(|m| m.physics.is_some() || !m.data.rigid_bodies.is_empty()).map(|m| (m.id, m.data.name.clone())).collect();
         if with_phys.is_empty() {
             ui.label(RichText::new("No model with physics in the scene.").color(theme::TEXT_DIM));
@@ -347,102 +455,107 @@ impl App {
         // Which model
         let cur_id = self.phys_model().map(|i| self.scene.models[i].id).unwrap_or(with_phys[0].0);
         let Some(mi) = self.scene.model_by_id(cur_id) else { return };
-        ui.horizontal(|ui| {
-            ui.label("Model");
-            egui::ComboBox::from_id_salt("phys_model").selected_text(self.scene.models[mi].data.name.clone()).show_ui(ui, |ui| {
-                for (id, name) in &with_phys {
-                    if ui.selectable_label(*id == cur_id, name).clicked() {
-                        self.phys_sel = Some((*id, false, usize::MAX));
-                        if let Some(i) = self.scene.model_by_id(*id) {
-                            self.scene.selected = Some(i);
+        if !docked {
+            theme::labelled_row(ui, "Model", "The model whose parts you tune (in the right panel it's the selected model)", |ui| {
+                egui::ComboBox::from_id_salt("phys_model").selected_text(self.scene.models[mi].data.name.clone()).width(160.0).show_ui(ui, |ui| {
+                    for (id, name) in &with_phys {
+                        if ui.selectable_label(*id == cur_id, name).clicked() {
+                            self.phys_sel = Some((*id, false, usize::MAX));
+                            if let Some(i) = self.scene.model_by_id(*id) {
+                                self.scene.selected = Some(i);
+                            }
                         }
                     }
-                }
+                });
             });
-        });
-        // Preset status
+        }
+        // Changes and presets: one line, then the actions
         let (n_tweaks, key) = {
             let m = &self.scene.models[mi];
             (m.phys_tweaks.bodies.len() + m.phys_tweaks.joints.len(), m.file_key.clone())
         };
+        let has_preset = key.as_ref().map(|k| crate::phystune::preset_path(k).is_file()).unwrap_or(false);
+        let mut act = 0u8;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             if n_tweaks == 0 {
-                ui.label(RichText::new("Using the model's own physics").size(11.0).color(theme::TEXT_DIM)).on_hover_text("Changes are saved with the project; the model file is never changed");
+                ui.label(RichText::new("Using the model's own physics").size(11.5).color(theme::TEXT_DIM)).on_hover_text("Changes are saved with the project; the model file is never changed");
             } else {
-                ui.label(RichText::new(format!("{n_tweaks} part(s) changed · saved with the project")).size(11.5).color(theme::KEY));
+                ui.label(RichText::new(format!("{n_tweaks} parts changed · saved with the project")).size(11.5).color(theme::KEY)).on_hover_text("The model file is never changed");
             }
-            ui.horizontal_wrapped(|ui| {
-                if n_tweaks > 0 && ui.button("Revert all to the model's values").on_hover_text("Undo every part change for this model").clicked() {
-                    let m = &mut self.scene.models[mi];
-                    m.phys_tweaks = Default::default();
-                    m.rebuild_physics();
-                    self.scene.force_reset_physics();
-                    self.set_status("Physics back to the model's own values");
+            theme::action_grid(ui, 2, |g| {
+                if g.button(n_tweaks > 0, crate::ui::icons::RESET, "Revert all", "Every part back to the model's own values").clicked() {
+                    act = 1;
                 }
-                // the reusable library (physics-presets/): matched to the model file's contents
-                if ui
-                    .add_enabled(key.is_some() && n_tweaks > 0, egui::Button::new("Save as preset…"))
-                    .on_hover_text("Save these tweaks to your library; they apply when this model is loaded again")
-                    .clicked()
-                {
-                    if let Some(k) = &key {
-                        match crate::phystune::save(k, &self.scene.models[mi].phys_tweaks) {
-                            Ok(()) => self.set_status("Saved this model's physics tweaks as a preset"),
-                            Err(e) => self.set_error(format!("Couldn't save the preset: {e}")),
-                        }
-                    }
+                if g.button(key.is_some() && n_tweaks > 0, crate::ui::icons::IMPORT, "Save as preset…", if key.is_some() { "Save these changes to your library; they apply when this model is loaded again" } else { "Not loaded from a file: its changes are saved with the project only" }).clicked() {
+                    act = 2;
                 }
-                let has_preset = key.as_ref().map(|k| crate::phystune::preset_path(k).is_file()).unwrap_or(false);
-                if ui
-                    .button("Load preset…")
-                    .on_hover_text(if has_preset { "Use this model's preset from your library, or pick another preset file" } else { "Pick a preset file (this model has none in your library yet)" })
-                    .clicked()
-                {
-                    let picked = if has_preset {
-                        key.as_ref().and_then(|k| crate::phystune::load(k)).map(|t| (t, "your library".to_string()))
-                    } else {
-                        rfd::FileDialog::new()
-                            .set_directory(crate::phystune::preset_dir())
-                            .add_filter("Physics preset", &["json"])
-                            .pick_file()
-                            .and_then(|p| std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<crate::phystune::PhysicsTweaks>(&t).ok()).map(|t| (t, p.display().to_string())))
-                    };
-                    match picked {
-                        Some((t, from)) => {
-                            self.phys_push_undo("Load physics preset");
-                            let m = &mut self.scene.models[mi];
-                            m.phys_tweaks = t;
-                            m.rebuild_physics();
-                            self.scene.force_reset_physics();
-                            self.set_status(format!("Loaded physics tweaks from {from} (Ctrl+Z takes them back)"));
-                        }
-                        None => {
-                            if has_preset {
-                                self.set_error("That preset couldn't be read");
-                            }
-                        }
-                    }
+                if g.button(true, crate::ui::icons::FOLDER_OPEN, "Load preset…", if has_preset { "Use this model's preset from your library" } else { "Pick a preset file (this model has none in your library yet)" }).clicked() {
+                    act = 3;
                 }
-                if ui.button("Open preset folder").on_hover_text("The library of saved physics presets").clicked() {
-                    let d = crate::phystune::preset_dir();
-                    let _ = std::fs::create_dir_all(&d);
-                    crate::ui::links::open_external(d.as_os_str());
+                if g.button(true, crate::ui::icons::FOLDER_OPEN, "Open folder", "The library of saved physics presets").clicked() {
+                    act = 4;
                 }
             });
-            if key.is_none() {
-                ui.label(RichText::new("No library preset (not loaded from a file)").size(10.5).color(theme::TEXT_DIM)).on_hover_text("Its tweaks are still saved with the project");
-            }
         });
-        // List
+        match act {
+            1 => {
+                let m = &mut self.scene.models[mi];
+                m.phys_tweaks = Default::default();
+                m.rebuild_physics();
+                self.scene.force_reset_physics();
+                self.set_status("Physics back to the model's own values");
+            }
+            2 => {
+                if let Some(k) = &key {
+                    match crate::phystune::save(k, &self.scene.models[mi].phys_tweaks) {
+                        Ok(()) => self.set_status("Saved this model's physics changes as a preset"),
+                        Err(e) => self.set_error(format!("Couldn't save the preset: {e}")),
+                    }
+                }
+            }
+            3 => {
+                let picked = if has_preset {
+                    key.as_ref().and_then(|k| crate::phystune::load(k)).map(|t| (t, "your library".to_string()))
+                } else {
+                    rfd::FileDialog::new()
+                        .set_directory(crate::phystune::preset_dir())
+                        .add_filter("Physics preset", &["json"])
+                        .pick_file()
+                        .and_then(|p| std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<crate::phystune::PhysicsTweaks>(&t).ok()).map(|t| (t, p.display().to_string())))
+                };
+                match picked {
+                    Some((t, from)) => {
+                        let m = &mut self.scene.models[mi];
+                        m.phys_tweaks = t;
+                        m.rebuild_physics();
+                        self.scene.force_reset_physics();
+                        self.set_status(format!("Loaded physics changes from {from} (Ctrl+Z takes them back)"));
+                    }
+                    None => {
+                        if has_preset {
+                            self.set_error("That preset couldn't be read");
+                        }
+                    }
+                }
+            }
+            4 => {
+                let d = crate::phystune::preset_dir();
+                let _ = std::fs::create_dir_all(&d);
+                crate::ui::links::open_external(d.as_os_str());
+            }
+            _ => {}
+        }
+        // Rigid bodies / Joints, and the search taking the rest of the row
+        let (nb, nj) = (self.scene.models[mi].data.rigid_bodies.len(), self.scene.models[mi].data.joints.len());
         ui.horizontal(|ui| {
-            if ui.selectable_label(!self.phys_list_joints, format!("Rigid bodies ({})", self.scene.models[mi].data.rigid_bodies.len())).clicked() {
-                self.phys_list_joints = false;
+            let r = ui.allocate_ui(vec2(170.0, theme::ACTION_H), |ui| {
+                ui.horizontal(|ui| theme::chips(ui, &[(&format!("Parts ({nb})"), "Rigid bodies: the chains and body shapes", !self.phys_list_joints), (&format!("Joints ({nj})"), "The joints that hold the parts together", self.phys_list_joints)])).inner
+            });
+            if let Some(i) = r.inner {
+                self.phys_list_joints = i == 1;
             }
-            if ui.selectable_label(self.phys_list_joints, format!("Joints ({})", self.scene.models[mi].data.joints.len())).clicked() {
-                self.phys_list_joints = true;
-            }
-            crate::ui::icons::search_field(ui, &mut self.phys_search, "Find", 120.0);
+            crate::ui::icons::search_field(ui, &mut self.phys_search, "Find (hair, スカート…)", f32::INFINITY);
         });
         let q = self.phys_search.trim().to_lowercase();
         let joints = self.phys_list_joints;
@@ -451,7 +564,7 @@ impl App {
         let chains = self.chains_of(mi);
         let scroll = std::mem::take(&mut self.phys_pick.scroll);
         let mods = ui.input(|i| i.modifiers);
-        egui::ScrollArea::vertical().id_salt("phys_parts").max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("phys_parts").max_height(if docked { f32::INFINITY } else { 320.0 }).auto_shrink([false, true]).show(ui, |ui| {
             let m = &self.scene.models[mi];
             let d = &m.data;
             if !joints {
@@ -587,7 +700,10 @@ impl App {
             self.phys_warning = None;
         }
         match saved {
-            Ok(_) if !unstable => self.set_status("Physics updated, checked, reset to the animation pose, and saved for this model"),
+            Ok(_) if !unstable => {
+                let msg = self.phys_note.take().unwrap_or_else(|| "Physics updated, checked and reset to the animation pose".to_string());
+                self.set_status(msg);
+            }
             Ok(_) => self.set_error("This physics change looks unstable: see the Physics window"),
             Err(e) => self.set_error(format!("Couldn't save the physics preset: {e}")),
         }
@@ -595,92 +711,92 @@ impl App {
     }
 
     fn body_editor(&mut self, ui: &mut egui::Ui, mi: usize, i: usize) {
-        let (orig, base, bone_name) = {
+        let (orig, base, bone_name, label) = {
+            let chains = self.chains_of(mi);
             let m = &self.scene.models[mi];
             let rb = m.data.rigid_bodies[i].clone();
             let bone = m.data.bones.get(rb.bone.max(0) as usize).filter(|_| rb.bone >= 0).map(|b| b.name.clone()).unwrap_or_else(|| "no bone".into());
-            (rb, m.phys_base.0.get(i).cloned(), bone)
+            (rb, m.phys_base.0.get(i).cloned(), bone, chains.part_label(&m.data, i))
         };
         let mut rb = orig.clone();
         let mut changed = false;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&rb.name).strong().size(14.0));
-            ui.label(RichText::new(format!("on bone {bone_name}")).size(10.5).color(theme::TEXT_DIM));
-        });
-        ui.horizontal(|ui| {
-            for mode in [RigidMode::Physics, RigidMode::PhysicsWithBonePosition, RigidMode::FollowBone] {
-                if ui.selectable_label(rb.mode == mode, RichText::new(mode_name(mode)).color(mode_color(mode))).clicked() && rb.mode != mode {
-                    rb.mode = mode;
+        ui.label(RichText::new(&label).strong().size(13.5));
+        ui.label(RichText::new(format!("on bone {bone_name}")).size(10.5).color(theme::TEXT_DIM));
+        theme::labelled_row(ui, "Type", "How this part moves", |ui| {
+            if let Some(m) = mode_segmented(ui, Some(rb.mode)) {
+                if m != rb.mode {
+                    rb.mode = m;
                     changed = true;
                 }
             }
         });
-        theme::section(ui, "Collisions");
-        self.collisions_ui(ui, mi, &[i]);
-        theme::section(ui, "Shape and weight");
-        // value names reset to the model's own value (through the physics undo, like any edit)
-        let b0 = base.clone().unwrap_or_else(|| orig.clone());
-        egui::Grid::new(("body_grid", i)).num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
-            ui.label("Shape");
-            egui::ComboBox::from_id_salt(("shape", i))
-                .selected_text(match rb.shape {
-                    Shape::Sphere => "Sphere",
-                    Shape::Box => "Box",
-                    Shape::Capsule => "Capsule",
-                })
-                .show_ui(ui, |ui| {
-                    for (s, n) in [(Shape::Sphere, "Sphere"), (Shape::Box, "Box"), (Shape::Capsule, "Capsule")] {
-                        if ui.selectable_label(rb.shape == s, n).clicked() && rb.shape != s {
-                            rb.shape = s;
+        if self.fold(ui, "phys.collisions", "Collisions", None, true) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.collisions_ui(ui, mi, &[i]);
+            });
+        }
+        if self.fold(ui, "phys.shape", "Shape and weight", None, true) {
+            // value names reset to the model's own value (one undo step, like any edit)
+            let b0 = base.clone().unwrap_or_else(|| orig.clone());
+            let follows = rb.mode == RigidMode::FollowBone;
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                theme::labelled_row(ui, "Shape", "The collision shape", |ui| {
+                    if let Some(k) = theme::chips(ui, &[("Sphere", "Ball", rb.shape == Shape::Sphere), ("Box", "Box", rb.shape == Shape::Box), ("Capsule", "Rounded rod", rb.shape == Shape::Capsule)]) {
+                        let sh = [Shape::Sphere, Shape::Box, Shape::Capsule][k];
+                        if sh != rb.shape {
+                            rb.shape = sh;
                             changed = true;
                         }
                     }
                 });
-            ui.end_row();
-            if let Some(v) = theme::value_label(ui, "Size", 0.0, rb.size, b0.size) {
-                rb.size = v.max(Vec3::splat(0.01));
-                changed = true;
-            }
-            ui.horizontal(|ui| {
-                if vec3_edit(ui, &mut rb.size, 0.01, false) {
-                    // A zero or negative size breaks the engine (only checked when edited, so
-                    // just looking at a part never changes it).
-                    rb.size = rb.size.max(Vec3::splat(0.01));
-                    changed = true;
+                ui.horizontal(|ui| {
+                    if let Some(v) = theme::value_label(ui, "Size", theme::LABEL_COL, rb.size, b0.size) {
+                        rb.size = v.max(Vec3::splat(0.01));
+                        changed = true;
+                    }
+                    if vec3_edit(ui, &mut rb.size, 0.01, false) {
+                        // A zero or negative size breaks the engine (only checked when edited,
+                        // so just looking at a part never changes it).
+                        rb.size = rb.size.max(Vec3::splat(0.01));
+                        changed = true;
+                    }
+                });
+                let why = "Doesn't apply: this part follows its bone (switch Type to Physics to use it)";
+                for (label, v, d, min, max, tip, applies) in [
+                    ("Mass", &mut rb.mass, b0.mass, 0.001, 100.0, "Heavier parts push lighter ones and swing more slowly", !follows),
+                    ("Move damp.", &mut rb.linear_damping, b0.linear_damping, 0.0, 0.999, "Move damping: 0 = moves freely, 1 = stops almost at once", !follows),
+                    ("Turn damp.", &mut rb.angular_damping, b0.angular_damping, 0.0, 0.999, "Turn damping: 0 = swings freely, 1 = barely swings", !follows),
+                    ("Bounce", &mut rb.restitution, b0.restitution, 0.0, 1.0, "How much it bounces off other parts", true),
+                    ("Friction", &mut rb.friction, b0.friction, 0.0, 2.0, "How much it grips when sliding against other parts", true),
+                ] {
+                    ui.horizontal(|ui| {
+                        if let Some(x) = theme::value_label(ui, label, theme::LABEL_COL, *v, d) {
+                            *v = x;
+                            changed = true;
+                        }
+                        let r = ui.add_enabled_ui(applies, |ui| theme::num(ui, egui::DragValue::new(v).speed(0.005).range(min..=max).clamp_existing_to_range(false).max_decimals(3)).on_hover_text(tip).on_disabled_hover_text(why)).inner;
+                        changed |= r.changed();
+                    });
+                }
+                let tweaked = base.as_ref() != Some(&orig);
+                let mut revert = false;
+                theme::action_grid(ui, 1, |g| {
+                    let tip = match (&base, tweaked) {
+                        (Some(b), true) => format!("Back to the model's values ({} · mass {:.2})", mode_name(b.mode), b.mass),
+                        _ => "This part has the model's own values".to_string(),
+                    };
+                    revert = g.button(tweaked, crate::ui::icons::RESET, "Revert this part", &tip).clicked();
+                });
+                if revert {
+                    if let Some(b) = base.clone() {
+                        rb = b;
+                        changed = true;
+                    }
                 }
             });
-            ui.end_row();
-            for (label, v, d, min, max, tip) in [
-                ("Mass", &mut rb.mass, b0.mass, 0.001, 100.0, "Heavier parts push lighter ones and swing more slowly"),
-                ("Move damping", &mut rb.linear_damping, b0.linear_damping, 0.0, 0.999, "0 = moves freely, 1 = stops almost at once"),
-                ("Turn damping", &mut rb.angular_damping, b0.angular_damping, 0.0, 0.999, "0 = swings freely, 1 = barely swings"),
-                ("Bounce", &mut rb.restitution, b0.restitution, 0.0, 1.0, "How much it bounces off other parts"),
-                ("Friction", &mut rb.friction, b0.friction, 0.0, 2.0, "How much it grips when sliding against other parts"),
-            ] {
-                if let Some(x) = theme::value_label(ui, label, 0.0, *v, d) {
-                    *v = x;
-                    changed = true;
-                }
-                if ui.add(egui::DragValue::new(v).speed(0.005).range(min..=max).clamp_existing_to_range(false).max_decimals(3)).on_hover_text(tip).changed() {
-                    changed = true;
-                }
-                ui.end_row();
-            }
-        });
-        ui.horizontal(|ui| {
-            let tweaked = base.as_ref() != Some(&orig);
-            if ui.add_enabled(tweaked, egui::Button::new("Revert this part")).clicked() {
-                if let Some(b) = base.clone() {
-                    rb = b;
-                    changed = true;
-                }
-            }
-            if let Some(b) = &base {
-                if tweaked {
-                    ui.label(RichText::new(format!("model's value: {} · mass {:.2}", mode_name(b.mode), b.mass)).size(10.5).color(theme::TEXT_DIM));
-                }
-            }
-        });
+        }
         if changed {
             self.commit_part(mi, Some((i, rb)), None);
         }
@@ -688,49 +804,88 @@ impl App {
 
     fn joint_editor(&mut self, ui: &mut egui::Ui, mi: usize, i: usize) {
         let (orig, base, a_name, b_name) = {
+            let chains = self.chains_of(mi);
             let m = &self.scene.models[mi];
             let j = m.data.joints[i].clone();
-            let name = |k: i32| m.data.rigid_bodies.get(k.max(0) as usize).filter(|_| k >= 0).map(|r| r.name.clone()).unwrap_or_else(|| "-".into());
+            let name = |k: i32| if k >= 0 && (k as usize) < m.data.rigid_bodies.len() { chains.part_label(&m.data, k as usize) } else { "-".into() };
             (j.clone(), m.phys_base.1.get(i).cloned(), name(j.a), name(j.b))
         };
         let mut j = orig.clone();
         let mut changed = false;
-        ui.label(RichText::new(&j.name).strong().size(14.0));
+        ui.label(RichText::new(&j.name).strong().size(13.5));
         ui.label(RichText::new(format!("joins {a_name} ↔ {b_name}")).size(10.5).color(theme::TEXT_DIM));
         theme::hint(ui, "Same min and max locks an axis; min bigger than max leaves it free.");
         // value names reset to the model's own value (turn limits shown in degrees)
         let j0 = base.clone().unwrap_or_else(|| orig.clone());
         let deg = |v: Vec3| Vec3::new(v.x.to_degrees(), v.y.to_degrees(), v.z.to_degrees());
         let rad = |v: Vec3| Vec3::new(v.x.to_radians(), v.y.to_radians(), v.z.to_radians());
-        egui::Grid::new(("joint_grid", i)).num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
             for (label, v, d, speed, is_deg) in [
                 ("Move min", &mut j.lin_min, j0.lin_min, 0.01, false),
                 ("Move max", &mut j.lin_max, j0.lin_max, 0.01, false),
-                ("Turn min (°)", &mut j.ang_min, j0.ang_min, 0.5, true),
-                ("Turn max (°)", &mut j.ang_max, j0.ang_max, 0.5, true),
+                ("Turn min °", &mut j.ang_min, j0.ang_min, 0.5, true),
+                ("Turn max °", &mut j.ang_max, j0.ang_max, 0.5, true),
                 ("Move spring", &mut j.spring_lin, j0.spring_lin, 0.5, false),
                 ("Turn spring", &mut j.spring_ang, j0.spring_ang, 0.5, false),
             ] {
-                let (shown, dshown) = if is_deg { (deg(*v), deg(d)) } else { (*v, d) };
-                if let Some(x) = theme::value_label(ui, label, 0.0, shown, dshown) {
-                    *v = if is_deg { rad(x) } else { x };
+                ui.horizontal(|ui| {
+                    let (shown, dshown) = if is_deg { (deg(*v), deg(d)) } else { (*v, d) };
+                    if let Some(x) = theme::value_label(ui, label, theme::LABEL_COL, shown, dshown) {
+                        *v = if is_deg { rad(x) } else { x };
+                        changed = true;
+                    }
+                    changed |= vec3_edit(ui, v, speed, is_deg);
+                });
+            }
+            let tweaked = base.as_ref() != Some(&orig);
+            let mut revert = false;
+            theme::action_grid(ui, 1, |g| {
+                revert = g.button(tweaked, crate::ui::icons::RESET, "Revert this joint", if tweaked { "Back to the model's values" } else { "This joint has the model's own values" }).clicked();
+            });
+            if revert {
+                if let Some(b) = base.clone() {
+                    j = b;
                     changed = true;
                 }
-                ui.horizontal(|ui| changed |= vec3_edit(ui, v, speed, is_deg));
-                ui.end_row();
             }
         });
-        let tweaked = base.as_ref() != Some(&orig);
-        if ui.add_enabled(tweaked, egui::Button::new("Revert this joint")).clicked() {
-            if let Some(b) = base {
-                j = b;
-                changed = true;
-            }
-        }
         if changed {
             self.commit_part(mi, None, Some((i, j)));
         }
     }
+}
+
+/// Part type as a segmented control, each with its coloured dot (the colours of the view).
+/// None = the picked parts differ.
+pub fn mode_segmented(ui: &mut egui::Ui, cur: Option<RigidMode>) -> Option<RigidMode> {
+    let modes = [RigidMode::Physics, RigidMode::PhysicsWithBonePosition, RigidMode::FollowBone];
+    let labels = ["Physics", "+ bone pos.", "Follow bone"];
+    let n = 3.0;
+    let w = ((ui.available_width() - 8.0) / n).max(40.0);
+    let mut out = None;
+    for (k, m) in modes.into_iter().enumerate() {
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::ACTION_H - 2.0), egui::Sense::click());
+        let on = cur == Some(m);
+        let hot = resp.hovered();
+        let p = ui.painter();
+        p.rect_filled(rect, theme::RADIUS, if on { theme::ACCENT.linear_multiply(0.28) } else if hot { Color32::from_rgb(56, 60, 72) } else { theme::BG3 });
+        if on {
+            p.rect_stroke(rect, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.8)), egui::StrokeKind::Inside);
+        }
+        p.circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 4.0, mode_color(m));
+        let col = if on { Color32::WHITE } else { Color32::from_gray(200) };
+        p.text(egui::pos2(rect.left() + 19.0, rect.center().y), egui::Align2::LEFT_CENTER, labels[k], egui::FontId::proportional(12.0), col);
+        let tip = match m {
+            RigidMode::Physics => "Physics: moved by the simulation",
+            RigidMode::PhysicsWithBonePosition => "Physics + bone position: simulated turning, kept at the bone's position",
+            RigidMode::FollowBone => "Follow bone: moves with its bone (a collision shape for the rest)",
+        };
+        if resp.on_hover_text(tip).clicked() {
+            out = Some(m);
+        }
+    }
+    out
 }
 
 /// The rigid bodies as a tree: Body (the shapes that follow bones), then the chains by kind

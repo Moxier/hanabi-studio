@@ -472,6 +472,10 @@ pub struct App {
     pub phys_pick: crate::physparts::PhysPick,
     /// Tint physics shapes by collision group in the view.
     pub phys_tint_groups: bool,
+    /// The last section header drawn (for icons on it).
+    pub last_fold_rect: egui::Rect,
+    /// The message to show once a physics change has been applied (instead of the general one).
+    pub phys_note: Option<String>,
     /// A shake test running: (model id, seconds so far, the bones' edits before it, physics on before).
     pub phys_shake: Option<(u64, f32, Vec<(usize, Option<(glam::Vec3, glam::Quat)>, (glam::Vec3, glam::Quat))>, bool)>,
     /// Loop 2 s here: the play range and loop setting to put back.
@@ -717,6 +721,8 @@ impl App {
             phys_sel: None,
             phys_pick: Default::default(),
             phys_tint_groups: false,
+            last_fold_rect: egui::Rect::NOTHING,
+            phys_note: None,
             phys_shake: None,
             phys_loop: None,
             phys_chains: None,
@@ -842,7 +848,7 @@ impl App {
             Some("credits") => app.show_credits = true,
             Some("prefs") => app.show_prefs = true,
             Some("video-help") => app.show_video_help = true,
-            Some("physics") => app.show_physics = true,
+            Some("physics") => app.open_physics_tab(),
             Some("pose") | Some("tools") | Some("expressions") | Some("modifiers") | Some("hands") | Some("layers") | Some("poselib") => {
                 // Animation inspector tabs with a few bones picked (for pictures).
                 use crate::ui::inspector::{InspCtx, InspTab};
@@ -870,7 +876,7 @@ impl App {
             Some("physics-parts") => {
                 // Parts tab with the selected model's first simulated body picked and the
                 // wireframes on (for pictures of the tuning panel).
-                app.show_physics = true;
+                app.open_physics_tab();
                 app.phys_tab = 1;
                 app.scene.stage.show_rigid = true;
                 app.scene.stage.show_joints = true;
