@@ -780,6 +780,15 @@ impl CameraState {
     }
 }
 
+/// Unregistered edits taken out of the scene (see `Scene::take_unkeyed`).
+#[derive(Clone, Debug)]
+pub struct Unkeyed {
+    pub frame: f32,
+    pub models: Vec<(u64, HashMap<usize, (Vec3, Quat)>, HashMap<usize, f32>)>,
+    pub camera: Option<CameraState>,
+    pub light: Option<LightState>,
+}
+
 #[derive(Clone, Debug)]
 pub struct LightState {
     pub color: Vec3,
@@ -1106,15 +1115,74 @@ impl Scene {
     pub fn set_frame(&mut self, f: f32) {
         if (f - self.frame).abs() > 0.0001 {
             // Changing frame discards unregistered edits (classic workflow).
-            for m in &mut self.models {
-                m.pose_edit.clear();
-                m.morph_edit.clear();
-            }
-            self.camera_edited = false;
-            self.light_edited = false;
+            self.discard_unkeyed();
             self.seek_rev += 1;
         }
         self.frame = f.max(0.0);
+    }
+
+    /// Edits not registered as keys (bones, expressions, camera, light)? They override the
+    /// keys until discarded.
+    pub fn has_unkeyed(&self) -> bool {
+        self.camera_edited || self.light_edited || self.models.iter().any(|m| !m.pose_edit.is_empty() || !m.morph_edit.is_empty())
+    }
+
+    /// Drop the unregistered edits so the keys drive everything again; true when there were some.
+    pub fn discard_unkeyed(&mut self) -> bool {
+        let had = self.has_unkeyed();
+        for m in &mut self.models {
+            m.pose_edit.clear();
+            m.morph_edit.clear();
+        }
+        self.camera_edited = false;
+        self.light_edited = false;
+        had
+    }
+
+    /// Take the unregistered edits out (for undo), leaving the keys in charge.
+    pub fn take_unkeyed(&mut self) -> Unkeyed {
+        let u = Unkeyed {
+            frame: self.frame,
+            models: self.models.iter().map(|m| (m.id, m.pose_edit.clone(), m.morph_edit.clone())).collect(),
+            camera: self.camera_edited.then(|| self.camera.clone()),
+            light: self.light_edited.then(|| self.light.clone()),
+        };
+        self.discard_unkeyed();
+        u
+    }
+
+    /// Put edits taken by `take_unkeyed` back, on the frame they were made on.
+    pub fn put_unkeyed(&mut self, u: Unkeyed) {
+        self.discard_unkeyed();
+        if (u.frame - self.frame).abs() > 0.0001 {
+            self.seek_rev += 1;
+        }
+        self.frame = u.frame;
+        for (id, pose, morphs) in u.models {
+            if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
+                m.pose_edit = pose;
+                m.morph_edit = morphs;
+            }
+        }
+        if let Some(c) = u.camera {
+            self.camera = c;
+            self.camera_edited = true;
+        }
+        if let Some(l) = u.light {
+            self.light = l;
+            self.light_edited = true;
+        }
+        self.last_eval_frame = -1.0;
+    }
+
+    /// Start playing (from the start when at the end). Unregistered edits would freeze what
+    /// they touch for the whole playback, so they're dropped: true when there were some.
+    pub fn start_playback(&mut self) -> bool {
+        if self.frame >= self.play_end as f32 {
+            self.set_frame(self.play_start as f32);
+        }
+        self.playing = true;
+        self.discard_unkeyed()
     }
 
     /// Advance and evaluate everything. `dt` is wall-clock time since last update.
@@ -1127,6 +1195,8 @@ impl Scene {
                     f = self.play_start as f32;
                     self.last_eval_frame = -1.0;
                     self.seek_rev += 1;
+                    // edits made while playing don't survive the loop either
+                    self.discard_unkeyed();
                 } else {
                     f = self.play_end as f32;
                     self.playing = false;

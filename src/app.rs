@@ -1717,13 +1717,25 @@ impl App {
     }
 
     pub fn toggle_play(&mut self) {
-        self.scene.playing = !self.scene.playing;
-        if self.scene.playing {
-            if self.scene.frame >= self.scene.play_end as f32 {
-                self.scene.set_frame(self.scene.play_start as f32);
+        if !self.scene.playing {
+            // Unregistered edits would freeze what they touch for the whole playback: drop
+            // them, with an undo step that brings them back (on their frame, stopped).
+            if self.scene.has_unkeyed() {
+                let mut held = self.scene.take_unkeyed();
+                self.apply_value_fixes(vec![ValueFix {
+                    status: "Unkeyed changes were discarded · press Enter before playing to keep them".into(),
+                    swap: Box::new(move |a: &mut App| {
+                        a.scene.playing = false;
+                        a.audio.stop();
+                        let now = a.scene.take_unkeyed();
+                        a.scene.put_unkeyed(std::mem::replace(&mut held, now));
+                    }),
+                }]);
             }
+            self.scene.start_playback();
             self.start_audio();
         } else {
+            self.scene.playing = false;
             self.audio.stop();
         }
     }

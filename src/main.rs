@@ -48,6 +48,7 @@ mod selftest_dof;
 mod selftest_layers;
 mod selftest_hands;
 mod selftest_meshpick;
+mod selftest_playback;
 mod skeleton;
 mod tools;
 mod ui;
