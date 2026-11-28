@@ -142,10 +142,8 @@ pub enum TrackFilter {
 }
 
 pub struct TimelineState {
-    /// Layers panel: open, other layers' keys shown, the row being dragged, the row renamed.
-    pub layers_open: bool,
+    /// Layers: other layers' keys shown in the timeline, the layer being renamed.
     pub show_other_layers: bool,
-    pub layer_drag: Option<usize>,
     pub layer_rename: Option<(usize, String)>,
     pub px_per_frame: f32,
     pub scroll: f32,
@@ -200,9 +198,7 @@ pub struct TimelineState {
 impl Default for TimelineState {
     fn default() -> Self {
         Self {
-            layers_open: true,
             show_other_layers: false,
-            layer_drag: None,
             layer_rename: None,
             px_per_frame: 6.0,
             scroll: 0.0,
@@ -813,7 +809,7 @@ impl App {
             Some("prefs") => app.show_prefs = true,
             Some("video-help") => app.show_video_help = true,
             Some("physics") => app.show_physics = true,
-            Some("pose") | Some("tools") | Some("expressions") | Some("modifiers") | Some("hands") => {
+            Some("pose") | Some("tools") | Some("expressions") | Some("modifiers") | Some("hands") | Some("layers") => {
                 // Animation inspector tabs with a few bones picked (for pictures).
                 use crate::ui::inspector::{InspCtx, InspTab};
                 let t = match args.show.as_deref() {
@@ -821,6 +817,7 @@ impl App {
                     Some("expressions") => InspTab::Expressions,
                     Some("modifiers") => InspTab::Modifiers,
                     Some("hands") => InspTab::Hands,
+                    Some("layers") => InspTab::Layers,
                     _ => InspTab::Pose,
                 };
                 app.set_insp_tab(InspCtx::Bone, t);

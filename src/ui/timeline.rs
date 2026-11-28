@@ -542,20 +542,13 @@ impl App {
                 self.tl.beats_open = !self.tl.beats_open;
             }
             ui.add_space(2.0);
-            let mode = if self.tl.curves { 1 } else { 0 };
-            if let Some(m) = icons::segmented(
-                ui,
-                &[
-                    (icons::MODE_DOPESHEET, "Dope sheet: keys per track"),
-                    (icons::MODE_CURVES, "Curves: the selected bones' values over time; drag keys to change them"),
-                ],
-                mode,
-            ) {
-                if m != mode {
-                    self.tl.curves = m == 1;
-                    self.tl.curve_drag = None;
-                    self.tl.curve_frozen = None;
-                }
+            // one toggle: curves on, dope sheet off
+            let mut curves = self.tl.curves;
+            let was = curves;
+            if icons::icon_toggle(ui, &mut curves, icons::MODE_CURVES, if was { "Curves view: the selected bones' values over time · click for the dope sheet" } else { "Dope sheet (keys per track) · click for the curves view" }).changed() {
+                self.tl.curves = curves;
+                self.tl.curve_drag = None;
+                self.tl.curve_frozen = None;
             }
             ui.add_space(2.0);
             let dot = self.show_hides_something();
@@ -564,6 +557,8 @@ impl App {
                 ui.painter().circle_filled(r.rect.right_top() + vec2(-5.0, 5.0), 3.0, theme::ACCENT);
             }
             egui::Popup::menu(&r).show(|ui| self.show_menu(ui));
+            ui.add_space(2.0);
+            self.layer_chip(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let on = self.inspector_full;
                 if icons::icon_button(ui, icons::FULL_HEIGHT, "Right panel full height, beside the timeline · also in View", on).clicked() {
@@ -636,8 +631,6 @@ impl App {
         }
         let scale_preview = self.tl.scale_drag.map(|(piv, _, s)| move |f: u32| (piv as f32 + (f as f32 - piv as f32) * s).round().max(0.0));
 
-        // Layers (the selected model's motion layers), above the tracks
-        self.layers_panel(ui, full.width());
 
         // Rows
         let rows = self.build_rows();

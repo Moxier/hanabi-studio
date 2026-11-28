@@ -7,7 +7,6 @@ use crate::layers::{Blend, MotionLayer};
 use crate::ui::{icons, theme};
 use egui::{vec2, Color32, RichText};
 
-const ROW_H: f32 = 22.0;
 
 /// A layer's switches without its keys (to rebuild the state before a switch was flipped).
 #[derive(Clone)]
@@ -41,6 +40,10 @@ enum LayerAct {
     Delete(usize),
     Move(usize, usize),
     Rename(usize, String),
+    /// A mute / solo switch flipped in the chip's menu (already changed).
+    Settings,
+    /// Open the Layers tab.
+    Manage,
     MergeDown(usize, bool),
     Flatten,
     SplitBones,
@@ -52,178 +55,208 @@ impl App {
         self.anim_model().filter(|&i| !self.scene.models[i].is_accessory())
     }
 
-    pub fn layers_panel(&mut self, ui: &mut egui::Ui, width: f32) {
+    /// The layer chip in the timeline header: the active layer's name; a click opens the
+    /// layers (to switch, mute, solo), new layers and Manage layers….
+    pub fn layer_chip(&mut self, ui: &mut egui::Ui) {
         let Some(mi) = self.layer_model() else { return };
+        let (n, active) = (self.scene.models[mi].layers.len(), self.scene.models[mi].active_layer);
+        let (name, lock) = {
+            let l = &self.scene.models[mi].layers[active];
+            (l.name.clone(), l.lock)
+        };
+        let col = if n == 1 { theme::TEXT_DIM } else if active > 0 { theme::ACCENT } else { Color32::from_gray(220) };
+        // the header corner is narrow: a long name is cut (the tooltip has it whole)
+        let short: String = if name.chars().count() > 9 { format!("{}…", name.chars().take(8).collect::<String>()) } else { name.clone() };
+        let mut atoms = egui::Atoms::new(());
+        atoms.push_right(icons::img(if lock { icons::LOCK } else { icons::LAYER }, 13.0, col));
+        atoms.push_right(RichText::new(short).size(11.5).color(col));
+        atoms.push_right(icons::img(icons::CHEVRON_DOWN, 10.0, col));
+        let tip = if n == 1 { "Layers: only the Base · click to add one".to_string() } else { format!("Editing layer: {name}{} · click for the layers", if lock { " (locked)" } else { "" }) };
+        let r = ui.add(egui::Button::new(atoms).frame(n > 1 && active > 0).min_size(vec2(0.0, 22.0))).on_hover_text(tip);
+        let mut act: Option<LayerAct> = None;
+        egui::Popup::menu(&r).show(|ui| {
+            ui.set_min_width(230.0);
+            for li in (0..n).rev() {
+                let (lname, mute, solo, blend) = {
+                    let l = &self.scene.models[mi].layers[li];
+                    (l.name.clone(), l.mute, l.solo, l.blend)
+                };
+                ui.horizontal(|ui| {
+                    // mute and solo first (the Base has neither)
+                    if li > 0 {
+                        let l = &mut self.scene.models[mi].layers[li];
+                        let mut mu = mute;
+                        if icons::icon_toggle(ui, &mut mu, icons::MUTE, "Mute: skip this layer").changed() {
+                            l.mute = mu;
+                            act = act.take().or(Some(LayerAct::Settings));
+                        }
+                        let mut so = solo;
+                        if icons::icon_toggle(ui, &mut so, icons::SOLO, "Solo: play only soloed layers (and the Base)").changed() {
+                            l.solo = so;
+                            act = act.take().or(Some(LayerAct::Settings));
+                        }
+                    } else {
+                        ui.add_space(2.0 * icons::BUTTON + ui.spacing().item_spacing.x);
+                    }
+                    let kind = if li == 0 { String::new() } else { format!(" · {}", blend.name()) };
+                    if ui.add(egui::Button::selectable(li == active, format!("{lname}{kind}"))).on_hover_text("Edit this layer").clicked() {
+                        act = Some(LayerAct::Activate(li));
+                    }
+                });
+            }
+            ui.separator();
+            if ui.button("+ Additive layer").on_hover_text("Its keys add to the motion below (offsets)").clicked() {
+                act = Some(LayerAct::Add(Blend::Additive));
+            }
+            if ui.button("+ Override layer").on_hover_text("Its keys replace the motion below on the bones it keys").clicked() {
+                act = Some(LayerAct::Add(Blend::Override));
+            }
+            if ui.button("Import VMD as layer…").on_hover_text("A dance or pose file as an Override layer").clicked() {
+                act = Some(LayerAct::Import);
+            }
+            self.layer_recipes(ui, mi, &mut act);
+            ui.separator();
+            let mut other = self.tl.show_other_layers;
+            if ui.checkbox(&mut other, "Show other layers' keys").on_hover_text("Their keys as small dim diamonds in the timeline").changed() {
+                self.tl.show_other_layers = other;
+            }
+            if ui.button("Manage layers…").on_hover_text("The Layers tab: order, names, blend, weight, merge, split").clicked() {
+                act = Some(LayerAct::Manage);
+            }
+        });
+        if let Some(a) = act {
+            self.layer_act(mi, a);
+        }
+    }
+
+    /// One-click recipes (added in the chip's menu); none yet.
+    fn layer_recipes(&mut self, _ui: &mut egui::Ui, _mi: usize, _act: &mut Option<LayerAct>) {}
+
+    /// Inspector → Layers: every layer, top first, with its settings and actions.
+    pub fn layers_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
         let mut act: Option<LayerAct> = None;
         let mut edit_begin = false;
         let n = self.scene.models[mi].layers.len();
         let active = self.scene.models[mi].active_layer;
-        let open = self.tl.layers_open;
-        // header
-        ui.allocate_ui_with_layout(vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_size(vec2(width, ROW_H));
-            let r = ui.max_rect();
-            ui.painter().rect_filled(r, 0.0, theme::BG3);
-            ui.add_space(4.0);
-            if icons::icon_button(ui, if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, if open { "Fold the layers" } else { "Show the layers" }, false).clicked() {
-                self.tl.layers_open = !open;
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.button("+ Additive").on_hover_text("A layer whose keys add to the motion below").clicked() {
+                act = Some(LayerAct::Add(Blend::Additive));
             }
-            ui.add(icons::img(icons::LAYER, 14.0, Color32::from_gray(200)));
-            ui.label(RichText::new("Layers").size(12.5).color(Color32::WHITE));
-            let m = &self.scene.models[mi];
-            let al = &m.layers[active];
-            let note = if n == 1 { "Base only".to_string() } else { format!("{n} · editing {} ({})", al.name, if active == 0 { "Base" } else { al.blend.name() }) };
-            ui.label(RichText::new(note).size(11.0).color(if al.lock { theme::KEY } else { theme::TEXT_DIM }));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(4.0);
-                let mut other = self.tl.show_other_layers;
-                if icons::icon_toggle(ui, &mut other, icons::KEY_OUTLINE, "Show other layers' keys as dim diamonds").changed() {
-                    self.tl.show_other_layers = other;
-                }
-                let add = ui.menu_button(icons::img(icons::LAYER_ADD, 15.0, Color32::from_gray(220)), |ui| {
-                    if ui.button("Empty layer (Additive)").on_hover_text("Its keys add to the motion below (offsets)").clicked() {
-                        act = Some(LayerAct::Add(Blend::Additive));
-                        ui.close();
-                    }
-                    if ui.button("Empty layer (Override)").on_hover_text("Its keys replace the motion below on the bones it keys").clicked() {
-                        act = Some(LayerAct::Add(Blend::Override));
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Import VMD as new layer…").on_hover_text("A dance or pose file as an Override layer").clicked() {
-                        act = Some(LayerAct::Import);
-                        ui.close();
-                    }
-                });
-                add.response.on_hover_text("Add a layer");
-            });
+            if ui.button("+ Override").on_hover_text("A layer whose keys replace the motion below").clicked() {
+                act = Some(LayerAct::Add(Blend::Override));
+            }
+            if ui.button("Import VMD…").on_hover_text("A dance or pose file as a new layer").clicked() {
+                act = Some(LayerAct::Import);
+            }
         });
-        if open {
-            let rows: Vec<usize> = (0..n).rev().collect();
-            let row_top = ui.cursor().top();
-            for &li in &rows {
-                let (is_active, name, blend, weight, mute, solo, lock, keys) = {
-                    let m = &self.scene.models[mi];
-                    let l = &m.layers[li];
-                    (li == active, l.name.clone(), l.blend, l.weight, l.mute, l.solo, l.lock, m.layer_motion(li).key_count())
-                };
-                ui.allocate_ui_with_layout(vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_min_size(vec2(width, ROW_H));
-                    let r = ui.max_rect();
-                    ui.painter().rect_filled(r, 0.0, if is_active { theme::ACCENT.linear_multiply(0.22) } else if li % 2 == 0 { theme::BG1 } else { theme::BG2 });
-                    if is_active {
-                        ui.painter().rect_filled(egui::Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, theme::ACCENT);
-                    }
-                    ui.add_space(6.0);
-                    // grip: drag to reorder (the Base stays at the bottom)
-                    if li > 0 {
-                        let g = ui.add(icons::img(icons::GRIP, 13.0, theme::TEXT_DIM).sense(egui::Sense::drag())).on_hover_text("Drag to reorder");
-                        if g.dragged() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                            self.tl.layer_drag = Some(li);
-                        }
-                        if g.drag_stopped() {
-                            if let Some(y) = ui.ctx().pointer_interact_pos().map(|p| p.y) {
-                                let pos = ((y - row_top) / ROW_H).floor().clamp(0.0, (n - 1) as f32) as usize;
-                                let to = (n - 1 - pos).max(1);
-                                if to != li {
-                                    act = Some(LayerAct::Move(li, to));
+        for li in (0..n).rev() {
+            let (is_active, name, blend, weight, mute, solo, lock, keys) = {
+                let m = &self.scene.models[mi];
+                let l = &m.layers[li];
+                (li == active, l.name.clone(), l.blend, l.weight, l.mute, l.solo, l.lock, m.layer_motion(li).key_count())
+            };
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(if is_active { theme::ACCENT.linear_multiply(0.18) } else { theme::BG2 })
+                .stroke(egui::Stroke::new(1.0, if is_active { theme::ACCENT } else { theme::BG3 }))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let renaming = self.tl.layer_rename.as_ref().filter(|(i, _)| *i == li).is_some();
+                        if renaming {
+                            let mut done = None;
+                            if let Some((_, text)) = self.tl.layer_rename.as_mut() {
+                                let t = ui.add(egui::TextEdit::singleline(text).desired_width(130.0));
+                                t.request_focus();
+                                if t.lost_focus() {
+                                    done = Some(text.clone());
                                 }
                             }
-                            self.tl.layer_drag = None;
-                        }
-                    } else {
-                        ui.add_space(13.0 + ui.spacing().item_spacing.x);
-                    }
-                    // name: click to make it active, double-click to rename
-                    let renaming = self.tl.layer_rename.as_ref().filter(|(i, _)| *i == li).is_some();
-                    if renaming {
-                        let mut done = None;
-                        if let Some((_, text)) = self.tl.layer_rename.as_mut() {
-                            let t = ui.add(egui::TextEdit::singleline(text).desired_width(110.0));
-                            t.request_focus();
-                            if t.lost_focus() {
-                                done = Some(text.clone());
+                            if let Some(t) = done {
+                                self.tl.layer_rename = None;
+                                if ui.input(|i| !i.key_pressed(egui::Key::Escape)) {
+                                    act = Some(LayerAct::Rename(li, t));
+                                }
+                            }
+                        } else {
+                            let txt = RichText::new(&name).strong().color(if is_active { Color32::WHITE } else { Color32::from_gray(210) });
+                            let resp = ui.add(egui::Label::new(txt).sense(egui::Sense::click()).truncate()).on_hover_text(format!("{keys} keys · click: edit this layer · double-click: rename"));
+                            if resp.double_clicked() {
+                                self.tl.layer_rename = Some((li, name.clone()));
+                            } else if resp.clicked() {
+                                act = Some(LayerAct::Activate(li));
                             }
                         }
-                        if let Some(t) = done {
-                            self.tl.layer_rename = None;
-                            if ui.input(|i| !i.key_pressed(egui::Key::Escape)) {
-                                act = Some(LayerAct::Rename(li, t));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if li > 0 {
+                                ui.menu_button(icons::img(icons::MORE, 14.0, Color32::from_gray(200)), |ui| {
+                                    if ui.add_enabled(li + 1 < n, egui::Button::new("Move up")).clicked() {
+                                        act = Some(LayerAct::Move(li, li + 1));
+                                    }
+                                    if ui.add_enabled(li > 1, egui::Button::new("Move down")).on_hover_text("The Base stays at the bottom").clicked() {
+                                        act = Some(LayerAct::Move(li, li - 1));
+                                    }
+                                    ui.separator();
+                                    if ui.button("Duplicate").clicked() {
+                                        act = Some(LayerAct::Duplicate(li));
+                                    }
+                                    if ui.button("Merge down").on_hover_text("Bake this layer into the one below (a few editable keys)").clicked() {
+                                        act = Some(LayerAct::MergeDown(li, false));
+                                    }
+                                    let (a, b) = (self.scene.play_start, self.scene.play_end);
+                                    if ui.button(format!("Merge down, frames {a}–{b}")).on_hover_text("Only the play range").clicked() {
+                                        act = Some(LayerAct::MergeDown(li, true));
+                                    }
+                                    if ui.add_enabled(li == active, egui::Button::new("Split selected bones to a new layer")).clicked() {
+                                        act = Some(LayerAct::SplitBones);
+                                    }
+                                    ui.separator();
+                                    if ui.button("Delete").clicked() {
+                                        act = Some(LayerAct::Delete(li));
+                                    }
+                                });
+                            } else {
+                                ui.menu_button(icons::img(icons::MORE, 14.0, Color32::from_gray(200)), |ui| {
+                                    if ui.add_enabled(n > 1, egui::Button::new("Flatten all")).on_hover_text("Merge every layer that isn't muted into the Base").clicked() {
+                                        act = Some(LayerAct::Flatten);
+                                    }
+                                    if ui.add_enabled(li == active, egui::Button::new("Split selected bones to a new layer")).clicked() {
+                                        act = Some(LayerAct::SplitBones);
+                                    }
+                                    if ui.button("Duplicate").clicked() {
+                                        act = Some(LayerAct::Duplicate(li));
+                                    }
+                                });
                             }
-                        }
-                    } else {
-                        let txt = RichText::new(&name).size(12.0).color(if is_active { Color32::WHITE } else { Color32::from_gray(200) });
-                        let resp = ui.add(egui::Label::new(txt).sense(egui::Sense::click()).truncate()).on_hover_text(format!("{name}: {keys} keys · click: edit this layer · double-click: rename"));
-                        if resp.double_clicked() {
-                            self.tl.layer_rename = Some((li, name.clone()));
-                        } else if resp.clicked() {
-                            act = Some(LayerAct::Activate(li));
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(4.0);
-                        ui.menu_button(icons::img(icons::MORE, 14.0, Color32::from_gray(200)), |ui| {
-                            if ui.button("Duplicate").clicked() {
-                                act = Some(LayerAct::Duplicate(li));
-                                ui.close();
+                            let l = &mut self.scene.models[mi].layers[li];
+                            let mut lk = lock;
+                            if icons::icon_toggle(ui, &mut lk, icons::LOCK, "Lock: this layer can't be edited").changed() {
+                                edit_begin = true;
+                                l.lock = lk;
                             }
-                            if ui.add_enabled(li > 0, egui::Button::new("Merge down")).on_hover_text("Bake this layer into the one below (a few editable keys)").clicked() {
-                                act = Some(LayerAct::MergeDown(li, false));
-                                ui.close();
-                            }
-                            let (a, b) = (self.scene.play_start, self.scene.play_end);
-                            if ui.add_enabled(li > 0, egui::Button::new(format!("Merge down, frames {a}–{b}"))).on_hover_text("Only the play range; the layer keeps its keys outside it").clicked() {
-                                act = Some(LayerAct::MergeDown(li, true));
-                                ui.close();
-                            }
-                            if ui.add_enabled(n > 1, egui::Button::new("Flatten all")).on_hover_text("Merge every layer that isn't muted into the Base").clicked() {
-                                act = Some(LayerAct::Flatten);
-                                ui.close();
-                            }
-                            if ui.add_enabled(li == active, egui::Button::new("Split selected bones to a new layer")).on_hover_text("Move the selected bones' keys out of this layer into a new one").clicked() {
-                                act = Some(LayerAct::SplitBones);
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.add_enabled(li > 0, egui::Button::new("Delete")).clicked() {
-                                act = Some(LayerAct::Delete(li));
-                                ui.close();
+                            // mute, solo, blend and weight don't apply to the Base
+                            if li > 0 {
+                                let mut so = solo;
+                                if icons::icon_toggle(ui, &mut so, icons::SOLO, "Solo: play only soloed layers (and the Base)").changed() {
+                                    edit_begin = true;
+                                    l.solo = so;
+                                }
+                                let mut mu = mute;
+                                if icons::icon_toggle(ui, &mut mu, icons::MUTE, "Mute: skip this layer").changed() {
+                                    edit_begin = true;
+                                    l.mute = mu;
+                                }
                             }
                         });
-                        let l = &mut self.scene.models[mi].layers[li];
-                        let mut lk = lock;
-                        if icons::icon_toggle(ui, &mut lk, icons::LOCK, "Lock: this layer can't be edited").changed() {
-                            edit_begin = true;
-                            l.lock = lk;
-                        }
-                        let mut so = solo;
-                        if icons::icon_toggle(ui, &mut so, icons::SOLO, "Solo: play only soloed layers (and the Base)").changed() {
-                            edit_begin = true;
-                            l.solo = so;
-                        }
-                        let mut mu = mute;
-                        if icons::icon_toggle(ui, &mut mu, icons::MUTE, "Mute: skip this layer").changed() {
-                            edit_begin = true;
-                            l.mute = mu;
-                        }
-                        let mut w = weight;
-                        let s = ui.add_sized(vec2(70.0, 16.0), egui::Slider::new(&mut w, 0.0..=1.0).show_value(false)).on_hover_text(format!("Weight {:.0}% · double-click the % to reset", w * 100.0));
-                        if s.drag_started() || (s.changed() && !s.dragged()) {
-                            edit_begin = true;
-                        }
-                        if s.changed() {
-                            l.weight = w;
-                        }
-                        if let Some(v) = theme::value_label(ui, &format!("{:.0}%", weight * 100.0), 34.0, weight, 1.0) {
-                            edit_begin = true;
-                            l.weight = v;
-                        }
-                        if li == 0 {
-                            ui.label(RichText::new("Base").size(11.0).color(theme::TEXT_DIM)).on_hover_text("The bottom layer: its keys are the pose");
-                        } else {
+                    });
+                    if li > 0 {
+                        ui.horizontal(|ui| {
+                            let l = &mut self.scene.models[mi].layers[li];
                             let mut b = blend;
-                            egui::ComboBox::from_id_salt(("layer_blend", li)).selected_text(RichText::new(b.name()).size(11.0)).width(76.0).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("layer_blend", li)).selected_text(b.name()).width(84.0).show_ui(ui, |ui| {
                                 ui.selectable_value(&mut b, Blend::Override, "Override").on_hover_text("Replaces the motion below on the bones it keys");
                                 ui.selectable_value(&mut b, Blend::Additive, "Additive").on_hover_text("Adds to the motion below (offsets from the rest pose)");
                             });
@@ -231,13 +264,23 @@ impl App {
                                 edit_begin = true;
                                 l.blend = b;
                             }
-                        }
-                    });
+                            let mut w = weight * 100.0;
+                            let s = ui.add(egui::Slider::new(&mut w, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of this layer plays");
+                            if s.drag_started() || (s.changed() && !s.dragged()) {
+                                edit_begin = true;
+                            }
+                            if s.changed() {
+                                l.weight = w / 100.0;
+                            }
+                            if let Some(v) = theme::value_label(ui, "Weight", 0.0, weight * 100.0, 100.0) {
+                                edit_begin = true;
+                                l.weight = v / 100.0;
+                            }
+                        });
+                    }
                 });
-            }
         }
         if edit_begin {
-            // the switch already changed: an undo step for what it was before
             self.layer_settings_undo(mi);
             self.scene.mods_check = true;
         }
@@ -278,7 +321,6 @@ impl App {
                     layers.push(MotionLayer::new(&name, blend));
                     *active = layers.len() - 1;
                 });
-                self.tl.layers_open = true;
                 self.set_status(format!("Added layer “{name}” ({}) · new keys go there", blend.name()));
             }
             LayerAct::Import => self.import_vmd_as_layer(mi),
@@ -315,6 +357,12 @@ impl App {
                     *active = layers.iter().position(|l| l.id == act_id).unwrap_or(0);
                 });
                 self.set_status("Moved the layer");
+            }
+            LayerAct::Settings => {
+                self.layer_settings_undo(mi);
+            }
+            LayerAct::Manage => {
+                self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Layers);
             }
             LayerAct::MergeDown(li, ranged) => {
                 let r = ranged.then_some((self.scene.play_start, self.scene.play_end));
@@ -448,7 +496,6 @@ impl App {
             *active = layers.len() - 1;
         });
         self.scene.sources.push(path.to_path_buf());
-        self.tl.layers_open = true;
         self.set_status(format!("Added layer “{name}” ({keys} keys)"));
     }
 

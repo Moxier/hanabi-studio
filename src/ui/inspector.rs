@@ -39,6 +39,7 @@ impl InspCtx {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InspTab {
     Pose,
+    Layers,
     Modifiers,
     Hands,
     Expressions,
@@ -51,12 +52,13 @@ pub enum InspTab {
     Scene,
 }
 
-const ALL_TABS: [InspTab; 11] = [InspTab::Pose, InspTab::Modifiers, InspTab::Hands, InspTab::Expressions, InspTab::Tools, InspTab::Placement, InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Song, InspTab::Scene];
+const ALL_TABS: [InspTab; 12] = [InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::Expressions, InspTab::Tools, InspTab::Placement, InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Song, InspTab::Scene];
 
 impl InspTab {
     pub fn key(self) -> &'static str {
         match self {
             InspTab::Pose => "pose",
+            InspTab::Layers => "layers",
             InspTab::Modifiers => "modifiers",
             InspTab::Hands => "hands",
             InspTab::Expressions => "expressions",
@@ -75,6 +77,7 @@ impl InspTab {
     pub fn name(self) -> &'static str {
         match self {
             InspTab::Pose => "Pose",
+            InspTab::Layers => "Layers",
             InspTab::Modifiers => "Modifiers",
             InspTab::Hands => "Hands",
             InspTab::Expressions => "Expressions",
@@ -91,6 +94,7 @@ impl InspTab {
         match self {
             InspTab::Tools if c == InspCtx::Camera => "bake modifiers to keys, reduce camera keys",
             InspTab::Pose => "bone values and interpolation",
+            InspTab::Layers => "motion layers: order, blend, weight, mute, solo, lock",
             InspTab::Modifiers => "Smooth, Noise and other live changes",
             InspTab::Hands => "finger curl and spread, hand shapes",
             InspTab::Expressions => "morph sliders",
@@ -106,6 +110,7 @@ impl InspTab {
     fn icon(self) -> egui::ImageSource<'static> {
         match self {
             InspTab::Pose => icons::BONE,
+            InspTab::Layers => icons::LAYER,
             InspTab::Modifiers => icons::MODIFIERS,
             InspTab::Hands => icons::HAND,
             InspTab::Expressions => icons::MORPH,
@@ -123,7 +128,7 @@ impl InspTab {
 /// The tabs a kind of selection shows, in order.
 pub fn tabs_for(c: InspCtx) -> &'static [InspTab] {
     match c {
-        InspCtx::Bone => &[InspTab::Pose, InspTab::Modifiers, InspTab::Hands, InspTab::Expressions, InspTab::Tools],
+        InspCtx::Bone => &[InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::Expressions, InspTab::Tools],
         InspCtx::Accessory => &[InspTab::Placement],
         InspCtx::Camera => &[InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Modifiers, InspTab::Tools],
         InspCtx::Song => &[InspTab::Song],
@@ -277,6 +282,7 @@ impl App {
         egui::ScrollArea::vertical().id_salt(("insp", c.key(), tab.key())).auto_shrink([false, false]).show(ui, |ui| match (c, tab, mi) {
             (InspCtx::Bone, InspTab::Pose, Some(mi)) => self.pose_tab(ui, mi),
             (InspCtx::Bone, InspTab::Modifiers, Some(mi)) => self.modifiers_section(ui, ModOwner::Model(mi)),
+            (InspCtx::Bone, InspTab::Layers, Some(mi)) => self.layers_tab(ui, mi),
             (InspCtx::Bone, InspTab::Hands, Some(mi)) => self.hands_tab(ui, mi),
             (InspCtx::Bone, InspTab::Expressions, Some(mi)) => self.morph_tab(ui, mi),
             (InspCtx::Bone, InspTab::Tools, Some(_)) => self.tools_panel(ui),
