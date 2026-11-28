@@ -468,6 +468,10 @@ pub struct App {
     pub show_physics: bool,
     /// Part selected in the physics panel: (model id, is joint, index).
     pub phys_sel: Option<(u64, bool, usize)>,
+    /// Physics parts picked in the view or list (several at once).
+    pub phys_pick: crate::physparts::PhysPick,
+    /// The physics chains of a model: (model id, chains key, chains).
+    pub phys_chains: Option<(u64, u64, std::sync::Arc<crate::physparts::Chains>)>,
     pub phys_tab: u8,
     pub phys_search: String,
     pub phys_list_joints: bool,
@@ -707,6 +711,8 @@ impl App {
             show_credits: false,
             show_physics: false,
             phys_sel: None,
+            phys_pick: Default::default(),
+            phys_chains: None,
             phys_tab: 0,
             phys_search: String::new(),
             phys_list_joints: false,

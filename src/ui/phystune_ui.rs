@@ -379,12 +379,7 @@ impl App {
             return;
         }
         // Which model
-        let cur_id = self
-            .phys_sel
-            .map(|s| s.0)
-            .filter(|id| with_phys.iter().any(|(i, _)| i == id))
-            .or_else(|| self.scene.selected.and_then(|i| self.scene.models.get(i)).map(|m| m.id).filter(|id| with_phys.iter().any(|(i, _)| i == id)))
-            .unwrap_or(with_phys[0].0);
+        let cur_id = self.phys_model().map(|i| self.scene.models[i].id).unwrap_or(with_phys[0].0);
         let Some(mi) = self.scene.model_by_id(cur_id) else { return };
         ui.horizontal(|ui| {
             ui.label("Model");
@@ -392,6 +387,9 @@ impl App {
                 for (id, name) in &with_phys {
                     if ui.selectable_label(*id == cur_id, name).clicked() {
                         self.phys_sel = Some((*id, false, usize::MAX));
+                        if let Some(i) = self.scene.model_by_id(*id) {
+                            self.scene.selected = Some(i);
+                        }
                     }
                 }
             });
@@ -483,6 +481,8 @@ impl App {
         let q = self.phys_search.trim().to_lowercase();
         let joints = self.phys_list_joints;
         let mut pick = None;
+        let scroll = std::mem::take(&mut self.phys_pick.scroll);
+        let mods = ui.input(|i| i.modifiers);
         egui::ScrollArea::vertical().id_salt("phys_parts").max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
             let m = &self.scene.models[mi];
             let d = &m.data;
@@ -491,11 +491,15 @@ impl App {
                     if !q.is_empty() && !rb.name.to_lowercase().contains(&q) {
                         continue;
                     }
-                    let sel = self.phys_sel == Some((cur_id, false, i));
+                    let sel = self.phys_pick.model == cur_id && self.phys_pick.bodies.contains(&i);
                     let tweaked = m.phys_tweaks.bodies.contains_key(&i);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("●").color(mode_color(rb.mode)).size(10.0)).on_hover_text(mode_name(rb.mode));
-                        if ui.selectable_label(sel, format!("{}{}", rb.name, if tweaked { "  •" } else { "" })).clicked() {
+                        let r = ui.selectable_label(sel, format!("{}{}", rb.name, if tweaked { "  •" } else { "" }));
+                        if scroll && self.phys_sel == Some((cur_id, false, i)) {
+                            r.scroll_to_me(Some(egui::Align::Center));
+                        }
+                        if r.clicked() {
                             pick = Some((cur_id, false, i));
                         }
                     });
@@ -505,16 +509,25 @@ impl App {
                     if !q.is_empty() && !j.name.to_lowercase().contains(&q) {
                         continue;
                     }
-                    let sel = self.phys_sel == Some((cur_id, true, i));
+                    let sel = self.phys_pick.model == cur_id && self.phys_pick.joints.contains(&i);
                     let tweaked = m.phys_tweaks.joints.contains_key(&i);
-                    if ui.selectable_label(sel, format!("{}{}", j.name, if tweaked { "  •" } else { "" })).clicked() {
+                    let r = ui.selectable_label(sel, format!("{}{}", j.name, if tweaked { "  •" } else { "" }));
+                    if scroll && self.phys_sel == Some((cur_id, true, i)) {
+                        r.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if r.clicked() {
                         pick = Some((cur_id, true, i));
                     }
                 }
             }
         });
-        if let Some(p) = pick {
-            self.phys_sel = Some(p);
+        if let Some((_, joint, i)) = pick {
+            if self.phys_pick.model != cur_id {
+                self.phys_pick = crate::physparts::PhysPick { model: cur_id, ..Default::default() };
+            }
+            self.phys_click(mi, Some((joint, i)), mods);
+            self.phys_pick.scroll = false;
+            // a joint picked in the list shows in the view even when joints are hidden
         }
         theme::hint(ui, "● physics   ● follows its bone   ● physics + bone position   • changed");
         ui.separator();

@@ -282,7 +282,12 @@ impl App {
         if tools && self.motion_path {
             self.draw_motion_path(&proj, &painter);
         }
-        if tools {
+        // with the Physics tool open, clicks pick physics parts instead of bones
+        let phys_tool = tools && !picking && self.physics_tool_open();
+        if phys_tool {
+            self.phys_view(ui, &resp, &proj, &painter);
+        }
+        if tools && !phys_tool {
             if !picking {
                 // On-mesh picking: what's under the cursor (not while orbiting, dragging the
                 // gizmo, in-betweening, or with the camera selected)
@@ -301,33 +306,46 @@ impl App {
         // green = simulated with the bone's position) and joints, with the part selected in the
         // physics panel highlighted.
         let sel = self.phys_sel;
-        if self.scene.stage.show_rigid || self.scene.stage.show_joints || sel.is_some() {
+        let tool = tools && self.physics_tool_open();
+        let pick = &self.phys_pick;
+        if self.scene.stage.show_rigid || self.scene.stage.show_joints || sel.is_some() || tool {
             for m in &self.scene.models {
                 let Some(ph) = &m.physics else { continue };
                 if !m.shown() {
                     continue;
                 }
                 let picked = sel.filter(|s| s.0 == m.id);
+                // the Physics tool's picks: bright accent; the rest dims to 30 % while
+                // something is picked; the part under the cursor in white
+                let mine = tool && pick.model == m.id;
+                let dim = mine && !pick.is_empty();
                 let line = |a: Vec3, b: Vec3, st: Stroke| {
                     if let (Some((pa, _)), Some((pb, _))) = (proj.project(m.world.transform_point3(a)), proj.project(m.world.transform_point3(b))) {
                         painter.line_segment([pa, pb], st);
                     }
                 };
                 for (i, t, shape, size, mode) in ph.debug_shapes(&m.data) {
-                    let is_sel = picked.map(|s| !s.1 && s.2 == i).unwrap_or(false);
-                    if !self.scene.stage.show_rigid && !is_sel {
+                    let hov = mine && pick.hover == Some((false, i));
+                    let is_pick = mine && pick.bodies.contains(&i);
+                    let is_sel = (picked.map(|s| !s.1 && s.2 == i).unwrap_or(false) && !tool) || is_pick || hov;
+                    if !self.scene.stage.show_rigid && !is_sel && !mine {
                         continue;
                     }
-                    let col = if is_sel {
+                    let col = if hov {
+                        Color32::WHITE
+                    } else if is_pick {
+                        theme::ACCENT
+                    } else if is_sel {
                         Color32::WHITE
                     } else {
-                        match mode {
+                        let c = match mode {
                             crate::model::RigidMode::FollowBone => Color32::from_rgba_unmultiplied(90, 200, 255, 120),
                             crate::model::RigidMode::Physics => Color32::from_rgba_unmultiplied(255, 170, 60, 140),
                             crate::model::RigidMode::PhysicsWithBonePosition => Color32::from_rgba_unmultiplied(140, 230, 120, 140),
-                        }
+                        };
+                        if dim { c.linear_multiply(0.3) } else { c }
                     };
-                    let st = Stroke::new(if is_sel { 2.0 } else { 1.0 }, col);
+                    let st = Stroke::new(if hov || is_pick { 2.2 } else if is_sel { 2.0 } else { 1.0 }, col);
                     let ring = |center: Vec3, ax: Vec3, ay: Vec3, r: f32, from: f32, to: f32| {
                         let n = 16;
                         let mut prev = None;
@@ -369,11 +387,23 @@ impl App {
                     }
                 }
                 for (ji, at, ca, cb) in ph.debug_joints() {
-                    let is_sel = picked.map(|s| s.1 && s.2 == ji).unwrap_or(false);
+                    let hov = mine && pick.hover == Some((true, ji));
+                    let is_pick = mine && pick.joints.contains(&ji);
+                    let is_sel = (picked.map(|s| s.1 && s.2 == ji).unwrap_or(false) && !tool) || is_pick || hov;
                     if !self.scene.stage.show_joints && !is_sel {
                         continue;
                     }
-                    let col = if is_sel { Color32::WHITE } else { Color32::from_rgba_unmultiplied(255, 90, 200, 170) };
+                    let col = if hov {
+                        Color32::WHITE
+                    } else if is_pick {
+                        theme::ACCENT
+                    } else if is_sel {
+                        Color32::WHITE
+                    } else if dim {
+                        Color32::from_rgba_unmultiplied(255, 90, 200, 170).linear_multiply(0.3)
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 90, 200, 170)
+                    };
                     let st = Stroke::new(if is_sel { 2.0 } else { 1.0 }, col);
                     line(ca, at, st);
                     line(at, cb, st);
