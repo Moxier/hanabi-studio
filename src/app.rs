@@ -375,6 +375,12 @@ pub struct App {
     /// The frame the panels show key state for: the playhead when it's still, frozen at the
     /// start frame while playing (so "keyed" labels and buttons don't flicker).
     pub key_ui_frame: u32,
+    /// How clicks in the view select bones (dots, surface or both).
+    pub select_method: crate::meshpick::SelectMethod,
+    /// On-mesh picking: requests in flight and the last answer.
+    pub mesh_pick: crate::meshpick::MeshPick,
+    /// The hovered bone's surface tint for the next picture: (model id, bone, bone mask).
+    pub mesh_tint: Option<(u64, usize, Vec<u32>)>,
     /// Reduce keys / Bake: the allowed difference, and the background key count.
     pub reduce_tol: crate::keyfit::Tolerance,
     pub reduce_preview: Option<crate::ui::modifiers_ui::ReducePreview>,
@@ -738,6 +744,9 @@ impl App {
             lock_rev: 0,
             layers_seen: None,
             key_ui_frame: 0,
+            select_method: Default::default(),
+            mesh_pick: Default::default(),
+            mesh_tint: None,
             reduce_tol: Default::default(),
             reduce_preview: None,
             vmd_ask: None,
@@ -1831,6 +1840,7 @@ impl App {
             show_floor: self.scene.stage.show_floor,
             slot: 0,
             proj: self.view_proj,
+            pick_tint: self.mesh_tint.as_ref().map(|t| (t.0, t.2.as_slice())),
             ghosts: if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts },
         };
         let tex = r.render(&gl, &fp);
@@ -1868,6 +1878,7 @@ impl App {
             slot: 1,
             proj: None,
             ghosts: &[],
+            pick_tint: None,
         };
         r.render(gl, &fp);
         for m in &mut self.scene.models {

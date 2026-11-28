@@ -2,6 +2,7 @@
 //! the effect-node post chain and the final colour grade. OpenGL 3.3 through glow.
 
 pub mod gl;
+pub mod pick;
 pub mod shaders;
 
 use crate::effects::{EffectGraph, MatPreset, Node, NodeKind, ParticleInstance, ParticleSim, SCENE};
@@ -95,6 +96,8 @@ pub struct FrameParams<'a> {
     pub proj: Option<Mat4>,
     /// Onion-skin ghosts (viewport only).
     pub ghosts: &'a [Ghost],
+    /// On-mesh picking: tint this model's surface driven by the masked bones (viewport only).
+    pub pick_tint: Option<(u64, &'a [u32])>,
 }
 
 /// A see-through copy of a model in another pose (onion skin).
@@ -174,6 +177,9 @@ pub struct Renderer {
     model_style: HashMap<u64, i32>,
     lum_prog: Program,
     adapt_prog: Program,
+    /// On-mesh bone picking (made on first use).
+    picker: Option<pick::Picker>,
+    picker_failed: bool,
 }
 
 fn toon_row(i: usize) -> [u8; 256 * 4] {
@@ -368,6 +374,8 @@ impl Renderer {
                 model_style: HashMap::new(),
                 lum_prog,
                 adapt_prog,
+                picker: None,
+                picker_failed: false,
             })
         }
     }
@@ -1405,6 +1413,13 @@ impl Renderer {
         }
         // models
         self.draw_models(gl, scene, &view, &proj, &light_vp, eye, vp_size, 0, None, &style, scene.stage.self_shadow);
+        if let (0, Some((id, mask))) = (fp.slot, fp.pick_tint) {
+            if let Some(m) = scene.models.iter().find(|m| m.id == id && m.shown()) {
+                let a = crate::ui::theme::ACCENT;
+                let col = Vec4::new(a.r() as f32 / 255.0, a.g() as f32 / 255.0, a.b() as f32 / 255.0, 0.32);
+                self.draw_pick_tint(gl, m, mask, &view, &proj, col);
+            }
+        }
         unsafe {
             gl.enable(glow::BLEND);
             gl.disable_draw_buffer(glow::BLEND, 1);

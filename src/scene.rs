@@ -1344,7 +1344,7 @@ impl Scene {
 }
 
 /// Bones moved by physics (not just following their bone).
-fn physics_bone_flags(data: &ModelData) -> Vec<bool> {
+pub fn physics_bone_flags(data: &ModelData) -> Vec<bool> {
     let mut v = vec![false; data.bones.len()];
     for rb in &data.rigid_bodies {
         if rb.mode != crate::model::RigidMode::FollowBone && rb.bone >= 0 && (rb.bone as usize) < v.len() {
