@@ -1416,7 +1416,7 @@ impl Renderer {
         if let (0, Some((id, mask))) = (fp.slot, fp.pick_tint) {
             if let Some(m) = scene.models.iter().find(|m| m.id == id && m.shown()) {
                 let a = crate::ui::theme::ACCENT;
-                let col = Vec4::new(a.r() as f32 / 255.0, a.g() as f32 / 255.0, a.b() as f32 / 255.0, 0.32);
+                let col = Vec4::new(a.r() as f32 / 255.0, a.g() as f32 / 255.0, a.b() as f32 / 255.0, 0.42);
                 self.draw_pick_tint(gl, m, mask, &view, &proj, col);
             }
         }

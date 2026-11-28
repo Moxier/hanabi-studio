@@ -140,7 +140,8 @@ impl<'a> PickRig<'a> {
                 return Some(i);
             }
             // a helper that copies another bone (足D, 腕捩1…) belongs to that bone
-            if (d_copy || !self.posable(i)) && copies {
+            // (only a full copy: 肩C copies 肩P backwards, its real place is under 肩)
+            if (d_copy || !self.posable(i)) && copies && b.append_ratio >= 0.99 {
                 i = ap as usize;
                 continue;
             }

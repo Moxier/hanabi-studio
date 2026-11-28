@@ -78,6 +78,10 @@ pub struct Preferences {
     pub pan_speed: f32,
     pub zoom_speed: f32,
     pub invert_zoom: bool,
+    /// How clicks in the view select bones when the app starts (dots, surface or both).
+    pub select_method_default: crate::meshpick::SelectMethod,
+    /// A click on the lower leg or foot selects the leg's IK bone (when IK drives the leg).
+    pub feet_pick_ik: bool,
     // ── Rendering
     /// ffmpeg picked by hand (None = look for it automatically).
     pub ffmpeg_path: Option<PathBuf>,
@@ -110,6 +114,8 @@ impl Default for Preferences {
             pan_speed: 1.0,
             zoom_speed: 1.0,
             invert_zoom: false,
+            select_method_default: crate::meshpick::SelectMethod::Both,
+            feet_pick_ik: true,
             ffmpeg_path: None,
             render_folder: None,
             mcp_enabled: true,

@@ -42,6 +42,7 @@ pub mod inspector;
 pub mod layers_ui;
 pub mod lights;
 pub mod materials;
+pub mod meshpick_ui;
 pub mod modifiers_ui;
 pub mod nodes;
 pub mod outliner;

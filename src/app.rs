@@ -145,6 +145,9 @@ pub struct TimelineState {
     /// Layers: other layers' keys shown in the timeline, the layer being renamed.
     pub show_other_layers: bool,
     pub layer_rename: Option<(usize, String)>,
+    /// A bone picked in the view: (model id, bone, scroll to it once). Its row shows whatever
+    /// Show → Tracks says, while it stays selected.
+    pub reveal: Option<(u64, usize, bool)>,
     pub px_per_frame: f32,
     pub scroll: f32,
     pub collapsed: std::collections::HashSet<String>,
@@ -202,6 +205,7 @@ impl Default for TimelineState {
         Self {
             show_other_layers: false,
             layer_rename: None,
+            reveal: None,
             px_per_frame: 6.0,
             scroll: 0.0,
             collapsed: Default::default(),
@@ -472,6 +476,8 @@ pub struct App {
     pub quit_at: Option<Instant>,
     pub layout_width: Option<f32>,
     pub test_input: Vec<(u64, egui::Event)>,
+    /// Frame of the last scripted input (the screenshot waits for it).
+    pub test_input_end: u64,
     /// How the last video / image-sequence render ended (kept so it can't be missed).
     pub last_render: Option<Result<String, String>>,
     pub phys_undo: Vec<crate::ui::phystune_ui::PhysState>,
@@ -708,6 +714,7 @@ impl App {
             last_render: None,
             layout_width: args.layout_width,
             test_input: args.test_input.as_deref().map(parse_test_input).unwrap_or_default(),
+            test_input_end: args.test_input.as_deref().map(parse_test_input).and_then(|v| v.iter().map(|e| e.0).max()).unwrap_or(0),
             quit_at: args.quit_after.map(|s| Instant::now() + std::time::Duration::from_secs_f32(s)),
             phys_undo: Vec::new(),
             phys_redo: Vec::new(),
@@ -1079,6 +1086,8 @@ impl App {
                 FrameMode::Guide => 1,
                 FrameMode::Only => 2,
             },
+            select_method: Some(self.select_method.index() as u8),
+            select_method_pref: Some(self.prefs.select_method_default.index() as u8),
             show_bones: st.show_bones,
             show_rigid: st.show_rigid,
             show_joints: st.show_joints,
@@ -1129,6 +1138,12 @@ impl App {
             0 => FrameMode::Full,
             2 => FrameMode::Only,
             _ => FrameMode::Guide,
+        };
+        // the toolbar's last choice, unless the Preferences default changed since
+        let pref = self.prefs.select_method_default;
+        self.select_method = match (u.select_method, u.select_method_pref) {
+            (Some(m), Some(p)) if p as usize == pref.index() => crate::meshpick::SelectMethod::from_index(m as usize),
+            _ => pref,
         };
         self.tl.px_per_frame = u.tl_zoom;
         self.tl.show_mode = if u.tl_show_everything { ShowMode::Everything } else { ShowMode::Follow };
@@ -2080,6 +2095,15 @@ impl App {
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
                 Key::K => self.auto_key = !self.auto_key,
+                Key::Q if !cmd && !m.alt && self.ws == Workspace::Animation => {
+                    self.select_method = self.select_method.next();
+                    self.mesh_tint = None;
+                    self.set_status(match self.select_method {
+                        crate::meshpick::SelectMethod::Bones => "Select by bones: click the bone dots",
+                        crate::meshpick::SelectMethod::Mesh => "Select by mesh: click the model's surface",
+                        crate::meshpick::SelectMethod::Both => "Select by bones and mesh: a dot wins, anywhere else on the model picks its bone",
+                    });
+                }
                 Key::P if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.motion_path = !self.motion_path;
                     self.set_status(if self.motion_path { "Motion path on: the selected bone's path over the play range" } else { "Motion path off" });
@@ -2627,10 +2651,11 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// `--screenshot`: after about 120 frames, save the window and quit.
+    /// `--screenshot`: after about 120 frames (and the scripted input), save the window and quit.
     pub fn screenshot_tick(&mut self, ctx: &egui::Context) {
         if let Some(s) = self.screenshot.as_mut() {
-            if !s.requested && self.frame_count >= 120 {
+            // (after the last scripted input of --test-input, too)
+            if !s.requested && self.frame_count >= 120.max(self.test_input_end + 10) {
                 s.requested = true;
                 s.requested_at = Some(Instant::now());
                 let path = s.path.clone();
@@ -2705,6 +2730,8 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("↑ / ↓", "Next / previous key of the selected bone"),
     ("Enter", "Register a key for the selected bone or morph"),
     ("R / T", "Rotate / move gizmo"),
+    ("Q", "Selection method: bones / mesh / both (click the model's surface to pick its bone)"),
+    ("Alt + click (view)", "Select the parent bone (again: one more step up)"),
     ("Ctrl/Shift + click", "Select several bones (view or list)"),
     ("A / Alt+A / Ctrl+I", "Select all / none / invert bones"),
     ("Alt+R / Alt+G", "Reset rotation / position of the selected bones"),

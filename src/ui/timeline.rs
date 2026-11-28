@@ -294,7 +294,8 @@ impl App {
                             if !self.scene.stage.show_physics_bones && m.physics_bones.get(i).copied().unwrap_or(false) && !m.motion.bones.contains_key(&b.name) {
                                 return None;
                             }
-                            if !always(&gkey) && !self.track_passes(keyed, self.is_bone_selected(mi, i)) {
+                            let revealed = self.tl.reveal.is_some_and(|r| r.0 == m.id && r.1 == i) && self.is_bone_selected(mi, i);
+                            if !always(&gkey) && !revealed && !self.track_passes(keyed, self.is_bone_selected(mi, i)) {
                                 return None;
                             }
                             Some((TrackId::Bone(b.name.clone()), b.name.clone()))
@@ -684,6 +685,13 @@ impl App {
             }
             for (ri, row) in rows.iter().enumerate() {
                 let (rect, resp) = ui.allocate_exact_size(vec2(full.width(), ROW_H), Sense::click_and_drag());
+                // a bone just picked in the view: bring its row into sight once
+                if let (Some((id, b, true)), Row::Track { id: TrackId::Bone(n), .. }) = (self.tl.reveal, row) {
+                    if self.scene.models.iter().any(|m| m.id == id && m.data.bones.get(b).is_some_and(|x| &x.name == n)) {
+                        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                        self.tl.reveal = Some((id, b, false));
+                    }
+                }
                 let p = ui.painter_at(rect);
                 let is_group = matches!(row, Row::Group { .. });
                 let bg = if is_group { theme::BG3 } else if ri % 2 == 0 { theme::BG1 } else { theme::BG2 };

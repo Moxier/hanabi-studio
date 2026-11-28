@@ -126,6 +126,8 @@ impl App {
             }
         }
         let resp = ui.interact(rect, ui.scope_id().with("viewport"), Sense::click_and_drag());
+        // the hover tint drawn in this picture; set again below while the cursor stays on it
+        let old_tint = self.mesh_tint.take();
         // In-between: hold B and drag left / right (the selected bones, keyed at the playhead)
         let b_down = tools && ui.input(|i| i.key_down(egui::Key::B)) && !ui.ctx().egui_wants_keyboard_input();
         match (b_down, self.tween_drag) {
@@ -282,7 +284,17 @@ impl App {
         }
         if tools {
             if !picking {
-                self.gizmo_and_bones(ui, &resp, &proj, &painter, rect);
+                // On-mesh picking: what's under the cursor (not while orbiting, dragging the
+                // gizmo, in-betweening, or with the camera selected)
+                // (with Alt the gizmo is inert: Alt+click picks the parent bone even over a handle)
+                let busy = b_down || self.gizmo_drag.is_some() || (self.gizmo_hover.is_some() && !alt) || resp.dragged() || self.sel_camera;
+                let mesh = if self.select_method.mesh() && !busy && (resp.hovered() || resp.clicked()) {
+                    let p = if resp.clicked() { resp.interact_pointer_pos() } else { ui.input(|i| i.pointer.hover_pos()) };
+                    self.mesh_pick_frame(frame, rect, ppp, proj.vp, p, resp.clicked())
+                } else {
+                    None
+                };
+                self.gizmo_and_bones(ui, &resp, &proj, &painter, rect, mesh, old_tint);
             }
         }
         // Physics wireframes: rigid bodies (orange = simulated, blue = following a bone,
@@ -414,7 +426,7 @@ impl App {
         }
     }
 
-    fn gizmo_and_bones(&mut self, ui: &mut egui::Ui, resp: &egui::Response, proj: &Projector, painter: &egui::Painter, rect: Rect) {
+    fn gizmo_and_bones(&mut self, ui: &mut egui::Ui, resp: &egui::Response, proj: &Projector, painter: &egui::Painter, rect: Rect, mesh: Option<usize>, old_tint: Option<(u64, usize, Vec<u32>)>) {
         // Working on the camera: the model's bones stay out of the way.
         if self.sel_camera {
             return;
@@ -443,7 +455,7 @@ impl App {
                 if !b.visible || !b.operable || hidden(i) {
                     continue;
                 }
-                if let (Some(sp), Some(mp)) = (screen[i], pointer) {
+                if let (Some(sp), Some(mp)) = (screen[i], pointer.filter(|_| self.select_method.dots())) {
                     let d = (sp - mp).length();
                     if d < best && rect.contains(mp) {
                         best = d;
@@ -495,19 +507,30 @@ impl App {
         }
 
         // Gizmo
-        let Some(bi) = self.sel_bone.filter(|&b| b < nb) else {
+        // a dot under the cursor wins over the surface
+        let mesh = mesh.filter(|_| hover_bone.is_none());
+        // no gizmo to draw: a click (or hover) just picks
+        let plain = |a: &mut App, old_tint| {
             if resp.clicked() {
-                if let Some(h) = hover_bone {
+                if let Some(h) = hover_bone.or(mesh) {
                     let mods = ui.input(|i| i.modifiers);
-                    self.click_bone(h, mods);
+                    a.pick_click(h, mods);
                 }
+            } else if !resp.dragged() {
+                a.mesh_hover_feedback(painter, mesh, pointer, old_tint);
             }
+        };
+        let Some(bi) = self.sel_bone.filter(|&b| b < nb) else {
+            plain(self, old_tint);
             return;
         };
         let b = &model.data.bones[bi];
         let world = model.bone_world(bi);
         let center = world.w_axis.truncate();
-        let Some((cs, depth)) = proj.project(center) else { return };
+        let Some((cs, depth)) = proj.project(center) else {
+            plain(self, old_tint);
+            return;
+        };
         // World units per screen pixel at the bone, measured through the actual projection.
         let cam_right = self.scene.camera.view().inverse().transform_vector3(Vec3::X).normalize_or(Vec3::X);
         let units_px = match proj.project(center + cam_right) {
@@ -530,6 +553,7 @@ impl App {
         } else if b.movable {
             GizmoMode::Move
         } else {
+            plain(self, old_tint);
             return;
         };
         let radius_px = 64.0;
@@ -656,11 +680,14 @@ impl App {
                 self.register_selected();
             }
         }
-        if resp.clicked() && hover_axis.is_none() {
-            if let Some(h) = hover_bone {
+        let alt_click = ui.input(|i| i.modifiers.alt);
+        if resp.clicked() && (hover_axis.is_none() || alt_click) {
+            if let Some(h) = hover_bone.or(mesh) {
                 let mods = ui.input(|i| i.modifiers);
-                self.click_bone(h, mods);
+                self.pick_click(h, mods);
             }
+        } else if hover_axis.is_none() && self.gizmo_drag.is_none() && !resp.dragged() {
+            self.mesh_hover_feedback(painter, mesh, pointer, old_tint);
         }
         let _ = RichText::new("");
     }

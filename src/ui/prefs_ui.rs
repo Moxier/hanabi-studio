@@ -15,7 +15,7 @@ const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
     &["UI scale", "Show hints"],
     &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead", "Key rings while playing"],
-    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom"],
+    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Default selection method", "Feet pick IK"],
     &["ffmpeg location", "Render folder for new projects"],
     &["AI connection (MCP)", "MCP port", "Show timings", "Config folder", "Export / import"],
     &[],
@@ -133,6 +133,8 @@ impl App {
                 p.pan_speed = d.pan_speed;
                 p.zoom_speed = d.zoom_speed;
                 p.invert_zoom = d.invert_zoom;
+                p.select_method_default = d.select_method_default;
+                p.feet_pick_ik = d.feet_pick_ik;
             }
             4 => {
                 p.ffmpeg_path = d.ffmpeg_path;
@@ -332,6 +334,32 @@ impl App {
                             self.prefs.invert_zoom = v;
                         }
                         ui.checkbox(&mut self.prefs.invert_zoom, "wheel up moves away").on_hover_text("Turn the mouse wheel the other way round");
+                    });
+                }
+                if show("Default selection method") {
+                    ui.horizontal(|ui| {
+                        use crate::meshpick::SelectMethod;
+                        if theme::reset_name(ui, "Default selection method", NAME_W, self.prefs.select_method_default != d.select_method_default, d.select_method_default.label()) {
+                            self.prefs.select_method_default = d.select_method_default;
+                            self.select_method = d.select_method_default;
+                        }
+                        for (v, tip) in [
+                            (SelectMethod::Bones, "Only the bone dots select (classic)"),
+                            (SelectMethod::Mesh, "Click the model's surface to select the bone that moves it; the dots are for show"),
+                            (SelectMethod::Both, "A bone dot under the cursor wins; anywhere else on the model picks by surface"),
+                        ] {
+                            if ui.selectable_value(&mut self.prefs.select_method_default, v, v.label()).on_hover_text(format!("{tip} · what the app starts with (the toolbar, or Q, changes it for now)")).clicked() {
+                                self.select_method = v;
+                            }
+                        }
+                    });
+                }
+                if show("Feet pick IK") {
+                    ui.horizontal(|ui| {
+                        if let Some(v) = theme::value_label(ui, "Feet pick IK", NAME_W, self.prefs.feet_pick_ik, d.feet_pick_ik) {
+                            self.prefs.feet_pick_ik = v;
+                        }
+                        ui.checkbox(&mut self.prefs.feet_pick_ik, "lower leg and foot select the leg IK").on_hover_text("Clicking the shin or the foot on the model selects 足ＩＫ when IK drives the leg");
                     });
                 }
             }

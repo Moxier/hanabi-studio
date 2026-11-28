@@ -288,6 +288,19 @@ impl App {
                     _ => {}
                 }
                 icons::icon_toggle(ui, &mut self.gizmo_local, icons::LOCAL_AXES, "Local axes: the gizmo follows the bone's own axes");
+                // Selection method: bone dots, the model's surface, or both
+                {
+                    use crate::meshpick::SelectMethod;
+                    let items = [
+                        (icons::PICK_BONES, "Select by bones: only the bone dots are clickable · Q cycles"),
+                        (icons::PICK_MESH, "Select by mesh: click the model's surface to pick the bone that moves it · Q cycles"),
+                        (icons::PICK_BOTH, "Select by both: a bone dot wins, anywhere else on the model picks by surface · Q cycles"),
+                    ];
+                    if let Some(i) = icons::segmented(ui, &items, self.select_method.index()) {
+                        self.select_method = SelectMethod::from_index(i);
+                        self.mesh_tint = None;
+                    }
+                }
                 theme::toolbar_sep(ui);
                 // Keying: a record-style red dot while auto-key is on
                 {

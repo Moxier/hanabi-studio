@@ -27,6 +27,10 @@ pub struct UiState {
     pub motion_path: bool,
     /// 0 full view, 1 render area guide, 2 render area only.
     pub frame_mode: u8,
+    /// The toolbar's selection method (0 bones, 1 mesh, 2 both) and the Preferences default
+    /// when it was saved (a changed default wins at the next start).
+    pub select_method: Option<u8>,
+    pub select_method_pref: Option<u8>,
     // Display toggles
     pub show_bones: bool,
     pub show_rigid: bool,
@@ -76,6 +80,8 @@ impl Default for UiState {
             onion: false,
             motion_path: false,
             frame_mode: 1,
+            select_method: None,
+            select_method_pref: None,
             show_bones: true,
             show_rigid: false,
             show_joints: false,
