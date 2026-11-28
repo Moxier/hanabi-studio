@@ -121,16 +121,18 @@ impl App {
                 ui.set_width(ui.available_width());
                 let fist_now = (1..5).filter(|&f| main.has(f)).map(|f| cur.curl[f]).sum::<f32>() / (1..5).filter(|&f| main.has(f)).count().max(1) as f32;
                 let mut fist = fist_now * 100.0;
+                // names on the left like the other tabs, never "changed" pink (finger values
+                // are hardly ever 0); a double-click still resets
                 ui.horizontal(|ui| {
+                    if theme::reset_name(ui, "Fist", theme::LABEL_COL, false, "0 % (open)") {
+                        pose = HandPose::fist(0.0);
+                        changed = true;
+                        begin = true;
+                    }
                     let resp = ui.add(egui::Slider::new(&mut fist, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Close the whole hand");
                     track(resp.clone(), &mut changed, &mut begin);
                     if resp.changed() {
                         pose = HandPose { spread: pose.spread, ..HandPose::fist(fist / 100.0) };
-                    }
-                    if let Some(v) = theme::value_label(ui, "Fist", 0.0, fist, 0.0) {
-                        pose = HandPose::fist(v / 100.0);
-                        changed = true;
-                        begin = true;
                     }
                 });
                 ui.separator();
@@ -141,41 +143,41 @@ impl App {
                     ui.label(RichText::new(FINGERS[f]).size(11.5).strong());
                     ui.horizontal(|ui| {
                         let mut c = pose.curl[f] * 100.0;
+                        if theme::reset_name(ui, "Curl", theme::LABEL_COL, false, "0 %") {
+                            pose.curl[f] = 0.0;
+                            changed = true;
+                            begin = true;
+                        }
                         let resp = ui.add(egui::Slider::new(&mut c, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bend the finger (spread over its three joints)");
                         track(resp.clone(), &mut changed, &mut begin);
                         if resp.changed() {
                             pose.curl[f] = c / 100.0;
                         }
-                        if let Some(v) = theme::value_label(ui, "Curl", 0.0, c, 0.0) {
-                            pose.curl[f] = v / 100.0;
-                            changed = true;
-                            begin = true;
-                        }
                     });
                     ui.horizontal(|ui| {
                         if f == 0 {
                             let mut a = pose.across * 100.0;
+                            if theme::reset_name(ui, "Across palm", theme::LABEL_COL, false, "0 %") {
+                                pose.across = 0.0;
+                                changed = true;
+                                begin = true;
+                            }
                             let resp = ui.add(egui::Slider::new(&mut a, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bring the thumb over the palm");
                             track(resp.clone(), &mut changed, &mut begin);
                             if resp.changed() {
                                 pose.across = a / 100.0;
                             }
-                            if let Some(v) = theme::value_label(ui, "Across palm", 0.0, a, 0.0) {
-                                pose.across = v / 100.0;
+                        } else {
+                            let mut s = pose.spread[f] * 100.0;
+                            if theme::reset_name(ui, "Spread", theme::LABEL_COL, false, "0 %") {
+                                pose.spread[f] = 0.0;
                                 changed = true;
                                 begin = true;
                             }
-                        } else {
-                            let mut s = pose.spread[f] * 100.0;
                             let resp = ui.add(egui::Slider::new(&mut s, -100.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Fan the finger away from (+) or toward (−) the middle finger");
                             track(resp.clone(), &mut changed, &mut begin);
                             if resp.changed() {
                                 pose.spread[f] = s / 100.0;
-                            }
-                            if let Some(v) = theme::value_label(ui, "Spread", 0.0, s, 0.0) {
-                                pose.spread[f] = v / 100.0;
-                                changed = true;
-                                begin = true;
                             }
                         }
                     });
