@@ -228,6 +228,48 @@ impl App {
                 }
             }
         }
+        // interpolation handles of the key the panel's Interpolation shows (curve_bone_key, so both
+        // edit the same key): X / Y / Z move use their own curves, rotation one curve
+        // (bone name, curve index, second handle?, screen point, channel, f0, f1, v0, v1, lane)
+        let mut bhandles: Vec<(String, usize, bool, Pos2, usize, f32, f32, f32, f32, (f32, f32, f32, f32))> = Vec::new();
+        if let Some((bname, kf)) = self.sel_bone.and_then(|b| self.curve_bone_key(mi, b)) {
+            let keys = self.scene.models[mi].motion.bones.get(&bname).cloned().unwrap_or_default();
+            if let Some(i) = keys.iter().position(|k| k.frame == kf).filter(|&i| i > 0) {
+                let (ka, kb) = (&keys[i - 1], &keys[i]);
+                let (va, mut vb) = (values(ka.pos, ka.rot), values(kb.pos, kb.rot));
+                for c in 0..3 {
+                    while vb[c] - va[c] > 180.0 {
+                        vb[c] -= 360.0;
+                    }
+                    while vb[c] - va[c] < -180.0 {
+                        vb[c] += 360.0;
+                    }
+                }
+                let (f0, f1) = (ka.frame as f32, kb.frame as f32);
+                for l in &lanes {
+                    let chs = if l.rot { 0..3 } else { 3..6 };
+                    for c in chs.filter(|&c| self.tl.curve_ch[c]) {
+                        let (v0, v1) = (va[c], vb[c]);
+                        if (v1 - v0).abs() < 1e-5 {
+                            continue;
+                        }
+                        let ci = if c < 3 { 3 } else { c - 3 };
+                        let cv = kb.curves[ci];
+                        let at = |x: u8, y: u8| pos2(fx(f0 + x as f32 / 127.0 * (f1 - f0)), l.y(v0 + y as f32 / 127.0 * (v1 - v0)));
+                        let (h1, h2) = (at(cv.x1, cv.y1), at(cv.x2, cv.y2));
+                        let (p0, p1) = (pos2(fx(f0), l.y(v0)), pos2(fx(f1), l.y(v1)));
+                        pp.line_segment([p0, h1], Stroke::new(1.0, ch_color(c).linear_multiply(0.6)));
+                        pp.line_segment([p1, h2], Stroke::new(1.0, ch_color(c).linear_multiply(0.6)));
+                        pp.rect_filled(Rect::from_center_size(h1, vec2(7.0, 7.0)), 1.5, theme::ACCENT);
+                        pp.rect_filled(Rect::from_center_size(h2, vec2(7.0, 7.0)), 1.5, theme::ACCENT2);
+                        let geo = (l.rect.shrink2(vec2(0.0, 6.0)).bottom(), l.rect.height() - 12.0, l.lo, l.hi);
+                        bhandles.push((bname.clone(), ci, false, h1, c, f0, f1, v0, v1, geo));
+                        bhandles.push((bname.clone(), ci, true, h2, c, f0, f1, v0, v1, geo));
+                    }
+                }
+            }
+        }
+        let near_bhandle = |mp: Pos2| bhandles.iter().filter(|h| (h.3 - mp).length() < 7.0).min_by(|a, b| (a.3 - mp).length().total_cmp(&(b.3 - mp).length())).cloned();
         // the dragged key shows at its new frame
         let drag_view = self.tl.curve_drag.as_ref().map(|d| (d.bone.clone(), d.orig.frame, d.df));
         let hover = pointer.filter(|p| plot.contains(*p)).and_then(|mp| {
@@ -257,7 +299,11 @@ impl App {
 
         // ── interaction
         let resp = ui.interact(plot, ui.scope_id().with("curves_plot"), Sense::click_and_drag());
-        if let Some(h) = &hover {
+        let hover_bh = pointer.filter(|p| plot.contains(*p)).and_then(|mp| near_bhandle(mp));
+        if let Some(h) = &hover_bh {
+            let what = ["X move", "Y move", "Z move", "Rotation"][h.1];
+            resp.clone().on_hover_text(format!("{} · {what} curve, handle {}: drag to shape how it eases into this key", h.0, if h.2 { 2 } else { 1 }));
+        } else if let Some(h) = &hover {
             resp.clone().on_hover_text(format!("{} · {} · frame {}", h.0, CH_NAMES[h.2], h.1));
         } else {
             resp.clone().on_hover_text("Drag a key: sideways = frame, up/down = value · Shift: no snapping");
@@ -291,6 +337,15 @@ impl App {
             }
         }
         if resp.drag_started_by(egui::PointerButton::Primary) {
+            if let Some((bname, ci, second, _, _, f0, f1, v0, v1, geo)) = ui.input(|i| i.pointer.press_origin()).and_then(|mp| near_bhandle(mp)) {
+                // a handle: the panel follows (this key, this curve)
+                self.tl.bone_handle = Some((bname.clone(), HandleDrag { frame: f1 as u32, curve: ci, second, f0, f1, v0, v1, lane: geo, checkpointed: false }));
+                self.active_key = Some((TrackId::Bone(bname), f1 as u32));
+                self.bone_curve_ch = ci;
+                self.tl.curve_frozen = Some(lanes.iter().map(|l| (l.lo, l.hi)).collect());
+            }
+        }
+        if resp.drag_started_by(egui::PointerButton::Primary) && self.tl.bone_handle.is_none() {
             let origin = ui.input(|i| i.pointer.press_origin());
             let hit = origin.and_then(|mp| key_pts.iter().filter(|k| (k.3 - mp).length() < 7.0).min_by(|a, b| (a.3 - mp).length().total_cmp(&(b.3 - mp).length())).cloned());
             match (hit, origin) {
@@ -337,11 +392,46 @@ impl App {
                     }
                 }
                 self.apply_curve_drag(mi, false);
+                if let Some((bname, h)) = self.tl.bone_handle.as_ref() {
+                    let (bottom, height, lo, hi) = h.lane;
+                    let value = lo + (bottom - mp.y) / height.max(1.0) * (hi - lo);
+                    let x = ((xf(mp.x) - h.f0) / (h.f1 - h.f0).max(1e-3)).clamp(0.0, 1.0);
+                    let y = ((value - h.v0) / (h.v1 - h.v0)).clamp(0.0, 1.0);
+                    let (xv, yv) = ((x * 127.0).round() as u8, (y * 127.0).round() as u8);
+                    let (bname, frame, ci, second, ck) = (bname.clone(), h.frame, h.curve, h.second, h.checkpointed);
+                    if !ck {
+                        self.checkpoint();
+                        if let Some((_, h)) = self.tl.bone_handle.as_mut() {
+                            h.checkpointed = true;
+                        }
+                    }
+                    // "Same curve for move & rotate": all four curves get the handle
+                    let linked = self.prefs.same_curve_move_rotate;
+                    if let Some(k) = self.scene.models[mi].motion.bones.get_mut(&bname).and_then(|v| v.iter_mut().find(|k| k.frame == frame)) {
+                        let which: Vec<usize> = if linked { (0..4).collect() } else { vec![ci] };
+                        for i in which {
+                            let cv = &mut k.curves[i];
+                            if second {
+                                cv.x2 = xv;
+                                cv.y2 = yv;
+                            } else {
+                                cv.x1 = xv;
+                                cv.y1 = yv;
+                            }
+                        }
+                    }
+                    ui.ctx().request_repaint();
+                }
             }
         }
         if resp.drag_stopped() {
             self.tl.curve_scrub = false;
             self.tl.snap_line = None;
+            if let Some((bname, h)) = self.tl.bone_handle.take() {
+                if h.checkpointed {
+                    self.set_status(format!("{bname}: {} curve into frame {} changed", ["X move", "Y move", "Z move", "Rotation"][h.curve], h.frame));
+                }
+            }
             self.apply_curve_drag(mi, true);
             self.tl.curve_drag = None;
             self.tl.curve_frozen = None;
@@ -523,8 +613,9 @@ impl App {
                 key_pts.push((*f, c, pos2(fx(*f as f32), l.y(v[c]))));
             }
         }
-        // handles of the curve into the selected key (one key: the first selected camera key)
-        let sel_frame = self.sel_keys.iter().find(|k| k.0 == TrackId::Camera).map(|k| k.1);
+        // handles of the curve into the key the right panel's Camera interpolation shows (the same
+        // choice, so both always edit one key)
+        let sel_frame = self.curve_camera_key();
         // (curve index, second handle?, screen point, channel, segment f0 f1 v0 v1)
         let mut handles: Vec<(usize, bool, Pos2, usize, f32, f32, f32, f32)> = Vec::new();
         if let Some(sf) = sel_frame {
@@ -631,6 +722,9 @@ impl App {
                 if let Some((ci, second, _, c, f0, f1, v0, v1)) = near_handle(mp) {
                     let l = lane_of(c).map(|l| (l.rect.shrink2(vec2(0.0, 6.0)).bottom(), l.rect.height() - 12.0, l.lo, l.hi)).unwrap_or((0.0, 1.0, 0.0, 1.0));
                     self.tl.cam_handle = Some(HandleDrag { frame: f1 as u32, curve: ci, second, f0, f1, v0, v1, lane: l, checkpointed: false });
+                    // the panel follows: this key, and the dragged curve's channel
+                    self.active_key = Some((TrackId::Camera, f1 as u32));
+                    self.camera_curve_ch = ci;
                     self.tl.curve_frozen = Some(lanes.iter().map(|(_, l)| (l.lo, l.hi)).collect());
                 } else if let Some((f, c, _)) = near_key(mp) {
                     let lane = lane_of(c);
@@ -668,16 +762,22 @@ impl App {
                             h.checkpointed = true;
                         }
                     }
+                    let linked = self.camera_curves_linked;
                     if let Some(k) = self.scene.camera_motion.camera.iter_mut().find(|k| k.frame == frame) {
-                        let cv = &mut k.curves[ci];
-                        if second {
-                            cv.x2 = xv;
-                            cv.y2 = yv;
-                        } else {
-                            cv.x1 = xv;
-                            cv.y1 = yv;
+                        // "Same curve for all" in the panel: every channel gets the handle
+                        let which: Vec<usize> = if linked { (0..6).collect() } else { vec![ci] };
+                        for i in which {
+                            let cv = &mut k.curves[i];
+                            if second {
+                                cv.x2 = xv;
+                                cv.y2 = yv;
+                            } else {
+                                cv.x1 = xv;
+                                cv.y1 = yv;
+                            }
                         }
                     }
+                    ui.ctx().request_repaint();
                 }
                 self.apply_cam_drag(false);
             }

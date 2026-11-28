@@ -193,6 +193,8 @@ pub struct TimelineState {
     pub cam_ch: [bool; 8],
     pub cam_drag: Option<CamDrag>,
     pub cam_handle: Option<HandleDrag>,
+    /// A bone key's curve handle being dragged in the Graph Editor (bone name, drag).
+    pub bone_handle: Option<(String, HandleDrag)>,
 }
 
 impl Default for TimelineState {
@@ -233,6 +235,7 @@ impl Default for TimelineState {
             cam_ch: [true; 8],
             cam_drag: None,
             cam_handle: None,
+            bone_handle: None,
         }
     }
 }
@@ -2723,12 +2726,16 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                     out.push((at, egui::Event::PointerMoved(p)));
                 }
             }
-            Some(b @ ("click" | "rclick" | "altclick")) => {
+            Some(b @ ("click" | "rclick" | "altclick" | "shiftclick")) => {
                 if let Some(p) = pos(2) {
                     let button = if b == "rclick" { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
-                    let modifiers = if b == "altclick" { egui::Modifiers::ALT } else { egui::Modifiers::NONE };
-                    // an Alt+click holds Alt for its frame
-                    if b == "altclick" {
+                    let modifiers = match b {
+                        "altclick" => egui::Modifiers::ALT,
+                        "shiftclick" => egui::Modifiers::SHIFT,
+                        _ => egui::Modifiers::NONE,
+                    };
+                    // an Alt / Shift+click holds the key for its frame
+                    if modifiers != egui::Modifiers::NONE {
                         out.push((at, egui::Event::ModifiersChanged(modifiers)));
                         out.push((at + 1, egui::Event::ModifiersChanged(egui::Modifiers::NONE)));
                     }
