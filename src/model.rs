@@ -316,6 +316,8 @@ impl ModelData {
     /// | Broken link                                   | Repair                                        |
     /// |-----------------------------------------------|-----------------------------------------------|
     /// | bone parent missing, or the bone itself       | no parent                                     |
+    /// | bone parents going round in a loop            | the bone that closes the loop gets no parent  |
+    /// | (A -> B -> A, or longer)                      |                                               |
     /// | bone tail (end) bone missing                  | no tail bone                                  |
     /// | inherit ("append") bone missing               | inherits nothing                              |
     /// | IK target missing                             | that IK is turned off                         |
@@ -370,6 +372,35 @@ impl ModelData {
                     let before = ik.links.len();
                     ik.links.retain(|l| !bad(l.bone, nb));
                     add("IK setting", before - ik.links.len());
+                }
+            }
+        }
+        // parent loops (A -> B -> A, or longer) would make posing go round forever: walk up
+        // from every bone; when the walk comes back to a bone on its own path, the bone it
+        // came from (the one that closes the loop) gets no parent
+        {
+            // 0 = not seen, 1 = on the path being walked, 2 = known to reach the root
+            let mut state = vec![0u8; self.bones.len()];
+            for start in 0..self.bones.len() {
+                let mut path = Vec::new();
+                let mut i = start;
+                while state[i] == 0 {
+                    state[i] = 1;
+                    path.push(i);
+                    let p = self.bones[i].parent;
+                    if p < 0 {
+                        break;
+                    }
+                    let p = p as usize;
+                    if state[p] == 1 {
+                        self.bones[i].parent = -1;
+                        add("bone parent loop", 1);
+                        break;
+                    }
+                    i = p;
+                }
+                for b in path {
+                    state[b] = 2;
                 }
             }
         }
@@ -674,4 +705,85 @@ pub fn mirror_name(name: &str) -> Option<String> {
         }
     }
     None
+}
+
+// Tests for the repair of bone parent loops (the other repairs are tested with the PMX and
+// PMD readers). The model is the built-in demo mannequin, so no third-party file is needed.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every bone's parents end at a bone with no parent (no loop left).
+    fn reaches_the_root(d: &ModelData) -> bool {
+        (0..d.bones.len()).all(|start| {
+            let mut i = start as i32;
+            for _ in 0..=d.bones.len() {
+                if i < 0 {
+                    return true;
+                }
+                i = d.bones[i as usize].parent;
+            }
+            false
+        })
+    }
+
+    /// The demo mannequin's IK target, its parent and grandparent (bones used by the IK).
+    fn ik_bones(d: &ModelData) -> (usize, usize, usize) {
+        let ik = d.bones.iter().find_map(|b| b.ik.as_ref()).expect("the mannequin has IK");
+        let t = ik.target as usize;
+        let p = d.bones[t].parent as usize;
+        let g = d.bones[p].parent as usize;
+        (t, p, g)
+    }
+
+    /// Add the model to a scene with physics on and play some frames; true when that crashed.
+    fn crashes_the_scene(d: ModelData) -> bool {
+        std::panic::catch_unwind(move || {
+            let mut scene = crate::scene::Scene::new();
+            scene.models.clear();
+            scene.stage.physics = true;
+            let i = scene.add_model(d);
+            scene.models[i].motion = crate::demo::dance();
+            scene.playing = true;
+            for f in 0..30 {
+                scene.frame = f as f32;
+                scene.evaluate();
+            }
+        })
+        .is_err()
+    }
+
+    // If this fails, two bones that are each other's parent (A -> B -> A) make the program
+    // hang or crash when the model is posed; the loop must be cut, with a warning.
+    #[test]
+    fn two_bone_parent_loop_with_ik_is_cut_and_plays() {
+        let mut d = crate::demo::mannequin();
+        let (t, p, _) = ik_bones(&d);
+        d.bones[p].parent = t as i32; // the IK target's parent now has the target as parent
+        d.finalize();
+        assert!(reaches_the_root(&d), "the loop is gone");
+        assert_eq!(d.repairs, vec![("bone parent loop".to_string(), 1)]);
+        assert!(!crashes_the_scene(d), "the repaired model plays");
+    }
+
+    // If this fails, a longer loop (A -> B -> C -> A) through IK bones hangs or crashes the
+    // program; it must be cut too, counted once.
+    #[test]
+    fn three_bone_parent_loop_with_ik_is_cut_and_plays() {
+        let mut d = crate::demo::mannequin();
+        let (t, _, g) = ik_bones(&d);
+        d.bones[g].parent = t as i32; // grandparent -> target -> parent -> grandparent
+        d.finalize();
+        assert!(reaches_the_root(&d), "the loop is gone");
+        assert_eq!(d.repairs, vec![("bone parent loop".to_string(), 1)]);
+        assert!(!crashes_the_scene(d), "the repaired model plays");
+    }
+
+    // If this fails, a correct model (no loops) is reported as having one.
+    #[test]
+    fn correct_bones_have_no_parent_loop() {
+        let mut d = crate::demo::mannequin();
+        d.finalize();
+        assert!(d.repairs.is_empty(), "{}", d.repairs_text());
+    }
 }
