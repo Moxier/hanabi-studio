@@ -305,3 +305,189 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     m.finalize();
     Ok(m)
 }
+
+// Tests for the PMD (older model format) reader. The test model is written here byte by byte
+// from the public file layout, so no third-party model file is needed.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formats::reader::encode_sjis_fixed;
+
+    /// Knobs to break the tiny model on purpose.
+    #[derive(Clone)]
+    struct TinyPmd {
+        vertex_count: Option<u32>,
+        first_face: u16,
+        second_bone_parent: u16,
+        second_bone_kind: u8,
+        second_bone_tail: u16,
+    }
+
+    impl Default for TinyPmd {
+        fn default() -> Self {
+            Self { vertex_count: None, first_face: 0, second_bone_parent: 0, second_bone_kind: 0, second_bone_tail: 0xFFFF }
+        }
+    }
+
+    fn f32s(o: &mut Vec<u8>, v: &[f32]) {
+        for x in v {
+            o.extend(x.to_le_bytes());
+        }
+    }
+
+    impl TinyPmd {
+        /// The file, and where its display lists end (what follows is optional).
+        fn bytes(&self) -> (Vec<u8>, usize) {
+            let mut o = Vec::new();
+            o.extend(b"Pmd");
+            f32s(&mut o, &[1.0]);
+            o.extend(encode_sjis_fixed("テスト", 20));
+            o.extend(encode_sjis_fixed("made for loader tests", 256));
+            // three vertices
+            o.extend(self.vertex_count.unwrap_or(3).to_le_bytes());
+            for p in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 5.0, 0.0]] {
+                f32s(&mut o, &p);
+                f32s(&mut o, &[0.0, 0.0, -1.0, 0.25, 0.75]);
+                o.extend(0u16.to_le_bytes());
+                o.extend(1u16.to_le_bytes());
+                o.extend([60, 0]); // 60 % on bone 0, edge on
+            }
+            o.extend(3u32.to_le_bytes());
+            for i in [self.first_face, 1, 2] {
+                o.extend(i.to_le_bytes());
+            }
+            // one material over the triangle
+            o.extend(1u32.to_le_bytes());
+            f32s(&mut o, &[0.9, 0.8, 0.7, 1.0, 5.0, 0.1, 0.1, 0.1, 0.4, 0.4, 0.4]);
+            o.extend([255, 1]);
+            o.extend(3u32.to_le_bytes());
+            o.extend(encode_sjis_fixed("skin.png", 20));
+            // two bones: センター and 上半身 under it
+            o.extend(2u16.to_le_bytes());
+            for (name, parent, tail, kind, pos) in [("センター", 0xFFFFu16, 1u16, 1u8, [0.0f32, 0.0, 0.0]), ("上半身", self.second_bone_parent, self.second_bone_tail, self.second_bone_kind, [0.0, 5.0, 0.0])] {
+                o.extend(encode_sjis_fixed(name, 20));
+                o.extend(parent.to_le_bytes());
+                o.extend(tail.to_le_bytes());
+                o.push(kind);
+                o.extend(0u16.to_le_bytes());
+                f32s(&mut o, &pos);
+            }
+            o.extend(0u16.to_le_bytes()); // no IK
+            // morphs: the base list, then one that moves the top vertex
+            o.extend(2u16.to_le_bytes());
+            o.extend(encode_sjis_fixed("base", 20));
+            o.extend(3u32.to_le_bytes());
+            o.push(0);
+            for i in 0..3u32 {
+                o.extend(i.to_le_bytes());
+                f32s(&mut o, &[0.0, 0.0, 0.0]);
+            }
+            o.extend(encode_sjis_fixed("あ", 20));
+            o.extend(1u32.to_le_bytes());
+            o.push(3);
+            o.extend(2u32.to_le_bytes());
+            f32s(&mut o, &[0.0, 0.5, 0.0]);
+            // no display lists
+            o.push(0);
+            o.push(0);
+            o.extend(0u32.to_le_bytes());
+            let lists_end = o.len();
+            o.push(0); // no English names
+            o.extend([0u8; 1000]); // shared toon file names
+            // one rigid body, no joints
+            o.extend(1u32.to_le_bytes());
+            o.extend(encode_sjis_fixed("top", 20));
+            o.extend(1u16.to_le_bytes());
+            o.push(0);
+            o.extend(0xFFFFu16.to_le_bytes());
+            o.push(2);
+            f32s(&mut o, &[1.0, 4.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.5, 0.0, 0.5]);
+            o.push(1);
+            o.extend(0u32.to_le_bytes());
+            (o, lists_end)
+        }
+    }
+
+    fn read_safely(data: &[u8]) -> Result<Res<ModelData>, String> {
+        let data = data.to_vec();
+        std::panic::catch_unwind(move || read(&data)).map_err(|_| "the reader crashed".to_string())
+    }
+
+    // If this fails, a correct PMD model loads with wrong names, shape, bones, morphs or
+    // physics.
+    #[test]
+    fn tiny_pmd_reads_back_exactly() {
+        let m = read(&TinyPmd::default().bytes().0).expect("the tiny model reads");
+        assert_eq!(m.name, "テスト");
+        assert_eq!(m.vertices.len(), 3);
+        assert_eq!(m.vertices[2].pos, Vec3::new(0.0, 5.0, 0.0));
+        assert!((m.vertices[0].weights[0] - 0.6).abs() < 1e-6, "the 60 % weight is kept");
+        assert_eq!(m.indices, vec![0, 1, 2]);
+        assert_eq!(m.materials.len(), 1);
+        assert_eq!(m.textures, vec!["skin.png".to_string()]);
+        assert_eq!(m.bones.len(), 2);
+        assert_eq!(m.bones[0].name, "センター");
+        assert_eq!(m.bones[0].parent, -1);
+        assert_eq!(m.bones[1].parent, 0);
+        assert_eq!(m.morphs.len(), 1, "the base list isn't an expression");
+        assert!(matches!(&m.morphs[0].kind, MorphKind::Vertex(v) if v == &vec![(2, Vec3::new(0.0, 0.5, 0.0))]));
+        assert_eq!(m.rigid_bodies.len(), 1);
+        assert_eq!(m.rigid_bodies[0].mode, RigidMode::Physics);
+    }
+
+    // If this fails, a PMD file that was cut short crashes the program, or opens as a broken
+    // model instead of giving an error. (A file may stop after its display lists: what
+    // follows is optional.)
+    #[test]
+    fn pmd_cut_short_anywhere_gives_an_error_not_a_crash() {
+        let (data, lists_end) = TinyPmd::default().bytes();
+        for cut in 0..data.len() {
+            match read_safely(&data[..cut]) {
+                Err(e) => panic!("cut at byte {cut}: {e}"),
+                Ok(Ok(_)) if cut < lists_end => panic!("cut at byte {cut} (of {}) opened as if it were whole", data.len()),
+                _ => {}
+            }
+        }
+    }
+
+    // If this fails, random or wrong files open as a PMD model or crash.
+    #[test]
+    fn files_that_are_not_pmd_are_refused() {
+        for bad in [&b""[..], b"Pm", b"PMX not this one", &[0u8; 300]] {
+            assert!(matches!(read_safely(bad), Ok(Err(_))), "{bad:?} should be refused");
+        }
+    }
+
+    // If this fails, a damaged file claiming a million vertices with no data behind them
+    // crashes or hangs instead of giving an error.
+    #[test]
+    fn pmd_claiming_more_vertices_than_it_holds_is_refused() {
+        let data = TinyPmd { vertex_count: Some(1_000_000), ..Default::default() }.bytes().0;
+        assert!(matches!(read_safely(&data), Ok(Err(_))));
+    }
+
+    // If this fails, a "twist" bone that points at a tail bone which doesn't exist crashes the
+    // program while the file is read.
+    #[test]
+    #[ignore = "bug: a PMD twist bone pointing at a missing tail bone crashes the reader (pmd.rs: index out of bounds), so opening such a file closes the program"]
+    fn pmd_twist_bone_with_a_missing_tail_gives_an_error_not_a_crash() {
+        let data = TinyPmd { second_bone_kind: 8, second_bone_tail: 77, ..Default::default() }.bytes().0;
+        assert!(matches!(read_safely(&data), Ok(_)), "the reader crashed");
+    }
+
+    // If this fails, a face pointing at a vertex that doesn't exist is accepted.
+    #[test]
+    #[ignore = "bug: the PMD reader accepts a face that points at a vertex that doesn't exist (no error is given)"]
+    fn pmd_with_a_face_pointing_at_a_missing_vertex_is_refused() {
+        let data = TinyPmd { first_face: 500, ..Default::default() }.bytes().0;
+        assert!(matches!(read_safely(&data), Ok(Err(_))));
+    }
+
+    // If this fails, a bone whose parent doesn't exist is accepted (and posing it can crash).
+    #[test]
+    #[ignore = "bug: the PMD reader accepts a bone whose parent doesn't exist (no error is given)"]
+    fn pmd_with_a_bone_parent_out_of_range_is_refused() {
+        let data = TinyPmd { second_bone_parent: 300, ..Default::default() }.bytes().0;
+        assert!(matches!(read_safely(&data), Ok(Err(_))));
+    }
+}

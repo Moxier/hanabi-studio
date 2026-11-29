@@ -407,3 +407,301 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     m.finalize();
     Ok(m)
 }
+
+// Tests for the PMX reader. The test model is written here byte by byte (the same tiny model
+// as tests/fixtures/make_pmx.py), so no third-party model file is needed.
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Knobs to break the tiny model on purpose.
+    #[derive(Clone)]
+    pub struct TinyPmx {
+        pub vertex_count: Option<i32>,
+        pub first_face: i32,
+        pub second_bone_parent: i32,
+        pub rigid_bone: i32,
+        pub joint_b: i32,
+    }
+
+    impl Default for TinyPmx {
+        fn default() -> Self {
+            Self { vertex_count: None, first_face: 0, second_bone_parent: 0, rigid_bone: 1, joint_b: 1 }
+        }
+    }
+
+    fn text(out: &mut Vec<u8>, s: &str) {
+        let b: Vec<u8> = s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        out.extend((b.len() as i32).to_le_bytes());
+        out.extend(b);
+    }
+    fn i32s(out: &mut Vec<u8>, v: &[i32]) {
+        for x in v {
+            out.extend(x.to_le_bytes());
+        }
+    }
+    fn f32s(out: &mut Vec<u8>, v: &[f32]) {
+        for x in v {
+            out.extend(x.to_le_bytes());
+        }
+    }
+
+    impl TinyPmx {
+        /// The file, and where its display frames end (the physics sections after them are
+        /// optional: a file may stop there).
+        pub fn bytes(&self) -> (Vec<u8>, usize) {
+            let mut o = Vec::new();
+            o.extend(b"PMX ");
+            f32s(&mut o, &[2.0]);
+            o.extend([8, 0, 0, 4, 4, 4, 4, 4, 4]); // UTF-16, no extra uv, all indices 4 bytes
+            text(&mut o, "テストモデル");
+            text(&mut o, "Test model");
+            text(&mut o, "generated for loader tests");
+            text(&mut o, "");
+            // 12 vertices in three rings of a box column, weighted between two bones
+            let mut verts = Vec::new();
+            for (ring, y) in [0.0f32, 5.0, 10.0].into_iter().enumerate() {
+                for (x, z) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    verts.push(([x, y, z], [x * 0.7, 0.0, z * 0.7], [0.5, ring as f32 / 2.0], 1.0 - ring as f32 / 2.0));
+                }
+            }
+            i32s(&mut o, &[self.vertex_count.unwrap_or(verts.len() as i32)]);
+            for (p, n, uv, w) in &verts {
+                f32s(&mut o, p);
+                f32s(&mut o, n);
+                f32s(&mut o, uv);
+                o.push(1); // two bones
+                i32s(&mut o, &[0, 1]);
+                f32s(&mut o, &[*w, 1.0]);
+            }
+            let mut faces = Vec::new();
+            for ring in 0..2 {
+                for k in 0..4 {
+                    let a = ring * 4 + k;
+                    let b = ring * 4 + (k + 1) % 4;
+                    faces.extend([a, a + 4, b, b, a + 4, b + 4]);
+                }
+            }
+            faces[0] = self.first_face;
+            i32s(&mut o, &[faces.len() as i32]);
+            i32s(&mut o, &faces);
+            i32s(&mut o, &[0]); // no textures
+            i32s(&mut o, &[1]); // one material
+            text(&mut o, "body");
+            text(&mut o, "body");
+            f32s(&mut o, &[0.8, 0.5, 0.6, 1.0, 0.2, 0.2, 0.2, 10.0, 0.4, 0.25, 0.3]);
+            o.push(0x1E);
+            f32s(&mut o, &[0.0, 0.0, 0.0, 1.0, 1.0]);
+            i32s(&mut o, &[-1, -1]);
+            o.extend([0, 1, 1]);
+            text(&mut o, "");
+            i32s(&mut o, &[faces.len() as i32]);
+            // two bones: センター and 上半身 under it
+            i32s(&mut o, &[2]);
+            for (name, p, parent, flags) in [("センター", [0.0f32, 0.0, 0.0], -1, 0x001Eu16), ("上半身", [0.0, 5.0, 0.0], self.second_bone_parent, 0x001A)] {
+                text(&mut o, name);
+                text(&mut o, "");
+                f32s(&mut o, &p);
+                i32s(&mut o, &[parent, 0]);
+                o.extend(flags.to_le_bytes());
+                f32s(&mut o, &[0.0, 2.0, 0.0]);
+            }
+            // a vertex morph widening the top ring
+            i32s(&mut o, &[1]);
+            text(&mut o, "あ");
+            text(&mut o, "a");
+            o.extend([3, 1]);
+            i32s(&mut o, &[4]);
+            for i in 8..12 {
+                i32s(&mut o, &[i]);
+                f32s(&mut o, &[0.5, 0.5, 0.0]);
+            }
+            // display frames
+            i32s(&mut o, &[2]);
+            text(&mut o, "Root");
+            text(&mut o, "Root");
+            o.push(1);
+            i32s(&mut o, &[1]);
+            o.push(0);
+            i32s(&mut o, &[0]);
+            text(&mut o, "表情");
+            text(&mut o, "Exp");
+            o.push(1);
+            i32s(&mut o, &[1]);
+            o.push(1);
+            i32s(&mut o, &[0]);
+            let frames_end = o.len();
+            // rigid bodies: one following the centre bone, one simulated on the upper bone
+            i32s(&mut o, &[2]);
+            for (name, bone, pos, mode) in [("base", 0, [0.0f32, 2.5, 0.0], 0u8), ("top", self.rigid_bone, [0.0, 7.5, 0.0], 1)] {
+                text(&mut o, name);
+                text(&mut o, "");
+                i32s(&mut o, &[bone]);
+                o.push(0);
+                o.extend(0xFFFFu16.to_le_bytes());
+                o.push(2);
+                f32s(&mut o, &[1.0, 4.0, 0.0]);
+                f32s(&mut o, &pos);
+                f32s(&mut o, &[0.0, 0.0, 0.0, 1.0, 0.5, 0.5, 0.0, 0.5]);
+                o.push(mode);
+            }
+            // one joint between them
+            i32s(&mut o, &[1]);
+            text(&mut o, "j");
+            text(&mut o, "");
+            o.push(0);
+            i32s(&mut o, &[0, self.joint_b]);
+            f32s(&mut o, &[0.0, 5.0, 0.0, 0.0, 0.0, 0.0]);
+            f32s(&mut o, &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.3, -0.3, -0.3, 0.3, 0.3, 0.3, 0.0, 0.0, 0.0, 10.0, 10.0, 10.0]);
+            (o, frames_end)
+        }
+    }
+
+    /// Read without letting a crash (panic) take the test program down.
+    fn read_safely(data: &[u8]) -> Result<Res<ModelData>, String> {
+        let data = data.to_vec();
+        std::panic::catch_unwind(move || read(&data)).map_err(|_| "the reader crashed".to_string())
+    }
+
+    // If this fails, a correct PMX model loads with wrong names, shape, bones, morphs or
+    // physics (the model looks or moves wrong).
+    #[test]
+    fn tiny_pmx_reads_back_exactly() {
+        let m = read(&TinyPmx::default().bytes().0).expect("the tiny model reads");
+        assert_eq!(m.name, "テストモデル");
+        assert_eq!(m.name_en, "Test model");
+        assert_eq!(m.vertices.len(), 12);
+        assert_eq!(m.vertices[5].pos, Vec3::new(1.0, 5.0, -1.0));
+        assert!((m.vertices[4].weights[0] - 0.5).abs() < 1e-6, "the weights are kept");
+        assert_eq!(m.indices.len(), 48);
+        assert_eq!(m.materials.len(), 1);
+        assert_eq!(m.materials[0].index_count, 48);
+        assert_eq!(m.bones.len(), 2);
+        assert_eq!(m.bones[0].name, "センター");
+        assert_eq!(m.bones[1].parent, 0);
+        assert_eq!(m.bones[1].position, Vec3::new(0.0, 5.0, 0.0));
+        assert_eq!(m.morphs.len(), 1);
+        assert!(matches!(&m.morphs[0].kind, MorphKind::Vertex(v) if v.len() == 4));
+        assert_eq!(m.rigid_bodies.len(), 2);
+        assert_eq!(m.rigid_bodies[1].mode, RigidMode::Physics);
+        assert_eq!(m.rigid_bodies[1].position, Vec3::new(0.0, 7.5, 0.0));
+        assert_eq!(m.joints.len(), 1);
+        assert_eq!((m.joints[0].a, m.joints[0].b), (0, 1));
+    }
+
+    // If this fails, a PMX file that was cut short (an interrupted download or copy) crashes
+    // the program, or opens as a broken model instead of giving an error. A file may stop
+    // right after the display frames (some tools strip the physics); that one opens.
+    #[test]
+    fn pmx_cut_short_anywhere_gives_an_error_not_a_crash() {
+        let (data, frames_end) = TinyPmx::default().bytes();
+        for cut in 0..data.len() {
+            match read_safely(&data[..cut]) {
+                Err(e) => panic!("cut at byte {cut}: {e}"),
+                Ok(Ok(_)) if cut < frames_end => panic!("cut at byte {cut} (of {}) opened as if it were whole", data.len()),
+                _ => {}
+            }
+        }
+    }
+
+    // If this fails, random or wrong files (an empty file, a picture renamed to .pmx) open as
+    // a model or crash.
+    #[test]
+    fn files_that_are_not_pmx_are_refused() {
+        for bad in [&b""[..], b"PMX", b"PNG\x89 not a model at all", &[0u8; 64]] {
+            assert!(matches!(read_safely(bad), Ok(Err(_))), "{bad:?} should be refused");
+        }
+    }
+
+    // If this fails, a damaged file claiming a million vertices with no data behind them
+    // crashes or hangs instead of giving an error.
+    #[test]
+    fn pmx_claiming_more_vertices_than_it_holds_is_refused() {
+        let data = TinyPmx { vertex_count: Some(1_000_000), ..Default::default() }.bytes().0;
+        assert!(matches!(read_safely(&data), Ok(Err(_))));
+    }
+
+    // If this fails, a damaged file claiming two billion vertices makes the program try to
+    // reserve hundreds of gigabytes before reading anything, and it closes at once.
+    #[test]
+    #[ignore = "bug: the PMX reader reserves memory for the vertex count in the file before checking the file is that long; running this test closes the test program"]
+    fn pmx_claiming_billions_of_vertices_is_refused() {
+        let data = TinyPmx { vertex_count: Some(i32::MAX), ..Default::default() }.bytes().0;
+        assert!(matches!(read_safely(&data), Ok(Err(_))));
+    }
+
+    // If this fails, a face pointing at a vertex that doesn't exist is accepted; the model
+    // then draws garbage triangles or crashes later.
+    #[test]
+    #[ignore = "bug: the PMX reader accepts a face that points at a vertex that doesn't exist (no error is given)"]
+    fn pmx_with_a_face_pointing_at_a_missing_vertex_is_refused() {
+        let data = TinyPmx { first_face: 999, ..Default::default() }.bytes().0;
+        assert!(matches!(read_safely(&data), Ok(Err(_))), "{:?}", read_safely(&data).map(|r| r.map(|m| m.indices[0])));
+    }
+
+    // If this fails, a bone whose parent doesn't exist is accepted, and posing the model later
+    // can crash.
+    #[test]
+    #[ignore = "bug: the PMX reader accepts a bone whose parent doesn't exist (no error is given)"]
+    fn pmx_with_a_bone_parent_out_of_range_is_refused() {
+        let data = TinyPmx { second_bone_parent: 57, ..Default::default() }.bytes().0;
+        assert!(matches!(read_safely(&data), Ok(Err(_))));
+    }
+
+    // If this fails, a rigid body or joint pointing at a bone or part that doesn't exist is
+    // accepted, and the physics can crash when the model is added to the scene.
+    #[test]
+    #[ignore = "bug: the PMX reader accepts rigid bodies and joints that point at bones or parts that don't exist"]
+    fn pmx_with_physics_pointing_at_missing_parts_is_refused() {
+        for t in [TinyPmx { rigid_bone: 40, ..Default::default() }, TinyPmx { joint_b: 9, ..Default::default() }] {
+            let data = t.bytes().0;
+            assert!(matches!(read_safely(&data), Ok(Err(_))));
+        }
+    }
+
+    /// Add a model to a scene with physics on and play ten frames; true when that crashed.
+    fn crashes_the_scene(t: TinyPmx) -> bool {
+        let Ok(m) = read(&t.bytes().0) else { return false };
+        std::panic::catch_unwind(move || {
+            let mut scene = crate::scene::Scene::new();
+            scene.models.clear();
+            scene.stage.physics = true;
+            scene.add_model(m);
+            scene.playing = true;
+            for f in 0..10 {
+                scene.frame = f as f32;
+                scene.evaluate();
+            }
+        })
+        .is_err()
+    }
+
+    // If this fails, opening a model whose bone points at a parent that doesn't exist crashes
+    // the whole program (the user loses unsaved work).
+    #[test]
+    #[ignore = "bug: a model whose bone points at a missing parent crashes the program when it is added to the scene (physics.rs: index out of bounds)"]
+    fn pmx_with_a_missing_bone_parent_does_not_crash_the_scene() {
+        assert!(!crashes_the_scene(TinyPmx { second_bone_parent: 57, ..Default::default() }));
+    }
+
+    // If this fails, opening a model whose physics part sits on a bone that doesn't exist
+    // crashes the whole program.
+    #[test]
+    fn pmx_with_a_rigid_body_on_a_missing_bone_does_not_crash_the_scene() {
+        assert!(!crashes_the_scene(TinyPmx { rigid_bone: 40, ..Default::default() }));
+    }
+
+    // If this fails, opening a model whose joint links a physics part that doesn't exist
+    // crashes the whole program.
+    #[test]
+    fn pmx_with_a_joint_to_a_missing_part_does_not_crash_the_scene() {
+        assert!(!crashes_the_scene(TinyPmx { joint_b: 9, ..Default::default() }));
+    }
+
+    // If this fails, opening a model with a face pointing at a missing vertex crashes the
+    // program (on the CPU side; the GPU side isn't tested here).
+    #[test]
+    fn pmx_with_a_face_to_a_missing_vertex_does_not_crash_the_scene() {
+        assert!(!crashes_the_scene(TinyPmx { first_face: 999, ..Default::default() }));
+    }
+}
