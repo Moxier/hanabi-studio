@@ -368,3 +368,225 @@ pub fn write_safely(path: &std::path::Path, text: &str, keep_backup: bool) -> Re
     }
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
+
+// Tests for saving and opening projects. They use the built-in demo mannequin and dance (made
+// by this program, so no third-party files are needed) and the system's temporary folder.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::motion::{BoneKey, CameraKey, Curve, MorphKey};
+    use glam::Quat;
+
+    /// A scene with things in it that people change: a renamed model with bone and face keys,
+    /// camera keys and view, a play range, markers and the playhead somewhere in the middle.
+    fn busy_scene() -> Scene {
+        let mut scene = Scene::new();
+        scene.models.clear();
+        let i = scene.add_model(crate::demo::mannequin());
+        let m = &mut scene.models[i];
+        std::sync::Arc::make_mut(&mut m.data).name = "Dancer A".into();
+        m.motion = crate::demo::dance();
+        let bone = m.data.bones[1].name.clone();
+        m.motion.set_bone_key(&bone, BoneKey { frame: 17, pos: Vec3::new(0.25, -1.5, 3.0), rot: Quat::from_rotation_y(0.7), curves: [Curve::EASE_IN_OUT; 4] });
+        if let Some(mo) = m.data.morphs.first() {
+            let name = mo.name.clone();
+            m.motion.set_morph_key(&name, MorphKey { frame: 9, weight: 0.65 });
+        }
+        m.visible = false;
+        m.edge_width = 1.75;
+        for (f, d) in [(0, -40.0), (48, -25.5)] {
+            scene.camera_motion.set_camera_key(CameraKey { frame: f, target: Vec3::new(0.0, 11.0, 1.0), rot: Vec3::new(0.1, 0.2, 0.0), distance: d, fov: 27.0, ortho: false, curves: [Curve::LINEAR; 6] });
+        }
+        scene.camera.distance = -33.0;
+        scene.camera.fov = 24.0;
+        scene.fps = 30.0;
+        scene.play_start = 12;
+        scene.play_end = 345;
+        scene.frame = 77.0;
+        scene.markers.push(crate::scene::Marker { frame: 40, name: "Chorus".into() });
+        scene
+    }
+
+    /// A look and render settings that differ from the defaults.
+    fn busy_look() -> (EffectGraph, ColorGrade, crate::export::RenderSettings) {
+        let mut fx = (crate::effects::presets()[0].build)();
+        if let Some(n) = fx.nodes.first_mut() {
+            n.set("Intensity", crate::effects::PVal::F(0.77));
+        }
+        let grade = ColorGrade { exposure: 0.4, saturation: 1.2, lift: [0.01, 0.02, 0.03], ..ColorGrade::default() };
+        let render = crate::export::RenderSettings { width: 1280, height: 720, fps: 24.0, start: 12, end: 300, quality: 22, path: PathBuf::from("/tmp/out/dance.mp4"), ..Default::default() };
+        (fx, grade, render)
+    }
+
+    fn json<T: Serialize>(v: &T) -> serde_json::Value {
+        serde_json::to_value(v).unwrap()
+    }
+
+    fn save_and_open() -> (Scene, (EffectGraph, ColorGrade, crate::export::RenderSettings), Project) {
+        let scene = busy_scene();
+        let look = busy_look();
+        let text = save(&scene, &look.0, &look.1, &look.2, None).expect("saving works");
+        let back = load(&text).expect("the saved text opens again");
+        (scene, look, back)
+    }
+
+    // If this fails, models go missing or come back as a different kind when a project is
+    // opened again.
+    #[test]
+    fn saved_project_keeps_its_models() {
+        let (scene, _, back) = save_and_open();
+        assert_eq!(back.models.len(), scene.models.len());
+        let m = &back.models[0];
+        assert!(m.demo && m.path.is_none(), "the built-in mannequin is saved as the demo model");
+        assert!(!m.visible, "the hidden model stays hidden");
+        assert_eq!(m.edge_width, 1.75, "the outline width is kept");
+    }
+
+    // If this fails, a model the user renamed gets its old name back after opening the project.
+    #[test]
+    fn saved_project_keeps_renamed_model_name() {
+        let (_, _, back) = save_and_open();
+        assert_eq!(back.models[0].name.as_deref(), Some("Dancer A"));
+    }
+
+    // If this fails, the user's animation (bone and face keys, with their curves) changes or is
+    // lost when the project is saved and opened again.
+    #[test]
+    fn saved_project_keeps_every_keyframe() {
+        let (scene, _, back) = save_and_open();
+        assert_eq!(json(&back.models[0].motion), json(&scene.models[0].motion));
+        let bone = scene.models[0].data.bones[1].name.clone();
+        let k = back.models[0].motion.bones[&bone].iter().find(|k| k.frame == 17).expect("the key at frame 17 is there");
+        assert_eq!(k.pos, Vec3::new(0.25, -1.5, 3.0));
+        assert!(k.rot.angle_between(Quat::from_rotation_y(0.7)) < 1e-6);
+        assert_eq!(k.curves, [Curve::EASE_IN_OUT; 4]);
+    }
+
+    // If this fails, camera work (keys and the free camera view) is lost on save.
+    #[test]
+    fn saved_project_keeps_camera_keys_and_view() {
+        let (scene, _, back) = save_and_open();
+        assert_eq!(json(&back.camera_motion), json(&scene.camera_motion));
+        assert_eq!(back.camera_motion.camera.len(), 2);
+        assert_eq!(back.camera.as_ref(), Some(&scene.camera));
+    }
+
+    // If this fails, the effects and the colour grade the user set up come back different.
+    #[test]
+    fn saved_project_keeps_effects_and_color_grade() {
+        let (_, look, back) = save_and_open();
+        assert_eq!(json(&back.effects), json(&look.0));
+        assert_eq!(back.grade, look.1);
+    }
+
+    // If this fails, the render size, frame rate, range or quality reset when the project is
+    // opened, and the next video comes out wrong.
+    #[test]
+    fn saved_project_keeps_render_settings() {
+        let (_, look, back) = save_and_open();
+        let r = back.render.expect("render settings are saved");
+        assert_eq!(json(&r), json(&look.2));
+    }
+
+    // If this fails, the play range, frame rate, playhead or markers move after opening.
+    #[test]
+    fn saved_project_keeps_play_range_playhead_and_markers() {
+        let (scene, _, back) = save_and_open();
+        assert_eq!(back.range, (12, 345));
+        assert_eq!(back.fps, scene.fps);
+        assert_eq!(back.frame, 77.0);
+        assert_eq!(back.markers.len(), 1);
+        assert_eq!(back.markers[0].frame, 40);
+        assert_eq!(back.markers[0].name, "Chorus");
+    }
+
+    // If this fails, projects saved by an older version (like the sample in the repo) no
+    // longer open after a change to the file format.
+    #[test]
+    fn sample_demo_dance_project_still_opens() {
+        let text = include_str!("../samples/demo-dance.hproj");
+        let p = load(text).expect("the sample project opens");
+        assert!(!p.models.is_empty(), "it has its model");
+        let keys: usize = p.models.iter().map(|m| m.motion.key_count()).sum();
+        assert!(keys > 0, "and its dance keys");
+        assert!(p.range.1 > p.range.0, "and a play range");
+    }
+
+    // If this fails, an empty project file (for example after a crash or a full disk) crashes
+    // the program or shows a confusing message instead of a clear one.
+    #[test]
+    fn empty_project_file_gives_a_clear_error() {
+        let e = load("").err().expect("an empty file is refused");
+        assert!(e.contains("not a valid project"), "message: {e}");
+    }
+
+    // If this fails, a project file cut off half way (copy stopped, disk full) crashes the
+    // program instead of saying the file is broken.
+    #[test]
+    fn half_written_project_file_gives_a_clear_error() {
+        let scene = busy_scene();
+        let look = busy_look();
+        let text = save(&scene, &look.0, &look.1, &look.2, None).unwrap();
+        let mut cut = text.len() / 2;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let e = load(&text[..cut]).err().expect("half a file is refused");
+        assert!(e.contains("not a valid project"), "message: {e}");
+    }
+
+    // If this fails, a damaged file (wrong JSON) crashes the program or opens as nonsense.
+    #[test]
+    fn broken_json_gives_a_clear_error() {
+        for bad in ["{", "{\"format\": \"hanabi-project\", \"version\": }", "not json at all", "[1, 2, 3]", "\u{0}\u{1}\u{2}"] {
+            let e = load(bad).err().unwrap_or_else(|| panic!("{bad:?} should be refused"));
+            assert!(e.contains("not a valid project"), "message for {bad:?}: {e}");
+        }
+    }
+
+    // If this fails, another program's JSON file opens as if it were a project.
+    #[test]
+    fn other_programs_json_is_refused() {
+        let scene = busy_scene();
+        let look = busy_look();
+        let text = save(&scene, &look.0, &look.1, &look.2, None).unwrap().replacen("hanabi-project", "something-else", 1);
+        let e = load(&text).err().expect("a file of another kind is refused");
+        assert_eq!(e, "not a Hanabi Studio project");
+    }
+
+    // If this fails, saving over a project loses the previous version (no .bak to go back
+    // to), or leaves a half-written temporary file behind.
+    #[test]
+    fn saving_over_a_project_keeps_the_previous_version_as_bak() {
+        let dir = std::env::temp_dir().join(format!("hanabi-test-bak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("song.hproj");
+        let bak = dir.join("song.hproj.bak");
+        write_safely(&path, "first version", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first version");
+        assert!(!bak.exists(), "the first save has nothing to back up");
+        write_safely(&path, "second version", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second version");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "first version", ".bak holds the version before");
+        write_safely(&path, "third version", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "second version", "the .bak follows each save");
+        assert!(!dir.join("song.hproj.saving").exists(), "no temporary file is left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, the automatic backup (which must not touch the .bak) starts replacing it.
+    #[test]
+    fn autosave_does_not_replace_the_bak() {
+        let dir = std::env::temp_dir().join(format!("hanabi-test-autosave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("song.hproj");
+        write_safely(&path, "saved", true).unwrap();
+        write_safely(&path, "saved again", true).unwrap();
+        let auto = autosave_path(Some(&path));
+        assert_eq!(auto, dir.join("song.autosave.hproj"));
+        write_safely(&auto, "autosaved", false).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("song.hproj.bak")).unwrap(), "saved");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
