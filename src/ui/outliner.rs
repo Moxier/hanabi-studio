@@ -601,7 +601,8 @@ impl App {
                             }
                         } else {
                             if !repairs.is_empty() {
-                                ui.label(RichText::new("⚠").color(theme::KEY).size(13.0)).on_hover_text(format!("Repaired when loading: {repairs}\nThe model file had broken links; they were repaired automatically, so it may move a little differently from the original. The file itself isn't changed."));
+                                // (sensing clicks so it wins the hover over the card under it)
+                                ui.add(egui::Label::new(RichText::new("⚠").color(theme::KEY).size(13.0)).sense(Sense::click())).on_hover_text(format!("Repaired when loading: {repairs}\nThe model file had broken links; they were repaired automatically, so it may move a little differently from the original. The file itself isn't changed."));
                             }
                             ui.add(egui::Label::new(RichText::new(&name).strong().size(13.5).color(if shown { Color32::WHITE } else { theme::TEXT_DIM })).truncate());
                         }
