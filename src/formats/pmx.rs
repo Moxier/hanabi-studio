@@ -58,7 +58,9 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     let _comment_en = text(&mut r, &g)?;
 
     // Vertices
-    let vc = r.i32()?.max(0) as usize;
+    // smallest vertex: position, normal, uv, extra uvs, weight type, one bone, edge scale
+    let n = r.i32()? as i64;
+    let vc = r.count(n, 37 + 16 * g.extra_uv as usize + g.bone_index as usize, "vertices")?;
     m.vertices.reserve(vc);
     for _ in 0..vc {
         let pos = r.vec3()?;
@@ -116,20 +118,23 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     }
 
     // Faces
-    let ic = r.i32()?.max(0) as usize;
+    let n = r.i32()? as i64;
+    let ic = r.count(n, g.vertex_index as usize, "face corners")?;
     m.indices.reserve(ic);
     for _ in 0..ic {
         m.indices.push(r.index(g.vertex_index, true)? as u32);
     }
 
     // Textures
-    let tc = r.i32()?.max(0);
+    let n = r.i32()? as i64;
+    let tc = r.count(n, 4, "textures")?;
     for _ in 0..tc {
         m.textures.push(text(&mut r, &g)?.replace('\\', "/"));
     }
 
     // Materials
-    let mc = r.i32()?.max(0);
+    let n = r.i32()? as i64;
+    let mc = r.count(n, 84 + 2 * g.texture_index as usize, "materials")?;
     for _ in 0..mc {
         let name = text(&mut r, &g)?;
         let name_en = text(&mut r, &g)?;
@@ -185,7 +190,8 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     }
 
     // Bones
-    let bc = r.i32()?.max(0);
+    let n = r.i32()? as i64;
+    let bc = r.count(n, 26 + g.bone_index as usize + (g.bone_index as usize).min(12), "bones")?;
     for _ in 0..bc {
         let name = text(&mut r, &g)?;
         let name_en = text(&mut r, &g)?;
@@ -228,7 +234,8 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
             let target = r.index(g.bone_index, false)?;
             let iterations = r.i32()?;
             let limit_angle = r.f32()?;
-            let lc = r.i32()?.max(0);
+            let n = r.i32()? as i64;
+            let lc = r.count(n, g.bone_index as usize + 1, "IK links")?;
             let mut links = Vec::new();
             for _ in 0..lc {
                 let bone = r.index(g.bone_index, false)?;
@@ -248,13 +255,25 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     }
 
     // Morphs
-    let morph_count = r.i32()?.max(0);
+    let n = r.i32()? as i64;
+    let morph_count = r.count(n, 14, "expressions")?;
     for _ in 0..morph_count {
         let name = text(&mut r, &g)?;
         let name_en = text(&mut r, &g)?;
         let panel = r.u8()?;
         let kind = r.u8()?;
-        let oc = r.i32()?.max(0);
+        // smallest entry of this kind of expression
+        let entry = match kind {
+            0 | 9 => g.morph_index as usize + 4,
+            1 => g.vertex_index as usize + 12,
+            2 => g.bone_index as usize + 28,
+            3..=7 => g.vertex_index as usize + 16,
+            8 => g.material_index as usize + 113,
+            10 => g.rigid_index as usize + 25,
+            _ => 1,
+        };
+        let n = r.i32()? as i64;
+        let oc = r.count(n, entry, "expression entries")?;
         let k = match kind {
             0 => {
                 let mut v = Vec::new();
@@ -327,12 +346,14 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     }
 
     // Display frames
-    let fc = r.i32()?.max(0);
+    let n = r.i32()? as i64;
+    let fc = r.count(n, 13, "display lists")?;
     for _ in 0..fc {
         let name = text(&mut r, &g)?;
         let _en = text(&mut r, &g)?;
         let special = r.u8()? == 1;
-        let ec = r.i32()?.max(0);
+        let n = r.i32()? as i64;
+        let ec = r.count(n, 1 + (g.bone_index.min(g.morph_index)) as usize, "display list entries")?;
         let mut items = Vec::new();
         for _ in 0..ec {
             let t = r.u8()?;
@@ -347,7 +368,8 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
 
     // Rigid bodies (missing in some stripped files, so stop gracefully)
     if r.remaining() >= 4 {
-        let rc = r.i32()?.max(0);
+        let n = r.i32()? as i64;
+        let rc = r.count(n, 69 + g.bone_index as usize, "rigid bodies")?;
         for _ in 0..rc {
             let name = text(&mut r, &g)?;
             let _en = text(&mut r, &g)?;
@@ -382,7 +404,8 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
         }
     }
     if r.remaining() >= 4 {
-        let jc = r.i32()?.max(0);
+        let n = r.i32()? as i64;
+        let jc = r.count(n, 105 + 2 * g.rigid_index as usize, "joints")?;
         for _ in 0..jc {
             let name = text(&mut r, &g)?;
             let _en = text(&mut r, &g)?;
@@ -630,12 +653,15 @@ pub(crate) mod tests {
     }
 
     // If this fails, a damaged file claiming two billion vertices makes the program try to
-    // reserve hundreds of gigabytes before reading anything, and it closes at once.
+    // reserve hundreds of gigabytes before reading anything, and it closes at once. It must
+    // give a clear "damaged file" error instead.
     #[test]
-    #[ignore = "bug: the PMX reader reserves memory for the vertex count in the file before checking the file is that long; running this test closes the test program"]
     fn pmx_claiming_billions_of_vertices_is_refused() {
         let data = TinyPmx { vertex_count: Some(i32::MAX), ..Default::default() }.bytes().0;
-        assert!(matches!(read_safely(&data), Ok(Err(_))));
+        match read_safely(&data) {
+            Ok(Err(e)) => assert!(e.contains("damaged") && e.contains("vertices"), "message: {e}"),
+            other => panic!("expected a damaged-file error, got {:?}", other.map(|r| r.map(|m| m.vertices.len()))),
+        }
     }
 
     // If this fails, a correct model that uses -1 ("none") in the usual places (no parent, no

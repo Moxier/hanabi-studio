@@ -88,6 +88,22 @@ impl<'a> Reader<'a> {
             _ => self.i32()?,
         })
     }
+    /// A count read from the file (how many vertices, bones, keys…), checked before anything
+    /// is reserved for it: `n` items of at least `min_size` bytes each must fit in what is
+    /// left of the file. A damaged file claiming more gives an error instead of the program
+    /// trying to reserve the memory. `min_size` must never be more than the smallest real
+    /// item, so a correct file always passes. Counts of 0 or less are 0.
+    pub fn count(&self, n: i64, min_size: usize, what: &str) -> Res<usize> {
+        if n <= 0 {
+            return Ok(0);
+        }
+        let need = (n as u64).saturating_mul(min_size.max(1) as u64);
+        if need > self.remaining() as u64 {
+            return Err(format!("The file is damaged: it says it has {n} {what}, but it is too short for that"));
+        }
+        Ok(n as usize)
+    }
+
     /// Fixed-size Shift-JIS string padded with zero bytes.
     pub fn sjis_fixed(&mut self, n: usize) -> Res<String> {
         let b = self.bytes(n)?;

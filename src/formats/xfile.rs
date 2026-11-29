@@ -84,6 +84,20 @@ impl P {
     fn peek(&self) -> Option<&Tok> {
         self.t.get(self.i)
     }
+    /// A count from the file, checked against what is left: `n` items of at least `min`
+    /// numbers each must fit in the rest of the file (see `Reader::count` for the binary
+    /// formats).
+    fn count(&mut self, min: usize, what: &str) -> Result<usize, String> {
+        let n = self.num()?;
+        if !(n >= 0.0) {
+            return Ok(0);
+        }
+        let left = self.t.len().saturating_sub(self.i) as f64;
+        if n as f64 * min.max(1) as f64 > left {
+            return Err(format!("The file is damaged: it says it has {n} {what}, but it is too short for that"));
+        }
+        Ok(n as usize)
+    }
     fn num(&mut self) -> Result<f32, String> {
         while let Some(Tok::Sep) = self.peek() {
             self.i += 1;
@@ -174,13 +188,13 @@ fn parse_material(p: &mut P) -> Result<(Vec4, f32, Vec3, Vec3, String), String> 
 
 fn parse_mesh(p: &mut P) -> Result<MeshPart, String> {
     let mut m = MeshPart::default();
-    let nv = p.num()? as usize;
+    let nv = p.count(3, "vertices")?;
     for _ in 0..nv {
         m.pos.push(Vec3::new(p.num()?, p.num()?, p.num()?));
     }
-    let nf = p.num()? as usize;
+    let nf = p.count(1, "faces")?;
     for _ in 0..nf {
-        let n = p.num()? as usize;
+        let n = p.count(1, "face corners")?;
         let mut f = Vec::with_capacity(n);
         for _ in 0..n {
             f.push(p.num()? as u32);
@@ -197,13 +211,13 @@ fn parse_mesh(p: &mut P) -> Result<MeshPart, String> {
                 let h = p.block_head().unwrap_or_default();
                 match h.as_str() {
                     "MeshNormals" => {
-                        let n = p.num()? as usize;
+                        let n = p.count(3, "normals")?;
                         for _ in 0..n {
                             m.normals.push(Vec3::new(p.num()?, p.num()?, p.num()?));
                         }
-                        let nf = p.num()? as usize;
+                        let nf = p.count(1, "normal faces")?;
                         for _ in 0..nf {
-                            let c = p.num()? as usize;
+                            let c = p.count(1, "normal face corners")?;
                             let mut f = Vec::new();
                             for _ in 0..c {
                                 f.push(p.num()? as u32);
@@ -213,15 +227,15 @@ fn parse_mesh(p: &mut P) -> Result<MeshPart, String> {
                         p.skip_block();
                     }
                     "MeshTextureCoords" => {
-                        let n = p.num()? as usize;
+                        let n = p.count(2, "texture coordinates")?;
                         for _ in 0..n {
                             m.uvs.push(Vec2::new(p.num()?, p.num()?));
                         }
                         p.skip_block();
                     }
                     "MeshMaterialList" => {
-                        let _nm = p.num()? as usize;
-                        let nf = p.num()? as usize;
+                        let _nm = p.num()?;
+                        let nf = p.count(1, "face materials")?;
                         for _ in 0..nf {
                             m.face_mat.push(p.num()? as u32);
                         }
@@ -364,4 +378,39 @@ pub fn read(data: &[u8]) -> Result<ModelData, String> {
     // Smooth normals if the file had none.
     model.finalize();
     Ok(model)
+}
+
+// Tests for the .x reader's counts. The files are written here as text.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn x(mesh: &str) -> Vec<u8> {
+        format!("xof 0303txt 0032\nMesh {{\n{mesh}\n}}\n").into_bytes()
+    }
+
+    fn read_safely(data: &[u8]) -> Result<Result<ModelData, String>, String> {
+        let data = data.to_vec();
+        std::panic::catch_unwind(move || read(&data)).map_err(|_| "the reader crashed".to_string())
+    }
+
+    // If this fails, a correct small .x prop (one triangle) no longer opens.
+    #[test]
+    fn tiny_x_mesh_still_opens() {
+        let m = read(&x("3; 0;0;0;, 1;0;0;, 0;1;0;; 1; 3;0,1,2;;")).expect("opens");
+        assert_eq!(m.vertices.len(), 3);
+        assert_eq!(m.indices.len(), 3);
+    }
+
+    // If this fails, a damaged .x file claiming a huge number of vertices or face corners
+    // crashes the program (it tried to reserve memory for them) instead of a clear error.
+    #[test]
+    fn x_mesh_claiming_more_than_it_holds_is_refused() {
+        for mesh in ["1e30; 0;0;0;;", "3; 0;0;0;, 1;0;0;, 0;1;0;; 1; 4000000000;0,1,2;;"] {
+            match read_safely(&x(mesh)) {
+                Ok(Err(e)) => assert!(e.contains("damaged"), "message: {e}"),
+                other => panic!("{mesh:?}: expected a damaged-file error, got {:?}", other.map(|r| r.map(|m| m.vertices.len()))),
+            }
+        }
+    }
 }

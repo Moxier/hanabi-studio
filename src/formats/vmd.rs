@@ -18,7 +18,8 @@ pub fn read(data: &[u8]) -> Res<Motion> {
     };
     let mut m = Motion { model_name: r.sjis_fixed(name_len)?, ..Default::default() };
 
-    let bc = r.u32()?;
+    let n = r.u32()? as i64;
+    let bc = r.count(n, 111, "bone keys")?;
     for _ in 0..bc {
         let name = r.sjis_fixed(15)?;
         let frame = r.u32()?;
@@ -35,7 +36,8 @@ pub fn read(data: &[u8]) -> Res<Motion> {
         sort_keys(v, |k| k.frame);
     }
     if r.remaining() >= 4 {
-        let mc = r.u32()?;
+        let n = r.u32()? as i64;
+        let mc = r.count(n, 23, "expression keys")?;
         for _ in 0..mc {
             let name = r.sjis_fixed(15)?;
             let frame = r.u32()?;
@@ -47,7 +49,8 @@ pub fn read(data: &[u8]) -> Res<Motion> {
         }
     }
     if r.remaining() >= 4 {
-        let cc = r.u32()?;
+        let n = r.u32()? as i64;
+        let cc = r.count(n, 61, "camera keys")?;
         for _ in 0..cc {
             let frame = r.u32()?;
             let distance = r.f32()?;
@@ -66,7 +69,8 @@ pub fn read(data: &[u8]) -> Res<Motion> {
         sort_keys(&mut m.camera, |k| k.frame);
     }
     if r.remaining() >= 4 {
-        let lc = r.u32()?;
+        let n = r.u32()? as i64;
+        let lc = r.count(n, 28, "light keys")?;
         for _ in 0..lc {
             let frame = r.u32()?;
             let color = r.vec3()?;
@@ -76,7 +80,8 @@ pub fn read(data: &[u8]) -> Res<Motion> {
         sort_keys(&mut m.light, |k| k.frame);
     }
     if r.remaining() >= 4 {
-        let sc = r.u32()?;
+        let n = r.u32()? as i64;
+        let sc = r.count(n, 9, "shadow keys")?;
         for _ in 0..sc {
             let frame = r.u32()?;
             let mode = r.u8()?;
@@ -86,11 +91,13 @@ pub fn read(data: &[u8]) -> Res<Motion> {
         sort_keys(&mut m.shadow, |k| k.frame);
     }
     if r.remaining() >= 4 {
-        let ic = r.u32()?;
+        let n = r.u32()? as i64;
+        let ic = r.count(n, 9, "IK keys")?;
         for _ in 0..ic {
             let frame = r.u32()?;
             let visible = r.u8()? != 0;
-            let n = r.u32()?;
+            let n = r.u32()? as i64;
+            let n = r.count(n, 21, "IK switches")?;
             let mut ik = Vec::new();
             for _ in 0..n {
                 let name = r.sjis_fixed(20)?;

@@ -16,7 +16,8 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
         ..Default::default()
     };
 
-    let vc = r.u32()? as usize;
+    let n = r.u32()? as i64;
+    let vc = r.count(n, 38, "vertices")?;
     let mut edge_flags = Vec::with_capacity(vc);
     for _ in 0..vc {
         let pos = r.vec3()?;
@@ -37,12 +38,14 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
             sdef: None,
         });
     }
-    let ic = r.u32()? as usize;
+    let n = r.u32()? as i64;
+    let ic = r.count(n, 2, "face corners")?;
     for _ in 0..ic {
         m.indices.push(r.u16()? as u32);
     }
 
-    let mc = r.u32()?;
+    let n = r.u32()? as i64;
+    let mc = r.count(n, 70, "materials")?;
     let mut tex_lookup: Vec<String> = Vec::new();
     let mut tex_index = |name: &str, list: &mut Vec<String>| -> i32 {
         if name.is_empty() {
@@ -98,7 +101,8 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     }
     m.textures = tex_lookup;
 
-    let bc = r.u16()?;
+    let n = r.u16()? as i64;
+    let bc = r.count(n, 39, "bones")?;
     let mut bone_types = Vec::new();
     let mut ik_parents = Vec::new();
     for _ in 0..bc {
@@ -129,11 +133,13 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
         m.bones.push(b);
     }
 
-    let ikc = r.u16()?;
+    let n = r.u16()? as i64;
+    let ikc = r.count(n, 11, "IK settings")?;
     for _ in 0..ikc {
         let ik_bone = r.u16()? as usize;
         let target = r.u16()? as i32;
-        let chain = r.u8()?;
+        let n = r.u8()? as i64;
+        let chain = r.count(n, 2, "IK links")?;
         let iterations = r.u16()? as i32;
         let limit = r.f32()?;
         let mut links = Vec::new();
@@ -157,12 +163,14 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     let _ = &ik_parents;
 
     // Morphs (skins)
-    let sc = r.u16()?;
+    let n = r.u16()? as i64;
+    let sc = r.count(n, 25, "expressions")?;
     let mut base: Vec<u32> = Vec::new();
     for _ in 0..sc {
         let name = r.sjis_fixed(20)?;
-        let n = r.u32()?;
+        let n = r.u32()? as i64;
         let kind = r.u8()?;
+        let n = r.count(n, 16, "expression entries")?;
         let mut offs = Vec::new();
         for _ in 0..n {
             let idx = r.u32()?;
@@ -184,19 +192,22 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
         DisplayFrame { name: "Root".into(), special: true, items: vec![(false, 0)] },
         DisplayFrame { name: "表情".into(), special: true, items: vec![] },
     ];
-    let mdc = r.u8()?;
+    let n = r.u8()? as i64;
+    let mdc = r.count(n, 2, "expression list entries")?;
     for _ in 0..mdc {
         let i = r.u16()? as i32;
         if i > 0 {
             frames[1].items.push((true, i - 1));
         }
     }
-    let bnc = r.u8()?;
+    let n = r.u8()? as i64;
+    let bnc = r.count(n, 50, "bone lists")?;
     for _ in 0..bnc {
         let name = r.sjis_fixed(50)?;
         frames.push(DisplayFrame { name: name.trim().to_string(), special: false, items: vec![] });
     }
-    let bdc = r.u32()?;
+    let n = r.u32()? as i64;
+    let bdc = r.count(n, 3, "bone list entries")?;
     for _ in 0..bdc {
         let b = r.u16()? as i32;
         let f = r.u8()? as usize;
@@ -227,7 +238,8 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
     }
     // Rigid bodies
     if r.remaining() >= 4 {
-        let rc = r.u32()?;
+        let n = r.u32()? as i64;
+        let rc = r.count(n, 83, "rigid bodies")?;
         for _ in 0..rc {
             let name = r.sjis_fixed(20)?;
             let bone = r.u16()?;
@@ -270,7 +282,8 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
         }
     }
     if r.remaining() >= 4 {
-        let jc = r.u32()?;
+        let n = r.u32()? as i64;
+        let jc = r.count(n, 124, "joints")?;
         for _ in 0..jc {
             m.joints.push(Joint {
                 name: r.sjis_fixed(20)?,
@@ -541,5 +554,16 @@ mod tests {
         })
         .is_err();
         assert!(!crashed);
+    }
+
+    // If this fails, a damaged PMD claiming four billion vertices makes the program try to
+    // reserve the memory before reading anything (and close), instead of a clear error.
+    #[test]
+    fn pmd_claiming_billions_of_vertices_is_refused() {
+        let data = TinyPmd { vertex_count: Some(u32::MAX), ..Default::default() }.bytes().0;
+        match read_safely(&data) {
+            Ok(Err(e)) => assert!(e.contains("damaged") && e.contains("vertices"), "message: {e}"),
+            other => panic!("expected a damaged-file error, got {:?}", other.map(|r| r.map(|m| m.vertices.len()))),
+        }
     }
 }
