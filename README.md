@@ -85,6 +85,35 @@ Optional: `ffmpeg` for MP4/WebM/MOV export. It is not bundled (it has its own li
 
 Testing against community files: `hanabi-studio --selftest <folder>` loads every model, stage, motion and song under a folder, checks textures, saves every VMD and reads it back, plays real dances on every dancer with physics (looking for broken numbers and torn chains), and times five dancers on the largest stage together. `--frame N` plays to frame N before a `--screenshot`, and `--show credits|video-help` opens a window for pictures.
 
+## Running the tests
+
+```
+cargo test --release
+```
+
+- The first run builds everything and takes several minutes. After that, a run takes about
+  20 seconds (mostly building); the tests themselves finish in under a second.
+- No graphics card or window is needed, and no files outside the repository: the tests make
+  their own small models, dances and poses.
+- What they check: saving and opening projects (`src/project.rs`), and reading model, dance and
+  pose files (`src/formats/pmx.rs`, `pmd.rs`, `vmd.rs`, `vpd.rs`), plus the motion, layer,
+  physics-part and other helpers.
+- A test marked `ignored` with a reason starting `bug:` has found a known problem that isn't
+  fixed yet. `cargo test --release -- --ignored` runs them (one of them closes the test program
+  on purpose; see its reason).
+
+If a test fails:
+
+1. Read its name and the comment above it ("If this fails, …"): it says what broke for people.
+2. Run only that test to see the details: `cargo test --release <part of its name>`.
+3. If your change caused it, fix the change. If the test itself is out of date (the behaviour
+   was changed on purpose), update the test in the same pull request and say why.
+4. Never delete a failing test to make the build pass.
+
+For checks on real community files (models, stages, dances, songs on your computer), use
+`hanabi-studio --selftest <folder>` (see Build above). It is separate from `cargo test`, because
+those files can't be put in the repository.
+
 ## Shortcuts
 
 Space play/pause · ←/→ frame · ↑/↓ next/previous key · Enter register key · R/T rotate/move ·
