@@ -1322,7 +1322,7 @@ impl Scene {
                 let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
                 let mut m = if ext == "pmd" { formats::pmd::read(&data)? } else { formats::pmx::read(&data)? };
                 m.path = Some(path.to_path_buf());
-                let msg = format!(
+                let mut msg = format!(
                     "Loaded model “{}”: {} vertices, {} bones, {} morphs, {} rigid bodies",
                     m.name,
                     m.vertices.len(),
@@ -1330,6 +1330,11 @@ impl Scene {
                     m.morphs.len(),
                     m.rigid_bodies.len()
                 );
+                // a damaged file: say so once (the details stay on the ⚠ by its name)
+                let n = m.repair_count();
+                if n > 0 {
+                    msg = format!("{msg} · ⚠ {n} broken link{} in this model {} repaired automatically; it may move differently from the original", if n == 1 { "" } else { "s" }, if n == 1 { "was" } else { "were" });
+                }
                 let i = self.add_model(m);
                 // Apply this model's saved physics tweaks (the model file is never changed).
                 self.models[i].file_key = Some(crate::phystune::fingerprint(&data));

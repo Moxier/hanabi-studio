@@ -255,6 +255,9 @@ pub struct ModelData {
     pub is_accessory: bool,
     /// Embedded RGBA textures (procedural demo model), keyed by texture index.
     pub embedded_textures: Vec<Option<(u32, u32, Vec<u8>)>>,
+    /// Broken links the loader repaired (what, how many), shown as a warning; empty for a
+    /// correct file. See `repair_links`.
+    pub repairs: Vec<(String, usize)>,
 }
 
 impl ModelData {
@@ -273,22 +276,7 @@ impl ModelData {
             b.movable = true;
             self.bones.push(b);
         }
-        for v in &mut self.vertices {
-            for i in 0..4 {
-                if v.bones[i] < 0 || v.bones[i] as usize >= self.bones.len() {
-                    v.bones[i] = 0;
-                    v.weights[i] = if i == 0 && v.weights.iter().all(|w| *w == 0.0) { 1.0 } else { v.weights[i] };
-                }
-            }
-            let s: f32 = v.weights.iter().sum();
-            if s > 1e-6 {
-                for w in &mut v.weights {
-                    *w /= s;
-                }
-            } else {
-                v.weights = [1.0, 0.0, 0.0, 0.0];
-            }
-        }
+        self.repair_links();
         if self.frames.is_empty() || self.frames.iter().all(|f| f.items.is_empty()) {
             self.frames.clear();
             self.frames.push(DisplayFrame {
@@ -307,13 +295,6 @@ impl ModelData {
                 items: (0..self.morphs.len() as i32).map(|i| (true, i)).collect(),
             });
         }
-        // Bounds-check material index counts against the index buffer.
-        let mut total = 0u32;
-        for m in &mut self.materials {
-            let left = (self.indices.len() as u32).saturating_sub(total);
-            m.index_count = m.index_count.min(left);
-            total += m.index_count;
-        }
         if self.materials.is_empty() && !self.indices.is_empty() {
             self.materials.push(Material {
                 name: "default".into(),
@@ -325,6 +306,229 @@ impl ModelData {
         if self.embedded_textures.len() < self.textures.len() {
             self.embedded_textures.resize(self.textures.len(), None);
         }
+    }
+
+    /// Repair every number in the model that points at something (a bone, vertex, morph,
+    /// material, texture, rigid body) that doesn't exist, so a damaged file can't crash the
+    /// program later. -1 (0xFFFF in PMD) is the formats' normal "none" and is left alone; only
+    /// values past the end (or below -1) count as broken. What "treat it as none" means:
+    ///
+    /// | Broken link                                   | Repair                                        |
+    /// |-----------------------------------------------|-----------------------------------------------|
+    /// | bone parent missing, or the bone itself       | no parent                                     |
+    /// | bone tail (end) bone missing                  | no tail bone                                  |
+    /// | inherit ("append") bone missing               | inherits nothing                              |
+    /// | IK target missing                             | that IK is turned off                         |
+    /// | IK link bone missing                          | that link is removed                          |
+    /// | vertex weight on a missing bone               | that weight is dropped, the rest scaled to 1; |
+    /// |                                               | none left: the vertex follows bone 0          |
+    /// | material claims more faces than there are     | cut to fit (whole triangles)                  |
+    /// | face corner on a missing vertex               | that triangle is removed                      |
+    /// | morph entry on a missing vertex / bone /      | that entry is removed                         |
+    /// | morph / material / rigid body                 |                                               |
+    /// | display list entry on a missing bone / morph  | that entry is removed                         |
+    /// | material texture / sphere / toon file missing | no texture (shared toons 01-10 are fine)      |
+    /// | rigid body on a missing bone                  | not attached to a bone                        |
+    /// | joint on a missing rigid body                 | that joint is removed                         |
+    ///
+    /// Records what was repaired in `repairs` (empty for a correct file).
+    pub fn repair_links(&mut self) {
+        let nb = self.bones.len() as i32;
+        let nv = self.vertices.len();
+        let bad = |i: i32, n: i32| i < -1 || i >= n;
+        let mut count: Vec<(&'static str, usize)> = Vec::new();
+        let mut add = |what: &'static str, n: usize| {
+            if n > 0 {
+                match count.iter_mut().find(|c| c.0 == what) {
+                    Some(c) => c.1 += n,
+                    None => count.push((what, n)),
+                }
+            }
+        };
+        // bones
+        for i in 0..self.bones.len() {
+            let b = &mut self.bones[i];
+            if bad(b.parent, nb) || b.parent == i as i32 {
+                b.parent = -1;
+                add("bone parent", 1);
+            }
+            if bad(b.tail_bone, nb) {
+                b.tail_bone = -1;
+                add("bone end", 1);
+            }
+            if bad(b.append_parent, nb) {
+                b.append_parent = -1;
+                b.append_rotate = false;
+                b.append_translate = false;
+                add("inherited turn", 1);
+            }
+            if let Some(ik) = &mut b.ik {
+                if bad(ik.target, nb) {
+                    b.ik = None;
+                    add("IK setting", 1);
+                } else {
+                    let before = ik.links.len();
+                    ik.links.retain(|l| !bad(l.bone, nb));
+                    add("IK setting", before - ik.links.len());
+                }
+            }
+        }
+        // vertex weights: -1 keeps its old meaning (its weight goes to bone 0); a missing bone
+        // loses its weight, the rest is scaled back to 1, and with nothing left: bone 0
+        for v in &mut self.vertices {
+            let mut broken = false;
+            for i in 0..4 {
+                if bad(v.bones[i], nb) {
+                    v.bones[i] = 0;
+                    v.weights[i] = 0.0;
+                    broken = true;
+                } else if v.bones[i] < 0 {
+                    v.bones[i] = 0;
+                    v.weights[i] = if i == 0 && v.weights.iter().all(|w| *w == 0.0) { 1.0 } else { v.weights[i] };
+                }
+            }
+            let s: f32 = v.weights.iter().sum();
+            if s > 1e-6 {
+                for w in &mut v.weights {
+                    *w /= s;
+                }
+            } else {
+                v.weights = [1.0, 0.0, 0.0, 0.0];
+                if broken {
+                    v.bones = [0; 4];
+                }
+            }
+            if broken {
+                add("vertex weight", 1);
+            }
+        }
+        // material face counts against the faces there are (whole triangles)
+        let mut total = 0u32;
+        for m in &mut self.materials {
+            let left = (self.indices.len() as u32).saturating_sub(total);
+            let mut c = m.index_count.min(left);
+            if c != m.index_count {
+                c -= c % 3;
+                m.index_count = c;
+                add("material face count", 1);
+            }
+            total += m.index_count;
+        }
+        // faces on missing vertices
+        if self.indices.iter().any(|&i| i as usize >= nv) {
+            let mut out = Vec::with_capacity(self.indices.len());
+            let mut start = 0usize;
+            let mut dropped = 0usize;
+            let mut keep = |tri: &[u32], out: &mut Vec<u32>| {
+                if tri.iter().all(|&i| (i as usize) < nv) {
+                    out.extend_from_slice(tri);
+                    true
+                } else {
+                    dropped += 1;
+                    false
+                }
+            };
+            for m in &mut self.materials {
+                let end = start + m.index_count as usize;
+                let mut kept = 0u32;
+                for tri in self.indices[start..end].chunks(3) {
+                    if keep(tri, &mut out) {
+                        kept += tri.len() as u32;
+                    }
+                }
+                m.index_count = kept;
+                start = end;
+            }
+            for tri in self.indices[start..].chunks(3) {
+                keep(tri, &mut out);
+            }
+            self.indices = out;
+            add("face", dropped);
+        }
+        // morphs
+        let (nm, nmat, nrb) = (self.morphs.len() as i32, self.materials.len() as i32, self.rigid_bodies.len() as i32);
+        for mo in &mut self.morphs {
+            let before;
+            let after;
+            match &mut mo.kind {
+                MorphKind::Group(v) | MorphKind::Flip(v) => {
+                    before = v.len();
+                    v.retain(|(i, _)| !bad(*i, nm));
+                    after = v.len();
+                }
+                MorphKind::Vertex(v) => {
+                    before = v.len();
+                    v.retain(|(i, _)| (*i as usize) < nv);
+                    after = v.len();
+                }
+                MorphKind::Uv(v) => {
+                    before = v.len();
+                    v.retain(|(i, _)| (*i as usize) < nv);
+                    after = v.len();
+                }
+                MorphKind::Bone(v) => {
+                    before = v.len();
+                    v.retain(|(i, ..)| !bad(*i, nb));
+                    after = v.len();
+                }
+                MorphKind::Material(v) => {
+                    before = v.len();
+                    v.retain(|o| !bad(o.material, nmat));
+                    after = v.len();
+                }
+                MorphKind::Impulse(v) => {
+                    before = v.len();
+                    v.retain(|(i, ..)| !bad(*i, nrb));
+                    after = v.len();
+                }
+            }
+            add("expression entry", before - after);
+        }
+        // display lists
+        for f in &mut self.frames {
+            let before = f.items.len();
+            f.items.retain(|&(is_morph, i)| !bad(i, if is_morph { nm } else { nb }));
+            add("display list entry", before - f.items.len());
+        }
+        // material textures (shared toons 01-10 aren't texture links)
+        let nt = self.textures.len() as i32;
+        for m in &mut self.materials {
+            if bad(m.texture, nt) {
+                m.texture = -1;
+                add("texture link", 1);
+            }
+            if bad(m.sphere, nt) {
+                m.sphere = -1;
+                add("texture link", 1);
+            }
+            if let Toon::Texture(t) = m.toon {
+                if bad(t, nt) {
+                    m.toon = Toon::None;
+                    add("texture link", 1);
+                }
+            }
+        }
+        // physics
+        for rb in &mut self.rigid_bodies {
+            if bad(rb.bone, nb) {
+                rb.bone = -1;
+                add("physics part's bone", 1);
+            }
+        }
+        let before = self.joints.len();
+        self.joints.retain(|j| !bad(j.a, nrb) && !bad(j.b, nrb));
+        add("physics joint", before - self.joints.len());
+        self.repairs = count.into_iter().map(|(w, n)| (w.to_string(), n)).collect();
+    }
+
+    /// "1 bone parent, 2 faces, 1 physics joint" (empty when nothing was repaired).
+    pub fn repairs_text(&self) -> String {
+        self.repairs.iter().map(|(w, n)| format!("{n} {w}{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join(", ")
+    }
+
+    /// How many broken links were repaired in all.
+    pub fn repair_count(&self) -> usize {
+        self.repairs.iter().map(|r| r.1).sum()
     }
 
     /// Some community models store "not a number" values (for example a rigid body rotation),

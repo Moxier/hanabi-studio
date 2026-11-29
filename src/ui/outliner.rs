@@ -535,6 +535,8 @@ impl App {
             let ext = m.data.path.as_ref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_else(|| "BUILT-IN".into());
             (m.id, is_acc, m.visible, m.shown(), m.name().to_string(), about, anim, character, m.group, ext, !m.is_accessory())
         };
+        // broken links repaired when the file was read (empty for a correct file)
+        let repairs = self.scene.models.get(i).map(|m| m.data.repairs_text()).unwrap_or_default();
         let (kind, color, kind_icon) = if is_acc {
             ("Prop", PROP_COLOR, icons::STAGE)
         } else if character {
@@ -598,6 +600,9 @@ impl App {
                                 ops.push(Op::RenameDone);
                             }
                         } else {
+                            if !repairs.is_empty() {
+                                ui.label(RichText::new("⚠").color(theme::KEY).size(13.0)).on_hover_text(format!("Repaired when loading: {repairs}\nThe model file had broken links; they were repaired automatically, so it may move a little differently from the original. The file itself isn't changed."));
+                            }
                             ui.add(egui::Label::new(RichText::new(&name).strong().size(13.5).color(if shown { Color32::WHITE } else { theme::TEXT_DIM })).truncate());
                         }
                     });

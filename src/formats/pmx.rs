@@ -422,11 +422,15 @@ pub(crate) mod tests {
         pub second_bone_parent: i32,
         pub rigid_bone: i32,
         pub joint_b: i32,
+        /// Faces the material says it has (the file has 48).
+        pub material_faces: Option<i32>,
+        /// Leave the last face index out of the file (47 instead of 48).
+        pub short_faces: bool,
     }
 
     impl Default for TinyPmx {
         fn default() -> Self {
-            Self { vertex_count: None, first_face: 0, second_bone_parent: 0, rigid_bone: 1, joint_b: 1 }
+            Self { vertex_count: None, first_face: 0, second_bone_parent: 0, rigid_bone: 1, joint_b: 1, material_faces: None, short_faces: false }
         }
     }
 
@@ -483,6 +487,10 @@ pub(crate) mod tests {
                 }
             }
             faces[0] = self.first_face;
+            let full = faces.len() as i32;
+            if self.short_faces {
+                faces.pop();
+            }
             i32s(&mut o, &[faces.len() as i32]);
             i32s(&mut o, &faces);
             i32s(&mut o, &[0]); // no textures
@@ -495,7 +503,7 @@ pub(crate) mod tests {
             i32s(&mut o, &[-1, -1]);
             o.extend([0, 1, 1]);
             text(&mut o, "");
-            i32s(&mut o, &[faces.len() as i32]);
+            i32s(&mut o, &[self.material_faces.unwrap_or(full)]);
             // two bones: センター and 上半身 under it
             i32s(&mut o, &[2]);
             for (name, p, parent, flags) in [("センター", [0.0f32, 0.0, 0.0], -1, 0x001Eu16), ("上半身", [0.0, 5.0, 0.0], self.second_bone_parent, 0x001A)] {
@@ -630,33 +638,83 @@ pub(crate) mod tests {
         assert!(matches!(read_safely(&data), Ok(Err(_))));
     }
 
-    // If this fails, a face pointing at a vertex that doesn't exist is accepted; the model
-    // then draws garbage triangles or crashes later.
+    // If this fails, a correct model that uses -1 ("none") in the usual places (no parent, no
+    // texture) is reported as damaged, or changed by the repair.
     #[test]
-    #[ignore = "bug: the PMX reader accepts a face that points at a vertex that doesn't exist (no error is given)"]
-    fn pmx_with_a_face_pointing_at_a_missing_vertex_is_refused() {
-        let data = TinyPmx { first_face: 999, ..Default::default() }.bytes().0;
-        assert!(matches!(read_safely(&data), Ok(Err(_))), "{:?}", read_safely(&data).map(|r| r.map(|m| m.indices[0])));
+    fn correct_pmx_with_none_values_has_nothing_to_repair() {
+        let m = read(&TinyPmx::default().bytes().0).unwrap();
+        assert_eq!(m.bones[0].parent, -1, "the tiny model uses -1 for the centre's parent");
+        assert_eq!(m.materials[0].texture, -1, "and for its missing texture");
+        assert!(m.repairs.is_empty(), "nothing to repair, got: {}", m.repairs_text());
+        assert_eq!(m.repair_count(), 0);
+        assert_eq!(m.indices.len(), 48);
     }
 
-    // If this fails, a bone whose parent doesn't exist is accepted, and posing the model later
-    // can crash.
+    // If this fails, a face pointing at a vertex that doesn't exist is kept (the model draws
+    // garbage) instead of being removed with a warning.
     #[test]
-    #[ignore = "bug: the PMX reader accepts a bone whose parent doesn't exist (no error is given)"]
-    fn pmx_with_a_bone_parent_out_of_range_is_refused() {
-        let data = TinyPmx { second_bone_parent: 57, ..Default::default() }.bytes().0;
-        assert!(matches!(read_safely(&data), Ok(Err(_))));
+    fn pmx_with_a_face_pointing_at_a_missing_vertex_is_repaired_with_a_warning() {
+        let m = read(&TinyPmx { first_face: 999, ..Default::default() }.bytes().0).expect("opens");
+        assert_eq!(m.indices.len(), 45, "that one triangle is removed");
+        assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+        assert_eq!(m.materials[0].index_count, 45, "the material's face count follows");
+        assert_eq!(m.repairs, vec![("face".to_string(), 1)]);
     }
 
-    // If this fails, a rigid body or joint pointing at a bone or part that doesn't exist is
-    // accepted, and the physics can crash when the model is added to the scene.
+    // If this fails, a bone whose parent doesn't exist isn't repaired (posing or playing the
+    // model can then crash the program).
     #[test]
-    #[ignore = "bug: the PMX reader accepts rigid bodies and joints that point at bones or parts that don't exist"]
-    fn pmx_with_physics_pointing_at_missing_parts_is_refused() {
-        for t in [TinyPmx { rigid_bone: 40, ..Default::default() }, TinyPmx { joint_b: 9, ..Default::default() }] {
-            let data = t.bytes().0;
-            assert!(matches!(read_safely(&data), Ok(Err(_))));
-        }
+    fn pmx_with_a_bone_parent_out_of_range_is_repaired_with_a_warning() {
+        let m = read(&TinyPmx { second_bone_parent: 57, ..Default::default() }.bytes().0).expect("opens");
+        assert_eq!(m.bones[1].parent, -1, "the missing parent counts as none");
+        assert_eq!(m.repairs, vec![("bone parent".to_string(), 1)]);
+    }
+
+    // If this fails, a rigid body on a missing bone or a joint to a missing part isn't
+    // repaired, and the physics can break.
+    #[test]
+    fn pmx_with_physics_pointing_at_missing_parts_is_repaired_with_a_warning() {
+        let m = read(&TinyPmx { rigid_bone: 40, ..Default::default() }.bytes().0).expect("opens");
+        assert_eq!(m.rigid_bodies[1].bone, -1, "not attached to a bone");
+        assert_eq!(m.repairs, vec![("physics part's bone".to_string(), 1)]);
+        let m = read(&TinyPmx { joint_b: 9, ..Default::default() }.bytes().0).expect("opens");
+        assert!(m.joints.is_empty(), "the joint to nothing is removed");
+        assert_eq!(m.repairs, vec![("physics joint".to_string(), 1)]);
+    }
+
+    // If this fails, a material claiming more faces than the file has makes the program read
+    // past the end of the faces (garbage or a crash when drawing).
+    #[test]
+    fn pmx_material_claiming_too_many_faces_is_cut_to_fit() {
+        let m = read(&TinyPmx { material_faces: Some(60), ..Default::default() }.bytes().0).expect("opens");
+        assert_eq!(m.materials[0].index_count, 48);
+        assert_eq!(m.repairs, vec![("material face count".to_string(), 1)]);
+        // 47 face indices in the file: cut to whole triangles (45)
+        let m = read(&TinyPmx { short_faces: true, ..Default::default() }.bytes().0).expect("opens");
+        assert_eq!(m.materials[0].index_count, 45);
+        assert_eq!(m.materials[0].index_count % 3, 0);
+        assert_eq!(m.repairs, vec![("material face count".to_string(), 1)]);
+    }
+
+    // If this fails, opening a damaged model doesn't tell the person (or tells them about a
+    // correct one): the load message must warn once, only for damaged files.
+    #[test]
+    fn loading_a_damaged_pmx_warns_once_and_a_correct_one_does_not() {
+        let dir = std::env::temp_dir().join(format!("hanabi-test-repair-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let good = dir.join("good.pmx");
+        let bad = dir.join("bad.pmx");
+        std::fs::write(&good, TinyPmx::default().bytes().0).unwrap();
+        std::fs::write(&bad, TinyPmx { second_bone_parent: 57, first_face: 999, joint_b: 9, ..Default::default() }.bytes().0).unwrap();
+        let mut scene = crate::scene::Scene::new();
+        scene.models.clear();
+        let msg = scene.load_path(&good).expect("the good model opens");
+        assert!(!msg.contains('⚠'), "no warning for a correct model: {msg}");
+        let msg = scene.load_path(&bad).expect("the damaged model opens");
+        assert_eq!(msg.matches('⚠').count(), 1, "one warning: {msg}");
+        assert!(msg.contains("3 broken links"), "{msg}");
+        assert_eq!(scene.models[1].data.repairs_text(), "1 bone parent, 1 face, 1 physics joint");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Add a model to a scene with physics on and play ten frames; true when that crashed.
@@ -679,7 +737,6 @@ pub(crate) mod tests {
     // If this fails, opening a model whose bone points at a parent that doesn't exist crashes
     // the whole program (the user loses unsaved work).
     #[test]
-    #[ignore = "bug: a model whose bone points at a missing parent crashes the program when it is added to the scene (physics.rs: index out of bounds)"]
     fn pmx_with_a_missing_bone_parent_does_not_crash_the_scene() {
         assert!(!crashes_the_scene(TinyPmx { second_bone_parent: 57, ..Default::default() }));
     }
@@ -703,5 +760,12 @@ pub(crate) mod tests {
     #[test]
     fn pmx_with_a_face_to_a_missing_vertex_does_not_crash_the_scene() {
         assert!(!crashes_the_scene(TinyPmx { first_face: 999, ..Default::default() }));
+    }
+
+    // If this fails, a model with every kind of broken link at once crashes the program when
+    // it is added to the scene and played with physics.
+    #[test]
+    fn pmx_with_everything_broken_at_once_still_plays_in_the_scene() {
+        assert!(!crashes_the_scene(TinyPmx { second_bone_parent: 57, first_face: 999, rigid_bone: 40, joint_b: 9, material_faces: Some(60), ..Default::default() }));
     }
 }

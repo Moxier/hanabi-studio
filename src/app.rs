@@ -446,6 +446,8 @@ pub struct App {
     pub mcp: Option<Mcp>,
     pub status: String,
     pub status_err: bool,
+    /// The status is a warning (shown in yellow).
+    pub status_warn: bool,
     pub screenshot: Option<ScreenshotState>,
     pub last_tick: Instant,
     pub fps: f32,
@@ -695,6 +697,7 @@ impl App {
             mcp,
             status: "Welcome! Drop a .pmx/.pmd model, .vmd motion or .wav song onto the window to begin.".into(),
             status_err: false,
+            status_warn: false,
             screenshot: args.screenshot.map(|path| ScreenshotState { path, requested: false, started: Instant::now(), requested_at: None }),
             last_tick: Instant::now(),
             fps: 60.0,
@@ -911,6 +914,7 @@ impl App {
     pub fn set_status(&mut self, s: impl Into<String>) {
         self.status = s.into();
         self.status_err = false;
+        self.status_warn = false;
         if self.label_pending {
             self.label_pending = false;
             if let Some(last) = self.undo.last_mut() {
@@ -918,9 +922,15 @@ impl App {
             }
         }
     }
+    /// A status message that warns (yellow), like a model whose broken links were repaired.
+    pub fn set_warning(&mut self, s: impl Into<String>) {
+        self.set_status(s);
+        self.status_warn = true;
+    }
     pub fn set_error(&mut self, s: impl Into<String>) {
         self.status = s.into();
         self.status_err = true;
+        self.status_warn = false;
     }
 
     pub fn checkpoint(&mut self) {
@@ -1369,7 +1379,11 @@ impl App {
                 if msg.starts_with("Loaded camera") {
                     self.show_camera_card = true;
                 }
-                self.set_status(msg)
+                if msg.contains('⚠') {
+                    self.set_warning(msg)
+                } else {
+                    self.set_status(msg)
+                }
             }
             Err(e) => self.set_error(e),
         }
@@ -2417,7 +2431,7 @@ impl App {
             .frame(egui::Frame::new().fill(theme::BG0).inner_margin(egui::Margin::symmetric(10, 3)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let c = if self.status_err { Color32::from_rgb(255, 120, 110) } else { theme::TEXT_DIM };
+                    let c = if self.status_err { Color32::from_rgb(255, 120, 110) } else if self.status_warn { theme::KEY } else { theme::TEXT_DIM };
                     // status and error messages can be selected and copied
                     ui.add(egui::Label::new(RichText::new(&self.status).size(12.0).color(c)).selectable(true));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
