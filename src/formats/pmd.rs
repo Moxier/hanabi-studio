@@ -128,13 +128,6 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
         ik_parents.push(ikp);
         m.bones.push(b);
     }
-    // Fixed axes for twist bones
-    for i in 0..m.bones.len() {
-        if bone_types[i] == 8 && m.bones[i].tail_bone >= 0 {
-            let t = m.bones[m.bones[i].tail_bone as usize].position;
-            m.bones[i].fixed_axis = Some((t - m.bones[i].position).normalize_or_zero());
-        }
-    }
 
     let ikc = r.u16()?;
     for _ in 0..ikc {
@@ -303,6 +296,14 @@ pub fn read(data: &[u8]) -> Res<ModelData> {
         .collect();
     let _ = ik_link_bones;
     m.finalize();
+    // Fixed axes for twist bones, after finalize has repaired any tail bone that doesn't exist
+    // (it would crash here otherwise).
+    for i in 0..m.bones.len() {
+        if bone_types[i] == 8 && m.bones[i].tail_bone >= 0 {
+            let t = m.bones[m.bones[i].tail_bone as usize].position;
+            m.bones[i].fixed_axis = Some((t - m.bones[i].position).normalize_or_zero());
+        }
+    }
     Ok(m)
 }
 
@@ -469,25 +470,76 @@ mod tests {
     // If this fails, a "twist" bone that points at a tail bone which doesn't exist crashes the
     // program while the file is read.
     #[test]
-    #[ignore = "bug: a PMD twist bone pointing at a missing tail bone crashes the reader (pmd.rs: index out of bounds), so opening such a file closes the program"]
-    fn pmd_twist_bone_with_a_missing_tail_gives_an_error_not_a_crash() {
+    fn pmd_twist_bone_with_a_missing_tail_opens_repaired_not_a_crash() {
         let data = TinyPmd { second_bone_kind: 8, second_bone_tail: 77, ..Default::default() }.bytes().0;
-        assert!(matches!(read_safely(&data), Ok(_)), "the reader crashed");
+        let m = read_safely(&data).expect("the reader doesn't crash").expect("the model opens");
+        assert_eq!(m.bones[1].tail_bone, -1, "the missing tail counts as none");
+        assert_eq!(m.bones[1].fixed_axis, None, "so the twist has no axis to follow");
+        assert_eq!(m.repairs, vec![("bone end".to_string(), 1)]);
     }
 
-    // If this fails, a face pointing at a vertex that doesn't exist is accepted.
+    // If this fails, a correct twist bone (its tail exists) is reported as damaged or loses
+    // its twist axis.
     #[test]
-    #[ignore = "bug: the PMD reader accepts a face that points at a vertex that doesn't exist (no error is given)"]
-    fn pmd_with_a_face_pointing_at_a_missing_vertex_is_refused() {
-        let data = TinyPmd { first_face: 500, ..Default::default() }.bytes().0;
-        assert!(matches!(read_safely(&data), Ok(Err(_))));
+    fn pmd_twist_bone_with_a_real_tail_is_left_alone() {
+        let mut d = TinyPmd { second_bone_kind: 8, ..Default::default() }.bytes().0;
+        // make the first bone (センター, whose tail is bone 1 above it) a twist bone: its kind
+        // byte sits 24 bytes into its record
+        let first = d.windows(20).position(|w| w == encode_sjis_fixed("センター", 20).as_slice()).unwrap();
+        d[first + 24] = 8; // kind
+        let m = read(&d).unwrap();
+        assert!(m.repairs.is_empty(), "{}", m.repairs_text());
+        assert_eq!(m.bones[0].tail_bone, 1);
+        let axis = m.bones[0].fixed_axis.expect("the twist bone gets its axis");
+        assert!((axis - Vec3::Y).length() < 1e-5, "along the bone, up to its tail: {axis:?}");
     }
 
-    // If this fails, a bone whose parent doesn't exist is accepted (and posing it can crash).
+    // If this fails, a face pointing at a vertex that doesn't exist is kept (garbage when
+    // drawn) instead of being removed with a warning.
     #[test]
-    #[ignore = "bug: the PMD reader accepts a bone whose parent doesn't exist (no error is given)"]
-    fn pmd_with_a_bone_parent_out_of_range_is_refused() {
-        let data = TinyPmd { second_bone_parent: 300, ..Default::default() }.bytes().0;
-        assert!(matches!(read_safely(&data), Ok(Err(_))));
+    fn pmd_with_a_face_pointing_at_a_missing_vertex_is_repaired_with_a_warning() {
+        let m = read(&TinyPmd { first_face: 500, ..Default::default() }.bytes().0).expect("opens");
+        assert!(m.indices.is_empty(), "the only triangle is removed");
+        assert_eq!(m.materials[0].index_count, 0);
+        assert_eq!(m.repairs, vec![("face".to_string(), 1)]);
+    }
+
+    // If this fails, a bone whose parent doesn't exist isn't repaired (posing or playing it
+    // can crash).
+    #[test]
+    fn pmd_with_a_bone_parent_out_of_range_is_repaired_with_a_warning() {
+        let m = read(&TinyPmd { second_bone_parent: 300, ..Default::default() }.bytes().0).expect("opens");
+        assert_eq!(m.bones[1].parent, -1);
+        assert_eq!(m.repairs, vec![("bone parent".to_string(), 1)]);
+    }
+
+    // If this fails, a correct PMD (which uses 0xFFFF for "no parent" and "no tail") is
+    // reported as damaged or changed by the repair.
+    #[test]
+    fn correct_pmd_with_none_values_has_nothing_to_repair() {
+        let m = read(&TinyPmd::default().bytes().0).unwrap();
+        assert_eq!(m.bones[0].parent, -1);
+        assert_eq!(m.bones[1].tail_bone, -1);
+        assert!(m.repairs.is_empty(), "nothing to repair, got: {}", m.repairs_text());
+    }
+
+    // If this fails, a PMD with broken links crashes the program when it is added to the
+    // scene and played with physics.
+    #[test]
+    fn pmd_with_broken_links_still_plays_in_the_scene() {
+        let m = read(&TinyPmd { second_bone_parent: 300, first_face: 500, second_bone_kind: 8, second_bone_tail: 77, ..Default::default() }.bytes().0).expect("opens");
+        let crashed = std::panic::catch_unwind(move || {
+            let mut scene = crate::scene::Scene::new();
+            scene.models.clear();
+            scene.stage.physics = true;
+            scene.add_model(m);
+            scene.playing = true;
+            for f in 0..10 {
+                scene.frame = f as f32;
+                scene.evaluate();
+            }
+        })
+        .is_err();
+        assert!(!crashed);
     }
 }
