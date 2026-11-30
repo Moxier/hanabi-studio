@@ -57,6 +57,7 @@ jobs:
           cp target/release/${{ matrix.exe }} dist/hanabi-studio/
           cp LICENSE README.md THIRD-PARTY.md SECURITY.md dist/hanabi-studio/
           cp -r samples dist/hanabi-studio/
+          cp -r docs dist/hanabi-studio/
           rm -f dist/hanabi-studio/samples/*.autosave.hproj
           cd dist && 7z a ../hanabi-studio-${{ matrix.name }}.zip hanabi-studio
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
