@@ -7,7 +7,7 @@
 Pose, key, add physics, light, grade and render your dance videos in one app.
 
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange)
-![Version 0.1.0](https://img.shields.io/badge/version-0.1.0-blue)
+![Version 0.1.1](https://img.shields.io/badge/version-0.1.1-blue)
 ![Platforms: Linux | Windows 10/11](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%2010%2F11-lightgrey)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Made with Rust](https://img.shields.io/badge/made%20with-Rust-b7410e)
