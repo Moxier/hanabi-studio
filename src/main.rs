@@ -40,6 +40,7 @@ mod phystune;
 mod poselib;
 mod prefs;
 mod uistate;
+mod viewpreset;
 mod project;
 mod render;
 mod scene;

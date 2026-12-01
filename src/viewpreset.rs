@@ -1,0 +1,199 @@
+//! View presets like MMD's View panel: look at the model from the front, back, top, bottom,
+//! its left or its right, or jump to where the animation's camera is at the playhead. They turn
+//! the one camera the animation uses (there is no separate work view), keep its target point,
+//! distance and perspective, and never add, change or delete camera keys.
+
+use crate::scene::{CameraState, Scene};
+use glam::Vec3;
+use std::f32::consts::FRAC_PI_2;
+
+/// A direction to look at the model from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ViewPreset {
+    /// At the model's face (the view a model is first loaded with).
+    Front,
+    Back,
+    /// From above, looking down.
+    Top,
+    /// From below, looking up.
+    Bottom,
+    /// From the model's own left side (the side of its left arm, 左腕).
+    Left,
+    /// From the model's own right side.
+    Right,
+}
+
+impl ViewPreset {
+    pub const ALL: [ViewPreset; 6] = [ViewPreset::Front, ViewPreset::Back, ViewPreset::Top, ViewPreset::Left, ViewPreset::Right, ViewPreset::Bottom];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ViewPreset::Front => "front",
+            ViewPreset::Back => "back",
+            ViewPreset::Top => "top",
+            ViewPreset::Bottom => "bottom",
+            ViewPreset::Left => "left",
+            ViewPreset::Right => "right",
+        }
+    }
+
+    /// The camera rotation (MMD's camera angles, in radians) that looks from this side.
+    /// MMD models face −Z (towards a camera with no rotation) and their left side is +X.
+    pub fn rot(self) -> Vec3 {
+        match self {
+            ViewPreset::Front => Vec3::ZERO,
+            ViewPreset::Back => Vec3::new(0.0, std::f32::consts::PI, 0.0),
+            ViewPreset::Top => Vec3::new(-FRAC_PI_2, 0.0, 0.0),
+            ViewPreset::Bottom => Vec3::new(FRAC_PI_2, 0.0, 0.0),
+            ViewPreset::Left => Vec3::new(0.0, FRAC_PI_2, 0.0),
+            ViewPreset::Right => Vec3::new(0.0, -FRAC_PI_2, 0.0),
+        }
+    }
+
+    /// Where the camera sits as seen from the target (a unit direction).
+    pub fn side(self) -> Vec3 {
+        match self {
+            ViewPreset::Front => Vec3::NEG_Z,
+            ViewPreset::Back => Vec3::Z,
+            ViewPreset::Top => Vec3::Y,
+            ViewPreset::Bottom => Vec3::NEG_Y,
+            ViewPreset::Left => Vec3::X,
+            ViewPreset::Right => Vec3::NEG_X,
+        }
+    }
+}
+
+/// A view by name ("front", "back", "top", "bottom" or "btm", "left", "right"); `None` for
+/// "camera" is handled by the caller. The error says what the names are.
+pub fn parse(name: &str) -> Result<ViewPreset, String> {
+    let n = name.trim().to_lowercase();
+    ViewPreset::ALL
+        .into_iter()
+        .find(|p| p.name() == n || (n == "btm" && *p == ViewPreset::Bottom))
+        .ok_or_else(|| format!("Unknown view “{name}”: use front, back, top, bottom (or btm), left, right or camera"))
+}
+
+/// Turn the camera to look from a side, keeping its target, distance and perspective (and
+/// levelling it: no roll).
+pub fn turn(cam: &mut CameraState, p: ViewPreset) {
+    cam.rot = p.rot();
+}
+
+impl Scene {
+    /// A view preset: like a mouse orbit, a camera that has keys is then "moved, not keyed"
+    /// (its keys don't change).
+    pub fn set_view(&mut self, p: ViewPreset) {
+        turn(&mut self.camera, p);
+        if !self.camera_motion.camera.is_empty() {
+            self.camera_edited = true;
+        }
+    }
+
+    /// The camera button: the view goes to where the animation's camera is at the playhead
+    /// (with its modifiers, as playback shows it). False when there is no camera motion.
+    pub fn view_from_camera_motion(&mut self) -> bool {
+        let Some(mut k) = self.camera_motion.eval_camera(self.frame) else { return false };
+        if let Some(d) = self.cam_mod_cache.delta(self.frame) {
+            crate::modifiers::apply_camera(&mut k, &d);
+        }
+        self.camera = CameraState::from_key(&k);
+        self.camera_edited = false;
+        true
+    }
+}
+
+impl crate::app::App {
+    /// A view button, shortcut or AI call: look from a side.
+    pub fn apply_view_preset(&mut self, p: ViewPreset) {
+        self.scene.set_view(p);
+        let note = if self.scene.camera_edited { " · the camera's keys are unchanged" } else { "" };
+        self.set_status(format!("View: {}{note}", p.name()));
+    }
+
+    /// The camera button: the view goes to the animation camera at the playhead.
+    pub fn view_to_camera(&mut self) {
+        if self.scene.view_from_camera_motion() {
+            self.set_status(format!("View: the animation camera at frame {:.0}", self.scene.frame));
+        } else {
+            self.set_error("There is no camera motion to go to (load or key one first)");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::motion::{CameraKey, Curve};
+
+    fn cam() -> CameraState {
+        CameraState { target: Vec3::new(1.5, 11.0, -2.0), rot: Vec3::new(0.3, -0.7, 0.2), distance: -37.0, fov: 25.0, ortho: true }
+    }
+
+    // If this fails, a view button looks from the wrong side (front shows the back, left shows
+    // the right…), or moves the target, changes the distance or the perspective.
+    #[test]
+    fn every_preset_looks_from_its_side_and_keeps_target_and_distance() {
+        for p in ViewPreset::ALL {
+            let mut c = cam();
+            turn(&mut c, p);
+            let side = (c.eye() - c.target).normalize();
+            assert!(side.is_finite(), "{}: broken numbers", p.name());
+            assert!((side - p.side()).length() < 1e-5, "{}: the camera sits at {side:?}, expected {:?}", p.name(), p.side());
+            assert_eq!(c.target, cam().target, "{}: the target stays", p.name());
+            assert_eq!(c.distance, cam().distance, "{}: the distance stays", p.name());
+            assert_eq!((c.fov, c.ortho), (25.0, true), "{}: the lens stays", p.name());
+            assert!(c.view().is_finite(), "{}: the view has broken numbers", p.name());
+        }
+    }
+
+    // If this fails, "front" no longer matches the view a model is first loaded with.
+    #[test]
+    fn front_is_the_view_a_model_loads_with() {
+        assert_eq!(ViewPreset::Front.rot(), CameraState::default().rot);
+    }
+
+    // If this fails, pressing a view button changes the animation's camera keys (it must only
+    // move the view, like a mouse orbit).
+    #[test]
+    fn a_preset_never_changes_camera_keys() {
+        let mut scene = Scene::new();
+        for (f, d) in [(0u32, -40.0f32), (30, -25.0)] {
+            scene.camera_motion.set_camera_key(CameraKey { frame: f, target: Vec3::new(0.0, 10.0, 0.0), rot: Vec3::new(0.1, 0.4, 0.0), distance: d, fov: 30.0, ortho: false, curves: [Curve::LINEAR; 6] });
+        }
+        let before = serde_json::to_value(&scene.camera_motion).unwrap();
+        for p in ViewPreset::ALL {
+            scene.set_view(p);
+            assert!(scene.camera_edited, "{}: like an orbit, the camera is 'moved, not keyed'", p.name());
+        }
+        assert_eq!(serde_json::to_value(&scene.camera_motion).unwrap(), before);
+    }
+
+    // If this fails, the camera button doesn't land on the animation camera at the playhead.
+    #[test]
+    fn camera_button_lands_on_the_camera_motion_at_the_playhead() {
+        let mut scene = Scene::new();
+        for (f, d, y) in [(0u32, -40.0f32, 0.0f32), (30, -20.0, 1.0)] {
+            scene.camera_motion.set_camera_key(CameraKey { frame: f, target: Vec3::new(0.0, 10.0, 0.0), rot: Vec3::new(0.0, y, 0.0), distance: d, fov: 30.0, ortho: false, curves: [Curve::LINEAR; 6] });
+        }
+        scene.set_frame(15.0);
+        scene.set_view(ViewPreset::Top);
+        assert!(scene.view_from_camera_motion());
+        let k = scene.camera_motion.eval_camera(15.0).unwrap();
+        assert_eq!(scene.camera, CameraState::from_key(&k));
+        assert!(!scene.camera_edited);
+        assert!(!Scene::new().view_from_camera_motion(), "no camera motion: nothing to go to");
+    }
+
+    // If this fails, a view name from a script or the AI isn't understood, or a wrong one gives
+    // a message a person can't act on.
+    #[test]
+    fn view_names_are_understood_and_a_wrong_one_explains() {
+        for p in ViewPreset::ALL {
+            assert_eq!(parse(p.name()), Ok(p));
+            assert_eq!(parse(&p.name().to_uppercase()), Ok(p));
+        }
+        assert_eq!(parse("btm"), Ok(ViewPreset::Bottom));
+        let e = parse("sideways").unwrap_err();
+        assert!(e.contains("sideways") && e.contains("front") && e.contains("camera"), "{e}");
+    }
+}
