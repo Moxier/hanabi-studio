@@ -2207,6 +2207,20 @@ impl App {
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
                 Key::K => self.auto_key = !self.auto_key,
+                // View presets on the number row (no numpad needed), like MMD's View panel
+                Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 if !cmd && !m.alt && !m.shift && self.ws != Workspace::Render => {
+                    use crate::viewpreset::ViewPreset as V;
+                    let p = match key {
+                        Key::Num1 => V::Front,
+                        Key::Num2 => V::Back,
+                        Key::Num3 => V::Top,
+                        Key::Num4 => V::Left,
+                        Key::Num5 => V::Right,
+                        _ => V::Bottom,
+                    };
+                    self.apply_view_preset(p);
+                }
+                Key::Num0 if !cmd && !m.alt && !m.shift && self.ws != Workspace::Render => self.view_to_camera(),
                 Key::Q if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.select_method = self.select_method.next();
                     self.mesh_tint = None;
@@ -2848,6 +2862,9 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("↑ / ↓", "Next / previous key of the selected bone"),
     ("Enter", "Register a key for the selected bone or morph"),
     ("R / T", "Rotate / move gizmo"),
+    ("1 / 2 / 3", "View from the front / back / top"),
+    ("4 / 5 / 6", "View from the model's left / right side / from below"),
+    ("0", "View from the animation camera at this frame"),
     ("C", "Track: while a model is selected, the view follows the camera keys (on / off)"),
     ("Alt+P", "Reset physics to the animation pose"),
     ("Q", "Selection method: bones / mesh / both (click the model's surface to pick its bone)"),
