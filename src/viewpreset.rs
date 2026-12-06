@@ -137,6 +137,57 @@ pub fn follow_point(scene: &Scene, model: Option<usize>, bone: Option<usize>, fo
     p.is_finite().then_some(p)
 }
 
+/// The view settings the AI tool can change (kept by the app, never in the project).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ViewFlags {
+    pub track: bool,
+    pub follow_model: bool,
+    pub follow_bone: bool,
+}
+
+/// The `set_view` AI tool: `view` (a preset name or "camera"), `track`, `follow_model`,
+/// `follow_bone`, all optional. Returns the view as it is now; a wrong name or a camera view
+/// without camera motion is an error a person can read.
+pub fn set_view_cmd(scene: &mut Scene, flags: &mut ViewFlags, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let flag = |k: &str| -> Result<Option<bool>, String> {
+        match a.get(k) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(v) => v.as_bool().map(Some).ok_or_else(|| format!("{k} must be true or false")),
+        }
+    };
+    let (t, fm, fb) = (flag("track")?, flag("follow_model")?, flag("follow_bone")?);
+    let mut view = None;
+    if let Some(v) = a.get("view").filter(|v| !v.is_null()) {
+        let name = v.as_str().ok_or("view must be a name: front, back, top, bottom (or btm), left, right or camera")?;
+        if name.trim().eq_ignore_ascii_case("camera") {
+            if !scene.view_from_camera_motion() {
+                return Err("There is no camera motion to go to (load or key one first)".into());
+            }
+            view = Some("camera".to_string());
+        } else {
+            let p = parse(name)?;
+            scene.set_view(p);
+            view = Some(p.name().to_string());
+        }
+    }
+    if let Some(v) = t {
+        flags.track = v;
+    }
+    if let Some(v) = fm {
+        flags.follow_model = v;
+    }
+    if let Some(v) = fb {
+        flags.follow_bone = v;
+    }
+    let c = &scene.camera;
+    Ok(serde_json::json!({
+        "view": view,
+        "camera": { "target": [c.target.x, c.target.y, c.target.z], "rotation_degrees": [c.rot.x.to_degrees(), c.rot.y.to_degrees(), c.rot.z.to_degrees()], "distance": c.distance },
+        "camera_keys_unchanged": true,
+        "track": flags.track, "follow_model": flags.follow_model, "follow_bone": flags.follow_bone,
+    }))
+}
+
 impl crate::app::App {
     /// The View panel in the bottom-right corner of the viewport, laid out like MMD's:
     /// front · back · top · camera / left · right · btm · track / [ ] model [ ] bone. Its
@@ -464,5 +515,50 @@ mod tests {
         assert!(follow_point(&scene, Some(0), Some(999), true, true).is_some(), "both ticked: back to the model's master bone");
         assert_eq!(follow_point(&scene, Some(0), None, false, true), None, "'bone' ticked, no bone selected");
         assert_eq!(follow_point(&scene, Some(0), Some(1), false, false), None, "nothing ticked");
+    }
+
+    // If this fails, the AI / QA tool set_view doesn't give every view, or changes the camera
+    // keys.
+    #[test]
+    fn set_view_tool_gives_every_view() {
+        let mut scene = moving_camera();
+        let keys = serde_json::to_value(&scene.camera_motion).unwrap();
+        let mut flags = ViewFlags::default();
+        for p in ViewPreset::ALL {
+            let out = set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"view": p.name()})).expect("works");
+            assert_eq!(out["view"], p.name());
+            assert_eq!(scene.camera.rot, p.rot());
+        }
+        set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"view": "btm"})).unwrap();
+        assert_eq!(scene.camera.rot, ViewPreset::Bottom.rot());
+        scene.set_frame(20.0);
+        set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"view": "camera"})).unwrap();
+        assert_eq!(scene.camera, CameraState::from_key(&scene.camera_motion.eval_camera(20.0).unwrap()));
+        assert_eq!(serde_json::to_value(&scene.camera_motion).unwrap(), keys, "the camera keys never change");
+    }
+
+    // If this fails, a wrong view name (or a camera view with no camera motion) from the AI
+    // or a script gives a confusing answer instead of saying what to use.
+    #[test]
+    fn set_view_tool_explains_mistakes() {
+        let mut flags = ViewFlags::default();
+        let e = set_view_cmd(&mut moving_camera(), &mut flags, &serde_json::json!({"view": "upside"})).unwrap_err();
+        assert!(e.contains("upside") && e.contains("front") && e.contains("camera"), "{e}");
+        let e = set_view_cmd(&mut Scene::new(), &mut flags, &serde_json::json!({"view": "camera"})).unwrap_err();
+        assert!(e.contains("no camera motion"), "{e}");
+        let e = set_view_cmd(&mut Scene::new(), &mut flags, &serde_json::json!({"track": "yes"})).unwrap_err();
+        assert!(e.contains("true or false"), "{e}");
+    }
+
+    // If this fails, the tool doesn't switch track, model follow or bone follow.
+    #[test]
+    fn set_view_tool_sets_track_and_follow() {
+        let mut flags = ViewFlags::default();
+        let mut scene = Scene::new();
+        let out = set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"track": true, "follow_model": true, "follow_bone": true})).unwrap();
+        assert_eq!(flags, ViewFlags { track: true, follow_model: true, follow_bone: true });
+        assert_eq!(out["view"], serde_json::Value::Null, "no view given: the direction stays");
+        set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"follow_bone": false})).unwrap();
+        assert_eq!(flags, ViewFlags { track: true, follow_model: true, follow_bone: false }, "only what's given changes");
     }
 }

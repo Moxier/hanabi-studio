@@ -100,6 +100,9 @@ MME effect files are intentionally not supported.
 - Select bones by their dots, by clicking the model's surface, or both (**Q** switches).
   Alt+click picks the parent bone.
 - **In-between**: hold **B** and drag left or right.
+- **View panel** (bottom right of the view, like MMD's): front, back, top, left, right, bottom,
+  the animation camera, track, and follow the model or a bone. Vertical orbit is free like MMD
+  (Preferences can limit it, game-style).
 - Onion skin, motion path, beat grid, markers and a Curves mode in the timeline.
 - Loading a dance onto a model that already moves can add it as a new layer. Exporting a VMD
   bakes layers and modifiers into a few clean keys.
@@ -139,8 +142,8 @@ Made for real-world downloads:
 ## 🤖 AI control (MCP)
 
 While running, the studio serves the Model Context Protocol on `http://127.0.0.1:7860/mcp`, with
-62 tools covering the whole app: scene, timeline, posing and keys, physics, look, colour and
-rendering. Help → *AI connection* shows the setup with the real path and a Copy button.
+63 tools covering the whole app: scene, timeline, posing and keys, view, physics, look, colour
+and rendering. Help → *AI connection* shows the setup with the real path and a Copy button.
 
 <details>
 <summary>Setup and tool list</summary>
@@ -164,6 +167,7 @@ or, for an app that's already open: `claude mcp add --transport http hanabi-stud
 - **Song & timeline:** `set_audio`, `set_timeline`, `markers`, `set_frame`, `playback`, `view_aids`.
 - **Animation:** `list_bones`, `list_morphs`, `pose_bone`, `set_morph`, `select_bones`, `key_bones`, `reset_bones`, `transform_bones`, `retime`, `pose_tools`, `delete_keys`, `set_camera`, `set_light`, `key_camera_light`, `save_motion`, `generate_motion`.
 - **Physics:** `get_physics`, `set_physics`, `list_rigid_bodies`, `list_joints`, `edit_rigid_body`, `edit_joint`, `revert_physics`, `physics_undo` / `physics_redo`, `reset_physics`.
+- **View:** `set_view` (front, back, top, bottom, left, right, camera; track; follow model or bone).
 - **Look:** effect presets and nodes, `set_material`, `set_material_type`, `add_light`, `set_color_grade`.
 - **Render:** `get_render_settings`, `set_render_settings`, `render_image`, `render_video`, `cancel_render`.
 
@@ -181,12 +185,15 @@ refuses requests from web pages (see `SECURITY.md`). Start with `--mcp-port 0` t
 | **↑ / ↓** | Next / previous key |
 | **Enter** | Register a key |
 | **R / T** | Rotate / move gizmo |
+| **1 / 2 / 3** | View from the front / back / top |
+| **4 / 5 / 6** | View from the model's left / right side / from below |
+| **0** | View from the animation camera |
 | **Q** | Select by bones / mesh / both |
 | **K** | Auto key on / off |
 | **Ctrl+C / Ctrl+V** | Copy / paste keys or pose (**Ctrl+Shift+V**: mirrored) |
 | **Delete** | Delete selected keys |
 | **Ctrl+Z / Ctrl+Y** | Undo / redo (Ctrl+H: history) |
-| **C** | Camera follows the camera motion |
+| **C** | Track: the view follows the camera keys while a model is selected |
 | **Alt+P** | Reset physics to the animation pose |
 | **F1–F4** | Animation / Effects / Color / Render |
 | **Right drag · Middle drag · Wheel** | Orbit · pan · zoom |

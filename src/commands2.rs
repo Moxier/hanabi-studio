@@ -82,6 +82,9 @@ pub fn tools_more() -> Vec<Value> {
         tool("physics_undo", "Undo the last physics change (settings or parts).", json!({}), &[]),
         tool("physics_redo", "Redo a physics change.", json!({}), &[]),
         tool("reset_physics", "Put every hair, skirt and prop part back on its bone at the current frame (reset to the animation pose).", json!({}), &[]),
+        // ── View
+        tool("set_view", "Turn the view like MMD's View panel. view: front | back | top | bottom (or btm) | left | right (the model's own left/right) | camera (the animation camera at the playhead). It turns the one camera the animation uses, keeps its target, distance and perspective, and never changes camera keys. track (while a model is selected the view follows the camera keys), follow_model (the view's centre follows the selected model's master bone), follow_bone (follows the bone selected last): view settings, not saved in the project.",
+            json!({"view": s("front | back | top | bottom | btm | left | right | camera"), "track": b("follow the camera keys while a model is selected"), "follow_model": b("centre on the model's master bone"), "follow_bone": b("centre on the selected bone")}), &[]),
         // ── Render
         tool("get_render_settings", "Current render settings (size, video frame rate vs animation frame rate, range, format, quality, song, path) and whether ffmpeg is available.", json!({}), &[]),
         tool("set_render_settings", "Change render settings without starting: width, height, fps (video frame rate; the animation keeps its own rate), start, end, format (mp4|webm|mov|png), quality (12..32, lower = better; Best 14, High 18, Balanced 23, Small 28), include_audio, msaa, open_when_done, path.",
@@ -847,6 +850,18 @@ impl App {
                 self.scene.force_reset_physics();
                 Ok(json!("physics reset to the animation pose"))
             }
+            "set_view" => (|| {
+                let mut flags = crate::viewpreset::ViewFlags { track: self.track, follow_model: self.follow_model, follow_bone: self.follow_bone };
+                let was_track = self.track;
+                let mut out = crate::viewpreset::set_view_cmd(&mut self.scene, &mut flags, a)?;
+                (self.track, self.follow_model, self.follow_bone) = (flags.track, flags.follow_model, flags.follow_bone);
+                if self.track && !was_track {
+                    self.scene.camera_edited = false;
+                }
+                out["track_applies_now"] = json!(self.track_applies());
+                self.apply_view_follow();
+                Ok(out)
+            })(),
             "get_render_settings" => {
                 let r = &self.render_settings;
                 let mut tmp = r.clone();
