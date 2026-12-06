@@ -483,6 +483,10 @@ pub struct App {
     pub track: bool,
     /// The free view while a video renders from the camera motion (put back when it ends).
     pub render_view_backup: Option<(crate::scene::CameraState, bool)>,
+    /// View panel: the view's target follows the selected model's master bone / the bone
+    /// selected last (view settings, for this session only).
+    pub follow_model: bool,
+    pub follow_bone: bool,
     /// A shake test running: (model id, seconds so far, the bones' edits before it, physics on before).
     pub phys_shake: Option<(u64, f32, Vec<(usize, Option<(glam::Vec3, glam::Quat)>, (glam::Vec3, glam::Quat))>, bool)>,
     /// Loop 2 s here: the play range and loop setting to put back.
@@ -733,6 +737,8 @@ impl App {
             phys_note: None,
             track: false,
             render_view_backup: None,
+            follow_model: false,
+            follow_bone: false,
             phys_shake: None,
             phys_loop: None,
             phys_chains: None,
@@ -2646,6 +2652,7 @@ impl eframe::App for App {
             self.scene.view_free = self.track_applies() && !self.track;
             let was_playing = self.scene.playing;
             self.scene.update(dt);
+            self.apply_view_follow();
             if was_playing && !self.scene.playing {
                 self.audio.stop();
             }

@@ -119,7 +119,37 @@ pub fn orbit_pitch(x: f32, delta: f32, limit: bool) -> f32 {
     }
 }
 
+/// The model's "master" bone the view follows with "model": 全ての親 when the model has it,
+/// else センター, else the first bone with no parent.
+pub fn master_bone(d: &crate::model::ModelData) -> Option<usize> {
+    d.bone_index("全ての親").or_else(|| d.bone_index("センター")).or_else(|| d.bones.iter().position(|b| b.parent < 0))
+}
+
+/// Where the view's target should be, following a bone: with `follow_bone`, the bone `bone`
+/// (the one selected last); with `follow_model` (or with both ticked and no bone selected), the
+/// model's master bone. None when there's nothing to follow (no model, a deleted model or
+/// bone, nothing ticked): the target then simply stays where it is.
+pub fn follow_point(scene: &Scene, model: Option<usize>, bone: Option<usize>, follow_model: bool, follow_bone: bool) -> Option<Vec3> {
+    let m = scene.models.get(model?)?;
+    let nb = m.data.bones.len();
+    let b = bone.filter(|&b| follow_bone && b < nb).or_else(|| if follow_model { master_bone(&m.data) } else { None })?;
+    let p = m.bone_world(b).w_axis.truncate();
+    p.is_finite().then_some(p)
+}
+
 impl crate::app::App {
+    /// model / bone follow: after the scene updates, the view's target moves onto the followed
+    /// bone (the angle and distance stay). Only while a model is selected on the Animation
+    /// page; never keys the camera.
+    pub fn apply_view_follow(&mut self) {
+        if !(self.follow_model || self.follow_bone) || !self.track_applies() {
+            return;
+        }
+        if let Some(p) = follow_point(&self.scene, self.anim_model(), self.sel_bone, self.follow_model, self.follow_bone) {
+            self.scene.camera.target = p;
+        }
+    }
+
     /// A view button, shortcut or AI call: look from a side.
     pub fn apply_view_preset(&mut self, p: ViewPreset) {
         self.scene.set_view(p);
@@ -292,5 +322,58 @@ mod tests {
         scene.view_free = false;
         scene.evaluate();
         assert_eq!(scene.camera, CameraState::from_key(&scene.camera_motion.eval_camera(30.0).unwrap()));
+    }
+
+    /// The demo mannequin dancing (no third-party files).
+    fn dancer() -> Scene {
+        let mut scene = Scene::new();
+        scene.models.clear();
+        let i = scene.add_model(crate::demo::mannequin());
+        scene.models[i].motion = crate::demo::dance();
+        scene
+    }
+
+    // If this fails, "model" follow picks a strange bone: it must be 全ての親, else センター,
+    // else the first bone with no parent.
+    #[test]
+    fn master_bone_is_the_parent_of_all_then_centre_then_the_root() {
+        let mut d = crate::demo::mannequin();
+        let root = d.bones.iter().position(|b| b.parent < 0).unwrap();
+        assert_eq!(master_bone(&d), d.bone_index("センター").or(Some(root)));
+        d.bones[1].name = "全ての親".into();
+        assert_eq!(master_bone(&d), Some(1));
+    }
+
+    // If this fails, model or bone follow doesn't keep the followed bone at the view's centre
+    // while the dance plays, or changes the angle or distance.
+    #[test]
+    fn follow_keeps_the_bone_at_the_target_over_several_frames() {
+        let mut scene = dancer();
+        let wrist = scene.models[0].data.bones.iter().position(|b| b.name.contains("wrist") || b.name.contains("手首")).unwrap_or(3);
+        let (rot, dist) = (scene.camera.rot, scene.camera.distance);
+        for (fm, fb) in [(true, false), (false, true), (true, true)] {
+            for f in [0.0f32, 12.0, 30.0, 47.0] {
+                scene.set_frame(f);
+                scene.evaluate();
+                let p = follow_point(&scene, Some(0), Some(wrist), fm, fb).expect("something to follow");
+                scene.camera.target = p;
+                let want = if fb { wrist } else { master_bone(&scene.models[0].data).unwrap() };
+                assert_eq!(scene.camera.target, scene.models[0].bone_world(want).w_axis.truncate(), "frame {f}");
+                assert_eq!((scene.camera.rot, scene.camera.distance), (rot, dist), "the angle and distance stay");
+            }
+        }
+    }
+
+    // If this fails, following crashes or sends the view to the world's centre when the
+    // followed model or bone is gone or nothing is selected.
+    #[test]
+    fn follow_with_nothing_to_follow_leaves_the_target_alone() {
+        let scene = dancer();
+        assert_eq!(follow_point(&scene, None, None, true, true), None, "nothing selected");
+        assert_eq!(follow_point(&scene, Some(7), Some(2), true, true), None, "the model was deleted");
+        assert_eq!(follow_point(&scene, Some(0), Some(999), false, true), None, "the bone is gone, only 'bone' ticked");
+        assert!(follow_point(&scene, Some(0), Some(999), true, true).is_some(), "both ticked: back to the model's master bone");
+        assert_eq!(follow_point(&scene, Some(0), None, false, true), None, "'bone' ticked, no bone selected");
+        assert_eq!(follow_point(&scene, Some(0), Some(1), false, false), None, "nothing ticked");
     }
 }
