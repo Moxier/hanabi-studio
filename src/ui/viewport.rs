@@ -206,7 +206,7 @@ impl App {
             let d = resp.drag_delta();
             let k = 0.0075 * self.prefs.orbit_speed;
             self.scene.camera.rot.y -= d.x * k;
-            self.scene.camera.rot.x = (self.scene.camera.rot.x + d.y * k).clamp(-1.55, 1.55);
+            self.scene.camera.rot.x = crate::viewpreset::orbit_pitch(self.scene.camera.rot.x, d.y * k, self.prefs.limit_vertical_orbit);
             cam_changed = true;
         }
         if resp.hovered() {

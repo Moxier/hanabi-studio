@@ -78,6 +78,9 @@ pub struct Preferences {
     pub pan_speed: f32,
     pub zoom_speed: f32,
     pub invert_zoom: bool,
+    /// Keep the view from orbiting over the top or under the floor (game-style, ±88.8°).
+    /// Off (default, like MMD): orbit freely through the top and bottom.
+    pub limit_vertical_orbit: bool,
     /// How clicks in the view select bones when the app starts (dots, surface or both).
     pub select_method_default: crate::meshpick::SelectMethod,
     /// A click on the lower leg or foot selects the leg's IK bone (when IK drives the leg).
@@ -114,6 +117,7 @@ impl Default for Preferences {
             pan_speed: 1.0,
             zoom_speed: 1.0,
             invert_zoom: false,
+            limit_vertical_orbit: false,
             select_method_default: crate::meshpick::SelectMethod::Both,
             feet_pick_ik: true,
             ffmpeg_path: None,

@@ -15,7 +15,7 @@ const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
     &["UI scale", "Show hints"],
     &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead", "Key rings while playing"],
-    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Default selection method", "Feet pick IK"],
+    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Default selection method", "Feet pick IK"],
     &["ffmpeg location", "Render folder for new projects"],
     &["AI connection (MCP)", "MCP port", "Show timings", "Config folder", "Export / import"],
     &[],
@@ -133,6 +133,7 @@ impl App {
                 p.pan_speed = d.pan_speed;
                 p.zoom_speed = d.zoom_speed;
                 p.invert_zoom = d.invert_zoom;
+                p.limit_vertical_orbit = d.limit_vertical_orbit;
                 p.select_method_default = d.select_method_default;
                 p.feet_pick_ik = d.feet_pick_ik;
             }
@@ -334,6 +335,14 @@ impl App {
                             self.prefs.invert_zoom = v;
                         }
                         ui.checkbox(&mut self.prefs.invert_zoom, "wheel up moves away").on_hover_text("Turn the mouse wheel the other way round");
+                    });
+                }
+                if show("Limit vertical orbit") {
+                    ui.horizontal(|ui| {
+                        if let Some(v) = theme::value_label(ui, "Limit vertical orbit", NAME_W, self.prefs.limit_vertical_orbit, d.limit_vertical_orbit) {
+                            self.prefs.limit_vertical_orbit = v;
+                        }
+                        ui.checkbox(&mut self.prefs.limit_vertical_orbit, "game-style").on_hover_text("On: the view stops just short of straight above or below (±88.8°). Off (like MMD): orbit freely over the top and under the floor");
                     });
                 }
                 if show("Default selection method") {

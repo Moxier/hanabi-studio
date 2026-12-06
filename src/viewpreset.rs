@@ -102,6 +102,23 @@ impl Scene {
     }
 }
 
+/// The old game-style limit for orbiting up and down (about 88.8°).
+pub const PITCH_LIMIT: f32 = 1.55;
+
+/// The camera's up/down angle after an orbit step of `delta`. With `limit`, it stops at
+/// ±88.8° as before; without, it turns freely over the top and under the floor (kept between
+/// −180° and 180°, which is the same view, so nothing jumps).
+pub fn orbit_pitch(x: f32, delta: f32, limit: bool) -> f32 {
+    let v = x + delta;
+    if limit {
+        v.clamp(-PITCH_LIMIT, PITCH_LIMIT)
+    } else if v.is_finite() {
+        (v + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+    } else {
+        x
+    }
+}
+
 impl crate::app::App {
     /// A view button, shortcut or AI call: look from a side.
     pub fn apply_view_preset(&mut self, p: ViewPreset) {
@@ -195,5 +212,41 @@ mod tests {
         assert_eq!(parse("btm"), Ok(ViewPreset::Bottom));
         let e = parse("sideways").unwrap_err();
         assert!(e.contains("sideways") && e.contains("front") && e.contains("camera"), "{e}");
+    }
+
+    // If this fails, the game-style orbit limit (Preferences → Viewport) no longer stops at
+    // the old ±88.8°.
+    #[test]
+    fn orbit_limit_on_stops_at_the_old_angle() {
+        let mut x = 0.0;
+        for _ in 0..100 {
+            x = orbit_pitch(x, 0.05, true);
+        }
+        assert_eq!(x, PITCH_LIMIT);
+        for _ in 0..200 {
+            x = orbit_pitch(x, -0.05, true);
+        }
+        assert_eq!(x, -PITCH_LIMIT);
+    }
+
+    // If this fails, orbiting freely over the top (the default, like MMD) jumps, flips or
+    // gives broken numbers: each small mouse step must move the camera a small step.
+    #[test]
+    fn orbit_limit_off_goes_over_the_top_and_back_smoothly() {
+        let mut c = CameraState::default();
+        let step = 0.02;
+        for dir in [1.0f32, -1.0] {
+            for _ in 0..800 {
+                let before = c.eye();
+                let up_before = c.rotation() * Vec3::Y;
+                c.rot.x = orbit_pitch(c.rot.x, step * dir, false);
+                assert!(c.rot.x.is_finite() && c.view().is_finite(), "broken numbers at {}", c.rot.x);
+                let moved = c.eye().distance(before);
+                let arc = c.distance.abs() * step;
+                assert!(moved <= arc * 1.01, "the camera jumped: {moved} for a {arc} step");
+                assert!((c.rotation() * Vec3::Y).angle_between(up_before) <= step * 1.01, "the view flipped");
+                assert!(c.rot.x.abs() <= std::f32::consts::PI + 1e-6);
+            }
+        }
     }
 }
