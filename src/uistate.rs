@@ -51,6 +51,8 @@ pub struct UiState {
     pub tl_hidden_groups: Vec<String>,
     pub tl_curves: bool,
     pub tl_curve_ch: [bool; 6],
+    /// View panel: track (the view follows the camera keys while a model is selected).
+    pub track: bool,
     // Effects page
     pub fx_simple: bool,
     /// 0 lights, 1 materials, 2 stage, 3 camera & screen.
@@ -98,6 +100,7 @@ impl Default for UiState {
             tl_hidden_groups: Vec::new(),
             tl_curves: false,
             tl_curve_ch: [true; 6],
+            track: false,
             fx_simple: true,
             fx_tab: 0,
             home_list_view: false,

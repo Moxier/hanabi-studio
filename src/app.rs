@@ -478,6 +478,11 @@ pub struct App {
     pub last_fold_rect: egui::Rect,
     /// The message to show once a physics change has been applied (instead of the general one).
     pub phys_note: Option<String>,
+    /// View panel "track": while a model is selected, the view follows the camera keys (off:
+    /// the view is free, like MMD). Kept in ui-state.json, never in the project.
+    pub track: bool,
+    /// The free view while a video renders from the camera motion (put back when it ends).
+    pub render_view_backup: Option<(crate::scene::CameraState, bool)>,
     /// A shake test running: (model id, seconds so far, the bones' edits before it, physics on before).
     pub phys_shake: Option<(u64, f32, Vec<(usize, Option<(glam::Vec3, glam::Quat)>, (glam::Vec3, glam::Quat))>, bool)>,
     /// Loop 2 s here: the play range and loop setting to put back.
@@ -726,6 +731,8 @@ impl App {
             phys_tint_groups: false,
             last_fold_rect: egui::Rect::NOTHING,
             phys_note: None,
+            track: false,
+            render_view_backup: None,
             phys_shake: None,
             phys_loop: None,
             phys_chains: None,
@@ -1137,6 +1144,7 @@ impl App {
             tl_hidden_groups: self.tl.hidden_groups.iter().cloned().collect(),
             tl_curves: self.tl.curves,
             tl_curve_ch: self.tl.curve_ch,
+            track: self.track,
             fx_simple: self.fx_simple,
             fx_tab: match self.fx_tab {
                 FxTab::Lights => 0,
@@ -1188,6 +1196,7 @@ impl App {
         self.tl.hidden_groups = u.tl_hidden_groups.iter().cloned().collect();
         self.tl.curves = u.tl_curves;
         self.tl.curve_ch = u.tl_curve_ch;
+        self.track = u.track;
         self.fx_simple = u.fx_simple;
         self.fx_tab = match u.fx_tab {
             1 => FxTab::Materials,
@@ -1773,18 +1782,29 @@ impl App {
     }
 
     /// The view's camera follows the camera motion, or stays where you put it.
-    pub fn toggle_camera_follow(&mut self) {
-        let on = !self.scene.camera_follows_motion;
-        self.scene.camera_follows_motion = on;
-        if on {
+    /// A model is selected on the Animation page: track decides whether the view follows the
+    /// camera keys (with the camera or the song selected it always does, and track is greyed).
+    pub fn track_applies(&self) -> bool {
+        !self.home && self.ws == Workspace::Animation && self.anim_model().is_some() && !self.sel_camera && !self.sel_audio
+    }
+
+    /// The view panel's track (and C): while a model is selected, the view follows the camera
+    /// keys (on) or stays free (off, like MMD).
+    pub fn toggle_track(&mut self) {
+        if !self.track_applies() {
+            self.set_status("Track works while a model is selected (with the camera selected, the view always follows its keys)");
+            return;
+        }
+        self.track = !self.track;
+        if self.track {
             // back onto the motion right away
             self.scene.camera_edited = false;
         }
         let has = !self.scene.camera_motion.camera.is_empty();
-        self.set_status(match (on, has) {
-            (true, true) => "Camera follows the camera motion",
-            (true, false) => "Camera follows the camera motion (none loaded yet)",
-            (false, _) => "Camera free: the camera motion is ignored in the view",
+        self.set_status(match (self.track, has) {
+            (true, true) => "Track on: the view follows the camera keys",
+            (true, false) => "Track on: the view will follow the camera keys (none loaded yet)",
+            (false, _) => "Track off: the view is free while a model is selected",
         });
     }
 
@@ -1994,6 +2014,15 @@ impl App {
     fn pump_render_job(&mut self, frame: &mut eframe::Frame) {
         let Some(gl) = frame.gl().cloned() else { return };
         let t0 = Instant::now();
+        if self.job.is_none() {
+            return;
+        }
+        // a video always uses the camera motion: the free view is kept aside until it's done
+        let free = self.scene.view_free;
+        if free && self.render_view_backup.is_none() {
+            self.render_view_backup = Some((self.scene.camera.clone(), self.scene.camera_edited));
+        }
+        self.scene.view_free = false;
         while let Some(job) = self.job.as_mut() {
             if job.done {
                 break;
@@ -2049,6 +2078,13 @@ impl App {
                 break;
             }
         }
+        self.scene.view_free = free;
+        if self.job.is_none() {
+            if let Some((c, e)) = self.render_view_backup.take() {
+                self.scene.camera = c;
+                self.scene.camera_edited = e;
+            }
+        }
     }
 
     pub fn render_still_dialog(&mut self, frame: &mut eframe::Frame) {
@@ -2064,7 +2100,15 @@ impl App {
     pub fn render_still(&mut self, frame: &mut eframe::Frame, p: &std::path::Path) -> Result<String, String> {
         let gl = frame.gl().cloned().ok_or("no GPU")?;
         let (w, h) = (self.render_settings.width, self.render_settings.height);
-        let (w, h, px) = self.render_offline(&gl, w, h, 0.0, true).ok_or("renderer unavailable")?;
+        // a still from the free view uses the camera motion too, then the view comes back
+        let (view, edited) = (self.scene.camera.clone(), self.scene.camera_edited);
+        let free = self.scene.view_free && self.scene.camera_follows_motion && self.scene.view_from_camera_motion();
+        let out = self.render_offline(&gl, w, h, 0.0, true);
+        if free {
+            self.scene.camera = view;
+            self.scene.camera_edited = edited;
+        }
+        let (w, h, px) = out.ok_or("renderer unavailable")?;
         image::save_buffer(p, &px, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
         Ok(format!("Saved {}x{} image to {}", w, h, p.display()))
     }
@@ -2162,7 +2206,7 @@ impl App {
                     });
                 }
                 Key::P if !cmd && m.alt => self.reset_physics_now(),
-                Key::C if !cmd && !m.alt => self.toggle_camera_follow(),
+                Key::C if !cmd && !m.alt => self.toggle_track(),
                 Key::P if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.motion_path = !self.motion_path;
                     self.set_status(if self.motion_path { "Motion path on: the selected bone's path over the play range" } else { "Motion path off" });
@@ -2598,6 +2642,8 @@ impl eframe::App for App {
                 self.scene.mods_check = true;
             }
             self.phys_test_tick(dt);
+            // the view is free while a model is selected with track off (like MMD)
+            self.scene.view_free = self.track_applies() && !self.track;
             let was_playing = self.scene.playing;
             self.scene.update(dt);
             if was_playing && !self.scene.playing {
@@ -2790,7 +2836,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("↑ / ↓", "Next / previous key of the selected bone"),
     ("Enter", "Register a key for the selected bone or morph"),
     ("R / T", "Rotate / move gizmo"),
-    ("C", "Camera follows the camera motion (on / off)"),
+    ("C", "Track: while a model is selected, the view follows the camera keys (on / off)"),
     ("Alt+P", "Reset physics to the animation pose"),
     ("Q", "Selection method: bones / mesh / both (click the model's surface to pick its bone)"),
     ("Alt + click (view)", "Select the parent bone (again: one more step up)"),

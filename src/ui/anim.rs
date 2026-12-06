@@ -359,15 +359,22 @@ impl App {
                         self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
                     }
                     {
-                        // accent while the camera really is following a loaded camera motion
-                        let on = self.scene.camera_follows_motion;
+                        // Track: with a model selected, the view follows the camera keys (on) or
+                        // stays free (off, like MMD); greyed with the camera or song selected
+                        let applies = self.track_applies();
+                        let on = self.track && applies;
                         let live = on && !self.scene.camera_motion.camera.is_empty();
-                        let r = icons::icon_button(ui, icons::CAMERA_FOLLOW, "Camera follows the camera motion · C", on);
+                        let tip = if applies {
+                            "Track: the view follows the camera keys while a model is selected · C"
+                        } else {
+                            "Track works while a model is selected (with the camera selected, the view always follows its keys)"
+                        };
+                        let r = ui.add_enabled_ui(applies, |ui| icons::icon_button(ui, icons::CAMERA_FOLLOW, tip, on)).inner.on_disabled_hover_text(tip);
                         if live {
                             icons::paint(ui, icons::CAMERA_FOLLOW, r.rect, icons::ICON, theme::ACCENT);
                         }
                         if r.clicked() {
-                            self.toggle_camera_follow();
+                            self.toggle_track();
                         }
                     }
                 });

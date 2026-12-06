@@ -882,6 +882,9 @@ pub struct Scene {
     pub play_end: u32,
     pub audio: Option<AudioTrack>,
     pub camera_follows_motion: bool,
+    /// The view is free for now (a model selected with track off): the camera motion doesn't
+    /// move it. Set by the app every frame, never saved; renders turn it off.
+    pub view_free: bool,
     pub camera_edited: bool,
     pub light_edited: bool,
     /// Object groups, like collections: models and props can be put in groups, groups can sit
@@ -942,6 +945,7 @@ impl Scene {
             play_end: 240,
             audio: None,
             camera_follows_motion: true,
+            view_free: false,
             camera_edited: false,
             light_edited: false,
             groups: Vec::new(),
@@ -1249,7 +1253,7 @@ impl Scene {
             self.models[i].world = w;
             self.models[i].evaluate(frame, step, false, &cfg, frame / fps);
         }
-        if self.camera_follows_motion && !self.camera_edited {
+        if self.camera_follows_motion && !self.camera_edited && !self.view_free {
             if let Some(mut k) = self.camera_motion.eval_camera(frame) {
                 if let Some(d) = self.cam_mod_cache.delta(frame) {
                     crate::modifiers::apply_camera(&mut k, &d);

@@ -249,4 +249,48 @@ mod tests {
             }
         }
     }
+
+    /// A scene with a camera motion that moves every frame.
+    fn moving_camera() -> Scene {
+        let mut scene = Scene::new();
+        for (f, d, y) in [(0u32, -40.0f32, 0.0f32), (60, -20.0, 1.5)] {
+            scene.camera_motion.set_camera_key(CameraKey { frame: f, target: Vec3::new(0.0, 10.0, 0.0), rot: Vec3::new(0.0, y, 0.0), distance: d, fov: 30.0, ortho: false, curves: [Curve::LINEAR; 6] });
+        }
+        scene
+    }
+
+    // If this fails, with track off and a model selected (free view, like MMD) the camera keys
+    // still pull the view around while playing or scrubbing.
+    #[test]
+    fn free_view_is_not_moved_by_the_camera_keys() {
+        let mut scene = moving_camera();
+        scene.view_free = true;
+        scene.set_view(ViewPreset::Left);
+        let mine = scene.camera.clone();
+        for f in [5.0, 20.0, 41.0, 59.0] {
+            scene.set_frame(f);
+            scene.evaluate();
+            assert_eq!(scene.camera, mine, "frame {f}: the view stays where the person put it");
+        }
+    }
+
+    // If this fails, with track on (or the camera selected) the view no longer follows the
+    // camera keys, frame by frame.
+    #[test]
+    fn following_view_moves_with_the_camera_keys() {
+        let mut scene = moving_camera();
+        scene.view_free = false;
+        for f in [5.0f32, 20.0, 41.0, 59.0] {
+            scene.set_frame(f);
+            scene.evaluate();
+            assert_eq!(scene.camera, CameraState::from_key(&scene.camera_motion.eval_camera(f).unwrap()), "frame {f}");
+        }
+        // turning the free view off again goes back onto the keys at the next update
+        scene.view_free = true;
+        scene.set_view(ViewPreset::Top);
+        scene.set_frame(30.0);
+        scene.view_free = false;
+        scene.evaluate();
+        assert_eq!(scene.camera, CameraState::from_key(&scene.camera_motion.eval_camera(30.0).unwrap()));
+    }
 }
