@@ -53,6 +53,8 @@ pub struct UiState {
     pub tl_curve_ch: [bool; 6],
     /// View panel: track (the view follows the camera keys while a model is selected).
     pub track: bool,
+    /// The view panel in the viewport is open (missing in older files: open).
+    pub view_panel_open: bool,
     // Effects page
     pub fx_simple: bool,
     /// 0 lights, 1 materials, 2 stage, 3 camera & screen.
@@ -101,6 +103,7 @@ impl Default for UiState {
             tl_curves: false,
             tl_curve_ch: [true; 6],
             track: false,
+            view_panel_open: true,
             fx_simple: true,
             fx_tab: 0,
             home_list_view: false,

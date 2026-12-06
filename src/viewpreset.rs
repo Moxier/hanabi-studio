@@ -138,6 +138,95 @@ pub fn follow_point(scene: &Scene, model: Option<usize>, bone: Option<usize>, fo
 }
 
 impl crate::app::App {
+    /// The View panel in the bottom-right corner of the viewport, laid out like MMD's:
+    /// front · back · top · camera / left · right · btm · track / [ ] model [ ] bone. Its
+    /// header folds it away.
+    pub fn view_panel(&mut self, ui: &mut egui::Ui, view: egui::Rect) {
+        use crate::ui::theme;
+        use egui::{pos2, vec2, Color32, Rect, RichText};
+        let (bw, bh, gap) = (46.0, 19.0, 3.0);
+        let w = bw * 4.0 + gap * 3.0 + 12.0;
+        let h = if self.view_panel_open { 16.0 + (bh + gap) * 3.0 + 10.0 } else { 20.0 };
+        let r = Rect::from_min_size(pos2(view.right() - 8.0 - w, view.bottom() - 8.0 - h), vec2(w, h));
+        ui.painter().rect_filled(r, theme::RADIUS, Color32::from_black_alpha(150));
+        let applies = self.track_applies();
+        let mut act: Option<&str> = None;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 3.0))).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
+            let head = ui.horizontal(|ui| {
+                let chev = if self.view_panel_open { crate::ui::icons::CHEVRON_DOWN } else { crate::ui::icons::CHEVRON_RIGHT };
+                ui.add(crate::ui::icons::img(chev, 11.0, theme::TEXT_DIM));
+                ui.label(RichText::new("View").size(11.0).color(theme::TEXT_DIM));
+            });
+            let hr = ui.interact(head.response.rect.with_max_x(r.right() - 6.0), ui.make_persistent_id("view_panel_head"), egui::Sense::click());
+            if hr.on_hover_text(if self.view_panel_open { "Fold the View panel" } else { "Open the View panel: front, back, top, left, right, bottom, camera, track" }).clicked() {
+                act = Some("fold");
+            }
+            if !self.view_panel_open {
+                return;
+            }
+            let btn = |ui: &mut egui::Ui, label: &str, on: bool, enabled: bool, tip: &str| -> bool {
+                let text = RichText::new(label).size(11.0).color(if on { Color32::WHITE } else { Color32::from_gray(215) });
+                let b = egui::Button::new(text).fill(if on { theme::ACCENT.linear_multiply(0.45) } else { theme::BG3 }).corner_radius(4.0).min_size(vec2(bw, bh));
+                ui.add_enabled(enabled, b).on_hover_text(tip).on_disabled_hover_text(tip).clicked()
+            };
+            ui.horizontal(|ui| {
+                for (name, key, tip) in [("front", "1", "Look at the model's face"), ("back", "2", "Look at the model's back"), ("top", "3", "Look down from above")] {
+                    if btn(ui, name, false, true, &format!("{tip} · {key}")) {
+                        act = Some(name);
+                    }
+                }
+                if btn(ui, "camera", false, !self.scene.camera_motion.camera.is_empty(), "Go to the animation camera at this frame · 0") {
+                    act = Some("camera");
+                }
+            });
+            ui.horizontal(|ui| {
+                for (name, key, tip) in [("left", "4", "Look from the model's left side"), ("right", "5", "Look from the model's right side"), ("btm", "6", "Look up from below")] {
+                    if btn(ui, name, false, true, &format!("{tip} · {key}")) {
+                        act = Some(name);
+                    }
+                }
+                let tip = if applies { "Track: the view follows the camera keys while a model is selected · C" } else { "Track works while a model is selected" };
+                if btn(ui, "track", self.track && applies, applies, tip) {
+                    act = Some("track");
+                }
+            });
+            ui.horizontal(|ui| {
+                let why = "Works while a model is selected";
+                ui.add_enabled_ui(applies, |ui| {
+                    let mut fm = self.follow_model;
+                    if ui.checkbox(&mut fm, RichText::new("model").size(11.0)).on_hover_text("The view's centre follows the model's master bone (全ての親 or センター)").on_disabled_hover_text(why).changed() {
+                        act = Some("model");
+                    }
+                    let mut fb = self.follow_bone;
+                    if ui.checkbox(&mut fb, RichText::new("bone").size(11.0)).on_hover_text("The view's centre follows the bone you selected last").on_disabled_hover_text(why).changed() {
+                        act = Some("bone");
+                    }
+                });
+            });
+        });
+        match act {
+            Some("fold") => self.view_panel_open = !self.view_panel_open,
+            Some("camera") => self.view_to_camera(),
+            Some("track") => self.toggle_track(),
+            Some("model") => {
+                self.follow_model = !self.follow_model;
+                self.set_status(if self.follow_model { "The view follows the model" } else { "The view stops following the model" });
+            }
+            Some("bone") => {
+                self.follow_bone = !self.follow_bone;
+                self.set_status(if self.follow_bone { "The view follows the selected bone" } else { "The view stops following the bone" });
+            }
+            Some(name) => {
+                if let Ok(p) = parse(name) {
+                    self.apply_view_preset(p);
+                }
+            }
+            None => {}
+        }
+    }
+
+
     /// model / bone follow: after the scene updates, the view's target moves onto the followed
     /// bone (the angle and distance stay). Only while a model is selected on the Animation
     /// page; never keys the camera.

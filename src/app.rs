@@ -487,6 +487,8 @@ pub struct App {
     /// selected last (view settings, for this session only).
     pub follow_model: bool,
     pub follow_bone: bool,
+    /// The view panel in the viewport is unfolded.
+    pub view_panel_open: bool,
     /// A shake test running: (model id, seconds so far, the bones' edits before it, physics on before).
     pub phys_shake: Option<(u64, f32, Vec<(usize, Option<(glam::Vec3, glam::Quat)>, (glam::Vec3, glam::Quat))>, bool)>,
     /// Loop 2 s here: the play range and loop setting to put back.
@@ -739,6 +741,7 @@ impl App {
             render_view_backup: None,
             follow_model: false,
             follow_bone: false,
+            view_panel_open: true,
             phys_shake: None,
             phys_loop: None,
             phys_chains: None,
@@ -1151,6 +1154,7 @@ impl App {
             tl_curves: self.tl.curves,
             tl_curve_ch: self.tl.curve_ch,
             track: self.track,
+            view_panel_open: self.view_panel_open,
             fx_simple: self.fx_simple,
             fx_tab: match self.fx_tab {
                 FxTab::Lights => 0,
@@ -1203,6 +1207,7 @@ impl App {
         self.tl.curves = u.tl_curves;
         self.tl.curve_ch = u.tl_curve_ch;
         self.track = u.track;
+        self.view_panel_open = u.view_panel_open;
         self.fx_simple = u.fx_simple;
         self.fx_tab = match u.fx_tab {
             1 => FxTab::Materials,

@@ -276,6 +276,8 @@ impl App {
             if let Some(i) = picked {
                 self.frame_mode = modes[i];
             }
+            // MMD-style View panel, bottom right
+            self.view_panel(ui, full_rect);
         }
 
         // --- overlays
