@@ -187,34 +187,21 @@ impl App {
             }
         }
 
-        // --- camera navigation
-        let cam_scale = {
-            let c = &self.scene.camera;
-            c.distance.abs().max(1.0) * 2.0 * (c.fov.to_radians() * 0.5).tan() / rect.height().max(1.0)
-        };
-        let inv_view = self.scene.camera.view().inverse();
-        let right = inv_view.transform_vector3(Vec3::X).normalize_or_zero();
-        let up = inv_view.transform_vector3(Vec3::Y).normalize_or_zero();
+        // --- camera navigation (the navigation gizmo uses the same moves)
         let shift = ui.input(|i| i.modifiers.shift);
         let alt = ui.input(|i| i.modifiers.alt);
         let mut cam_changed = false;
         if resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Secondary) && shift) {
-            let d = resp.drag_delta() * self.prefs.pan_speed;
-            self.scene.camera.target += (-right * d.x + up * d.y) * cam_scale;
+            self.pan_view(resp.drag_delta(), rect.height());
             cam_changed = true;
         } else if resp.dragged_by(egui::PointerButton::Secondary) || (resp.dragged_by(egui::PointerButton::Primary) && alt) {
-            let d = resp.drag_delta();
-            let k = 0.0075 * self.prefs.orbit_speed;
-            self.scene.camera.rot.y -= d.x * k;
-            self.scene.camera.rot.x = crate::viewpreset::orbit_pitch(self.scene.camera.rot.x, d.y * k, self.prefs.limit_vertical_orbit);
+            crate::ui::navgizmo::orbit(&mut self.scene, resp.drag_delta(), self.prefs.orbit_speed, self.prefs.limit_vertical_orbit);
             cam_changed = true;
         }
         if resp.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
-                let d = &mut self.scene.camera.distance;
-                let dir = if self.prefs.invert_zoom { -1.0 } else { 1.0 };
-                *d = (*d * (-scroll * 0.0015 * self.prefs.zoom_speed * dir).exp()).clamp(-3000.0, -0.5);
+                self.zoom_view(scroll);
                 cam_changed = true;
             }
         }
@@ -279,7 +266,7 @@ impl App {
             // MMD-style View panel, bottom right
             self.view_panel(ui, full_rect);
             // navigation gizmo, top right
-            self.nav_gizmo(ui, full_rect);
+            self.nav_gizmo(ui, full_rect, rect.height());
         }
 
         // --- overlays
@@ -296,7 +283,7 @@ impl App {
                 // On-mesh picking: what's under the cursor (not while orbiting, dragging the
                 // gizmo, in-betweening, or with the camera selected)
                 // (with Alt the gizmo is inert: Alt+click picks the parent bone even over a handle)
-                let busy = b_down || self.gizmo_drag.is_some() || (self.gizmo_hover.is_some() && !alt) || resp.dragged() || self.sel_camera;
+                let busy = b_down || self.gizmo_drag.is_some() || (self.gizmo_hover.is_some() && !alt) || resp.dragged() || self.sel_camera || self.nav_hovered;
                 let mesh = if self.select_method.mesh() && !busy && (resp.hovered() || resp.clicked()) {
                     let p = if resp.clicked() { resp.interact_pointer_pos() } else { ui.input(|i| i.pointer.hover_pos()) };
                     self.mesh_pick_frame(frame, rect, ppp, proj.vp, p, resp.clicked())

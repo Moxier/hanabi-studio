@@ -187,10 +187,156 @@ fn end_rect(style: NavGizmo, e: &End) -> Rect {
 
 /// Whether `p` is on an end (with a point to spare).
 fn on_end(style: NavGizmo, e: &End, p: Pos2) -> bool {
+    let r = end_rect(style, e);
     match style {
-        NavGizmo::Axes => p.distance(e.at) <= end_rect(style, e).width() * 0.5 + 1.0,
-        _ => end_rect(style, e).expand(1.0).contains(p),
+        NavGizmo::Axes => p.distance(e.at) <= r.width() * 0.5 + 1.0,
+        _ => {
+            // a pill: within half its height of the line through its middle
+            let h = r.height() * 0.5;
+            let x = p.x.clamp(r.left() + h, r.right() - h);
+            p.distance(pos2(x, r.center().y)) <= h + 1.0
+        }
     }
+}
+
+/// The parts of an end that take clicks: rectangles inside its pill or disc.
+fn end_areas(style: NavGizmo, e: &End) -> [Rect; 2] {
+    let r = end_rect(style, e);
+    match style {
+        NavGizmo::Axes => {
+            let rad = r.width() * 0.5;
+            [Rect::from_center_size(e.at, Vec2::splat(rad * std::f32::consts::SQRT_2)), Rect::from_center_size(e.at, vec2(rad * 1.8, rad * 0.8))]
+        }
+        _ => [r.shrink2(vec2(r.height() * 0.5, 0.0)), r.shrink(r.height() * 0.15)],
+    }
+}
+
+/// Height of the strips the click area is made of.
+const STRIP: f32 = 3.0;
+
+/// Where a horizontal line at `y` crosses a convex outline: its left and right ends.
+fn x_extent(poly: &[Pos2], y: f32) -> Option<(f32, f32)> {
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        if (a.y - b.y).abs() < 1e-6 || y < a.y.min(b.y) || y > a.y.max(b.y) {
+            continue;
+        }
+        let x = a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y);
+        lo = lo.min(x);
+        hi = hi.max(x);
+    }
+    (lo < hi).then_some((lo, hi))
+}
+
+/// The cube's outline on the gizmo (a convex polygon round its eight corners).
+fn cube_outline(cam: &CameraState, center: Pos2) -> Vec<Pos2> {
+    let mut pts: Vec<Pos2> = (0..8).map(|i| cube_point(cam, center, Vec3::new(if i & 1 == 0 { -1.0 } else { 1.0 }, if i & 2 == 0 { -1.0 } else { 1.0 }, if i & 4 == 0 { -1.0 } else { 1.0 }))).collect();
+    pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    let cross = |o: Pos2, a: Pos2, b: Pos2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    let mut hull: Vec<Pos2> = Vec::new();
+    for pass in 0..2 {
+        let start = hull.len();
+        let it: Box<dyn Iterator<Item = &Pos2>> = if pass == 0 { Box::new(pts.iter()) } else { Box::new(pts.iter().rev()) };
+        for &p in it {
+            while hull.len() >= start + 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0 {
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop();
+    }
+    hull
+}
+
+/// The gizmo's click area: thin strips that stay inside its shape, plus its ends (egui takes
+/// clicks by rectangles, so the corners of the gizmo's box stay with the view). The count never
+/// changes for a style, so a press keeps the same strip while the camera turns; unused strips
+/// are empty.
+pub fn click_areas(cam: &CameraState, style: NavGizmo, center: Pos2) -> Vec<Rect> {
+    let band = |reach: f32, extent: &dyn Fn(f32) -> Option<(f32, f32)>| -> Vec<Rect> {
+        let n = (2.0 * reach / STRIP).ceil() as usize;
+        (0..n)
+            .map(|i| {
+                let y0 = -reach + i as f32 * STRIP;
+                let y1 = (y0 + STRIP).min(reach);
+                match (extent(y0), extent(y1)) {
+                    (Some(a), Some(b)) if a.0.max(b.0) < a.1.min(b.1) => Rect::from_min_max(pos2(a.0.max(b.0), center.y + y0), pos2(a.1.min(b.1), center.y + y1)),
+                    _ => Rect::NOTHING,
+                }
+            })
+            .collect()
+    };
+    match style {
+        NavGizmo::Cube => {
+            let outline = cube_outline(cam, center);
+            band(CUBE_HALF * 3f32.sqrt(), &|y| x_extent(&outline, center.y + y))
+        }
+        _ => {
+            let (r, _) = ball_radii(style);
+            let mut v = band(r, &|y| (y.abs() <= r).then(|| (center.x - (r * r - y * y).max(0.0).sqrt(), center.x + (r * r - y * y).max(0.0).sqrt())));
+            for e in ball_ends(cam, style, center) {
+                v.extend(end_areas(style, &e));
+            }
+            v
+        }
+    }
+}
+
+/// What a drag on the gizmo does, by mouse button: the same as anywhere in the view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragKind {
+    /// The left button: a click picks a view, a drag orbits.
+    Gizmo,
+    Orbit,
+    Pan,
+}
+
+pub fn drag_kind(button: egui::PointerButton, shift: bool, alt: bool) -> Option<DragKind> {
+    use egui::PointerButton as B;
+    match button {
+        B::Middle => Some(DragKind::Pan),
+        B::Secondary if shift => Some(DragKind::Pan),
+        B::Secondary => Some(DragKind::Orbit),
+        B::Primary if alt => Some(DragKind::Orbit),
+        B::Primary => Some(DragKind::Gizmo),
+        _ => None,
+    }
+}
+
+/// Whether letting go of a press picks the view under the mouse: only a left click that
+/// didn't move (a right or middle release never does).
+pub fn release_picks(button: egui::PointerButton, moved: f32) -> bool {
+    button == egui::PointerButton::Primary && press_is_click(moved)
+}
+
+/// The camera distance after a mouse-wheel turn of `scroll` points (the view's zoom).
+pub fn zoomed(distance: f32, scroll: f32, speed: f32, invert: bool) -> f32 {
+    let dir = if invert { -1.0 } else { 1.0 };
+    (distance * (-scroll * 0.0015 * speed * dir).exp()).clamp(-3000.0, -0.5)
+}
+
+/// Pan by a mouse drag of `d` points in a view `h` points tall (middle drag, Shift + right drag).
+pub fn pan(scene: &mut Scene, d: Vec2, h: f32, speed: f32) {
+    let c = &scene.camera;
+    let scale = c.distance.abs().max(1.0) * 2.0 * (c.fov.to_radians() * 0.5).tan() / h.max(1.0);
+    let inv = c.view().inverse();
+    let right = inv.transform_vector3(Vec3::X).normalize_or_zero();
+    let up = inv.transform_vector3(Vec3::Y).normalize_or_zero();
+    let d = d * speed;
+    scene.camera.target += (-right * d.x + up * d.y) * scale;
+    if !scene.camera_motion.camera.is_empty() {
+        scene.camera_edited = true;
+    }
+}
+
+/// Where the gizmo goes in the view: top right, under the frame buttons and the "camera moved"
+/// line (its place is kept even when they aren't shown, so it never jumps). Always drawn.
+pub fn gizmo_rect(style: NavGizmo, view: Rect) -> Rect {
+    let s = size(style);
+    let top = view.top() + 6.0 + crate::ui::icons::BUTTON + 6.0 + 22.0;
+    Rect::from_min_size(pos2(view.right() - 8.0 - s.x, top), s)
 }
 
 /// What's under the point `p`: the nearest end whose shape holds it, or the cube's face, edge
@@ -270,14 +416,24 @@ fn face_label(n: [i8; 3]) -> &'static str {
 }
 
 fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[i8; 3]>) {
-    // the ring under the cube, turning with it
-    let ring: Vec<Pos2> = (0..=48)
+    // the ring under the cube, turning with it: the half behind the cube is drawn first, the
+    // half in front after the faces
+    let ring: Vec<(Pos2, f32)> = (0..=48)
         .map(|i| {
             let t = i as f32 / 48.0 * std::f32::consts::TAU;
-            center + screen_dir(cam, Vec3::new(52.0 * t.cos(), -1.5 * CUBE_HALF, 52.0 * t.sin())).0
+            let (off, depth) = screen_dir(cam, Vec3::new(52.0 * t.cos(), -1.5 * CUBE_HALF, 52.0 * t.sin()));
+            (center + off, depth)
         })
         .collect();
-    p.add(egui::Shape::line(ring, Stroke::new(2.0, Color32::from_rgb(58, 62, 75))));
+    let ring_stroke = Stroke::new(2.0, Color32::from_rgb(58, 62, 75));
+    let ring_half = |front: bool| {
+        for w in ring.windows(2) {
+            if ((w[0].1 + w[1].1) > 0.0) == front {
+                p.line_segment([w[0].0, w[1].0], ring_stroke);
+            }
+        }
+    };
+    ring_half(false);
     let edge = Stroke::new(1.0, Color32::from_rgb(90, 95, 112));
     for ((n, u, v), facing) in visible_faces(cam) {
         let at = |a: f32, b: f32| cube_point(cam, center, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b);
@@ -304,6 +460,7 @@ fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[
             bold_text(p, at(0.0, 0.0), face_label(n), 9.0, c.gamma_multiply(((facing - 0.2) / 0.3).clamp(0.0, 1.0)));
         }
     }
+    ring_half(true);
 }
 
 /// The letter on an axis end (the + side only).
@@ -316,8 +473,9 @@ fn axis_letter(p: ViewPreset) -> &'static str {
     }
 }
 
-/// Whether the gizmo takes the mouse at `p`: inside its ball or on one of its ends (the
-/// corners of its square are left to the view).
+/// The gizmo's exact shape: inside its ball or on one of its ends, or on the cube (the corners
+/// of its box are the view's). Its click areas stay inside this.
+#[cfg(test)]
 pub fn contains(cam: &CameraState, style: NavGizmo, center: Pos2, p: Pos2) -> bool {
     if style == NavGizmo::Cube {
         return cube_hit(cam, center, p).is_some();
@@ -386,61 +544,76 @@ fn draw_ball(p: &egui::Painter, cam: &CameraState, style: NavGizmo, center: Pos2
 }
 
 impl App {
-    /// Where the gizmo goes: top right, under the frame buttons and the "camera moved" line
-    /// (its place is kept even when they aren't shown, so the gizmo never jumps). None when
-    /// the view is too small to hold it without covering the View panel.
-    pub fn nav_gizmo_rect(&self, view: Rect) -> Option<Rect> {
-        let s = size(self.prefs.nav_gizmo);
-        let top = view.top() + 6.0 + crate::ui::icons::BUTTON + 6.0 + 22.0;
-        let r = Rect::from_min_size(pos2(view.right() - 8.0 - s.x, top), s);
-        let panel_top = view.bottom() - 8.0 - self.view_panel_size().y;
-        (r.bottom() <= panel_top - 6.0 && r.left() >= view.left() + 8.0).then_some(r)
+    /// Zoom the view by a mouse-wheel turn (in the view or over the gizmo).
+    pub fn zoom_view(&mut self, scroll: f32) {
+        self.scene.camera.distance = zoomed(self.scene.camera.distance, scroll, self.prefs.zoom_speed, self.prefs.invert_zoom);
+        if !self.scene.camera_motion.camera.is_empty() {
+            self.scene.camera_edited = true;
+        }
     }
 
-    /// Draw the gizmo and handle its clicks and drags.
-    pub fn nav_gizmo(&mut self, ui: &mut egui::Ui, view: Rect) {
-        let Some(rect) = self.nav_gizmo_rect(view) else {
-            self.nav_press = None;
-            return;
-        };
+    /// Pan the view by a drag of `d` points in a view `h` points tall.
+    pub fn pan_view(&mut self, d: Vec2, h: f32) {
+        pan(&mut self.scene, d, h, self.prefs.pan_speed);
+    }
+
+    /// Draw the gizmo and handle the mouse on it. Its click area is there every frame (so even
+    /// a quick click lands on it and never selects in the view); the left button picks a view
+    /// or orbits, the middle and right buttons and the wheel work as anywhere in the view.
+    pub fn nav_gizmo(&mut self, ui: &mut egui::Ui, view: Rect, view_h: f32) {
+        use egui::PointerButton as B;
         let style = self.prefs.nav_gizmo;
-        let center = center_in(style, rect);
+        let center = center_in(style, gizmo_rect(style, view));
         let ptr = ui.input(|i| i.pointer.hover_pos());
-        let mut hover = None;
-        if ptr.is_some_and(|p| contains(&self.scene.camera, style, center, p)) || self.nav_press.is_some() {
-            let resp = ui.interact(rect, ui.make_persistent_id("nav_gizmo"), egui::Sense::click_and_drag());
-            hover = ptr.and_then(|p| hit(&self.scene.camera, style, center, p));
-            let down = resp.is_pointer_button_down_on();
-            if down {
-                if let Some(p) = ptr {
-                    let (start, moved) = self.nav_press.get_or_insert((p, 0.0));
-                    *moved = moved.max(p.distance(*start));
-                }
-                // past the slop it's an orbit (and stays one until let go)
-                if self.nav_press.is_some_and(|(_, m)| !press_is_click(m)) {
-                    let d = ui.input(|i| i.pointer.delta());
-                    orbit(&mut self.scene, d, self.prefs.orbit_speed, self.prefs.limit_vertical_orbit);
-                    hover = None;
+        let base = ui.make_persistent_id("nav_gizmo");
+        let areas = click_areas(&self.scene.camera, style, center);
+        let resps: Vec<egui::Response> = areas.iter().enumerate().map(|(i, r)| ui.interact(*r, base.with(i), egui::Sense::click_and_drag())).collect();
+        let hovered = resps.iter().any(|r| r.hovered());
+        let (shift, alt, primary_down, delta, scroll) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.pointer.primary_down(), i.pointer.delta(), i.smooth_scroll_delta.y));
+        // middle and right drags: pan and orbit, as in the view
+        for b in [B::Middle, B::Secondary] {
+            if let Some(r) = resps.iter().find(|r| r.dragged_by(b)) {
+                match drag_kind(b, shift, alt) {
+                    Some(DragKind::Pan) => self.pan_view(r.drag_delta(), view_h),
+                    Some(DragKind::Orbit) => orbit(&mut self.scene, r.drag_delta(), self.prefs.orbit_speed, self.prefs.limit_vertical_orbit),
+                    _ => {}
                 }
             }
-            let dragging = self.nav_press.is_some_and(|(_, m)| !press_is_click(m));
-            let tip = if dragging { None } else { Some(hover.map(Item::tip).unwrap_or_else(|| "Drag to orbit · click an end to look from that side".into())) };
-            let resp = match tip {
-                Some(t) => resp.on_hover_text(t),
-                None => resp,
-            };
-            if resp.clicked() || resp.drag_stopped() {
-                // (a press and release within one frame left no record: a click)
-                let was_click = self.nav_press.take().is_none_or(|(_, m)| press_is_click(m));
-                let at = resp.interact_pointer_pos().or(ptr);
-                if let (true, Some(item)) = (was_click, at.and_then(|p| hit(&self.scene.camera, style, center, p))) {
+        }
+        // the left button: a click picks, a press that moves orbits
+        let left_down = primary_down && resps.iter().any(|r| r.is_pointer_button_down_on());
+        if left_down {
+            if let Some(p) = ptr {
+                let (start, moved) = self.nav_press.get_or_insert((p, 0.0));
+                *moved = moved.max(p.distance(*start));
+            }
+            if self.nav_press.is_some_and(|(_, m)| !press_is_click(m)) {
+                orbit(&mut self.scene, delta, self.prefs.orbit_speed, self.prefs.limit_vertical_orbit);
+            }
+        }
+        let released = resps.iter().any(|r| r.clicked() || r.drag_stopped_by(B::Primary));
+        if released {
+            // (a press and release within one frame left no record: a click)
+            let moved = self.nav_press.take().map_or(0.0, |(_, m)| m);
+            if release_picks(B::Primary, moved) {
+                if let Some(item) = ptr.and_then(|p| hit(&self.scene.camera, style, center, p)) {
                     self.nav_gizmo_pick(item);
                 }
-            } else if !down {
-                self.nav_press = None;
             }
-        } else {
+        } else if !left_down {
             self.nav_press = None;
+        }
+        // the wheel zooms, as in the view
+        if hovered && scroll.abs() > 0.0 {
+            self.zoom_view(scroll);
+        }
+        let busy = self.nav_press.is_some_and(|(_, m)| !press_is_click(m)) || resps.iter().any(|r| r.dragged());
+        self.nav_hovered = hovered || left_down || busy;
+        let hover = if hovered && !busy { ptr.and_then(|p| hit(&self.scene.camera, style, center, p)) } else { None };
+        if !busy {
+            if let Some(r) = resps.into_iter().find(|r| r.hovered()) {
+                r.on_hover_text_at_pointer(hover.map(Item::tip).unwrap_or_else(|| "Drag to orbit · click to look from that side".into()));
+            }
         }
         match style {
             NavGizmo::Cube => draw_cube(ui.painter(), &self.scene.camera, center, hover.map(|h| match h {
@@ -522,9 +695,13 @@ mod tests {
                     }
                     assert!(contains(&cam, style, c, e.at));
                 }
-                // the corners of its square belong to the view
+                // the corners of its box belong to the view
                 let r = Rect::from_center_size(c, size(style));
-                assert!(!contains(&cam, style, c, r.left_top() + vec2(1.0, 1.0)) || hit(&cam, style, c, r.left_top() + vec2(1.0, 1.0)).is_some());
+                for k in [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()] {
+                    let k = k + (c - k).normalized() * 2.0;
+                    assert!(!contains(&cam, style, c, k), "{style:?}: a corner of the box is taken");
+                    assert!(!click_areas(&cam, style, c).iter().any(|a| a.contains(k)), "{style:?}: a corner takes clicks");
+                }
             }
         }
     }
@@ -544,7 +721,12 @@ mod tests {
             b.camera = cam();
             let e = ball_ends(&b.camera, style, c).into_iter().find(|e| e.preset == p).unwrap();
             assert!(e.at.distance(c + screen_dir(&b.camera, p.side()).0 * ball_radii(style).1) < 1e-3);
-            let Some(Item::Side(q)) = hit(&b.camera, style, c, e.at).filter(|i| *i == Item::Side(p)).or(Some(Item::Side(p))) else { panic!("an end is a side") };
+            // (an end covered by a nearer one can't be clicked there: nothing to compare)
+            if ball_ends(&b.camera, style, c).iter().any(|o| o.depth > e.depth && on_end(style, o, e.at)) {
+                continue;
+            }
+            let Some(Item::Side(q)) = hit(&b.camera, style, c, e.at) else { panic!("{style:?}: nothing to click at {}", p.name()) };
+            assert_eq!(q, p, "{style:?}");
             b.set_view(q);
             assert_eq!(a.camera.rot, b.camera.rot);
             assert_eq!((b.camera.target, b.camera.distance, b.camera.ortho), (cam().target, cam().distance, cam().ortho));
@@ -690,6 +872,90 @@ mod tests {
         s.set_view_dir(dir_vec([1, 1, -1]));
         assert_eq!(format!("{:?}", s.camera_motion.camera), before);
         assert!(s.camera_edited);
+    }
+
+    // If this fails, the gizmo takes clicks outside its shape (in the corners of its box, which
+    // belong to the view) or misses clicks inside it, so a quick click could reach the view.
+    #[test]
+    fn click_area_stays_inside_the_shape_and_covers_it() {
+        let c = pos2(200.0, 200.0);
+        for style in [NavGizmo::ViewNames, NavGizmo::Axes, NavGizmo::Cube] {
+            let mut counts = Vec::new();
+            for rot in [Vec3::ZERO, Vec3::new(0.3, -0.7, 0.0), Vec3::new(-0.5, 2.2, 0.0), Vec3::new(1.2, 0.4, 0.0)] {
+                let cam = CameraState { rot, ..cam() };
+                let areas = click_areas(&cam, style, c);
+                counts.push(areas.len());
+                for a in areas.iter().filter(|a| a.is_positive()) {
+                    for k in [a.left_top(), a.right_top(), a.left_bottom(), a.right_bottom()] {
+                        let k = k + (a.center() - k) * 0.02;
+                        assert!(contains(&cam, style, c, k), "{style:?} {rot:?}: {a:?} reaches outside");
+                    }
+                }
+                // every point well inside the shape takes clicks
+                let box_ = Rect::from_center_size(c, size(style) * 1.2);
+                let mut y = box_.top();
+                while y < box_.bottom() {
+                    let mut x = box_.left();
+                    while x < box_.right() {
+                        let p = pos2(x, y);
+                        let deep = [vec2(0.0, 0.0), vec2(4.0, 0.0), vec2(-4.0, 0.0), vec2(0.0, 4.0), vec2(0.0, -4.0)].iter().all(|d| contains(&cam, style, c, p + *d));
+                        if deep {
+                            assert!(areas.iter().any(|a| a.contains(p)), "{style:?} {rot:?}: {p:?} doesn't take clicks");
+                        }
+                        x += 2.0;
+                    }
+                    y += 2.0;
+                }
+            }
+            assert!(counts.windows(2).all(|w| w[0] == w[1]), "{style:?}: the number of areas must not change while the camera turns");
+        }
+    }
+
+    // If this fails, the gizmo's mouse buttons differ from the view's: left picks a view or
+    // orbits, middle (and Shift + right) pans, right orbits, and only a left click that didn't
+    // move picks a view.
+    #[test]
+    fn only_a_left_click_picks_and_other_buttons_navigate_as_in_the_view() {
+        use egui::PointerButton as B;
+        assert_eq!(drag_kind(B::Primary, false, false), Some(DragKind::Gizmo));
+        assert_eq!(drag_kind(B::Primary, false, true), Some(DragKind::Orbit));
+        assert_eq!(drag_kind(B::Middle, false, false), Some(DragKind::Pan));
+        assert_eq!(drag_kind(B::Secondary, false, false), Some(DragKind::Orbit));
+        assert_eq!(drag_kind(B::Secondary, true, false), Some(DragKind::Pan));
+        assert!(release_picks(B::Primary, 0.0) && release_picks(B::Primary, 3.0));
+        for b in [B::Secondary, B::Middle] {
+            assert!(!release_picks(b, 0.0), "{b:?} release never picks");
+        }
+        assert!(!release_picks(B::Primary, 10.0), "a drag never picks");
+        // panning moves the target only, by the view's rule
+        let mut s = Scene::new();
+        s.camera = cam();
+        pan(&mut s, vec2(30.0, 0.0), 600.0, 1.0);
+        assert!(s.camera.target != cam().target && s.camera.rot == cam().rot && s.camera.distance == cam().distance);
+    }
+
+    // If this fails, the mouse wheel over the gizmo zooms differently from the view (or not at
+    // all), or zooms through the target.
+    #[test]
+    fn wheel_zooms_like_the_view() {
+        let d = zoomed(-40.0, 100.0, 1.0, false);
+        assert!((d - (-40.0 * (-0.15f32).exp())).abs() < 1e-4, "wheel up comes closer");
+        assert!(zoomed(-40.0, 100.0, 1.0, true) < -40.0, "inverted: goes away");
+        assert_eq!(zoomed(-1.0, 1e6, 1.0, false), -0.5, "never through the target");
+    }
+
+    // If this fails, the gizmo disappears or moves in a small view: it always keeps its size and
+    // its place at the top right.
+    #[test]
+    fn gizmo_is_always_there_at_the_same_place() {
+        for style in [NavGizmo::ViewNames, NavGizmo::Axes, NavGizmo::Cube] {
+            for view in [Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0)), Rect::from_min_size(pos2(10.0, 20.0), vec2(160.0, 90.0))] {
+                let r = gizmo_rect(style, view);
+                assert_eq!(r.size(), size(style));
+                assert_eq!(r.right(), view.right() - 8.0);
+                assert_eq!(r.top(), view.top() + 6.0 + crate::ui::icons::BUTTON + 6.0 + 22.0);
+            }
+        }
     }
 
     // If this fails, a press that moved (a drag) can still pick a view when it's let go over an
