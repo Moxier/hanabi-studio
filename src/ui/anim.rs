@@ -251,17 +251,31 @@ impl App {
         // Read once: the switch inside the panel may flip it mid-frame, which would draw the
         // panel a second time (a flash of "ID clash" warnings).
         let full = self.inspector_full;
+        let mut insp = Rect::NOTHING;
         if full {
-            self.inspector_panel(ui);
+            insp = self.inspector_panel(ui);
         }
-        tl_panel.show(ui, |ui| {
-            self.timeline(ui);
-        });
+        let tl = tl_panel
+            .show(ui, |ui| {
+                self.timeline(ui);
+            })
+            .response
+            .rect;
         egui::Panel::left("outliner").resizable(true).default_size(230.0).size_range(180.0..=420.0).show(ui, |ui| {
             self.outliner(ui);
         });
         if !full {
-            self.inspector_panel(ui);
+            insp = self.inspector_panel(ui);
+        }
+        // double-click on the line between the timeline and the right panel: full height on /
+        // off (that line is the right panel's left edge when full, the timeline's top edge when not)
+        let edge = ui.scope_id().with_salt(egui::IdSalt::new(if full { "inspector" } else { "timeline" })).with("__resize");
+        if let Some(r) = ui.ctx().read_response(edge).filter(|r| r.double_clicked()) {
+            if let Some(p) = r.interact_pointer_pos().or_else(|| ui.ctx().pointer_latest_pos()) {
+                if on_timeline_panel_line(full, p, tl, insp) {
+                    self.set_inspector_full(!full);
+                }
+            }
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
             let rect = ui.max_rect();
@@ -535,11 +549,18 @@ impl App {
         self.set_status(if on { "Right panel: full height" } else { "Right panel: above the timeline" });
     }
 
-    /// The right panel (its full-height switch is in the timeline header and in View).
-    fn inspector_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::right("inspector").resizable(true).default_size(346.0).size_range(296.0..=516.0).show(ui, |ui| {
-            self.inspector(ui);
-        });
+    /// The right panel (its full-height switch is at the bottom of its tab column, in View and
+    /// on `FULL_HEIGHT_KEY`). Returns where it is.
+    fn inspector_panel(&mut self, ui: &mut egui::Ui) -> Rect {
+        egui::Panel::right("inspector")
+            .resizable(true)
+            .default_size(346.0)
+            .size_range(296.0..=516.0)
+            .show(ui, |ui| {
+                self.inspector(ui);
+            })
+            .response
+            .rect
     }
 
     pub fn model_header(&mut self, ui: &mut egui::Ui, mi: usize) {
@@ -1560,5 +1581,19 @@ fn clone_clip(k: &KeyClip) -> KeyClip {
         KeyClip::Morph(b) => KeyClip::Morph(b.clone()),
         KeyClip::Camera(b) => KeyClip::Camera(b.clone()),
         KeyClip::Light(b) => KeyClip::Light(b.clone()),
+    }
+}
+
+/// The key that switches the right panel to full height and back (Animation page).
+pub const FULL_HEIGHT_KEY: &str = "F";
+
+/// Whether `p` is on the line between the timeline and the right panel: the panel's left edge
+/// beside the timeline when it's full height, else the timeline's top edge under the panel.
+pub fn on_timeline_panel_line(full: bool, p: egui::Pos2, timeline: Rect, panel: Rect) -> bool {
+    const NEAR: f32 = 8.0;
+    if full {
+        p.y >= timeline.top() && p.y <= timeline.bottom() && (p.x - panel.left()).abs() <= NEAR
+    } else {
+        p.x >= panel.left() && p.x <= panel.right() && (p.y - timeline.top()).abs() <= NEAR
     }
 }

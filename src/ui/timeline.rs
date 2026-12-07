@@ -525,7 +525,7 @@ impl App {
             }
         }
         // Corner above the track names: Show, Curves and the layer chip on the left; ⋯ (markers,
-        // beat grid, full height) at the right end, laid out first so nothing overlaps it.
+        // beat grid) at the right end, laid out first so nothing overlaps it.
         {
             use crate::ui::icons;
             let hr = Rect::from_min_size(pos2(full.left() + 4.0, ruler.center().y - icons::BUTTON * 0.5), vec2(LABEL_W - 8.0, icons::BUTTON));
@@ -536,9 +536,9 @@ impl App {
             let beats_on = self.scene.bpm > 0.5;
             let more_tip = if beats_on {
                 let v = format!("{:.2}", self.scene.bpm);
-                format!("More: add marker, beat grid ({} BPM, on), right panel full height", v.trim_end_matches('0').trim_end_matches('.'))
+                format!("More: add marker, beat grid ({} BPM, on)", v.trim_end_matches('0').trim_end_matches('.'))
             } else {
-                "More: add marker, beat grid, right panel full height".to_string()
+                "More: add marker, beat grid".to_string()
             };
             let more = icons::icon_button(ui, icons::MORE, &more_tip, false);
             if beats_on {
@@ -553,11 +553,6 @@ impl App {
                 let bt = if beats_on { "Beat grid… (on)" } else { "Beat grid…" };
                 if ui.add(egui::Button::selectable(self.tl.beats_open || beats_on, (icons::img(icons::BEATS, 15.0, tint), bt))).on_hover_text("Tempo, first beat and snapping").clicked() {
                     self.tl.beats_open = !self.tl.beats_open;
-                    ui.close();
-                }
-                let on = self.inspector_full;
-                if ui.add(egui::Button::selectable(on, (icons::img(icons::FULL_HEIGHT, 15.0, tint), "Right panel full height"))).on_hover_text("Beside the timeline · also in View").clicked() {
-                    self.set_inspector_full(!on);
                     ui.close();
                 }
             });

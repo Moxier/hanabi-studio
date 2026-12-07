@@ -135,6 +135,17 @@ impl InspTab {
     }
 }
 
+/// Space between the last tab and the full-height switch, at the least.
+pub const FULL_TOGGLE_GAP: f32 = 12.0;
+
+/// Where the full-height switch sits in the tab column `strip` holding `n` tabs: at the bottom,
+/// but never closer to the last tab than `FULL_TOGGLE_GAP`.
+pub fn full_toggle_rect(strip: Rect, n: usize) -> Rect {
+    let tabs_end = strip.top() + 8.0 + n as f32 * 32.0 - 4.0;
+    let top = (strip.bottom() - 8.0 - 28.0).max(tabs_end + FULL_TOGGLE_GAP);
+    Rect::from_min_size(pos2(strip.left() + 2.0, top), vec2(28.0, 28.0))
+}
+
 /// The tabs a kind of selection shows, in order.
 pub fn tabs_for(c: InspCtx) -> &'static [InspTab] {
     match c {
@@ -195,6 +206,9 @@ impl App {
         if let Some(t) = self.insp_tab_strip(ui, strip, c, tab) {
             self.set_insp_tab(c, t);
         }
+        if self.insp_full_toggle(ui, strip, tabs_for(c).len()) {
+            self.set_inspector_full(!self.inspector_full);
+        }
         let tab = self.insp_tab(c);
         let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("insp_body"));
         // the tab column stays visible: nothing in the tab draws over it
@@ -247,6 +261,33 @@ impl App {
             }
         }
         out
+    }
+
+    /// The "Right panel full height" switch, pinned at the bottom of the tab column (kept a small
+    /// gap below the `n` tabs when the column is short). True when clicked.
+    fn insp_full_toggle(&mut self, ui: &mut egui::Ui, strip: Rect, n: usize) -> bool {
+        let r = full_toggle_rect(strip, n);
+        let resp = ui.interact(r, ui.scope_id().with("insp_full_height"), egui::Sense::click());
+        let on = self.inspector_full;
+        let p = ui.painter();
+        // the gap's mark: a short line between the tabs and the switch
+        let y = r.top() - FULL_TOGGLE_GAP * 0.5;
+        p.line_segment([pos2(r.left() + 6.0, y), pos2(r.right() - 6.0, y)], egui::Stroke::new(1.0, theme::BG3));
+        if on {
+            p.rect_filled(r, theme::RADIUS, theme::ACCENT.linear_multiply(0.3));
+        } else if resp.hovered() {
+            p.rect_filled(r, theme::RADIUS, theme::BG3);
+        }
+        let col = if on {
+            theme::ACCENT
+        } else if resp.hovered() {
+            Color32::WHITE
+        } else {
+            theme::TEXT_DIM
+        };
+        icons::paint(ui, icons::FULL_HEIGHT, r, 17.0, col);
+        let state = if on { " (on)" } else { "" };
+        resp.on_hover_text(format!("Right panel full height · {}{state}", crate::ui::anim::FULL_HEIGHT_KEY)).clicked()
     }
 
     /// A foldable section header in the right panel (`id` names it in ui-state.json). Returns
@@ -345,5 +386,55 @@ impl App {
                 self.set_status(if on { "Physics on" } else { "Physics off" });
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_full_height_switch_sits_at_the_bottom_of_the_tab_column() {
+        // If this fails, the full-height switch is no longer pinned at the bottom of the right
+        // panel's tab column, or it runs into the tabs when the column is short.
+        let strip = Rect::from_min_max(pos2(0.0, 0.0), pos2(STRIP_W, 700.0));
+        let r = full_toggle_rect(strip, tabs_for(InspCtx::Bone).len());
+        assert_eq!(r.bottom(), 700.0 - 8.0);
+        assert!(strip.contains_rect(r));
+        // a short column: the switch stays a gap below the last tab
+        let short = Rect::from_min_max(pos2(0.0, 0.0), pos2(STRIP_W, 120.0));
+        let n = tabs_for(InspCtx::Bone).len();
+        let last_tab_bottom = 8.0 + (n - 1) as f32 * 32.0 + 28.0;
+        assert!(full_toggle_rect(short, n).top() >= last_tab_bottom + FULL_TOGGLE_GAP - 0.01);
+    }
+
+    #[test]
+    fn double_click_works_only_on_the_line_between_timeline_and_right_panel() {
+        // If this fails, double-clicking other panel edges flips the right panel's height, or the
+        // line between the timeline and the right panel stops doing it.
+        use crate::ui::anim::on_timeline_panel_line as on;
+        // above the timeline: the timeline's top edge, under the right panel only
+        let tl = Rect::from_min_max(pos2(0.0, 600.0), pos2(1000.0, 800.0));
+        let panel = Rect::from_min_max(pos2(700.0, 0.0), pos2(1000.0, 600.0));
+        assert!(on(false, pos2(850.0, 601.0), tl, panel));
+        assert!(!on(false, pos2(300.0, 601.0), tl, panel), "the line under the view isn't it");
+        // full height: the panel's left edge, beside the timeline only
+        let tl = Rect::from_min_max(pos2(0.0, 600.0), pos2(700.0, 800.0));
+        let panel = Rect::from_min_max(pos2(700.0, 0.0), pos2(1000.0, 800.0));
+        assert!(on(true, pos2(701.0, 700.0), tl, panel));
+        assert!(!on(true, pos2(701.0, 300.0), tl, panel), "the edge beside the view isn't it");
+    }
+
+    #[test]
+    fn full_height_has_its_own_free_shortcut_and_left_the_timeline_menu() {
+        // If this fails, the full-height key is missing from Shortcuts & tips, is used twice, or
+        // the switch is back in the timeline's ⋯ menu (or gone from View).
+        let key = crate::ui::anim::FULL_HEIGHT_KEY;
+        assert!(crate::app::SHORTCUTS.iter().any(|(k, what)| *k == key && what.contains("Right panel full height")));
+        let app = include_str!("../app.rs");
+        let handler = &app[app.find("fn handle_shortcuts").unwrap()..app.find("fn top_bar").unwrap()];
+        assert_eq!(handler.matches(&format!("Key::{key} ")).count(), 1, "the key is bound more than once");
+        assert!(app.contains("\"Right panel full height\""), "View menu");
+        assert!(!include_str!("timeline.rs").contains("Right panel full height"));
     }
 }

@@ -2166,6 +2166,8 @@ impl App {
                     self.set_status(if self.onion { "Onion skin on: blue = previous key, orange = next key" } else { "Onion skin off" });
                 }
                 Key::M if !cmd && !m.alt && self.ws == Workspace::Animation => self.add_marker(),
+                // FULL_HEIGHT_KEY
+                Key::F if !cmd && !m.alt && !m.shift && self.ws == Workspace::Animation && !self.home => self.set_inspector_full(!self.inspector_full),
                 Key::F1 => self.ws = Workspace::Animation,
                 Key::F2 => self.ws = Workspace::Effects,
                 Key::F3 => self.ws = Workspace::Color,
@@ -2398,7 +2400,7 @@ impl App {
             ui.checkbox(&mut st.msaa, "Anti-aliasing (4×)");
             ui.separator();
             let mut full = self.inspector_full;
-            if ui.checkbox(&mut full, "Right panel full height").on_hover_text("Animation page: the right panel uses the whole right side, next to the timeline").changed() {
+            if ui.checkbox(&mut full, "Right panel full height").on_hover_text(format!("Animation page: the right panel uses the whole right side, next to the timeline · {}", crate::ui::anim::FULL_HEIGHT_KEY)).changed() {
                 self.set_inspector_full(full);
             }
             if let Some(r) = self.renderer.as_mut() {
@@ -2822,6 +2824,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
     ("Ctrl+H", "Undo history: click a step to go back or forward to it"),
     ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab of the right panel"),
+    (crate::ui::anim::FULL_HEIGHT_KEY, "Right panel full height (on / off): beside the timeline · also the button at the bottom of its tab column, View, or double-click the line between the timeline and the right panel"),
     ("Hold B + drag in the view", "In-between: the selected bones between their previous and next keys (left / right)"),
     ("Ctrl+,", "Preferences"),
     ("F1–F4", "Animation / Effects / Color / Render"),
