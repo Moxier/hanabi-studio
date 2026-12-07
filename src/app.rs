@@ -440,6 +440,10 @@ pub struct App {
     pub show_history: bool,
     /// Animation page, left panel: share of the height the scene list may use (drag the line).
     pub outliner_split: f32,
+    /// The divider under the Scene list was dragged (see uistate.rs).
+    pub outliner_split_set: bool,
+    /// Height of the Scene list's rows last frame (its automatic height).
+    pub scene_rows_h: f32,
     /// Animation page: the right panel uses the whole right side, beside the timeline.
     pub inspector_full: bool,
     pub redo: Vec<Snapshot>,
@@ -740,6 +744,8 @@ impl App {
             label_pending: false,
             show_history: false,
             outliner_split: 0.55,
+            outliner_split_set: false,
+            scene_rows_h: 3.0 * crate::ui::outliner::ROW_H,
             inspector_full: false,
             show_mcp: false,
             show_video_help: false,
@@ -1157,6 +1163,7 @@ impl App {
             monitor_size: self.monitor_now.or(self.ui_state_saved.monitor_size),
             inspector_full: self.inspector_full,
             outliner_split: self.outliner_split,
+            outliner_split_set: self.outliner_split_set,
             insp_tabs: self.insp_tabs.clone(),
             sections: self.sections_open.clone(),
             gizmo_move: self.gizmo == GizmoMode::Move,
@@ -1212,6 +1219,7 @@ impl App {
     pub fn apply_ui_state(&mut self, u: &crate::uistate::UiState) {
         self.inspector_full = u.inspector_full;
         self.outliner_split = u.outliner_split;
+        self.outliner_split_set = u.outliner_split_set;
         self.insp_tabs = u.insp_tabs.clone();
         self.sections_open = u.sections.clone();
         self.gizmo = if u.gizmo_move { GizmoMode::Move } else { GizmoMode::Rotate };

@@ -17,6 +17,9 @@ pub struct UiState {
     pub monitor_size: Option<[f32; 2]>,
     pub inspector_full: bool,
     pub outliner_split: f32,
+    /// The divider under the Scene list was dragged: `outliner_split` is its place. Until then
+    /// (and after a double-click on it) the list is as tall as its rows, at most 35 %.
+    pub outliner_split_set: bool,
     /// The right panel's last tab for each kind of selection ("bone" → "tools", …).
     pub insp_tabs: std::collections::BTreeMap<String, String>,
     /// Right-panel sections folded or opened by hand, by id ("interp" → false, …).
@@ -77,6 +80,7 @@ impl Default for UiState {
             monitor_size: None,
             inspector_full: false,
             outliner_split: 0.55,
+            outliner_split_set: false,
             insp_tabs: Default::default(),
             sections: Default::default(),
             gizmo_move: false,
@@ -148,7 +152,7 @@ pub fn load() -> (UiState, bool) {
         }
     }
     let fin = |v: f32, d: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
-    s.outliner_split = fin(s.outliner_split, 0.55, 0.1, 0.9);
+    s.outliner_split = fin(s.outliner_split, 0.55, 0.05, 0.9);
     s.tl_zoom = fin(s.tl_zoom, 6.0, 0.6, 40.0);
     s.grade_split_pos = fin(s.grade_split_pos, 0.5, 0.0, 1.0);
     s.window_size = s.window_size.filter(|w| w[0].is_finite() && w[1].is_finite() && w[0] >= 400.0 && w[1] >= 300.0);

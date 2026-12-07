@@ -39,6 +39,25 @@ const CAM_COLOR: Color32 = Color32::from_rgb(90, 130, 220);
 
 /// Height of one Scene list row.
 pub const ROW_H: f32 = 26.0;
+/// The Scene list's fold state, kept with the right panel's sections in ui-state.json.
+pub const SCENE_FOLD: &str = "scene.list";
+/// The most of the left side the Scene list takes by itself (until its divider is dragged).
+pub const SCENE_AUTO_MAX: f32 = 0.35;
+/// The bones and expressions below the list always keep at least this much.
+pub const BONES_MIN_H: f32 = 140.0;
+
+/// Height of the Scene list's rows area, out of `total` (the left side's height). Until the
+/// divider is dragged (`dragged` None) it's just enough for the rows, at most 35 % of the left
+/// side; after a drag it's the share it was dragged to. The bones keep at least 140 px, the
+/// list at least one row.
+pub fn scene_list_height(rows: f32, total: f32, dragged: Option<f32>) -> f32 {
+    let h = match dragged {
+        Some(share) => total * share,
+        None => rows.min(total * SCENE_AUTO_MAX),
+    };
+    let max = (total - BONES_MIN_H).max(ROW_H);
+    h.min(max).max(ROW_H)
+}
 
 /// The ⋯ menu of an object row (also on right-click), in order. "Load animation file…" and
 /// "Reset pose" only show for objects that can move (not .x props).
@@ -228,17 +247,14 @@ impl App {
         v
     }
 
-    pub fn scene_panel(&mut self, ui: &mut egui::Ui) {
+    /// The Scene list's header: "SCENE" (click to fold the list to this one line; remembered),
+    /// + Add and the ⋯ menu. Returns whether the list is open.
+    pub fn scene_header(&mut self, ui: &mut egui::Ui) -> bool {
+        let open = self.sections_open.get(SCENE_FOLD).copied().unwrap_or(true);
         let mut ops: Vec<Op> = Vec::new();
-        // Text in the rows must not catch clicks: the whole row selects its object.
-        ui.style_mut().interaction.selectable_labels = false;
-        ui.spacing_mut().item_spacing.y = 2.0;
-
-        // ── Header and the one Load button
+        let mut toggle = false;
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            ui.label(RichText::new("Scene").size(15.0).strong().color(Color32::WHITE));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let more = icons::icon_button(ui, icons::MORE, "More: new group, show Camera & Light, load one kind of file", false);
@@ -264,9 +280,36 @@ impl App {
                 if icons::icon_text_button(ui, icons::PLUS, "Add", "Add models, stages, props, dances, poses, cameras and songs · or drop files").clicked() {
                     self.open_dialog();
                 }
+                // the rest of the line folds the list
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+                let hot = resp.hovered();
+                if hot {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let col = if hot { Color32::WHITE } else { Color32::from_gray(215) };
+                let chev = egui::Rect::from_min_size(r.left_top() + vec2(2.0, 0.0), vec2(14.0, r.height()));
+                icons::paint(ui, if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, chev, 13.0, col);
+                let n = self.scene.models.len() + usize::from(self.scene.audio.is_some());
+                let title = if open { "SCENE".to_string() } else { format!("SCENE  ({n})") };
+                ui.painter().text(egui::pos2(r.left() + 20.0, r.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(12.5), col);
+                toggle = resp.on_hover_text(if open { "Click to fold the Scene list (more room for the bones)" } else { "Click to show the Scene list" }).clicked();
             });
         });
-        ui.add_space(4.0);
+        if toggle {
+            self.sections_open.insert(SCENE_FOLD.to_string(), !open);
+        }
+        for op in ops {
+            self.apply_op(op);
+        }
+        open != toggle
+    }
+
+    /// The Scene list's rows (under `scene_header`, in their own scroll area).
+    pub fn scene_panel(&mut self, ui: &mut egui::Ui) {
+        let mut ops: Vec<Op> = Vec::new();
+        // Text in the rows must not catch clicks: the whole row selects its object.
+        ui.style_mut().interaction.selectable_labels = false;
+        ui.spacing_mut().item_spacing.y = 2.0;
         let empty = self.scene.models.is_empty() && self.scene.groups.is_empty() && self.scene.audio.is_none() && !self.camera_card_visible();
         if empty {
             ui.label(RichText::new("Nothing here yet · drop files or + Add").size(11.0).color(theme::TEXT_DIM));
@@ -873,6 +916,45 @@ mod tests {
         let insp = include_str!("inspector.rs");
         assert!(insp.contains("(InspCtx::Song, _, _) => self.audio_props(ui)"));
         assert!(insp.contains("if self.sel_audio && self.scene.audio.is_some() {\n            return InspCtx::Song;"));
+    }
+
+    #[test]
+    fn the_scene_list_starts_as_tall_as_its_rows_but_at_most_35_percent() {
+        // If this fails, the Scene list again opens big and pushes the bones down (or cuts its
+        // own rows off when they would fit).
+        let total = 900.0;
+        assert_eq!(scene_list_height(4.0 * ROW_H, total, None), 4.0 * ROW_H);
+        assert_eq!(scene_list_height(40.0 * ROW_H, total, None), total * SCENE_AUTO_MAX);
+        // never less than a row, and the bones always keep their room
+        assert_eq!(scene_list_height(0.0, total, None), ROW_H);
+        assert!(scene_list_height(40.0 * ROW_H, 300.0, None) <= 300.0 - BONES_MIN_H);
+    }
+
+    #[test]
+    fn a_dragged_divider_keeps_its_height() {
+        // If this fails, dragging the divider under the Scene list doesn't stick: the list snaps
+        // back to its rows' height (or ignores the 35 % cap only when untouched).
+        let total = 900.0;
+        assert_eq!(scene_list_height(2.0 * ROW_H, total, Some(0.5)), 450.0);
+        assert_eq!(scene_list_height(40.0 * ROW_H, total, Some(0.2)), 180.0);
+        assert!(scene_list_height(2.0 * ROW_H, total, Some(0.9)) <= total - BONES_MIN_H);
+    }
+
+    #[test]
+    fn the_fold_state_and_divider_are_remembered_and_old_files_start_small() {
+        // If this fails, the Scene list's fold state or dragged height is lost at the next start,
+        // or people upgrading keep the old big list instead of the new small default.
+        let mut u = crate::uistate::UiState::default();
+        u.sections.insert(SCENE_FOLD.to_string(), false);
+        u.outliner_split = 0.3;
+        u.outliner_split_set = true;
+        let back: crate::uistate::UiState = crate::prefs::lenient(serde_json::to_value(&u).unwrap());
+        assert_eq!(back.sections.get(SCENE_FOLD), Some(&false));
+        assert!(back.outliner_split_set && (back.outliner_split - 0.3).abs() < 1e-6);
+        // a ui-state.json from before (a split, no flag): the list fits its rows
+        let old: crate::uistate::UiState = crate::prefs::lenient(serde_json::json!({ "outliner_split": 0.55 }));
+        assert!(!old.outliner_split_set);
+        assert!(!crate::uistate::UiState::default().outliner_split_set);
     }
 
     #[test]

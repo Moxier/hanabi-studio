@@ -380,13 +380,20 @@ impl App {
         // selection's properties, the song's too, are in the right panel).
         // The line under it can be dragged to share the height between the two.
         let total = ui.available_height().max(1.0);
-        let top = ui.cursor().top();
-        let list_h = (total * self.outliner_split).clamp(80.0, (total - 140.0).max(80.0));
-        egui::ScrollArea::vertical().id_salt("scene_list").max_height(list_h).auto_shrink([false, true]).show(ui, |ui| self.scene_panel(ui));
-        {
+        if self.scene_header(ui) {
+            let dragged = self.outliner_split_set.then_some(self.outliner_split);
+            let list_h = crate::ui::outliner::scene_list_height(self.scene_rows_h, total, dragged);
+            let top = ui.cursor().top();
+            // untouched, the list is as tall as its rows (measured last frame); dragged, it keeps
+            // the dragged height
+            let out = egui::ScrollArea::vertical().id_salt("scene_list").max_height(list_h).auto_shrink([false, dragged.is_none()]).show(ui, |ui| self.scene_panel(ui));
+            if (out.content_size.y - self.scene_rows_h).abs() > 0.5 {
+                self.scene_rows_h = out.content_size.y;
+                ui.ctx().request_repaint();
+            }
             let w = ui.available_width();
             let (r, resp) = ui.allocate_exact_size(vec2(w, 9.0), Sense::click_and_drag());
-            let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text("Drag to give the scene list or the bones more room · double-click to reset");
+            let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text("Drag to give the scene list or the bones more room · double-click to fit the list to its rows");
             let hot = resp.hovered() || resp.dragged();
             let p = ui.painter();
             p.line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { theme::ACCENT } else { theme::BG3 }));
@@ -395,12 +402,15 @@ impl App {
             }
             if resp.dragged() {
                 if let Some(mp) = resp.interact_pointer_pos() {
-                    self.outliner_split = ((mp.y - top) / total).clamp(0.1, 0.9);
+                    self.outliner_split = ((mp.y - top) / total).clamp(0.05, 0.9);
+                    self.outliner_split_set = true;
                 }
             }
             if resp.double_clicked() {
-                self.outliner_split = 0.55;
+                self.outliner_split_set = false;
             }
+        } else {
+            ui.add_space(4.0);
         }
         // Bones by display frame
         let Some(mi) = self.scene.selected.filter(|_| !self.sel_camera) else {
