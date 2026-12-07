@@ -142,16 +142,19 @@ pub struct FollowAnchor {
 }
 
 /// What to follow now and where it is: with `follow_bone`, the bone `bone` (the one selected
-/// last); with `follow_model` (or with both ticked and no bone selected), the model's master
-/// bone. None when there's nothing to follow (no model, a deleted model or bone, nothing
-/// ticked).
+/// last); with `follow_model`, the model. Only one of them is on at a time (see
+/// `toggle_follow`). None when there's nothing to follow (no model, a deleted model or bone,
+/// no bone selected, nothing ticked).
 pub fn follow_point(scene: &Scene, model: Option<usize>, bone: Option<usize>, follow_model: bool, follow_bone: bool) -> Option<(FollowWhat, Vec3)> {
     let m = scene.models.get(model?)?;
     let nb = m.data.bones.len();
-    let (what, b) = match bone.filter(|&b| follow_bone && b < nb) {
-        Some(b) => (FollowWhat::Bone(m.id, b), b),
-        None if follow_model => (FollowWhat::Model(m.id), master_bone(&m.data)?),
-        None => return None,
+    let (what, b) = if follow_bone {
+        let b = bone.filter(|&b| b < nb)?;
+        (FollowWhat::Bone(m.id, b), b)
+    } else if follow_model {
+        (FollowWhat::Model(m.id), master_bone(&m.data)?)
+    } else {
+        return None;
     };
     let p = m.bone_world(b).w_axis.truncate();
     p.is_finite().then_some((what, p))
@@ -178,6 +181,16 @@ pub fn follow_step(target: &mut Vec3, anchor: &mut FollowAnchor, now: Option<(Fo
     *anchor = FollowAnchor { what: Some(what), last: Some(p) };
 }
 
+/// Tick or untick model / bone follow: only one at a time (ticking one unticks the other;
+/// both off is fine).
+pub fn toggle_follow(follow_model: &mut bool, follow_bone: &mut bool, model: bool) {
+    let (on, other) = if model { (follow_model, follow_bone) } else { (follow_bone, follow_model) };
+    *on = !*on;
+    if *on {
+        *other = false;
+    }
+}
+
 /// The view settings the AI tool can change (kept by the app, never in the project).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ViewFlags {
@@ -197,6 +210,9 @@ pub fn set_view_cmd(scene: &mut Scene, flags: &mut ViewFlags, a: &serde_json::Va
         }
     };
     let (t, fm, fb) = (flag("track")?, flag("follow_model")?, flag("follow_bone")?);
+    if fm == Some(true) && fb == Some(true) {
+        return Err("Follow one thing at a time: set follow_model or follow_bone to true, not both".into());
+    }
     let mut view = None;
     if let Some(v) = a.get("view").filter(|v| !v.is_null()) {
         let name = v.as_str().ok_or("view must be a name: front, back, top, bottom (or btm), left, right or camera")?;
@@ -214,11 +230,18 @@ pub fn set_view_cmd(scene: &mut Scene, flags: &mut ViewFlags, a: &serde_json::Va
     if let Some(v) = t {
         flags.track = v;
     }
+    // one at a time: turning one on turns the other off
     if let Some(v) = fm {
         flags.follow_model = v;
+        if v {
+            flags.follow_bone = false;
+        }
     }
     if let Some(v) = fb {
         flags.follow_bone = v;
+        if v {
+            flags.follow_model = false;
+        }
     }
     let c = &scene.camera;
     Ok(serde_json::json!({
@@ -303,12 +326,12 @@ impl crate::app::App {
             Some("track") => self.toggle_track(),
             Some("model") => {
                 self.follow_anchor = FollowAnchor::default();
-                self.follow_model = !self.follow_model;
+                toggle_follow(&mut self.follow_model, &mut self.follow_bone, true);
                 self.set_status(if self.follow_model { "The view follows the model" } else { "The view stops following the model" });
             }
             Some("bone") => {
                 self.follow_anchor = FollowAnchor::default();
-                self.follow_bone = !self.follow_bone;
+                toggle_follow(&mut self.follow_model, &mut self.follow_bone, false);
                 self.set_status(if self.follow_bone { "The view follows the selected bone" } else { "The view stops following the bone" });
             }
             Some(name) => {
@@ -656,10 +679,29 @@ mod tests {
     fn set_view_tool_sets_track_and_follow() {
         let mut flags = ViewFlags::default();
         let mut scene = Scene::new();
-        let out = set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"track": true, "follow_model": true, "follow_bone": true})).unwrap();
-        assert_eq!(flags, ViewFlags { track: true, follow_model: true, follow_bone: true });
+        let out = set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"track": true, "follow_model": true})).unwrap();
+        assert_eq!(flags, ViewFlags { track: true, follow_model: true, follow_bone: false });
         assert_eq!(out["view"], serde_json::Value::Null, "no view given: the direction stays");
-        set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"follow_bone": false})).unwrap();
-        assert_eq!(flags, ViewFlags { track: true, follow_model: true, follow_bone: false }, "only what's given changes");
+        set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"follow_bone": true})).unwrap();
+        assert_eq!(flags, ViewFlags { track: true, follow_model: false, follow_bone: true }, "one at a time: bone on turns model off");
+        set_view_cmd(&mut scene, &mut flags, &serde_json::json!({"track": false})).unwrap();
+        assert_eq!(flags, ViewFlags { track: false, follow_model: false, follow_bone: true }, "only what's given changes");
+    }
+
+    // If this fails, model and bone follow can both be on at once (in the panel or through
+    // the AI tool); only one may be on, and asking for both says so.
+    #[test]
+    fn model_and_bone_follow_are_one_at_a_time() {
+        let (mut fm, mut fb) = (false, false);
+        toggle_follow(&mut fm, &mut fb, true);
+        assert_eq!((fm, fb), (true, false));
+        toggle_follow(&mut fm, &mut fb, false);
+        assert_eq!((fm, fb), (false, true), "ticking bone unticks model");
+        toggle_follow(&mut fm, &mut fb, false);
+        assert_eq!((fm, fb), (false, false), "both off is fine");
+        let mut flags = ViewFlags::default();
+        let e = set_view_cmd(&mut Scene::new(), &mut flags, &serde_json::json!({"follow_model": true, "follow_bone": true})).unwrap_err();
+        assert!(e.contains("not both"), "{e}");
+        assert_eq!(flags, ViewFlags::default(), "nothing changed");
     }
 }
