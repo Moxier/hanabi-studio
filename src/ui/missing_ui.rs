@@ -57,29 +57,25 @@ impl App {
         !self.scene.missing_models.is_empty() || (self.scene.audio.is_none() && self.scene.missing_audio.is_some())
     }
 
-    /// Scene list rows for missing models, props and the song: the same card look as the
+    /// Scene list rows for missing models, props and the song: the same row look as the
     /// others, greyed, with a grey ⚠ and "missing" (unlike the yellow "repaired" ⚠). Returns
     /// true when one was clicked.
     pub fn missing_rows(&mut self, ui: &mut egui::Ui) -> bool {
         let mut clicked = false;
         for r in rows(self) {
             let path = r.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(no file saved)".into());
-            theme::card(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let row = ui
-                    .horizontal(|ui| {
-                        ui.label(RichText::new("⚠").color(theme::TEXT_DIM).size(13.0));
-                        ui.add(egui::Label::new(RichText::new(&r.name).strong().size(13.5).color(theme::TEXT_DIM)).truncate());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format!("{} · missing", r.kind)).size(10.5).color(MISSING_RED));
-                        });
-                    })
-                    .response;
-                let hit = ui.interact(row.rect, ui.make_persistent_id(("missing_row", &path)), egui::Sense::click());
-                if hit.on_hover_text(format!("This file wasn't found: {path}\nIts work is kept in the project. Click to relink it.")).clicked() {
-                    clicked = true;
-                }
+            let bg = crate::ui::outliner::scene_row(ui, Some(theme::TEXT_DIM.linear_multiply(0.6)), false, None, |ui| {
+                ui.label(RichText::new("⚠").color(theme::TEXT_DIM).size(13.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{} · missing", r.kind)).size(10.5).color(MISSING_RED));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(&r.name).color(theme::TEXT_DIM)).truncate());
+                    });
+                });
             });
+            if bg.on_hover_text(format!("This file wasn't found: {path}\nIts work is kept in the project. Click to relink it.")).clicked() {
+                clicked = true;
+            }
         }
         clicked
     }

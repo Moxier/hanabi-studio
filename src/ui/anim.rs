@@ -538,6 +538,10 @@ impl App {
     pub fn model_header(&mut self, ui: &mut egui::Ui, mi: usize) {
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let nsel = if self.sel_camera { 0 } else { self.selected_bones().len() };
+        // what the Scene list's cards used to show: kind, file type, counts, animation
+        let sum = crate::ui::outliner::object_summary(&self.scene.models[mi]);
+        let repairs = self.scene.models[mi].data.repairs_text();
+        let mut load_anim = false;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let m = &mut self.scene.models[mi];
@@ -557,6 +561,28 @@ impl App {
                     ui.add(egui::Label::new(RichText::new(m.name()).strong().size(14.0)).truncate().selectable(true));
                 }
             });
+            let about = match &sum.comment {
+                Some(c) => format!("{c}\n{}", sum.counts),
+                None => sum.counts.clone(),
+            };
+            ui.add(egui::Label::new(RichText::new(format!("{} · {} · {}", sum.kind.name(), sum.ext, sum.counts)).size(11.0).color(theme::TEXT_DIM)).truncate()).on_hover_text(about);
+            if m.visible && !m.shown() {
+                ui.label(RichText::new("Hidden by its group").size(11.0).color(theme::KEY)).on_hover_text("Show the group (its eye in the Scene list) to see this object");
+            }
+            if !repairs.is_empty() {
+                ui.label(RichText::new("⚠ Repaired when loading").size(11.0).color(theme::KEY)).on_hover_text(format!("{repairs}\nThe model file had broken links; they were repaired automatically, so it may move a little differently from the original. The file itself isn't changed."));
+            }
+            if let Some(anim) = &sum.anim {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Animation").size(11.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        load_anim = crate::ui::icons::icon_text_button(ui, crate::ui::icons::FOLDER_OPEN, "Load…", "Load animation file: a dance (.vmd / .hmo) or pose (.vpd) for this object").clicked();
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(anim).size(11.0).color(theme::TEXT_DIM)).truncate()).on_hover_text(anim);
+                        });
+                    });
+                });
+            }
             // which layer edits go to, when it isn't the Base (stays at the top of every tab)
             if let Some(t) = m.editing_layer_label() {
                 ui.label(RichText::new(t).size(11.0).color(theme::ACCENT)).on_hover_text("Values show the final pose of all layers; keys go into this layer · switch layers with the chip in the timeline");
@@ -567,8 +593,9 @@ impl App {
                     ui.add(egui::Label::new(RichText::new(m.data.comment.lines().next().unwrap_or("")).size(11.0).color(theme::TEXT_DIM)).selectable(true));
                 }
                 ui.add(egui::Label::new(RichText::new(format!(
-                    "{} vertices · {} bones · {} morphs · {} bodies",
+                    "{} vertices · {} materials · {} bones · {} morphs · {} bodies",
                     m.data.vertices.len(),
+                    m.data.materials.len(),
                     m.data.bones.len(),
                     m.data.morphs.len(),
                     m.data.rigid_bodies.len()
@@ -586,6 +613,9 @@ impl App {
             });
         });
         self.apply_value_fixes(fixes);
+        if load_anim {
+            self.load_dialog("animation");
+        }
     }
 
     pub fn pose_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
@@ -920,8 +950,11 @@ impl App {
         let kf = self.key_frame();
         let playing = self.scene.playing;
         let cam_keyed = self.scene.camera_motion.camera.iter().any(|k| k.frame == kf);
+        let (ncam, nlight) = (self.scene.camera_motion.camera.len(), self.scene.camera_motion.light.len());
+        let last = self.scene.camera_motion.camera.last().map(|k| k.frame).unwrap_or(0);
         let mut key = false;
         let mut delete = false;
+        let mut load = false;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -945,7 +978,20 @@ impl App {
                 let tip = if cam_keyed { "Delete the camera key at this frame" } else { "No camera key at this frame" };
                 delete = ui.add_enabled_ui(cam_keyed, |ui| crate::ui::icons::icon_text_button(ui, crate::ui::icons::TRASH, "Delete camera key", tip)).inner.clicked();
             });
+            // (was on the Scene list's Camera & Light card)
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    load = crate::ui::icons::icon_text_button(ui, crate::ui::icons::FOLDER_OPEN, "Load…", "Load camera motion: a camera / light motion file (.vmd)").clicked();
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let t = if ncam + nlight == 0 { "No camera keys yet".to_string() } else { format!("{ncam} camera keys (to frame {last}) · {nlight} light keys") };
+                        ui.add(egui::Label::new(RichText::new(t).size(11.0).color(theme::TEXT_DIM)).truncate());
+                    });
+                });
+            });
         });
+        if load {
+            self.load_dialog("motion");
+        }
         if key {
             self.key_camera();
         }

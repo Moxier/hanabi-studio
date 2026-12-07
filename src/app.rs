@@ -312,8 +312,6 @@ pub struct App {
     pub sel_bones: (u64, std::collections::BTreeSet<usize>),
     /// The song is selected in the Scene panel (its settings show below the list).
     pub sel_audio: bool,
-    /// Scene cards that are minimised ("obj:<id>", "audio", "camera").
-    pub card_collapsed: std::collections::HashSet<String>,
     /// The Camera & Light card was asked for (it also shows when there are camera keys).
     pub show_camera_card: bool,
     /// Inspector tab in the Animation workspace: 0 pose, 1 expressions, 2 tools.
@@ -679,7 +677,6 @@ impl App {
             sel_bone: None,
             sel_bones: (0, Default::default()),
             sel_audio: false,
-            card_collapsed: Default::default(),
             show_camera_card: false,
             insp_tabs: Default::default(),
             sections_open: Default::default(),
