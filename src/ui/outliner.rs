@@ -202,6 +202,10 @@ impl App {
         // ── Objects and groups
         let choices = self.group_choices();
         self.object_tree(ui, None, &choices, &mut ops);
+        // files the project uses that weren't found (their work is kept)
+        if self.missing_rows(ui) {
+            self.show_missing = true;
+        }
         if egui::DragAndDrop::has_payload_of_type::<Drag>(ui.ctx()) {
             let (_, dropped) = ui.dnd_drop_zone::<Drag, ()>(egui::Frame::new().inner_margin(6).corner_radius(6), |ui| {
                 ui.set_width(ui.available_width());

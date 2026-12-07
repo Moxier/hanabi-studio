@@ -491,6 +491,8 @@ pub struct App {
     pub follow_anchor: crate::viewpreset::FollowAnchor,
     /// The view panel in the viewport is unfolded.
     pub view_panel_open: bool,
+    /// The Missing files window is open.
+    pub show_missing: bool,
     /// A shake test running: (model id, seconds so far, the bones' edits before it, physics on before).
     pub phys_shake: Option<(u64, f32, Vec<(usize, Option<(glam::Vec3, glam::Quat)>, (glam::Vec3, glam::Quat))>, bool)>,
     /// Loop 2 s here: the play range and loop setting to put back.
@@ -745,6 +747,7 @@ impl App {
             follow_bone: false,
             follow_anchor: Default::default(),
             view_panel_open: true,
+            show_missing: false,
             phys_shake: None,
             phys_loop: None,
             phys_chains: None,
@@ -1616,107 +1619,7 @@ impl App {
 
     pub fn load_project(&mut self, path: &std::path::Path) -> Result<String, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let p = crate::project::load(&text)?;
-        let mut scene = Scene::new();
-        let mut problems = Vec::new();
-        let mut placed: Vec<(usize, Option<usize>)> = Vec::new();
-        for pm in &p.models {
-            let idx = if pm.demo {
-                Some(scene.add_model(crate::demo::mannequin()))
-            } else if let Some(path) = &pm.path {
-                match scene.load_path(path) {
-                    Ok(_) => Some(scene.models.len() - 1),
-                    Err(e) => {
-                        problems.push(e);
-                        None
-                    }
-                }
-            } else {
-                None
-            };
-            if let Some(i) = idx {
-                placed.push((i, pm.group));
-                let m = &mut scene.models[i];
-                m.motion = pm.motion.clone();
-                m.motion.modifiers = pm.modifiers.clone();
-                // layers (older projects: just the Base); the Base's keys are in `motion`
-                if pm.layers.len() > 1 {
-                    m.layers = pm.layers.iter().map(|l| l.to_layer()).collect();
-                    m.layers[0].motion = Motion::default();
-                    m.active_layer = 0;
-                    m.layer_caches = (0..m.layers.len()).map(|_| Default::default()).collect();
-                    m.set_active_layer(pm.active_layer.min(m.layers.len() - 1));
-                }
-                m.visible = pm.visible;
-                m.physics_enabled = pm.physics;
-                m.edge_width = pm.edge_width;
-                m.acc_pos = pm.acc_pos;
-                m.acc_rot = pm.acc_rot;
-                m.acc_scale = pm.acc_scale;
-                m.acc_opacity = pm.acc_opacity;
-                if let Some(n) = pm.name.as_ref().filter(|n| !n.trim().is_empty()) {
-                    std::sync::Arc::make_mut(&mut m.data).name = n.clone();
-                }
-                // the project's own physics tweaks win over the library preset applied on load
-                if let Some(t) = &pm.physics_tweaks {
-                    if &m.phys_tweaks != t {
-                        m.phys_tweaks = t.clone();
-                        m.rebuild_physics();
-                    }
-                }
-            }
-        }
-        // attachments after all models exist
-        for (i, pm) in p.models.iter().enumerate() {
-            if let (Some((pi, bone)), true) = (&pm.attach, i < scene.models.len()) {
-                if let Some(parent) = scene.models.get(*pi) {
-                    let pid = parent.id;
-                    if let Some(bi) = parent.data.bone_index(bone) {
-                        scene.models[i].attach = Some((pid, bi));
-                    }
-                }
-            }
-        }
-        scene.camera_motion = p.camera_motion;
-        scene.camera_motion.modifiers = p.camera_modifiers;
-        scene.fps = p.fps;
-
-        scene.stage.background = p.background;
-        scene.light.color = p.light.0;
-        scene.light.direction = p.light.1;
-        scene.physics_cfg = p.physics.clone();
-        scene.sources = p.sources.clone();
-        // Object groups: make them first, then link parents and members by position.
-        let gids: Vec<u64> = p.groups.iter().map(|g| scene.new_group(&g.name, None)).collect();
-        for (k, g) in p.groups.iter().enumerate() {
-            let gi = scene.group_index(gids[k]).unwrap_or(0);
-            scene.groups[gi].parent = g.parent.and_then(|pi| gids.get(pi).copied());
-            scene.groups[gi].visible = g.visible;
-            scene.groups[gi].open = g.open;
-        }
-        for (i, g) in placed {
-            if let Some(m) = scene.models.get_mut(i) {
-                m.group = g.and_then(|gi| gids.get(gi).copied());
-            }
-        }
-        scene.sync_groups();
-        scene.markers = p.markers.clone();
-        // settings added later; older projects keep the defaults
-        if let Some(c) = &p.camera {
-            scene.camera = c.clone();
-        }
-        if let Some(pic) = &p.picture {
-            pic.apply(&mut scene.stage);
-        }
-        if let Some(v) = p.physics_on {
-            scene.stage.physics = v;
-        }
-        if let Some(v) = p.physics_substeps {
-            scene.stage.physics_substeps = v.clamp(1, 8);
-        }
-        if let Some(v) = p.camera_follows_motion {
-            scene.camera_follows_motion = v;
-        }
+        let (mut scene, p, problems) = crate::project::open_scene(&text, path)?;
         let mut render_note = None;
         let render = match &p.render {
             Some(r) => {
@@ -1726,23 +1629,6 @@ impl App {
             }
             None => crate::export::RenderSettings { path: self.prefs.render_folder_or_home().join("hanabi_render.mp4"), ..Default::default() },
         };
-        scene.markers.sort_by_key(|m| m.frame);
-        scene.bpm = if p.bpm.is_finite() { p.bpm.clamp(0.0, 400.0) } else { 0.0 };
-        scene.beat_offset = if p.beat_offset.is_finite() { p.beat_offset } else { 0.0 };
-        if let Some((a, off)) = p.audio {
-            if scene.load_path(&a).is_ok() {
-                if let Some(t) = scene.audio.as_mut() {
-                    t.offset_frames = off;
-                    t.volume = p.audio_volume.clamp(0.0, 2.0);
-                    t.muted = p.audio_muted;
-                }
-            }
-        }
-        // Loading the song widens the range to its length; the saved range comes last.
-        scene.play_start = p.range.0;
-        scene.play_end = p.range.1.max(p.range.0);
-        scene.frame = p.frame.max(0.0);
-        scene.force_reset_physics();
         let view = self.capture_ui_state();
         self.scene = scene;
         self.graph = p.effects;

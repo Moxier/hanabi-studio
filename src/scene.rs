@@ -903,6 +903,13 @@ pub struct Scene {
     pub log: Vec<String>,
     /// Motion, pose and song files used in this scene (for the credits list).
     pub sources: Vec<PathBuf>,
+    /// Models and props the project uses whose files weren't found when it opened: their saved
+    /// entries are kept exactly as read, and saving writes them back unchanged.
+    pub missing_models: Vec<crate::project::MissingModel>,
+    /// The song, when its file wasn't found: kept as saved.
+    pub missing_audio: Option<crate::project::MissingAudio>,
+    /// Loaded models attached to a missing model: (model id, missing model id, bone name).
+    pub pending_attach: Vec<(u64, u64, String)>,
     pub physics_cfg: crate::physics::PhysicsCfg,
     /// Timeline markers, sorted by frame.
     pub markers: Vec<Marker>,
@@ -959,6 +966,9 @@ impl Scene {
             last_eval_frame: -1.0,
             log: Vec::new(),
             sources: Vec::new(),
+            missing_models: Vec::new(),
+            missing_audio: None,
+            pending_attach: Vec::new(),
             physics_cfg: Default::default(),
             markers: Vec::new(),
             bpm: 0.0,

@@ -92,6 +92,53 @@ pub struct ProjGroup {
     pub open: bool,
 }
 
+/// What an attachment points at: a loaded model (by id) or a missing one (by its placeholder id).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachTarget {
+    Model(u64),
+    Missing(u64),
+}
+
+/// A model or prop the project uses whose file couldn't be loaded when it opened. Its entry in
+/// the project file is kept exactly as read; saving writes it back unchanged (only its place in
+/// the list, its attach index and its group index are worked out again, and they come out the
+/// same unless other models or groups were removed). It isn't drawn and can't be edited until
+/// its file is found again.
+#[derive(Clone, Debug)]
+pub struct MissingModel {
+    /// Placeholder id (for the Scene list and attachments).
+    pub id: u64,
+    /// The model's entry, exactly as in the project file.
+    pub entry: serde_json::Value,
+    /// Its place in the project's list of models.
+    pub slot: usize,
+    /// Where the file was last (as saved).
+    pub path: Option<PathBuf>,
+    /// A prop (.x) rather than a model.
+    pub accessory: bool,
+    /// What it was attached to (worked out from its attach index), and the bone.
+    pub attach_to: Option<(AttachTarget, String)>,
+    pub group: Option<u64>,
+    /// Why it couldn't be loaded (file not found, or the reader's message).
+    pub reason: String,
+}
+
+impl MissingModel {
+    /// The name shown for it: the renamed name, or the file name.
+    pub fn label(&self) -> String {
+        self.entry.get("name").and_then(|v| v.as_str()).filter(|n| !n.trim().is_empty()).map(str::to_string).or_else(|| self.path.as_ref().and_then(|p| p.file_name()).map(|n| crate::findfile::display_name(n))).unwrap_or_else(|| "Model".into())
+    }
+}
+
+/// The song, when its file couldn't be loaded: kept as saved and written back unchanged.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MissingAudio {
+    pub path: PathBuf,
+    pub offset: i32,
+    pub volume: f32,
+    pub muted: bool,
+}
+
 /// Picture settings that change the rendered image.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -219,7 +266,36 @@ fn one() -> f32 {
 }
 
 pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &crate::export::RenderSettings, project_file: Option<&std::path::Path>) -> Result<String, String> {
-    let models = scene
+    // The list of models: the loaded ones in scene order, with each missing one put back at its
+    // place in the list (so the file's order stays as it was when nothing else changed).
+    enum Slot {
+        Loaded(usize),
+        Missing(usize),
+    }
+    let mut order: Vec<Slot> = (0..scene.models.len()).map(Slot::Loaded).collect();
+    let mut missing: Vec<usize> = (0..scene.missing_models.len()).collect();
+    missing.sort_by_key(|&k| scene.missing_models[k].slot);
+    for k in missing {
+        let at = scene.missing_models[k].slot.min(order.len());
+        order.insert(at, Slot::Missing(k));
+    }
+    let index_of = |t: AttachTarget| -> Option<usize> {
+        order.iter().position(|s| match (s, t) {
+            (Slot::Loaded(i), AttachTarget::Model(id)) => scene.models[*i].id == id,
+            (Slot::Missing(k), AttachTarget::Missing(id)) => scene.missing_models[*k].id == id,
+            _ => false,
+        })
+    };
+    let attach_of = |m: &crate::scene::ModelInstance| -> Option<(usize, String)> {
+        if let Some((id, b)) = m.attach {
+            let idx = scene.model_by_id(id)?;
+            return Some((index_of(AttachTarget::Model(id))?, scene.models[idx].data.bones.get(b)?.name.clone()));
+        }
+        // attached to a model whose file is missing
+        let (_, mid, bone) = scene.pending_attach.iter().find(|p| p.0 == m.id)?;
+        Some((index_of(AttachTarget::Missing(*mid))?, bone.clone()))
+    };
+    let loaded: Vec<ProjModel> = scene
         .models
         .iter()
         .map(|m| ProjModel {
@@ -229,10 +305,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             visible: m.visible,
             physics: m.physics_enabled,
             edge_width: m.edge_width,
-            attach: m.attach.and_then(|(id, b)| {
-                let idx = scene.model_by_id(id)?;
-                Some((idx, scene.models[idx].data.bones.get(b)?.name.clone()))
-            }),
+            attach: attach_of(m),
             acc_pos: m.acc_pos,
             acc_rot: m.acc_rot,
             acc_scale: m.acc_scale,
@@ -245,14 +318,44 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             active_layer: m.active_layer,
         })
         .collect();
-    let p = Project {
+    let mut models: Vec<serde_json::Value> = Vec::with_capacity(order.len());
+    for s in &order {
+        match s {
+            Slot::Loaded(i) => models.push(serde_json::to_value(&loaded[*i]).map_err(|e| e.to_string())?),
+            Slot::Missing(k) => {
+                // the saved entry, exactly as read; only its links to other models and groups
+                // are worked out again for where things are now
+                let mm = &scene.missing_models[*k];
+                let mut e = mm.entry.clone();
+                if let Some(obj) = e.as_object_mut() {
+                    if let Some((t, bone)) = &mm.attach_to {
+                        obj.insert("attach".into(), match index_of(*t) {
+                            Some(i) => serde_json::json!([i, bone]),
+                            None => serde_json::Value::Null,
+                        });
+                    }
+                    if obj.get("group").is_some_and(|g| !g.is_null()) || mm.group.is_some() {
+                        obj.insert("group".into(), mm.group.and_then(|g| scene.group_index(g)).map(|i| serde_json::json!(i)).unwrap_or(serde_json::Value::Null));
+                    }
+                }
+                models.push(e);
+            }
+        }
+    }
+    // a song whose file is missing is written back as it was saved
+    let audio = match (&scene.audio, &scene.missing_audio) {
+        (Some(a), _) => Some((a.path.clone(), a.offset_frames, a.volume, a.muted)),
+        (None, Some(m)) => Some((m.path.clone(), m.offset, m.volume, m.muted)),
+        (None, None) => None,
+    };
+    let mut p = Project {
         format: "hanabi-project".into(),
         version: 2,
-        models,
+        models: Vec::new(),
         camera_motion: scene.camera_motion.clone(),
         effects: effects.clone(),
         grade: grade.clone(),
-        audio: scene.audio.as_ref().map(|a| (a.path.clone(), a.offset_frames)),
+        audio: audio.as_ref().map(|a| (a.0.clone(), a.1)),
         fps: scene.fps,
         range: (scene.play_start, scene.play_end),
         background: scene.stage.background,
@@ -264,8 +367,8 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             .iter()
             .map(|g| ProjGroup { name: g.name.clone(), parent: g.parent.and_then(|p| scene.group_index(p)), visible: g.visible, open: g.open })
             .collect(),
-        audio_volume: scene.audio.as_ref().map(|a| a.volume).unwrap_or(1.0),
-        audio_muted: scene.audio.as_ref().map(|a| a.muted).unwrap_or(false),
+        audio_volume: audio.as_ref().map(|a| a.2).unwrap_or(1.0),
+        audio_muted: audio.as_ref().map(|a| a.3).unwrap_or(false),
         frame: scene.frame,
         markers: scene.markers.clone(),
         bpm: scene.bpm,
@@ -278,7 +381,14 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         camera_follows_motion: Some(scene.camera_follows_motion),
         camera_modifiers: scene.camera_motion.modifiers.clone(),
     };
-    serde_json::to_string(&p).map_err(|e| e.to_string())
+    if scene.missing_models.is_empty() {
+        // nothing missing: written exactly as before
+        p.models = loaded;
+        return serde_json::to_string(&p).map_err(|e| e.to_string());
+    }
+    let mut v = serde_json::to_value(&p).map_err(|e| e.to_string())?;
+    v["models"] = serde_json::Value::Array(models);
+    serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
 /// A small fingerprint of everything except keyframes, for the unsaved-changes dot.
@@ -340,6 +450,179 @@ pub fn load(text: &str) -> Result<Project, String> {
         return Err("not a Hanabi Studio project".into());
     }
     Ok(p)
+}
+
+/// Put a model's saved settings on a loaded model (keys, layers, modifiers, name, visibility,
+/// physics, outline, prop placement, physics tweaks). Used when a project opens and when a
+/// missing model's file is found again.
+pub fn apply_saved(m: &mut crate::scene::ModelInstance, pm: &ProjModel) {
+    m.motion = pm.motion.clone();
+    m.motion.modifiers = pm.modifiers.clone();
+    // layers (older projects: just the Base); the Base's keys are in `motion`
+    if pm.layers.len() > 1 {
+        m.layers = pm.layers.iter().map(|l| l.to_layer()).collect();
+        m.layers[0].motion = Motion::default();
+        m.active_layer = 0;
+        m.layer_caches = (0..m.layers.len()).map(|_| Default::default()).collect();
+        m.set_active_layer(pm.active_layer.min(m.layers.len() - 1));
+    }
+    m.visible = pm.visible;
+    m.physics_enabled = pm.physics;
+    m.edge_width = pm.edge_width;
+    m.acc_pos = pm.acc_pos;
+    m.acc_rot = pm.acc_rot;
+    m.acc_scale = pm.acc_scale;
+    m.acc_opacity = pm.acc_opacity;
+    if let Some(n) = pm.name.as_ref().filter(|n| !n.trim().is_empty()) {
+        std::sync::Arc::make_mut(&mut m.data).name = n.clone();
+    }
+    // the project's own physics tweaks win over the library preset applied on load
+    if let Some(t) = &pm.physics_tweaks {
+        if &m.phys_tweaks != t {
+            m.phys_tweaks = t.clone();
+            m.rebuild_physics();
+        }
+    }
+}
+
+/// Open a project's scene from its text: every model, prop and the song it uses, and the
+/// scene settings. A model or prop whose file can't be loaded stays as a placeholder with its
+/// saved entry kept exactly (see `MissingModel`); a song that can't be loaded keeps its
+/// settings. Returns the scene, the project (for the settings the app keeps itself) and what
+/// couldn't be loaded.
+pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project, Vec<String>), String> {
+    let p = load(text)?;
+    let raw: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not a valid project: {e}"))?;
+    let raw_models = raw.get("models").and_then(|m| m.as_array()).cloned().unwrap_or_default();
+    let _ = file;
+    let mut scene = Scene::new();
+    let mut problems = Vec::new();
+    // each saved model: loaded (scene index) or a placeholder (its id)
+    let mut targets: Vec<AttachTarget> = Vec::with_capacity(p.models.len());
+    let mut placed: Vec<(usize, Option<usize>)> = Vec::new();
+    for (slot, pm) in p.models.iter().enumerate() {
+        let loaded = if pm.demo {
+            Ok(scene.add_model(crate::demo::mannequin()))
+        } else if let Some(path) = &pm.path {
+            scene.load_path(path).map(|_| scene.models.len() - 1)
+        } else {
+            Err("no file saved for it".to_string())
+        };
+        match loaded {
+            Ok(i) => {
+                placed.push((i, pm.group));
+                apply_saved(&mut scene.models[i], pm);
+                targets.push(AttachTarget::Model(scene.models[i].id));
+            }
+            Err(e) => {
+                let name = pm.path.as_ref().and_then(|p| p.file_name()).map(|n| crate::findfile::display_name(n)).unwrap_or_else(|| "a model".into());
+                problems.push(format!("{name}: {e}"));
+                let id = crate::scene::new_object_id();
+                scene.missing_models.push(MissingModel {
+                    id,
+                    entry: raw_models.get(slot).cloned().unwrap_or(serde_json::Value::Null),
+                    slot,
+                    path: pm.path.clone(),
+                    accessory: pm.path.as_ref().and_then(|p| p.extension()).is_some_and(|e| e.eq_ignore_ascii_case("x")),
+                    attach_to: None,
+                    group: None,
+                    reason: e,
+                });
+                targets.push(AttachTarget::Missing(id));
+            }
+        }
+    }
+    // attachments after all models exist, by their place in the saved list (so a missing model
+    // before a prop doesn't move the prop onto another model)
+    for (slot, pm) in p.models.iter().enumerate() {
+        let Some((pi, bone)) = &pm.attach else { continue };
+        let Some(&to) = targets.get(*pi) else { continue };
+        match targets[slot] {
+            AttachTarget::Model(id) => {
+                let Some(i) = scene.model_by_id(id) else { continue };
+                match to {
+                    AttachTarget::Model(pid) => {
+                        if let Some(bi) = scene.model_by_id(pid).and_then(|pi| scene.models[pi].data.bone_index(bone)) {
+                            scene.models[i].attach = Some((pid, bi));
+                        }
+                    }
+                    AttachTarget::Missing(mid) => scene.pending_attach.push((id, mid, bone.clone())),
+                }
+            }
+            AttachTarget::Missing(id) => {
+                if let Some(mm) = scene.missing_models.iter_mut().find(|m| m.id == id) {
+                    mm.attach_to = Some((to, bone.clone()));
+                }
+            }
+        }
+    }
+    scene.camera_motion = p.camera_motion.clone();
+    scene.camera_motion.modifiers = p.camera_modifiers.clone();
+    scene.fps = p.fps;
+    scene.stage.background = p.background;
+    scene.light.color = p.light.0;
+    scene.light.direction = p.light.1;
+    scene.physics_cfg = p.physics.clone();
+    scene.sources = p.sources.clone();
+    // Object groups: make them first, then link parents and members by position.
+    let gids: Vec<u64> = p.groups.iter().map(|g| scene.new_group(&g.name, None)).collect();
+    for (k, g) in p.groups.iter().enumerate() {
+        let gi = scene.group_index(gids[k]).unwrap_or(0);
+        scene.groups[gi].parent = g.parent.and_then(|pi| gids.get(pi).copied());
+        scene.groups[gi].visible = g.visible;
+        scene.groups[gi].open = g.open;
+    }
+    for (i, g) in placed {
+        if let Some(m) = scene.models.get_mut(i) {
+            m.group = g.and_then(|gi| gids.get(gi).copied());
+        }
+    }
+    for mm in &mut scene.missing_models {
+        mm.group = p.models.get(mm.slot).and_then(|pm| pm.group).and_then(|gi| gids.get(gi).copied());
+    }
+    scene.sync_groups();
+    scene.markers = p.markers.clone();
+    // settings added later; older projects keep the defaults
+    if let Some(c) = &p.camera {
+        scene.camera = c.clone();
+    }
+    if let Some(pic) = &p.picture {
+        pic.apply(&mut scene.stage);
+    }
+    if let Some(v) = p.physics_on {
+        scene.stage.physics = v;
+    }
+    if let Some(v) = p.physics_substeps {
+        scene.stage.physics_substeps = v.clamp(1, 8);
+    }
+    if let Some(v) = p.camera_follows_motion {
+        scene.camera_follows_motion = v;
+    }
+    scene.markers.sort_by_key(|m| m.frame);
+    scene.bpm = if p.bpm.is_finite() { p.bpm.clamp(0.0, 400.0) } else { 0.0 };
+    scene.beat_offset = if p.beat_offset.is_finite() { p.beat_offset } else { 0.0 };
+    if let Some((a, off)) = &p.audio {
+        match scene.load_path(a) {
+            Ok(_) => {
+                if let Some(t) = scene.audio.as_mut() {
+                    t.offset_frames = *off;
+                    t.volume = p.audio_volume.clamp(0.0, 2.0);
+                    t.muted = p.audio_muted;
+                }
+            }
+            Err(e) => {
+                let name = a.file_name().map(|n| crate::findfile::display_name(n)).unwrap_or_else(|| "the song".into());
+                problems.push(format!("{name}: {e}"));
+                scene.missing_audio = Some(MissingAudio { path: a.clone(), offset: *off, volume: p.audio_volume, muted: p.audio_muted });
+            }
+        }
+    }
+    // Loading the song widens the range to its length; the saved range comes last.
+    scene.play_start = p.range.0;
+    scene.play_end = p.range.1.max(p.range.0);
+    scene.frame = p.frame.max(0.0);
+    scene.force_reset_physics();
+    Ok((scene, p, problems))
 }
 
 /// Where the automatic backup of a project goes: next to the project, or in the settings folder
@@ -588,5 +871,167 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("song.hproj.bak")).unwrap(), "saved");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved again");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── Missing files ───────────────────────────────────────────────────────────────────
+
+    /// A folder with three tiny models (a.pmx, b.pmx, c.pmx) and a short song (song.wav),
+    /// all written by the tests themselves.
+    fn media_folder(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hanabi-test-missing-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        let pmx = crate::formats::pmx::tests::TinyPmx::default().bytes().0;
+        for n in ["a.pmx", "b.pmx", "c.pmx"] {
+            std::fs::write(dir.join("models").join(n), &pmx).unwrap();
+        }
+        // 0.1 s of silence, 16-bit mono 8 kHz
+        let samples = 800u32;
+        let mut w = Vec::new();
+        w.extend(b"RIFF");
+        w.extend((36 + samples * 2).to_le_bytes());
+        w.extend(b"WAVEfmt ");
+        w.extend(16u32.to_le_bytes());
+        w.extend(1u16.to_le_bytes());
+        w.extend(1u16.to_le_bytes());
+        w.extend(8000u32.to_le_bytes());
+        w.extend(16000u32.to_le_bytes());
+        w.extend(2u16.to_le_bytes());
+        w.extend(16u16.to_le_bytes());
+        w.extend(b"data");
+        w.extend((samples * 2).to_le_bytes());
+        w.extend(vec![0u8; samples as usize * 2]);
+        std::fs::write(dir.join("song.wav"), w).unwrap();
+        dir
+    }
+
+    /// A project in `dir` using a, b and c (c attached to b, a with keys, layers, modifiers, a
+    /// new name, a group, physics tweaks and prop values) and the song.
+    fn media_project(dir: &std::path::Path) -> PathBuf {
+        let mut scene = Scene::new();
+        scene.models.clear();
+        for n in ["a.pmx", "b.pmx", "c.pmx"] {
+            scene.load_path(&dir.join("models").join(n)).expect("loads");
+        }
+        scene.load_path(&dir.join("song.wav")).expect("the song loads");
+        if let Some(a) = scene.audio.as_mut() {
+            a.offset_frames = 12;
+            a.volume = 0.7;
+            a.muted = true;
+        }
+        let g = scene.new_group("Dancers", None);
+        let b_id = scene.models[1].id;
+        {
+            let m = &mut scene.models[0];
+            std::sync::Arc::make_mut(&mut m.data).name = "Lead".into();
+            m.motion.set_bone_key("センター", BoneKey { frame: 5, pos: Vec3::new(1.0, 2.0, 3.0), rot: Quat::from_rotation_y(0.4), curves: [Curve::EASE_IN_OUT; 4] });
+            m.motion.set_bone_key("上半身", BoneKey { frame: 9, pos: Vec3::ZERO, rot: Quat::from_rotation_x(0.2), curves: [Curve::LINEAR; 4] });
+            m.motion.set_morph_key("あ", MorphKey { frame: 3, weight: 0.8 });
+            m.motion.modifiers.push(crate::modifiers::Modifier::new(crate::modifiers::ModKind::Smooth(Default::default()), crate::modifiers::ModTarget::AllBones));
+            m.layers.push(crate::layers::MotionLayer::new("Hands", crate::layers::Blend::Additive));
+            m.edge_width = 1.3;
+            m.acc_scale = 2.5;
+            m.group = Some(g);
+            m.phys_tweaks.bodies.insert(1, m.data.rigid_bodies[1].clone());
+            m.phys_tweaks.bodies.get_mut(&1).unwrap().mass = 9.0;
+        }
+        let bone = scene.models[1].data.bone_index("上半身").unwrap();
+        scene.models[2].attach = Some((b_id, bone));
+        let file = dir.join("dance.hproj");
+        let look = busy_look();
+        std::fs::write(&file, save(&scene, &look.0, &look.1, &look.2, Some(&file)).unwrap()).unwrap();
+        file
+    }
+
+    fn entry(text: &str, i: usize) -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(text).unwrap()["models"][i].clone()
+    }
+
+    // If this fails, opening a project whose model file is missing and saving it loses that
+    // model's work (keys, curves, layers, modifiers, name, group, attach, physics tweaks, prop
+    // values): its saved entry must come back unchanged, save after save.
+    #[test]
+    fn missing_model_keeps_all_its_saved_data_through_three_saves() {
+        let dir = media_folder("keep");
+        let file = media_project(&dir);
+        let original = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(dir.join("models").join("a.pmx")).unwrap();
+        let look = busy_look();
+        let mut text = original.clone();
+        for round in 0..3 {
+            let (scene, _, problems) = open_scene(&text, &file).expect("opens");
+            assert_eq!(scene.models.len(), 2, "round {round}: the other two load");
+            assert_eq!(scene.missing_models.len(), 1, "round {round}: the missing one is kept");
+            assert!(!problems.is_empty());
+            text = save(&scene, &look.0, &look.1, &look.2, Some(&file)).unwrap();
+            assert_eq!(entry(&text, 0), entry(&original, 0), "round {round}: the missing model's entry is unchanged");
+        }
+        let back = load(&text).unwrap();
+        assert_eq!(back.models.len(), 3);
+        assert_eq!(back.models[0].motion.key_count(), load(&original).unwrap().models[0].motion.key_count());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, a missing model listed before a prop makes the prop attach to the wrong
+    // model (attachments went by place in the list).
+    #[test]
+    fn missing_model_before_an_attached_one_keeps_the_attachment_right() {
+        let dir = media_folder("attach");
+        let file = media_project(&dir);
+        std::fs::remove_file(dir.join("models").join("a.pmx")).unwrap();
+        let (scene, _, _) = open_scene(&std::fs::read_to_string(&file).unwrap(), &file).unwrap();
+        let (b, c) = (&scene.models[0], &scene.models[1]);
+        assert_eq!(b.data.path.as_ref().unwrap().file_name().unwrap(), "b.pmx");
+        assert_eq!(c.attach.map(|a| a.0), Some(b.id), "c is still attached to b");
+        let look = busy_look();
+        let text = save(&scene, &look.0, &look.1, &look.2, Some(&file)).unwrap();
+        assert_eq!(load(&text).unwrap().models[2].attach.as_ref().map(|a| a.0), Some(1), "and saves as attached to b's place");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, a missing song loses its start frame, volume or mute when the project is
+    // saved.
+    #[test]
+    fn missing_song_keeps_its_settings() {
+        let dir = media_folder("song");
+        let file = media_project(&dir);
+        std::fs::remove_file(dir.join("song.wav")).unwrap();
+        let (scene, _, problems) = open_scene(&std::fs::read_to_string(&file).unwrap(), &file).unwrap();
+        assert!(scene.audio.is_none());
+        let m = scene.missing_audio.clone().expect("kept");
+        assert_eq!((m.offset, m.volume, m.muted), (12, 0.7, true));
+        assert!(problems.iter().any(|p| p.contains("song.wav")));
+        let look = busy_look();
+        let back = load(&save(&scene, &look.0, &look.1, &look.2, Some(&file)).unwrap()).unwrap();
+        assert_eq!(back.audio.as_ref().map(|a| a.1), Some(12));
+        assert_eq!((back.audio_volume, back.audio_muted), (0.7, true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, a project with nothing missing opens with placeholders or saves
+    // differently than before.
+    #[test]
+    fn nothing_missing_opens_and_saves_as_before() {
+        let dir = media_folder("none");
+        let file = media_project(&dir);
+        let original = std::fs::read_to_string(&file).unwrap();
+        let (scene, _, problems) = open_scene(&original, &file).unwrap();
+        assert!(problems.is_empty() && scene.missing_models.is_empty() && scene.missing_audio.is_none());
+        let look = busy_look();
+        let text = save(&scene, &look.0, &look.1, &look.2, Some(&file)).unwrap();
+        let (a, b) = (serde_json::from_str::<serde_json::Value>(&text).unwrap(), serde_json::from_str::<serde_json::Value>(&original).unwrap());
+        assert_eq!(a["models"], b["models"], "the models are saved the same");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, a colour LUT whose file is missing loses its path when the project is
+    // saved (it must stay, so the look comes back when the file does).
+    #[test]
+    fn missing_lut_path_is_saved_back_unchanged() {
+        let scene = busy_scene();
+        let (fx, mut grade, render) = busy_look();
+        grade.lut = Some(PathBuf::from("/nowhere/look.cube"));
+        let back = load(&save(&scene, &fx, &grade, &render, None).unwrap()).unwrap();
+        assert_eq!(back.grade.lut, Some(PathBuf::from("/nowhere/look.cube")));
     }
 }
