@@ -854,6 +854,10 @@ impl App {
                 let mut flags = crate::viewpreset::ViewFlags { track: self.track, follow_model: self.follow_model, follow_bone: self.follow_bone };
                 let was_track = self.track;
                 let mut out = crate::viewpreset::set_view_cmd(&mut self.scene, &mut flags, a)?;
+                if (flags.follow_model && !self.follow_model) || (flags.follow_bone && !self.follow_bone) {
+                    // following starts on the point
+                    self.follow_anchor = Default::default();
+                }
                 (self.track, self.follow_model, self.follow_bone) = (flags.track, flags.follow_model, flags.follow_bone);
                 if self.track && !was_track {
                     self.scene.camera_edited = false;

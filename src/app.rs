@@ -487,6 +487,8 @@ pub struct App {
     /// selected last (view settings, for this session only).
     pub follow_model: bool,
     pub follow_bone: bool,
+    /// What the view followed and where it was last frame (follow keeps the person's offset).
+    pub follow_anchor: crate::viewpreset::FollowAnchor,
     /// The view panel in the viewport is unfolded.
     pub view_panel_open: bool,
     /// A shake test running: (model id, seconds so far, the bones' edits before it, physics on before).
@@ -741,6 +743,7 @@ impl App {
             render_view_backup: None,
             follow_model: false,
             follow_bone: false,
+            follow_anchor: Default::default(),
             view_panel_open: true,
             phys_shake: None,
             phys_loop: None,

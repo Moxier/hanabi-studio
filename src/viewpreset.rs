@@ -125,16 +125,57 @@ pub fn master_bone(d: &crate::model::ModelData) -> Option<usize> {
     d.bone_index("全ての親").or_else(|| d.bone_index("センター")).or_else(|| d.bones.iter().position(|b| b.parent < 0))
 }
 
-/// Where the view's target should be, following a bone: with `follow_bone`, the bone `bone`
-/// (the one selected last); with `follow_model` (or with both ticked and no bone selected), the
-/// model's master bone. None when there's nothing to follow (no model, a deleted model or
-/// bone, nothing ticked): the target then simply stays where it is.
-pub fn follow_point(scene: &Scene, model: Option<usize>, bone: Option<usize>, follow_model: bool, follow_bone: bool) -> Option<Vec3> {
+/// What the view follows: a model, or one bone of a model (by the model's id, so a deleted and
+/// re-added model counts as something new).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FollowWhat {
+    Model(u64),
+    Bone(u64, usize),
+}
+
+/// What is being followed and where it was at the last step (`last` is None while there was
+/// nothing to follow).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FollowAnchor {
+    pub what: Option<FollowWhat>,
+    pub last: Option<Vec3>,
+}
+
+/// What to follow now and where it is: with `follow_bone`, the bone `bone` (the one selected
+/// last); with `follow_model` (or with both ticked and no bone selected), the model's master
+/// bone. None when there's nothing to follow (no model, a deleted model or bone, nothing
+/// ticked).
+pub fn follow_point(scene: &Scene, model: Option<usize>, bone: Option<usize>, follow_model: bool, follow_bone: bool) -> Option<(FollowWhat, Vec3)> {
     let m = scene.models.get(model?)?;
     let nb = m.data.bones.len();
-    let b = bone.filter(|&b| follow_bone && b < nb).or_else(|| if follow_model { master_bone(&m.data) } else { None })?;
+    let (what, b) = match bone.filter(|&b| follow_bone && b < nb) {
+        Some(b) => (FollowWhat::Bone(m.id, b), b),
+        None if follow_model => (FollowWhat::Model(m.id), master_bone(&m.data)?),
+        None => return None,
+    };
     let p = m.bone_world(b).w_axis.truncate();
-    p.is_finite().then_some(p)
+    p.is_finite().then_some((what, p))
+}
+
+/// One follow step. The view's target moves by how far the followed point moved since the
+/// last step, so a pan, orbit or zoom by the person stays as an offset (like MMD). It goes
+/// onto the point only when following starts or turns to something else. With nothing to
+/// follow it stays still; when the same thing comes back, following goes on from there
+/// without a jump.
+pub fn follow_step(target: &mut Vec3, anchor: &mut FollowAnchor, now: Option<(FollowWhat, Vec3)>) {
+    let Some((what, p)) = now else {
+        anchor.last = None;
+        return;
+    };
+    if anchor.what != Some(what) {
+        *target = p;
+    } else if let Some(last) = anchor.last {
+        let moved = p - last;
+        if moved.is_finite() {
+            *target += moved;
+        }
+    }
+    *anchor = FollowAnchor { what: Some(what), last: Some(p) };
 }
 
 /// The view settings the AI tool can change (kept by the app, never in the project).
@@ -243,8 +284,8 @@ impl crate::app::App {
                 }
             });
             ui.horizontal(|ui| {
-                let why = "Works while a model is selected";
-                ui.add_enabled_ui(applies, |ui| {
+                let why = "Works on the Animation page while the view isn't following the camera keys (track off, or no camera keys)";
+                ui.add_enabled_ui(self.follow_available(), |ui| {
                     let mut fm = self.follow_model;
                     if ui.checkbox(&mut fm, RichText::new("model").size(11.0)).on_hover_text("The view's centre follows the model's master bone (全ての親 or センター)").on_disabled_hover_text(why).changed() {
                         act = Some("model");
@@ -261,10 +302,12 @@ impl crate::app::App {
             Some("camera") => self.view_to_camera(),
             Some("track") => self.toggle_track(),
             Some("model") => {
+                self.follow_anchor = FollowAnchor::default();
                 self.follow_model = !self.follow_model;
                 self.set_status(if self.follow_model { "The view follows the model" } else { "The view stops following the model" });
             }
             Some("bone") => {
+                self.follow_anchor = FollowAnchor::default();
                 self.follow_bone = !self.follow_bone;
                 self.set_status(if self.follow_bone { "The view follows the selected bone" } else { "The view stops following the bone" });
             }
@@ -282,12 +325,24 @@ impl crate::app::App {
     /// bone (the angle and distance stay). Only while a model is selected on the Animation
     /// page; never keys the camera.
     pub fn apply_view_follow(&mut self) {
-        if !(self.follow_model || self.follow_bone) || !self.track_applies() {
+        if !(self.follow_model || self.follow_bone) {
+            self.follow_anchor = FollowAnchor::default();
             return;
         }
-        if let Some(p) = follow_point(&self.scene, self.anim_model(), self.sel_bone, self.follow_model, self.follow_bone) {
-            self.scene.camera.target = p;
+        if !self.follow_available() {
+            // paused: the view is following the camera keys (track on, or the camera with keys)
+            self.follow_anchor.last = None;
+            return;
         }
+        let now = follow_point(&self.scene, self.anim_model(), self.sel_bone, self.follow_model, self.follow_bone);
+        follow_step(&mut self.scene.camera.target, &mut self.follow_anchor, now);
+    }
+
+    /// model / bone follow works on the Animation page while the view isn't following the
+    /// camera keys (track on, or the camera selected with camera keys): then they're greyed.
+    pub fn follow_available(&self) -> bool {
+        let follows_keys = self.scene.camera_follows_motion && !self.scene.camera_motion.camera.is_empty() && !self.scene.view_free;
+        !self.home && self.ws == crate::app::Workspace::Animation && !follows_keys
     }
 
     /// A view button, shortcut or AI call: look from a side.
@@ -484,37 +539,83 @@ mod tests {
         assert_eq!(master_bone(&d), Some(1));
     }
 
-    // If this fails, model or bone follow doesn't keep the followed bone at the view's centre
-    // while the dance plays, or changes the angle or distance.
+    /// The wrist bone of the demo mannequin.
+    fn wrist(scene: &Scene) -> usize {
+        scene.models[0].data.bones.iter().position(|b| b.name.contains("wrist") || b.name.contains("手首")).unwrap_or(3)
+    }
+
+    // If this fails, following a bone locks it to the centre of the screen: after the person
+    // pans, the offset must stay the same while the dance plays (like MMD).
     #[test]
-    fn follow_keeps_the_bone_at_the_target_over_several_frames() {
+    fn follow_keeps_the_persons_pan_as_an_offset() {
         let mut scene = dancer();
-        let wrist = scene.models[0].data.bones.iter().position(|b| b.name.contains("wrist") || b.name.contains("手首")).unwrap_or(3);
+        let w = wrist(&scene);
+        let mut anchor = FollowAnchor::default();
         let (rot, dist) = (scene.camera.rot, scene.camera.distance);
-        for (fm, fb) in [(true, false), (false, true), (true, true)] {
-            for f in [0.0f32, 12.0, 30.0, 47.0] {
-                scene.set_frame(f);
-                scene.evaluate();
-                let p = follow_point(&scene, Some(0), Some(wrist), fm, fb).expect("something to follow");
-                scene.camera.target = p;
-                let want = if fb { wrist } else { master_bone(&scene.models[0].data).unwrap() };
-                assert_eq!(scene.camera.target, scene.models[0].bone_world(want).w_axis.truncate(), "frame {f}");
-                assert_eq!((scene.camera.rot, scene.camera.distance), (rot, dist), "the angle and distance stay");
-            }
+        scene.set_frame(0.0);
+        scene.evaluate();
+        let first = follow_point(&scene, Some(0), Some(w), false, true);
+        follow_step(&mut scene.camera.target, &mut anchor, first);
+        let pan = Vec3::new(3.0, -1.5, 0.5);
+        scene.camera.target += pan;
+        for f in [6.0f32, 18.0, 31.0, 47.0] {
+            scene.set_frame(f);
+            scene.evaluate();
+            let now = follow_point(&scene, Some(0), Some(w), false, true);
+            follow_step(&mut scene.camera.target, &mut anchor, now);
+            let off = scene.camera.target - now.unwrap().1;
+            assert!((off - pan).length() < 1e-4, "frame {f}: offset {off:?}, expected {pan:?}");
+            assert_eq!((scene.camera.rot, scene.camera.distance), (rot, dist), "the angle and distance stay");
         }
     }
 
-    // If this fails, following crashes or sends the view to the world's centre when the
-    // followed model or bone is gone or nothing is selected.
+    // If this fails, switching follow on doesn't bring the followed point to the view's
+    // centre first (offset 0), or following something else doesn't move onto it.
     #[test]
-    fn follow_with_nothing_to_follow_leaves_the_target_alone() {
+    fn follow_starts_on_the_point_and_moves_onto_a_new_one() {
         let scene = dancer();
+        let w = wrist(&scene);
+        let mut target = Vec3::new(50.0, 50.0, 50.0);
+        let mut anchor = FollowAnchor::default();
+        let now = follow_point(&scene, Some(0), Some(w), false, true).unwrap();
+        follow_step(&mut target, &mut anchor, Some(now));
+        assert_eq!(target, now.1, "switching on: onto the point");
+        target += Vec3::X;
+        let other = follow_point(&scene, Some(0), Some(1), false, true).unwrap();
+        follow_step(&mut target, &mut anchor, Some(other));
+        assert_eq!(target, other.1, "another bone: onto its point");
+    }
+
+    // If this fails, following crashes, jumps or sends the view to the world's centre when the
+    // followed model or bone is gone or nothing is selected, or jumps when it comes back.
+    #[test]
+    fn follow_with_nothing_to_follow_stays_and_comes_back_without_a_jump() {
+        let mut scene = dancer();
+        let w = wrist(&scene);
         assert_eq!(follow_point(&scene, None, None, true, true), None, "nothing selected");
         assert_eq!(follow_point(&scene, Some(7), Some(2), true, true), None, "the model was deleted");
-        assert_eq!(follow_point(&scene, Some(0), Some(999), false, true), None, "the bone is gone, only 'bone' ticked");
-        assert!(follow_point(&scene, Some(0), Some(999), true, true).is_some(), "both ticked: back to the model's master bone");
-        assert_eq!(follow_point(&scene, Some(0), None, false, true), None, "'bone' ticked, no bone selected");
-        assert_eq!(follow_point(&scene, Some(0), Some(1), false, false), None, "nothing ticked");
+        assert_eq!(follow_point(&scene, Some(0), Some(999), false, true), None, "the bone is gone");
+        assert_eq!(follow_point(&scene, Some(0), None, false, true), None, "no bone selected");
+        let mut anchor = FollowAnchor::default();
+        let mut target = Vec3::ZERO;
+        follow_step(&mut target, &mut anchor, follow_point(&scene, Some(0), Some(w), false, true));
+        target += Vec3::new(2.0, 0.0, 0.0);
+        let held = target;
+        follow_step(&mut target, &mut anchor, None);
+        assert_eq!(target, held, "nothing to follow: the view stays");
+        scene.set_frame(30.0);
+        scene.evaluate();
+        follow_step(&mut target, &mut anchor, follow_point(&scene, Some(0), Some(w), false, true));
+        assert_eq!(target, held, "the same bone comes back: no jump");
+        assert!(target.is_finite());
+        // and then it follows again: the next frame moves the view as far as the bone moves
+        let p30 = follow_point(&scene, Some(0), Some(w), false, true).unwrap().1;
+        scene.set_frame(31.0);
+        scene.evaluate();
+        let now = follow_point(&scene, Some(0), Some(w), false, true);
+        let t0 = target;
+        follow_step(&mut target, &mut anchor, now);
+        assert!(((target - t0) - (now.unwrap().1 - p30)).length() < 1e-4, "and then follows again");
     }
 
     // If this fails, the AI / QA tool set_view doesn't give every view, or changes the camera
