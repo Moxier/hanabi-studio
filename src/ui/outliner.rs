@@ -204,7 +204,7 @@ impl App {
         self.object_tree(ui, None, &choices, &mut ops);
         // files the project uses that weren't found (their work is kept)
         if self.missing_rows(ui) {
-            self.show_missing = true;
+            self.open_missing_window();
         }
         if egui::DragAndDrop::has_payload_of_type::<Drag>(ui.ctx()) {
             let (_, dropped) = ui.dnd_drop_zone::<Drag, ()>(egui::Frame::new().inner_margin(6).corner_radius(6), |ui| {

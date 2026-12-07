@@ -722,6 +722,152 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     Ok((scene, p, problems))
 }
 
+/// One file the project is missing: a model or prop (by placeholder id), or the song.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissingRef {
+    Model(u64),
+    Audio,
+}
+
+/// Every file the project is missing, with where it was last.
+pub fn missing_list(scene: &Scene) -> Vec<(MissingRef, Option<PathBuf>)> {
+    let mut v: Vec<(MissingRef, Option<PathBuf>)> = scene.missing_models.iter().map(|m| (MissingRef::Model(m.id), m.path.clone())).collect();
+    if let (None, Some(a)) = (&scene.audio, &scene.missing_audio) {
+        v.push((MissingRef::Audio, Some(a.path.clone())));
+    }
+    v
+}
+
+/// Bring back a missing model or prop from `file`: loaded, put back at its place in the list,
+/// with all its saved work (keys, layers, modifiers, settings), its group and its attachments
+/// both ways. Ok: the model's index.
+pub fn relink_model(scene: &mut Scene, missing_id: u64, file: &std::path::Path) -> Result<usize, String> {
+    use crate::formats::FileKind;
+    let k = scene.missing_models.iter().position(|m| m.id == missing_id).ok_or("it was already found")?;
+    let shown = file.file_name().map(crate::findfile::display_name).unwrap_or_default();
+    if !matches!(crate::formats::kind_of(file), FileKind::Model | FileKind::Accessory) {
+        return Err(format!("{shown} isn't a model or prop file"));
+    }
+    let pm: ProjModel = serde_json::from_value(scene.missing_models[k].entry.clone()).map_err(|e| format!("its saved work couldn't be read: {e}"))?;
+    let count = scene.models.len();
+    scene.load_path(file)?;
+    if scene.models.len() != count + 1 {
+        return Err(format!("{shown} didn't load as a model"));
+    }
+    let mm = scene.missing_models.remove(k);
+    let mut inst = scene.models.pop().expect("just loaded");
+    apply_saved(&mut inst, &pm);
+    inst.group = mm.group.filter(|g| scene.group_index(*g).is_some());
+    let id = inst.id;
+    // its place: after as many models as came before it in the saved list
+    let before = mm.slot - scene.missing_models.iter().filter(|o| o.slot < mm.slot).count();
+    let at = before.min(scene.models.len());
+    scene.models.insert(at, inst);
+    scene.selected = Some(at);
+    // what it hangs from
+    if let Some((t, bone)) = &mm.attach_to {
+        match *t {
+            AttachTarget::Model(pid) => {
+                if let Some(bi) = scene.model_by_id(pid).and_then(|pi| scene.models[pi].data.bone_index(bone)) {
+                    scene.models[at].attach = Some((pid, bi));
+                }
+            }
+            AttachTarget::Missing(pmid) => scene.pending_attach.push((id, pmid, bone.clone())),
+        }
+    }
+    // what hangs from it
+    let waiting: Vec<(u64, u64, String)> = scene.pending_attach.iter().filter(|p| p.1 == missing_id).cloned().collect();
+    scene.pending_attach.retain(|p| p.1 != missing_id);
+    for (child, _, bone) in waiting {
+        let bi = scene.models[at].data.bone_index(&bone);
+        if let (Some(ci), Some(bi)) = (scene.model_by_id(child), bi) {
+            scene.models[ci].attach = Some((id, bi));
+        }
+    }
+    for o in &mut scene.missing_models {
+        if let Some((t, _)) = &mut o.attach_to {
+            if *t == AttachTarget::Missing(missing_id) {
+                *t = AttachTarget::Model(id);
+            }
+        }
+    }
+    scene.sync_groups();
+    scene.force_reset_physics();
+    Ok(at)
+}
+
+/// Bring back the missing song from `file`, with its saved offset, volume and mute (and the
+/// play range as it was).
+pub fn relink_audio(scene: &mut Scene, file: &std::path::Path) -> Result<(), String> {
+    let ma = scene.missing_audio.clone().ok_or("the song was already found")?;
+    if !matches!(crate::formats::kind_of(file), crate::formats::FileKind::Audio) {
+        return Err(format!("{} isn't a song file", file.file_name().map(crate::findfile::display_name).unwrap_or_default()));
+    }
+    let range = (scene.play_start, scene.play_end);
+    scene.load_path(file)?;
+    let t = scene.audio.as_mut().ok_or("it didn't load as a song")?;
+    t.offset_frames = ma.offset;
+    t.volume = ma.volume.clamp(0.0, 2.0);
+    t.muted = ma.muted;
+    (scene.play_start, scene.play_end) = range;
+    scene.missing_audio = None;
+    Ok(())
+}
+
+/// Bring back one missing file from `file`.
+pub fn relink(scene: &mut Scene, what: MissingRef, file: &std::path::Path) -> Result<(), String> {
+    match what {
+        MissingRef::Model(id) => relink_model(scene, id, file).map(|_| ()),
+        MissingRef::Audio => relink_audio(scene, file),
+    }
+}
+
+/// After one file was found at `new` (it was last at `old`), look for the others the same way:
+/// moved along with it (the folders the two paths share by name moved together), then in the
+/// new file's folder. Returns how many more were found.
+pub fn relink_neighbours(scene: &mut Scene, old: &std::path::Path, new: &std::path::Path) -> usize {
+    let (Some(mut o), Some(mut n)) = (old.parent(), new.parent()) else { return 0 };
+    let new_dir = n.to_path_buf();
+    while let (Some(a), Some(b), Some(op), Some(np)) = (o.file_name(), n.file_name(), o.parent(), n.parent()) {
+        if a != b {
+            break;
+        }
+        (o, n) = (op, np);
+    }
+    let (old_root, new_root) = (o.to_path_buf(), n.to_path_buf());
+    let mut found = 0;
+    for (what, path) in missing_list(scene) {
+        let Some(path) = path else { continue };
+        let moved = path.strip_prefix(&old_root).ok().map(|rest| new_root.join(rest)).filter(|p| p.is_file());
+        let beside = || {
+            let name = path.file_name()?.to_str()?;
+            let mut v = crate::findfile::find_named(&new_dir, name, 0, 1);
+            (v.len() == 1).then(|| v.remove(0))
+        };
+        if let Some(f) = moved.or_else(beside) {
+            if relink(scene, what, &f).is_ok() {
+                found += 1;
+            }
+        }
+    }
+    found
+}
+
+/// Look in `folder` (and below it) for every missing file by its name: one match is brought
+/// back; several are left for the person to pick. Returns each missing file's match count.
+pub fn search_missing(scene: &mut Scene, folder: &std::path::Path) -> Vec<(MissingRef, usize)> {
+    let mut out = Vec::new();
+    for (what, path) in missing_list(scene) {
+        let Some(name) = path.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()) else { continue };
+        let mut hits = crate::findfile::find_named(folder, name, 6, 20000);
+        if hits.len() == 1 && relink(scene, what, &hits.remove(0)).is_ok() {
+            continue;
+        }
+        out.push((what, hits.len()));
+    }
+    out
+}
+
 /// Where the automatic backup of a project goes: next to the project, or in the settings folder
 /// for a project that was never saved.
 pub fn autosave_path(project: Option<&std::path::Path>) -> PathBuf {
@@ -1042,6 +1188,99 @@ mod tests {
 
     fn entry(text: &str, i: usize) -> serde_json::Value {
         serde_json::from_str::<serde_json::Value>(text).unwrap()["models"][i].clone()
+    }
+
+    fn without_paths(mut e: serde_json::Value) -> serde_json::Value {
+        let o = e.as_object_mut().unwrap();
+        o.remove("path");
+        o.remove("rel_path");
+        e
+    }
+
+    // If this fails, finding a missing model again with Locate… loses some of its work: its
+    // keys, layers, modifiers, name, group, physics tweaks and prop values must all come back,
+    // and it goes back to its place in the list.
+    #[test]
+    fn relinking_a_missing_model_brings_back_all_its_work() {
+        let dir = media_folder("locate");
+        let file = media_project(&dir);
+        let before = std::fs::read_to_string(&file).unwrap();
+        std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        std::fs::rename(dir.join("models/a.pmx"), dir.join("elsewhere/renamed.pmx")).unwrap();
+        let (mut scene, _, _) = open_file(&file);
+        assert_eq!(scene.missing_models.len(), 1);
+        let id = scene.missing_models[0].id;
+        assert_eq!(relink_model(&mut scene, id, &dir.join("elsewhere/renamed.pmx")).unwrap(), 0, "back at the top of the list");
+        assert!(scene.missing_models.is_empty());
+        let m = &scene.models[0];
+        assert_eq!((m.data.name.as_str(), m.motion.key_count(), m.layers.len(), m.acc_scale), ("Lead", 3, 2, 2.5));
+        assert!(m.group.is_some() && m.phys_tweaks.bodies.get(&1).is_some_and(|b| b.mass == 9.0));
+        assert!(scene.models[2].attach.is_some(), "the prop stays attached");
+        let after = save_to(&scene, &file);
+        assert_eq!(without_paths(entry(&after, 0)), without_paths(entry(&before, 0)), "the same work, only the file's place changed");
+        assert_eq!(entry(&after, 2), entry(&before, 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, Search folder… either misses files it should find, or guesses between
+    // several files with the same name (it must take a file only when exactly one matches), or
+    // the found song loses its offset, volume or mute.
+    #[test]
+    fn search_folder_relinks_only_single_matches_and_keeps_the_song_settings() {
+        let dir = media_folder("search");
+        std::fs::create_dir_all(dir.join("proj")).unwrap();
+        let (scene, _, _) = open_file(&media_project(&dir));
+        let file = dir.join("proj/dance.hproj");
+        let before = save_to(&scene, &file);
+        let away = dir.join("away/deep");
+        std::fs::create_dir_all(away.join("x")).unwrap();
+        for n in ["a.pmx", "b.pmx"] {
+            std::fs::rename(dir.join("models").join(n), away.join(n)).unwrap();
+        }
+        std::fs::copy(dir.join("models/c.pmx"), away.join("c.pmx")).unwrap();
+        std::fs::rename(dir.join("models/c.pmx"), away.join("x/c.pmx")).unwrap();
+        std::fs::rename(dir.join("song.wav"), away.join("song.wav")).unwrap();
+        let (mut scene, _, problems) = open_file(&file);
+        assert_eq!(problems.len(), 4, "{problems:?}");
+        let left = search_missing(&mut scene, &dir.join("away"));
+        assert_eq!(left.len(), 1, "only c is left: {left:?}");
+        assert_eq!(left[0].1, 2, "two possible matches");
+        assert_eq!(scene.models.len(), 2);
+        let a = scene.audio.as_ref().expect("the song was found");
+        assert_eq!((a.offset_frames, a.volume, a.muted), (12, 0.7, true));
+        // c, picked by hand, still hangs from b
+        let MissingRef::Model(cid) = left[0].0 else { panic!() };
+        relink_model(&mut scene, cid, &away.join("x/c.pmx")).unwrap();
+        let b_id = scene.models[1].id;
+        assert!(matches!(scene.models[2].attach, Some((p, _)) if p == b_id));
+        let after = save_to(&scene, &file);
+        for i in 0..3 {
+            assert_eq!(without_paths(entry(&after, i)), without_paths(entry(&before, i)), "model {i}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, after finding one file the others that moved along with it still have
+    // to be found one by one.
+    #[test]
+    fn finding_one_file_finds_the_others_that_moved_with_it() {
+        let dir = media_folder("neighbours");
+        std::fs::create_dir_all(dir.join("proj")).unwrap();
+        let (scene, _, _) = open_file(&media_project(&dir));
+        let file = dir.join("proj/dance.hproj");
+        save_to(&scene, &file);
+        let other = dir.join("usb");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::rename(dir.join("models"), other.join("models")).unwrap();
+        std::fs::rename(dir.join("song.wav"), other.join("song.wav")).unwrap();
+        let (mut scene, _, _) = open_file(&file);
+        assert_eq!(scene.missing_models.len(), 3);
+        let first = scene.missing_models[0].clone();
+        relink_model(&mut scene, first.id, &other.join("models/a.pmx")).unwrap();
+        assert_eq!(relink_neighbours(&mut scene, first.path.as_ref().unwrap(), &other.join("models/a.pmx")), 3);
+        assert!(scene.missing_models.is_empty() && scene.missing_audio.is_none());
+        assert!(scene.models[2].attach.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn open_file(file: &std::path::Path) -> (Scene, Project, Vec<String>) {

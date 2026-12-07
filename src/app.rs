@@ -491,8 +491,8 @@ pub struct App {
     pub follow_anchor: crate::viewpreset::FollowAnchor,
     /// The view panel in the viewport is unfolded.
     pub view_panel_open: bool,
-    /// The Missing files window is open.
-    pub show_missing: bool,
+    /// The Missing files window.
+    pub missing: crate::ui::missing_ui::MissingUi,
     /// A shake test running: (model id, seconds so far, the bones' edits before it, physics on before).
     pub phys_shake: Option<(u64, f32, Vec<(usize, Option<(glam::Vec3, glam::Quat)>, (glam::Vec3, glam::Quat))>, bool)>,
     /// Loop 2 s here: the play range and loop setting to put back.
@@ -747,7 +747,7 @@ impl App {
             follow_bone: false,
             follow_anchor: Default::default(),
             view_panel_open: true,
-            show_missing: false,
+            missing: Default::default(),
             phys_shake: None,
             phys_loop: None,
             phys_chains: None,
@@ -1642,6 +1642,9 @@ impl App {
         self.home = false;
         self.mark_saved();
         self.add_recent(path);
+        // files that weren't found: the window to find them (nothing missing: no window)
+        self.missing = Default::default();
+        self.open_missing_window();
         let auto = crate::project::autosave_path(Some(path));
         let newer = |a: &std::path::Path, b: &std::path::Path| match (std::fs::metadata(a).and_then(|m| m.modified()), std::fs::metadata(b).and_then(|m| m.modified())) {
             (Ok(x), Ok(y)) => x > y,
@@ -2412,6 +2415,7 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.physics_window(ctx);
         self.video_help_window(ctx);
+        self.missing_window(ctx);
         self.credits_window(ctx);
         self.history_window(ctx);
         self.preferences_window(ctx);
