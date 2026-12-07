@@ -185,12 +185,18 @@ pub(crate) fn scene_row(ui: &mut egui::Ui, strip: Option<Color32>, selected: boo
     }
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(3.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     row.spacing_mut().item_spacing.x = 5.0;
+    // The grip is always there, only painted while the mouse is on the row: adding it only on
+    // hover moved the automatic ids of everything after it, so a ⋯ menu lost its button (and
+    // closed) as soon as the mouse left the row.
     match drag {
-        Some((did, payload)) if hot || row.ctx().is_being_dragged(did) => {
-            row.dnd_drag_source(did, payload, handle).response.on_hover_text("Drag onto a group · or below the list for no group");
+        Some((did, payload)) => {
+            let show = hot || row.ctx().is_being_dragged(did);
+            row.dnd_drag_source(did, payload, |ui| handle(ui, show)).response.on_hover_text("Drag onto a group · or below the list for no group");
         }
-        _ => {
-            row.add_space(12.0);
+        None => {
+            // the grip's room (with its spacing), so every name lines up
+            let gap = 12.0 + row.spacing().item_spacing.x;
+            row.add_space(gap);
         }
     }
     if let Some(c) = strip {
@@ -207,16 +213,26 @@ fn kind_icon(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, color: Color32
     icons::paint(ui, icon, r, 15.0, color);
 }
 
-/// The ⋯ button at a row's right end, opening `menu`.
-fn more_button(ui: &mut egui::Ui, tip: &str, menu: impl FnOnce(&mut egui::Ui)) {
-    let more = icons::icon_button(ui, icons::MORE, tip, false);
-    egui::Popup::menu(&more).show(menu);
+/// The id of a Scene ⋯ button, from what it belongs to ("obj" + object id, "group" + group id,
+/// "song", "camera", "scene"): its menu's open state is kept under it, so it must not change
+/// while the menu is open.
+pub fn more_id(what: &str, n: u64) -> egui::Id {
+    egui::Id::NULL.with(("scene_more", what, n))
 }
 
-/// The grip icon to grab an object or group by.
-fn handle(ui: &mut egui::Ui) {
+/// The ⋯ button at a row's right end (`id` from `more_id`), opening `menu`.
+fn more_button(ui: &mut egui::Ui, id: egui::Id, tip: &str, menu: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+    let more = icons::icon_button_id(ui, id, icons::MORE, tip, false);
+    egui::Popup::menu(&more).show(menu);
+    more
+}
+
+/// The grip icon to grab an object or group by (painted only when `show`).
+fn handle(ui: &mut egui::Ui, show: bool) {
     let (r, _) = ui.allocate_exact_size(vec2(12.0, 18.0), Sense::hover());
-    icons::paint(ui, icons::GRIP, r, 14.0, theme::TEXT_DIM);
+    if show {
+        icons::paint(ui, icons::GRIP, r, 14.0, theme::TEXT_DIM);
+    }
 }
 
 /// Fold / unfold chevron; true when clicked.
@@ -277,7 +293,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let more = icons::icon_button(ui, icons::MORE, "More: new group, load one kind of file", false);
+                let more = icons::icon_button_id(ui, more_id("scene", 0), icons::MORE, "More: new group, load one kind of file", false);
                 egui::Popup::menu(&more).show(|ui| {
                     for item in SCENE_MENU {
                         let load = match item {
@@ -393,7 +409,7 @@ impl App {
         let bg = scene_row(ui, Some(CAM_COLOR), self.sel_camera, None, |ui| {
             kind_icon(ui, icons::CAMERA, CAM_COLOR);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                more_button(ui, "More: load camera motion", |ui| self.camera_menu(ui));
+                more_button(ui, more_id("camera", 0), "More: load camera motion", |ui| self.camera_menu(ui));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.add(egui::Label::new(RichText::new("Camera & Light").color(Color32::WHITE)).truncate());
                 });
@@ -426,7 +442,7 @@ impl App {
         let bg = scene_row(ui, Some(AUDIO_COLOR), self.sel_audio, None, |ui| {
             kind_icon(ui, icons::AUDIO, AUDIO_COLOR);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                more_button(ui, "More: replace or remove the song", |ui| Self::song_menu(ui, &mut act));
+                more_button(ui, more_id("song", 0), "More: replace or remove the song", |ui| Self::song_menu(ui, &mut act));
                 let icon = if muted || vol <= 0.0 { "🔇" } else { "🔊" };
                 if ui.add(egui::Button::new(icon).frame(false)).on_hover_text(if muted { "Unmute" } else { "Mute (also leaves the song out of video exports)" }).clicked() {
                     act = Some("mute");
@@ -594,7 +610,7 @@ impl App {
             }
             kind_icon(ui, icons::FOLDER_OPEN, theme::KEY);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                more_button(ui, "More: rename, new group inside, move, ungroup, delete", |ui| self.group_menu(ui, gid, choices, ops));
+                more_button(ui, more_id("group", gid), "More: rename, new group inside, move, ungroup, delete", |ui| self.group_menu(ui, gid, choices, ops));
                 if eye(ui, vis, if vis { "Hide everything in this group" } else { "Show this group" }) {
                     ops.push(Op::ToggleGroup(gid));
                 }
@@ -706,7 +722,7 @@ impl App {
         let bg = scene_row(ui, Some(sum.kind.color()), sel, Some((did, Drag::Object(id))), |ui| {
             kind_icon(ui, sum.kind.icon(), sum.kind.color());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                more_button(ui, "More: load animation, rename, duplicate, reset pose, move to group, delete", |ui| Self::object_menu(ui, id, i, can_move, group, choices, ops));
+                more_button(ui, more_id("obj", id), "More: load animation, rename, duplicate, reset pose, move to group, delete", |ui| Self::object_menu(ui, id, i, can_move, group, choices, ops));
                 if eye(ui, vis, if vis { "Hide" } else { "Show" }) {
                     ops.push(Op::Object("toggle", id));
                 }
@@ -987,6 +1003,52 @@ mod tests {
         assert!(!me.contains(&format!("\"{menu} {quote} Light\"")), "the menu item is still drawn");
         let app = include_str!("../app.rs");
         assert!(!app.contains(&["show_camera", "_card"].concat()), "the flag that hid the row is still there");
+    }
+
+    /// One frame of a lone object row (with its drag grip and ⋯ menu) at the top left, the mouse
+    /// at `at` (`press`: the left button goes down / up there). Returns the ⋯ button's rect and id.
+    fn row_frame(ctx: &egui::Context, at: egui::Pos2, press: Option<bool>) -> (egui::Rect, egui::Id) {
+        let mut events = vec![egui::Event::PointerMoved(at)];
+        if let Some(pressed) = press {
+            events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        }
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), events, ..Default::default() };
+        let mut out = (egui::Rect::NOTHING, egui::Id::NULL);
+        let _ = ctx.run_ui(input, |ui| {
+            ui.set_max_width(240.0);
+            let did = ui.make_persistent_id(("drag_obj", 7u64));
+            scene_row(ui, Some(MODEL_COLOR), false, Some((did, Drag::Object(7))), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let more = more_button(ui, more_id("obj", 7), "More", |ui| {
+                        let _ = ui.button("Rename");
+                    });
+                    out = (more.rect, more.id);
+                    let _ = ui.button("eye");
+                });
+            });
+        });
+        out
+    }
+
+    #[test]
+    fn a_row_menu_stays_open_when_the_mouse_leaves_the_row() {
+        // If this fails, a Scene row's ⋯ menu closes by itself as soon as the mouse leaves the
+        // row (before anything in it can be clicked): its button changed id when the row stopped
+        // being hovered, so the open menu no longer belonged to any button.
+        let ctx = egui::Context::default();
+        let (r, _) = row_frame(&ctx, egui::pos2(400.0, 400.0), None);
+        let c = r.center();
+        let (_, id_hovered) = row_frame(&ctx, c, None);
+        row_frame(&ctx, c, Some(true));
+        row_frame(&ctx, c, Some(false));
+        assert!(egui::Popup::is_any_open(&ctx), "clicking ⋯ didn't open the menu");
+        // the mouse goes away from the row (to the menu, or anywhere)
+        let mut id_away = egui::Id::NULL;
+        for _ in 0..3 {
+            id_away = row_frame(&ctx, egui::pos2(400.0, 400.0), None).1;
+        }
+        assert_eq!(id_hovered, id_away, "the ⋯ button's id depends on the mouse being on the row");
+        assert!(egui::Popup::is_any_open(&ctx), "the menu closed when the mouse left the row");
     }
 
     #[test]

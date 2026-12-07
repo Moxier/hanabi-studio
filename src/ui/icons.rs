@@ -149,6 +149,17 @@ pub fn icon_button(ui: &mut egui::Ui, src: ImageSource<'static>, tooltip: &str, 
     resp.on_hover_text(tooltip)
 }
 
+/// `icon_button` with a fixed id: for a button that opens a menu, whose open state is kept
+/// under the button's id (an automatic id changes when anything before it changes).
+pub fn icon_button_id(ui: &mut egui::Ui, id: egui::Id, src: ImageSource<'static>, tooltip: &str, selected: bool) -> Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), Sense::hover());
+    let resp = ui.interact(rect, id, Sense::click());
+    let hovered = resp.hovered();
+    paint_bg(ui, rect, selected, hovered);
+    paint(ui, src, rect, ICON, icon_color(ui, selected, hovered));
+    resp.on_hover_text(tooltip)
+}
+
 /// An icon button that switches `on` when clicked.
 pub fn icon_toggle(ui: &mut egui::Ui, on: &mut bool, src: ImageSource<'static>, tooltip: &str) -> Response {
     let mut r = icon_button(ui, src, tooltip, *on);
