@@ -37,20 +37,24 @@ pub enum NavGizmo {
     ViewNames,
     /// A Blender-style axis ball: X, Y, Z (solid = + side, ring = − side).
     Axes,
+    /// A Maya / 3ds Max-style view cube: faces, edges and corners (26 directions).
+    Cube,
 }
 
 impl NavGizmo {
-    pub const ALL: [NavGizmo; 2] = [NavGizmo::ViewNames, NavGizmo::Axes];
+    pub const ALL: [NavGizmo; 3] = [NavGizmo::ViewNames, NavGizmo::Axes, NavGizmo::Cube];
     pub fn label(self) -> &'static str {
         match self {
             NavGizmo::ViewNames => "Axis ball with view names",
             NavGizmo::Axes => "Axis ball",
+            NavGizmo::Cube => "View cube",
         }
     }
     pub fn tip(self) -> &'static str {
         match self {
             NavGizmo::ViewNames => "A ball with frt · bck · lft · rgt · top · btm ends; the View panel keeps camera, track, model and bone",
             NavGizmo::Axes => "A ball with X · Y · Z ends (solid = + side); the View panel keeps all its buttons",
+            NavGizmo::Cube => "A cube: click a face, an edge or a corner (26 directions); the View panel keeps all its buttons",
         }
     }
 }

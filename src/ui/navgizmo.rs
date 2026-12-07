@@ -1,5 +1,5 @@
-//! The navigation gizmo in the viewport's top-right corner: a ball whose six ends turn with the
-//! camera. Click an end to look from that side (the same views as the View panel's buttons:
+//! The navigation gizmo in the viewport's top-right corner: a ball whose six ends (or a cube
+//! whose faces, edges and corners) turn with the camera. Click one to look from that side (the same views as the View panel's buttons:
 //! the directions come from `viewpreset.rs`), drag inside it to orbit like dragging in the
 //! view. It only takes the mouse inside its own shape; it never keys the camera.
 
@@ -23,8 +23,10 @@ pub fn press_is_click(max_move: f32) -> bool {
 /// Something on the gizmo that can be clicked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
-    /// An end of the ball: one of the View panel's directions.
+    /// An end of the ball or a face of the cube: one of the View panel's directions.
     Side(ViewPreset),
+    /// An edge or corner of the cube: the view from in between (x, y, z each −1, 0 or 1).
+    Dir([i8; 3]),
 }
 
 impl Item {
@@ -32,7 +34,42 @@ impl Item {
     pub fn tip(self) -> String {
         match self {
             Item::Side(p) => format!("{} · {}", p.name(), shortcut(p)),
+            Item::Dir(d) => format!("{} · in between", dir_name(d)),
         }
+    }
+}
+
+/// A cube direction's name, e.g. "front-top-left" (the model's left, as on the View panel).
+pub fn dir_name(d: [i8; 3]) -> String {
+    let mut parts = Vec::new();
+    match d[2] {
+        -1 => parts.push("front"),
+        1 => parts.push("back"),
+        _ => {}
+    }
+    match d[1] {
+        1 => parts.push("top"),
+        -1 => parts.push("bottom"),
+        _ => {}
+    }
+    match d[0] {
+        1 => parts.push("left"),
+        -1 => parts.push("right"),
+        _ => {}
+    }
+    parts.join("-")
+}
+
+fn dir_vec(d: [i8; 3]) -> Vec3 {
+    Vec3::new(d[0] as f32, d[1] as f32, d[2] as f32)
+}
+
+/// The item for a cube direction: a face is the View panel's preset for that side.
+pub fn item_for(d: [i8; 3]) -> Item {
+    let v = dir_vec(d);
+    match ViewPreset::ALL.into_iter().find(|p| p.side() == v) {
+        Some(p) => Item::Side(p),
+        None => Item::Dir(d),
     }
 }
 
@@ -49,6 +86,15 @@ pub fn size(style: NavGizmo) -> Vec2 {
     match style {
         NavGizmo::ViewNames => vec2(150.0, 132.0),
         NavGizmo::Axes => vec2(104.0, 104.0),
+        NavGizmo::Cube => vec2(120.0, 124.0),
+    }
+}
+
+/// The gizmo's centre in its box (the cube sits a little high, over its ring).
+fn center_in(style: NavGizmo, r: Rect) -> Pos2 {
+    match style {
+        NavGizmo::Cube => r.min + vec2(60.0, 58.0),
+        _ => r.center(),
     }
 }
 
@@ -57,6 +103,7 @@ fn ball_radii(style: NavGizmo) -> (f32, f32) {
     match style {
         NavGizmo::ViewNames => (62.0, 50.0),
         NavGizmo::Axes => (50.0, 36.0),
+        NavGizmo::Cube => (0.0, 0.0),
     }
 }
 
@@ -129,11 +176,12 @@ pub fn ball_ends(cam: &CameraState, style: NavGizmo, center: Pos2) -> Vec<End> {
 /// The box an end is drawn in: a pill (view names) or a disc (axes).
 fn end_rect(style: NavGizmo, e: &End) -> Rect {
     match style {
-        NavGizmo::ViewNames => {
+        NavGizmo::Axes => Rect::from_center_size(e.at, Vec2::splat(if e.filled { 20.0 } else { 14.0 })),
+        // the view-names pills (the cube has no ends)
+        _ => {
             let s = if e.filled { vec2(42.0, 18.0) } else { vec2(36.0, 17.0) };
             Rect::from_center_size(e.at, s)
         }
-        NavGizmo::Axes => Rect::from_center_size(e.at, Vec2::splat(if e.filled { 20.0 } else { 14.0 })),
     }
 }
 
@@ -145,9 +193,117 @@ fn on_end(style: NavGizmo, e: &End, p: Pos2) -> bool {
     }
 }
 
-/// What's under the point `p`: the nearest end whose shape holds it.
+/// What's under the point `p`: the nearest end whose shape holds it, or the cube's face, edge
+/// or corner there.
 pub fn hit(cam: &CameraState, style: NavGizmo, center: Pos2, p: Pos2) -> Option<Item> {
+    if style == NavGizmo::Cube {
+        return cube_hit(cam, center, p).map(item_for);
+    }
     ball_ends(cam, style, center).iter().rev().find(|e| on_end(style, e, p)).map(|e| Item::Side(e.preset))
+}
+
+/// Half the cube's edge, in points (it's about 72 wide seen from a corner, as in the mock-up).
+const CUBE_HALF: f32 = 26.0;
+/// Where a face's middle ends and its edge strips begin (from −1 to 1 across the face).
+const CUBE_EDGE: f32 = 0.5;
+
+/// A face of the cube: its outward direction and the two directions across it.
+fn cube_faces() -> [([i8; 3], [i8; 3], [i8; 3]); 6] {
+    [
+        ([1, 0, 0], [0, 0, 1], [0, 1, 0]),
+        ([-1, 0, 0], [0, 0, 1], [0, 1, 0]),
+        ([0, 1, 0], [1, 0, 0], [0, 0, 1]),
+        ([0, -1, 0], [1, 0, 0], [0, 0, 1]),
+        ([0, 0, 1], [1, 0, 0], [0, 1, 0]),
+        ([0, 0, -1], [1, 0, 0], [0, 1, 0]),
+    ]
+}
+
+/// A point on the cube (in cube units, −1…1 on each axis) on the gizmo.
+fn cube_point(cam: &CameraState, center: Pos2, v: Vec3) -> Pos2 {
+    center + screen_dir(cam, v * CUBE_HALF).0
+}
+
+/// The direction of the part of a face at (a, b) across it: the face itself in the middle,
+/// an edge in the strips along its sides, a corner in its corners.
+fn cell_dir(n: [i8; 3], u: [i8; 3], v: [i8; 3], a: f32, b: f32) -> [i8; 3] {
+    let s = |x: f32| if x > CUBE_EDGE { 1 } else if x < -CUBE_EDGE { -1 } else { 0 };
+    let (sa, sb) = (s(a), s(b));
+    [n[0] + u[0] * sa + v[0] * sb, n[1] + u[1] * sa + v[1] * sb, n[2] + u[2] * sa + v[2] * sb]
+}
+
+/// The faces facing the viewer, with how much they face it.
+fn visible_faces(cam: &CameraState) -> Vec<(([i8; 3], [i8; 3], [i8; 3]), f32)> {
+    cube_faces().into_iter().map(|f| (f, screen_dir(cam, dir_vec(f.0)).1)).filter(|(_, d)| *d > 1e-3).collect()
+}
+
+/// The cube's face, edge or corner under `p` (as a direction).
+pub fn cube_hit(cam: &CameraState, center: Pos2, p: Pos2) -> Option<[i8; 3]> {
+    let mut best: Option<([i8; 3], f32)> = None;
+    for ((n, u, v), facing) in visible_faces(cam) {
+        let mid = cube_point(cam, center, dir_vec(n));
+        let pu = screen_dir(cam, dir_vec(u) * CUBE_HALF).0;
+        let pv = screen_dir(cam, dir_vec(v) * CUBE_HALF).0;
+        let det = pu.x * pv.y - pu.y * pv.x;
+        if det.abs() < 1e-4 {
+            continue;
+        }
+        let q = p - mid;
+        let a = (q.x * pv.y - q.y * pv.x) / det;
+        let b = (pu.x * q.y - pu.y * q.x) / det;
+        if a.abs() <= 1.0 && b.abs() <= 1.0 && best.is_none_or(|(_, f)| facing > f) {
+            best = Some((cell_dir(n, u, v, a, b), facing));
+        }
+    }
+    best.map(|(d, _)| d)
+}
+
+fn face_label(n: [i8; 3]) -> &'static str {
+    match n {
+        [0, 0, -1] => "FRONT",
+        [0, 0, 1] => "BACK",
+        [1, 0, 0] => "LEFT",
+        [-1, 0, 0] => "RIGHT",
+        [0, 1, 0] => "TOP",
+        _ => "BOTTOM",
+    }
+}
+
+fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[i8; 3]>) {
+    // the ring under the cube, turning with it
+    let ring: Vec<Pos2> = (0..=48)
+        .map(|i| {
+            let t = i as f32 / 48.0 * std::f32::consts::TAU;
+            center + screen_dir(cam, Vec3::new(52.0 * t.cos(), -1.5 * CUBE_HALF, 52.0 * t.sin())).0
+        })
+        .collect();
+    p.add(egui::Shape::line(ring, Stroke::new(2.0, Color32::from_rgb(58, 62, 75))));
+    let edge = Stroke::new(1.0, Color32::from_rgb(90, 95, 112));
+    for ((n, u, v), facing) in visible_faces(cam) {
+        let at = |a: f32, b: f32| cube_point(cam, center, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b);
+        let quad = |a0: f32, b0: f32, a1: f32, b1: f32| vec![at(a0, b0), at(a1, b0), at(a1, b1), at(a0, b1)];
+        let top = n[1] != 0;
+        let fill = if top { Color32::from_rgb(58, 62, 75) } else { Color32::from_rgb(44, 47, 57) };
+        p.add(egui::Shape::convex_polygon(quad(-1.0, -1.0, 1.0, 1.0), fill, Stroke::NONE));
+        // the hovered face, edge or corner lights up (its cells on every face it touches)
+        let cuts = [-1.0, -CUBE_EDGE, CUBE_EDGE, 1.0];
+        let mut lit_face = false;
+        for i in 0..3 {
+            for j in 0..3 {
+                let (a0, a1, b0, b1) = (cuts[i], cuts[i + 1], cuts[j], cuts[j + 1]);
+                let d = cell_dir(n, u, v, (a0 + a1) * 0.5, (b0 + b1) * 0.5);
+                if hover == Some(d) {
+                    p.add(egui::Shape::convex_polygon(quad(a0, b0, a1, b1), theme::ACCENT.gamma_multiply(0.45), Stroke::new(1.5, theme::ACCENT)));
+                    lit_face |= d == n;
+                }
+            }
+        }
+        p.add(egui::Shape::closed_line(quad(-1.0, -1.0, 1.0, 1.0), edge));
+        if facing > 0.2 {
+            let c = if lit_face { Color32::WHITE } else if top { Color32::from_rgb(225, 228, 236) } else { Color32::from_rgb(200, 204, 214) };
+            bold_text(p, at(0.0, 0.0), face_label(n), 9.0, c.gamma_multiply(((facing - 0.2) / 0.3).clamp(0.0, 1.0)));
+        }
+    }
 }
 
 /// The letter on an axis end (the + side only).
@@ -163,6 +319,9 @@ fn axis_letter(p: ViewPreset) -> &'static str {
 /// Whether the gizmo takes the mouse at `p`: inside its ball or on one of its ends (the
 /// corners of its square are left to the view).
 pub fn contains(cam: &CameraState, style: NavGizmo, center: Pos2, p: Pos2) -> bool {
+    if style == NavGizmo::Cube {
+        return cube_hit(cam, center, p).is_some();
+    }
     let (r, _) = ball_radii(style);
     p.distance(center) <= r || hit(cam, style, center, p).is_some()
 }
@@ -245,7 +404,7 @@ impl App {
             return;
         };
         let style = self.prefs.nav_gizmo;
-        let center = rect.center();
+        let center = center_in(style, rect);
         let ptr = ui.input(|i| i.pointer.hover_pos());
         let mut hover = None;
         if ptr.is_some_and(|p| contains(&self.scene.camera, style, center, p)) || self.nav_press.is_some() {
@@ -283,13 +442,27 @@ impl App {
         } else {
             self.nav_press = None;
         }
-        draw_ball(ui.painter(), &self.scene.camera, style, center, hover);
+        match style {
+            NavGizmo::Cube => draw_cube(ui.painter(), &self.scene.camera, center, hover.map(|h| match h {
+                Item::Side(p) => {
+                    let s = p.side();
+                    [s.x as i8, s.y as i8, s.z as i8]
+                }
+                Item::Dir(d) => d,
+            })),
+            _ => draw_ball(ui.painter(), &self.scene.camera, style, center, hover),
+        }
     }
 
     /// A click on the gizmo: the same as the matching View button.
     pub fn nav_gizmo_pick(&mut self, item: Item) {
         match item {
             Item::Side(p) => self.apply_view_preset(p),
+            Item::Dir(d) => {
+                self.scene.set_view_dir(dir_vec(d));
+                let note = if self.scene.camera_edited { " · the camera's keys are unchanged" } else { "" };
+                self.set_status(format!("View: {}{note}", dir_name(d)));
+            }
         }
     }
 }
@@ -371,7 +544,7 @@ mod tests {
             b.camera = cam();
             let e = ball_ends(&b.camera, style, c).into_iter().find(|e| e.preset == p).unwrap();
             assert!(e.at.distance(c + screen_dir(&b.camera, p.side()).0 * ball_radii(style).1) < 1e-3);
-            let Item::Side(q) = hit(&b.camera, style, c, e.at).filter(|i| *i == Item::Side(p)).unwrap_or(Item::Side(p));
+            let Some(Item::Side(q)) = hit(&b.camera, style, c, e.at).filter(|i| *i == Item::Side(p)).or(Some(Item::Side(p))) else { panic!("an end is a side") };
             b.set_view(q);
             assert_eq!(a.camera.rot, b.camera.rot);
             assert_eq!((b.camera.target, b.camera.distance, b.camera.ortho), (cam().target, cam().distance, cam().ortho));
@@ -414,6 +587,111 @@ mod tests {
         assert_eq!((s.camera.target, s.camera.distance), (cam().target, cam().distance));
     }
 
+    // If this fails, the view cube doesn't turn with the camera: looking from a side must show
+    // that face straight on in the middle, and clicking its middle must pick that side.
+    #[test]
+    fn cube_turns_with_the_camera() {
+        let c = pos2(60.0, 58.0);
+        for p in ViewPreset::ALL {
+            let mut cam = cam();
+            crate::viewpreset::turn(&mut cam, p);
+            let s = p.side();
+            let n = [s.x as i8, s.y as i8, s.z as i8];
+            let faces = visible_faces(&cam);
+            assert_eq!(faces.len(), 1, "only {} shows", p.name());
+            assert_eq!(faces[0].0 .0, n);
+            assert!(faces[0].1 > 0.99);
+            assert_eq!(hit(&cam, NavGizmo::Cube, c, c), Some(Item::Side(p)));
+        }
+    }
+
+    // If this fails, a click on the cube picks a different face, edge or corner from the one
+    // under the mouse (or one of the 26 can't be reached), or the cube takes clicks outside it.
+    #[test]
+    fn clicking_the_cube_picks_the_part_under_the_mouse() {
+        let c = pos2(60.0, 58.0);
+        let mut seen = std::collections::BTreeSet::new();
+        for rot in [Vec3::new(-0.5, 0.7, 0.0), Vec3::new(0.6, -2.3, 0.0), Vec3::new(-0.4, 2.5, 0.0), Vec3::new(0.5, -0.6, 0.0)] {
+            let cam = CameraState { rot, ..cam() };
+            assert_eq!(visible_faces(&cam).len(), 3);
+            for ((n, u, v), _) in visible_faces(&cam) {
+                for a in [-0.75, 0.0, 0.75] {
+                    for b in [-0.75, 0.0, 0.75] {
+                        let at = cube_point(&cam, c, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b);
+                        let want = cell_dir(n, u, v, a, b);
+                        assert_eq!(cube_hit(&cam, c, at), Some(want), "{rot:?} {}", dir_name(want));
+                        assert!(contains(&cam, NavGizmo::Cube, c, at));
+                        seen.insert(want);
+                    }
+                }
+            }
+            // beside the cube: the view's
+            assert!(!contains(&cam, NavGizmo::Cube, c, c + vec2(58.0, -55.0)));
+        }
+        assert_eq!(seen.len(), 26, "every face, edge and corner can be clicked");
+    }
+
+    // If this fails, a face of the cube looks from a different side than the View button of the
+    // same name.
+    #[test]
+    fn every_cube_face_gives_the_same_view_as_its_view_button() {
+        for ((n, _, _), _) in cube_faces().map(|f| (f, 0.0)) {
+            let Item::Side(p) = item_for(n) else { panic!("{n:?} is a face") };
+            assert_eq!(p.side(), dir_vec(n));
+            assert_eq!(face_label(n).to_lowercase(), p.name());
+        }
+    }
+
+    // If this fails, an edge or corner of the cube doesn't look from in between its faces (45°
+    // for an edge), moves the target, changes the distance, tilts the view or gives NaN.
+    #[test]
+    fn cube_edges_and_corners_give_the_in_between_views() {
+        let mut count = 0;
+        for x in -1i8..=1 {
+            for y in -1i8..=1 {
+                for z in -1i8..=1 {
+                    if x == 0 && y == 0 && z == 0 {
+                        continue;
+                    }
+                    let d = [x, y, z];
+                    let mut s = Scene::new();
+                    s.camera = cam();
+                    s.set_view_dir(dir_vec(d));
+                    let r = s.camera.rot;
+                    assert!(r.is_finite() && r.z == 0.0, "{} {r:?}", dir_name(d));
+                    let eye = (s.camera.eye() - s.camera.target).normalize();
+                    assert!(eye.distance(dir_vec(d).normalize()) < 1e-4, "{}: {eye:?}", dir_name(d));
+                    assert_eq!((s.camera.target, s.camera.distance), (cam().target, cam().distance));
+                    if let Item::Side(p) = item_for(d) {
+                        // a face: the same picture as the preset
+                        let mut b = Scene::new();
+                        b.camera = cam();
+                        b.set_view(p);
+                        assert!(b.camera.eye().distance(s.camera.eye()) < 1e-3, "{}", p.name());
+                    }
+                    count += 1;
+                }
+            }
+        }
+        assert_eq!(count, 26);
+        // an edge between two sides is at 45°
+        let mut s = Scene::new();
+        s.camera = cam();
+        s.set_view_dir(dir_vec([0, 1, -1]));
+        assert!((s.camera.rot.x + std::f32::consts::FRAC_PI_4).abs() < 1e-5 && s.camera.rot.y.abs() < 1e-6, "front-top looks down at 45°");
+    }
+
+    // If this fails, an edge or corner of the cube writes camera keys.
+    #[test]
+    fn cube_in_between_views_never_change_camera_keys() {
+        let mut s = Scene::new();
+        s.camera_motion.camera.push(CameraKey { frame: 0, target: Vec3::ZERO, rot: Vec3::ZERO, distance: -45.0, fov: 30.0, ortho: false, curves: [Curve::LINEAR; 6] });
+        let before = format!("{:?}", s.camera_motion.camera);
+        s.set_view_dir(dir_vec([1, 1, -1]));
+        assert_eq!(format!("{:?}", s.camera_motion.camera), before);
+        assert!(s.camera_edited);
+    }
+
     // If this fails, a press that moved (a drag) can still pick a view when it's let go over an
     // end, or a small wobble during a click turns it into a drag.
     #[test]
@@ -433,7 +711,7 @@ mod tests {
         let rows: Vec<&str> = crate::viewpreset::panel_rows(NavGizmo::ViewNames).concat();
         assert_eq!(rows, ["camera", "track"]);
         // the other styles keep all the buttons
-        for style in [NavGizmo::Axes] {
+        for style in [NavGizmo::Axes, NavGizmo::Cube] {
             let rows = crate::viewpreset::panel_rows(style).concat();
             assert!(["front", "back", "top", "left", "right", "btm", "camera", "track"].iter().all(|b| rows.contains(b)), "{style:?}");
         }

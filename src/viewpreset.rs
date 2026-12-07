@@ -79,6 +79,20 @@ pub fn turn(cam: &mut CameraState, p: ViewPreset) {
     cam.rot = p.rot();
 }
 
+/// The camera rotation that looks from the direction `d` (where the camera sits as seen from
+/// the target, as in `ViewPreset::side`), level (no roll). For the in-between views of the
+/// view cube; straight up or down gives the Top / Bottom presets' rotation.
+pub fn rot_for_side(d: Vec3) -> Vec3 {
+    let d = d.normalize_or_zero();
+    if d == Vec3::ZERO {
+        return Vec3::ZERO;
+    }
+    if d.x.abs() < 1e-6 && d.z.abs() < 1e-6 {
+        return if d.y > 0.0 { ViewPreset::Top.rot() } else { ViewPreset::Bottom.rot() };
+    }
+    Vec3::new(-d.y.clamp(-1.0, 1.0).asin(), d.x.atan2(-d.z), 0.0)
+}
+
 /// The shortcut key of each view (as on the View panel's buttons).
 pub fn shortcut(p: ViewPreset) -> &'static str {
     match p {
@@ -105,6 +119,14 @@ impl Scene {
     /// (its keys don't change).
     pub fn set_view(&mut self, p: ViewPreset) {
         turn(&mut self.camera, p);
+        if !self.camera_motion.camera.is_empty() {
+            self.camera_edited = true;
+        }
+    }
+
+    /// Look from any direction (the view cube's edges and corners), the same way as a preset.
+    pub fn set_view_dir(&mut self, d: Vec3) {
+        self.camera.rot = rot_for_side(d);
         if !self.camera_motion.camera.is_empty() {
             self.camera_edited = true;
         }
