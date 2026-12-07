@@ -229,7 +229,7 @@ impl App {
             // title-safe guide (90%)
             painter.rect_stroke(frame_rect.shrink2(frame_rect.size() * 0.05), 0.0, Stroke::new(1.0, Color32::from_white_alpha(35)), egui::StrokeKind::Inside);
         }
-        let corners = crate::ui::navgizmo::corners(full_rect, self.prefs.nav_gizmo);
+        let corners = crate::ui::navgizmo::corners(full_rect, self.prefs.nav_gizmo, crate::ui::navgizmo::scale(self.prefs.nav_gizmo_size));
         if mode != crate::app::FrameMode::Full {
             // bottom right, beside the frame-mode buttons (the gizmo has the bottom left)
             ui.painter_at(full_rect).text(

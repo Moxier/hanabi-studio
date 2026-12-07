@@ -117,6 +117,8 @@ pub struct Preferences {
     pub feet_pick_ik: bool,
     /// The navigation gizmo's style (the view-names ball unless changed).
     pub nav_gizmo: NavGizmo,
+    /// The navigation gizmo's size: 0.6 to 1.5 (60–150%), drawing, labels and click area together.
+    pub nav_gizmo_size: f32,
     // ── Rendering
     /// ffmpeg picked by hand (None = look for it automatically).
     pub ffmpeg_path: Option<PathBuf>,
@@ -153,6 +155,7 @@ impl Default for Preferences {
             select_method_default: crate::meshpick::SelectMethod::Both,
             feet_pick_ik: true,
             nav_gizmo: NavGizmo::ViewNames,
+            nav_gizmo_size: 1.0,
             ffmpeg_path: None,
             render_folder: None,
             mcp_enabled: true,

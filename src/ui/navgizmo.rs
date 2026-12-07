@@ -81,30 +81,40 @@ pub fn screen_dir(cam: &CameraState, d: Vec3) -> (Vec2, f32) {
     (vec2(v.x, -v.y), v.z)
 }
 
-/// The gizmo's size for a style (as in the mock-ups).
-pub fn size(style: NavGizmo) -> Vec2 {
-    match style {
+/// The gizmo's size for a style (as in the mock-ups at 100%) times `k`.
+pub fn size(style: NavGizmo, k: f32) -> Vec2 {
+    k * match style {
         NavGizmo::ViewNames => vec2(150.0, 132.0),
         NavGizmo::Axes => vec2(104.0, 104.0),
         NavGizmo::Cube => vec2(120.0, 124.0),
     }
 }
 
+/// The "Gizmo size" preference's range (60–150%).
+pub const SIZE_MIN: f32 = 0.6;
+pub const SIZE_MAX: f32 = 1.5;
+
+/// The scale for a "Gizmo size" preference (kept in its range; a broken value is 100%).
+pub fn scale(pref: f32) -> f32 {
+    if pref.is_finite() { pref.clamp(SIZE_MIN, SIZE_MAX) } else { 1.0 }
+}
+
 /// The gizmo's centre in its box (the cube sits a little high, over its ring).
-fn center_in(style: NavGizmo, r: Rect) -> Pos2 {
+fn center_in(style: NavGizmo, r: Rect, k: f32) -> Pos2 {
     match style {
-        NavGizmo::Cube => r.min + vec2(60.0, 58.0),
+        NavGizmo::Cube => r.min + vec2(60.0, 58.0) * k,
         _ => r.center(),
     }
 }
 
 /// The ball's radius, and how far from the centre the ends sit.
-fn ball_radii(style: NavGizmo) -> (f32, f32) {
-    match style {
+fn ball_radii(style: NavGizmo, k: f32) -> (f32, f32) {
+    let (r, reach) = match style {
         NavGizmo::ViewNames => (62.0, 50.0),
         NavGizmo::Axes => (50.0, 36.0),
         NavGizmo::Cube => (0.0, 0.0),
-    }
+    };
+    (r * k, reach * k)
 }
 
 /// One end of the ball, as drawn.
@@ -117,6 +127,8 @@ pub struct End {
     /// Drawn solid (view names: the end of its axis facing the viewer; axes: the + side); the
     /// other end is a ring.
     pub filled: bool,
+    /// The gizmo's scale (its size preference).
+    pub k: f32,
 }
 
 fn partner(p: ViewPreset) -> ViewPreset {
@@ -152,8 +164,8 @@ pub fn short_name(p: ViewPreset) -> &'static str {
 }
 
 /// The six ends for the camera, in drawing order (far first, so the near ends sit on top).
-pub fn ball_ends(cam: &CameraState, style: NavGizmo, center: Pos2) -> Vec<End> {
-    let (_, reach) = ball_radii(style);
+pub fn ball_ends(cam: &CameraState, style: NavGizmo, center: Pos2, k: f32) -> Vec<End> {
+    let (_, reach) = ball_radii(style, k);
     let depth = |p: ViewPreset| screen_dir(cam, p.side()).1;
     let mut v: Vec<End> = ViewPreset::ALL
         .into_iter()
@@ -166,7 +178,7 @@ pub fn ball_ends(cam: &CameraState, style: NavGizmo, center: Pos2) -> Vec<End> {
                 NavGizmo::Axes => plus,
                 _ => d > o + 1e-4 || ((d - o).abs() <= 1e-4 && plus),
             };
-            End { preset: p, at: center + off * reach, depth: d, filled }
+            End { preset: p, at: center + off * reach, depth: d, filled, k }
         })
         .collect();
     v.sort_by(|a, b| a.depth.total_cmp(&b.depth));
@@ -176,11 +188,11 @@ pub fn ball_ends(cam: &CameraState, style: NavGizmo, center: Pos2) -> Vec<End> {
 /// The box an end is drawn in: a pill (view names) or a disc (axes).
 fn end_rect(style: NavGizmo, e: &End) -> Rect {
     match style {
-        NavGizmo::Axes => Rect::from_center_size(e.at, Vec2::splat(if e.filled { 20.0 } else { 14.0 })),
+        NavGizmo::Axes => Rect::from_center_size(e.at, Vec2::splat(if e.filled { 20.0 } else { 14.0 } * e.k)),
         // the view-names pills (the cube has no ends)
         _ => {
             let s = if e.filled { vec2(42.0, 18.0) } else { vec2(36.0, 17.0) };
-            Rect::from_center_size(e.at, s)
+            Rect::from_center_size(e.at, s * e.k)
         }
     }
 }
@@ -231,8 +243,8 @@ fn x_extent(poly: &[Pos2], y: f32) -> Option<(f32, f32)> {
 }
 
 /// The cube's outline on the gizmo (a convex polygon round its eight corners).
-fn cube_outline(cam: &CameraState, center: Pos2) -> Vec<Pos2> {
-    let mut pts: Vec<Pos2> = (0..8).map(|i| cube_point(cam, center, Vec3::new(if i & 1 == 0 { -1.0 } else { 1.0 }, if i & 2 == 0 { -1.0 } else { 1.0 }, if i & 4 == 0 { -1.0 } else { 1.0 }))).collect();
+fn cube_outline(cam: &CameraState, center: Pos2, k: f32) -> Vec<Pos2> {
+    let mut pts: Vec<Pos2> = (0..8).map(|i| cube_point(cam, center, Vec3::new(if i & 1 == 0 { -1.0 } else { 1.0 }, if i & 2 == 0 { -1.0 } else { 1.0 }, if i & 4 == 0 { -1.0 } else { 1.0 }), k)).collect();
     pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     let cross = |o: Pos2, a: Pos2, b: Pos2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
     let mut hull: Vec<Pos2> = Vec::new();
@@ -254,7 +266,7 @@ fn cube_outline(cam: &CameraState, center: Pos2) -> Vec<Pos2> {
 /// clicks by rectangles, so the corners of the gizmo's box stay with the view). The count never
 /// changes for a style, so a press keeps the same strip while the camera turns; unused strips
 /// are empty.
-pub fn click_areas(cam: &CameraState, style: NavGizmo, center: Pos2) -> Vec<Rect> {
+pub fn click_areas(cam: &CameraState, style: NavGizmo, center: Pos2, k: f32) -> Vec<Rect> {
     let band = |reach: f32, extent: &dyn Fn(f32) -> Option<(f32, f32)>| -> Vec<Rect> {
         let n = (2.0 * reach / STRIP).ceil() as usize;
         (0..n)
@@ -270,13 +282,13 @@ pub fn click_areas(cam: &CameraState, style: NavGizmo, center: Pos2) -> Vec<Rect
     };
     match style {
         NavGizmo::Cube => {
-            let outline = cube_outline(cam, center);
-            band(CUBE_HALF * 3f32.sqrt(), &|y| x_extent(&outline, center.y + y))
+            let outline = cube_outline(cam, center, k);
+            band(CUBE_HALF * k * 3f32.sqrt(), &|y| x_extent(&outline, center.y + y))
         }
         _ => {
-            let (r, _) = ball_radii(style);
+            let (r, _) = ball_radii(style, k);
             let mut v = band(r, &|y| (y.abs() <= r).then(|| (center.x - (r * r - y * y).max(0.0).sqrt(), center.x + (r * r - y * y).max(0.0).sqrt())));
-            for e in ball_ends(cam, style, center) {
+            for e in ball_ends(cam, style, center, k) {
                 v.extend(end_areas(style, &e));
             }
             v
@@ -343,9 +355,9 @@ pub struct Corners {
     pub note_top: f32,
 }
 
-pub fn corners(view: Rect, style: NavGizmo) -> Corners {
+pub fn corners(view: Rect, style: NavGizmo, k: f32) -> Corners {
     use crate::ui::icons::BUTTON;
-    let s = size(style);
+    let s = size(style, k);
     let w = BUTTON * 3.0 + 4.0;
     let frame_mode = Rect::from_min_size(pos2(view.right() - 8.0 - w, view.bottom() - 6.0 - BUTTON), vec2(w, BUTTON));
     Corners {
@@ -358,11 +370,11 @@ pub fn corners(view: Rect, style: NavGizmo) -> Corners {
 
 /// What's under the point `p`: the nearest end whose shape holds it, or the cube's face, edge
 /// or corner there.
-pub fn hit(cam: &CameraState, style: NavGizmo, center: Pos2, p: Pos2) -> Option<Item> {
+pub fn hit(cam: &CameraState, style: NavGizmo, center: Pos2, p: Pos2, k: f32) -> Option<Item> {
     if style == NavGizmo::Cube {
-        return cube_hit(cam, center, p).map(item_for);
+        return cube_hit(cam, center, p, k).map(item_for);
     }
-    ball_ends(cam, style, center).iter().rev().find(|e| on_end(style, e, p)).map(|e| Item::Side(e.preset))
+    ball_ends(cam, style, center, k).iter().rev().find(|e| on_end(style, e, p)).map(|e| Item::Side(e.preset))
 }
 
 /// Half the cube's edge, in points (it's about 72 wide seen from a corner, as in the mock-up).
@@ -383,8 +395,8 @@ fn cube_faces() -> [([i8; 3], [i8; 3], [i8; 3]); 6] {
 }
 
 /// A point on the cube (in cube units, −1…1 on each axis) on the gizmo.
-fn cube_point(cam: &CameraState, center: Pos2, v: Vec3) -> Pos2 {
-    center + screen_dir(cam, v * CUBE_HALF).0
+fn cube_point(cam: &CameraState, center: Pos2, v: Vec3, k: f32) -> Pos2 {
+    center + screen_dir(cam, v * CUBE_HALF * k).0
 }
 
 /// The direction of the part of a face at (a, b) across it: the face itself in the middle,
@@ -401,12 +413,12 @@ fn visible_faces(cam: &CameraState) -> Vec<(([i8; 3], [i8; 3], [i8; 3]), f32)> {
 }
 
 /// The cube's face, edge or corner under `p` (as a direction).
-pub fn cube_hit(cam: &CameraState, center: Pos2, p: Pos2) -> Option<[i8; 3]> {
+pub fn cube_hit(cam: &CameraState, center: Pos2, p: Pos2, k: f32) -> Option<[i8; 3]> {
     let mut best: Option<([i8; 3], f32)> = None;
     for ((n, u, v), facing) in visible_faces(cam) {
-        let mid = cube_point(cam, center, dir_vec(n));
-        let pu = screen_dir(cam, dir_vec(u) * CUBE_HALF).0;
-        let pv = screen_dir(cam, dir_vec(v) * CUBE_HALF).0;
+        let mid = cube_point(cam, center, dir_vec(n), k);
+        let pu = screen_dir(cam, dir_vec(u) * CUBE_HALF * k).0;
+        let pv = screen_dir(cam, dir_vec(v) * CUBE_HALF * k).0;
         let det = pu.x * pv.y - pu.y * pv.x;
         if det.abs() < 1e-4 {
             continue;
@@ -432,17 +444,17 @@ fn face_label(n: [i8; 3]) -> &'static str {
     }
 }
 
-fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[i8; 3]>) {
+fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[i8; 3]>, k: f32) {
     // the ring under the cube, turning with it: the half behind the cube is drawn first, the
     // half in front after the faces
     let ring: Vec<(Pos2, f32)> = (0..=48)
         .map(|i| {
             let t = i as f32 / 48.0 * std::f32::consts::TAU;
-            let (off, depth) = screen_dir(cam, Vec3::new(52.0 * t.cos(), -1.5 * CUBE_HALF, 52.0 * t.sin()));
+            let (off, depth) = screen_dir(cam, Vec3::new(52.0 * t.cos(), -1.5 * CUBE_HALF, 52.0 * t.sin()) * k);
             (center + off, depth)
         })
         .collect();
-    let ring_stroke = Stroke::new(2.0, Color32::from_rgb(58, 62, 75));
+    let ring_stroke = Stroke::new(2.0 * k, Color32::from_rgb(58, 62, 75));
     let ring_half = |front: bool| {
         for w in ring.windows(2) {
             if ((w[0].1 + w[1].1) > 0.0) == front {
@@ -451,9 +463,9 @@ fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[
         }
     };
     ring_half(false);
-    let edge = Stroke::new(1.0, Color32::from_rgb(90, 95, 112));
+    let edge = Stroke::new(k.max(0.8), Color32::from_rgb(90, 95, 112));
     for ((n, u, v), facing) in visible_faces(cam) {
-        let at = |a: f32, b: f32| cube_point(cam, center, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b);
+        let at = |a: f32, b: f32| cube_point(cam, center, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b, k);
         let quad = |a0: f32, b0: f32, a1: f32, b1: f32| vec![at(a0, b0), at(a1, b0), at(a1, b1), at(a0, b1)];
         let top = n[1] != 0;
         let fill = if top { Color32::from_rgb(58, 62, 75) } else { Color32::from_rgb(44, 47, 57) };
@@ -466,7 +478,7 @@ fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[
                 let (a0, a1, b0, b1) = (cuts[i], cuts[i + 1], cuts[j], cuts[j + 1]);
                 let d = cell_dir(n, u, v, (a0 + a1) * 0.5, (b0 + b1) * 0.5);
                 if hover == Some(d) {
-                    p.add(egui::Shape::convex_polygon(quad(a0, b0, a1, b1), theme::ACCENT.gamma_multiply(0.45), Stroke::new(1.5, theme::ACCENT)));
+                    p.add(egui::Shape::convex_polygon(quad(a0, b0, a1, b1), theme::ACCENT.gamma_multiply(0.45), Stroke::new(1.5 * k, theme::ACCENT)));
                     lit_face |= d == n;
                 }
             }
@@ -474,7 +486,7 @@ fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[
         p.add(egui::Shape::closed_line(quad(-1.0, -1.0, 1.0, 1.0), edge));
         if facing > 0.2 {
             let c = if lit_face { Color32::WHITE } else if top { Color32::from_rgb(225, 228, 236) } else { Color32::from_rgb(200, 204, 214) };
-            bold_text(p, at(0.0, 0.0), face_label(n), 9.0, c.gamma_multiply(((facing - 0.2) / 0.3).clamp(0.0, 1.0)));
+            bold_text(p, at(0.0, 0.0), face_label(n), 9.0 * k, c.gamma_multiply(((facing - 0.2) / 0.3).clamp(0.0, 1.0)));
         }
     }
     ring_half(true);
@@ -493,12 +505,12 @@ fn axis_letter(p: ViewPreset) -> &'static str {
 /// The gizmo's exact shape: inside its ball or on one of its ends, or on the cube (the corners
 /// of its box are the view's). Its click areas stay inside this.
 #[cfg(test)]
-pub fn contains(cam: &CameraState, style: NavGizmo, center: Pos2, p: Pos2) -> bool {
+pub fn contains(cam: &CameraState, style: NavGizmo, center: Pos2, p: Pos2, k: f32) -> bool {
     if style == NavGizmo::Cube {
-        return cube_hit(cam, center, p).is_some();
+        return cube_hit(cam, center, p, k).is_some();
     }
-    let (r, _) = ball_radii(style);
-    p.distance(center) <= r || hit(cam, style, center, p).is_some()
+    let (r, _) = ball_radii(style, k);
+    p.distance(center) <= r || hit(cam, style, center, p, k).is_some()
 }
 
 /// Orbit by a mouse drag of `d` points, exactly like dragging in the view (speed and the
@@ -519,43 +531,43 @@ fn bold_text(p: &egui::Painter, at: Pos2, text: &str, size: f32, c: Color32) {
     }
 }
 
-fn draw_ball(p: &egui::Painter, cam: &CameraState, style: NavGizmo, center: Pos2, hover: Option<Item>) {
-    let (r, _) = ball_radii(style);
+fn draw_ball(p: &egui::Painter, cam: &CameraState, style: NavGizmo, center: Pos2, hover: Option<Item>, k: f32) {
+    let (r, _) = ball_radii(style, k);
     p.circle_filled(center, r, Color32::from_white_alpha(18));
     if style == NavGizmo::Axes {
-        for e in ball_ends(cam, style, center) {
+        for e in ball_ends(cam, style, center, k) {
             let c = axis_colour(e.preset);
             let lit = hover == Some(Item::Side(e.preset));
             let rad = end_rect(style, &e).width() * 0.5;
             if e.filled {
-                p.line_segment([center, e.at], Stroke::new(2.5, c));
+                p.line_segment([center, e.at], Stroke::new(2.5 * k, c));
                 p.circle_filled(e.at, rad, if lit { c.lerp_to_gamma(Color32::WHITE, 0.3) } else { c });
-                bold_text(p, e.at, axis_letter(e.preset), 11.0, theme::BG0);
+                bold_text(p, e.at, axis_letter(e.preset), 11.0 * k, theme::BG0);
             } else {
                 p.circle_filled(e.at, rad, c.gamma_multiply(if lit { 0.55 } else { 0.3 }));
-                p.circle_stroke(e.at, rad, Stroke::new(1.5, c));
+                p.circle_stroke(e.at, rad, Stroke::new(1.5 * k, c));
             }
             if lit {
-                p.circle_stroke(e.at, rad + 1.5, Stroke::new(1.5, Color32::WHITE));
+                p.circle_stroke(e.at, rad + 1.5 * k, Stroke::new(1.5 * k, Color32::WHITE));
             }
         }
         return;
     }
-    for e in ball_ends(cam, style, center) {
+    for e in ball_ends(cam, style, center, k) {
         let c = axis_colour(e.preset);
         let lit = hover == Some(Item::Side(e.preset));
         let rect = end_rect(style, &e);
         if e.filled {
-            p.line_segment([center, e.at], Stroke::new(2.0, c));
+            p.line_segment([center, e.at], Stroke::new(2.0 * k, c));
             p.rect_filled(rect, rect.height() * 0.5, if lit { c.lerp_to_gamma(Color32::WHITE, 0.3) } else { c });
-            bold_text(p, rect.center(), short_name(e.preset), 10.0, theme::BG0);
+            bold_text(p, rect.center(), short_name(e.preset), 10.0 * k, theme::BG0);
         } else {
             p.rect_filled(rect, rect.height() * 0.5, c.gamma_multiply(if lit { 0.5 } else { 0.25 }));
-            p.rect_stroke(rect, rect.height() * 0.5, Stroke::new(1.2, c), egui::StrokeKind::Inside);
-            p.text(rect.center(), egui::Align2::CENTER_CENTER, short_name(e.preset), egui::FontId::proportional(10.0), c.lerp_to_gamma(Color32::WHITE, 0.7));
+            p.rect_stroke(rect, rect.height() * 0.5, Stroke::new(1.2 * k, c), egui::StrokeKind::Inside);
+            p.text(rect.center(), egui::Align2::CENTER_CENTER, short_name(e.preset), egui::FontId::proportional(10.0 * k), c.lerp_to_gamma(Color32::WHITE, 0.7));
         }
         if lit {
-            p.rect_stroke(rect.expand(1.0), rect.height() * 0.5 + 1.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Outside);
+            p.rect_stroke(rect.expand(k), rect.height() * 0.5 + k, Stroke::new(1.5 * k, Color32::WHITE), egui::StrokeKind::Outside);
         }
     }
 }
@@ -580,10 +592,11 @@ impl App {
     pub fn nav_gizmo(&mut self, ui: &mut egui::Ui, view: Rect, view_h: f32) {
         use egui::PointerButton as B;
         let style = self.prefs.nav_gizmo;
-        let center = center_in(style, corners(view, style).gizmo);
+        let k = scale(self.prefs.nav_gizmo_size);
+        let center = center_in(style, corners(view, style, k).gizmo, k);
         let ptr = ui.input(|i| i.pointer.hover_pos());
         let base = ui.make_persistent_id("nav_gizmo");
-        let areas = click_areas(&self.scene.camera, style, center);
+        let areas = click_areas(&self.scene.camera, style, center, k);
         let resps: Vec<egui::Response> = areas.iter().enumerate().map(|(i, r)| ui.interact(*r, base.with(i), egui::Sense::click_and_drag())).collect();
         let hovered = resps.iter().any(|r| r.hovered());
         let (shift, alt, primary_down, delta, scroll) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.pointer.primary_down(), i.pointer.delta(), i.smooth_scroll_delta.y));
@@ -613,7 +626,7 @@ impl App {
             // (a press and release within one frame left no record: a click)
             let moved = self.nav_press.take().map_or(0.0, |(_, m)| m);
             if release_picks(B::Primary, moved) {
-                if let Some(item) = ptr.and_then(|p| hit(&self.scene.camera, style, center, p)) {
+                if let Some(item) = ptr.and_then(|p| hit(&self.scene.camera, style, center, p, k)) {
                     self.nav_gizmo_pick(item);
                 }
             }
@@ -626,7 +639,7 @@ impl App {
         }
         let busy = self.nav_press.is_some_and(|(_, m)| !press_is_click(m)) || resps.iter().any(|r| r.dragged());
         self.nav_hovered = hovered || left_down || busy;
-        let hover = if hovered && !busy { ptr.and_then(|p| hit(&self.scene.camera, style, center, p)) } else { None };
+        let hover = if hovered && !busy { ptr.and_then(|p| hit(&self.scene.camera, style, center, p, k)) } else { None };
         if !busy {
             if let Some(r) = resps.into_iter().find(|r| r.hovered()) {
                 r.on_hover_text_at_pointer(hover.map(Item::tip).unwrap_or_else(|| "Drag to orbit · click to look from that side".into()));
@@ -639,8 +652,8 @@ impl App {
                     [s.x as i8, s.y as i8, s.z as i8]
                 }
                 Item::Dir(d) => d,
-            })),
-            _ => draw_ball(ui.painter(), &self.scene.camera, style, center, hover),
+            }), k),
+            _ => draw_ball(ui.painter(), &self.scene.camera, style, center, hover, k),
         }
     }
 
@@ -678,7 +691,7 @@ mod tests {
             for p in ViewPreset::ALL {
                 let mut cam = cam();
                 crate::viewpreset::turn(&mut cam, p);
-                let ends = ball_ends(&cam, style, c);
+                let ends = ball_ends(&cam, style, c, 1.0);
                 let near = ends.last().unwrap();
                 assert_eq!(near.preset, p, "{style:?} looking from {}", p.name());
                 assert!(near.at.distance(c) < 0.01 && near.depth > 0.99);
@@ -691,7 +704,7 @@ mod tests {
         // in the picture
         let mut cam = cam();
         crate::viewpreset::turn(&mut cam, ViewPreset::Front);
-        let left = ball_ends(&cam, NavGizmo::ViewNames, c).into_iter().find(|e| e.preset == ViewPreset::Left).unwrap();
+        let left = ball_ends(&cam, NavGizmo::ViewNames, c, 1.0).into_iter().find(|e| e.preset == ViewPreset::Left).unwrap();
         assert!(left.at.x > c.x + 10.0);
     }
 
@@ -703,21 +716,21 @@ mod tests {
         for style in STYLES {
             for rot in [Vec3::new(0.3, -0.7, 0.0), Vec3::new(-0.5, 2.2, 0.0), Vec3::new(1.0, 0.4, 0.0)] {
                 let cam = CameraState { rot, ..cam() };
-                for e in ball_ends(&cam, style, c) {
+                for e in ball_ends(&cam, style, c, 1.0) {
                     // a near end is clickable where it's drawn; a far end, where nothing nearer covers it
-                    let got = hit(&cam, style, c, e.at);
-                    let covered = ball_ends(&cam, style, c).iter().any(|o| o.depth > e.depth && on_end(style, o, e.at));
+                    let got = hit(&cam, style, c, e.at, 1.0);
+                    let covered = ball_ends(&cam, style, c, 1.0).iter().any(|o| o.depth > e.depth && on_end(style, o, e.at));
                     if !covered {
                         assert_eq!(got, Some(Item::Side(e.preset)), "{style:?} {rot:?}");
                     }
-                    assert!(contains(&cam, style, c, e.at));
+                    assert!(contains(&cam, style, c, e.at, 1.0));
                 }
                 // the corners of its box belong to the view
-                let r = Rect::from_center_size(c, size(style));
+                let r = Rect::from_center_size(c, size(style, 1.0));
                 for k in [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()] {
                     let k = k + (c - k).normalized() * 2.0;
-                    assert!(!contains(&cam, style, c, k), "{style:?}: a corner of the box is taken");
-                    assert!(!click_areas(&cam, style, c).iter().any(|a| a.contains(k)), "{style:?}: a corner takes clicks");
+                    assert!(!contains(&cam, style, c, k, 1.0), "{style:?}: a corner of the box is taken");
+                    assert!(!click_areas(&cam, style, c, 1.0).iter().any(|a| a.contains(k)), "{style:?}: a corner takes clicks");
                 }
             }
         }
@@ -736,13 +749,13 @@ mod tests {
             // the gizmo: its end for p sits along p's direction, and clicking it looks from there
             let mut b = Scene::new();
             b.camera = cam();
-            let e = ball_ends(&b.camera, style, c).into_iter().find(|e| e.preset == p).unwrap();
-            assert!(e.at.distance(c + screen_dir(&b.camera, p.side()).0 * ball_radii(style).1) < 1e-3);
+            let e = ball_ends(&b.camera, style, c, 1.0).into_iter().find(|e| e.preset == p).unwrap();
+            assert!(e.at.distance(c + screen_dir(&b.camera, p.side()).0 * ball_radii(style, 1.0).1) < 1e-3);
             // (an end covered by a nearer one can't be clicked there: nothing to compare)
-            if ball_ends(&b.camera, style, c).iter().any(|o| o.depth > e.depth && on_end(style, o, e.at)) {
+            if ball_ends(&b.camera, style, c, 1.0).iter().any(|o| o.depth > e.depth && on_end(style, o, e.at)) {
                 continue;
             }
-            let Some(Item::Side(q)) = hit(&b.camera, style, c, e.at) else { panic!("{style:?}: nothing to click at {}", p.name()) };
+            let Some(Item::Side(q)) = hit(&b.camera, style, c, e.at, 1.0) else { panic!("{style:?}: nothing to click at {}", p.name()) };
             assert_eq!(q, p, "{style:?}");
             b.set_view(q);
             assert_eq!(a.camera.rot, b.camera.rot);
@@ -800,7 +813,7 @@ mod tests {
             assert_eq!(faces.len(), 1, "only {} shows", p.name());
             assert_eq!(faces[0].0 .0, n);
             assert!(faces[0].1 > 0.99);
-            assert_eq!(hit(&cam, NavGizmo::Cube, c, c), Some(Item::Side(p)));
+            assert_eq!(hit(&cam, NavGizmo::Cube, c, c, 1.0), Some(Item::Side(p)));
         }
     }
 
@@ -816,16 +829,16 @@ mod tests {
             for ((n, u, v), _) in visible_faces(&cam) {
                 for a in [-0.75, 0.0, 0.75] {
                     for b in [-0.75, 0.0, 0.75] {
-                        let at = cube_point(&cam, c, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b);
+                        let at = cube_point(&cam, c, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b, 1.0);
                         let want = cell_dir(n, u, v, a, b);
-                        assert_eq!(cube_hit(&cam, c, at), Some(want), "{rot:?} {}", dir_name(want));
-                        assert!(contains(&cam, NavGizmo::Cube, c, at));
+                        assert_eq!(cube_hit(&cam, c, at, 1.0), Some(want), "{rot:?} {}", dir_name(want));
+                        assert!(contains(&cam, NavGizmo::Cube, c, at, 1.0));
                         seen.insert(want);
                     }
                 }
             }
             // beside the cube: the view's
-            assert!(!contains(&cam, NavGizmo::Cube, c, c + vec2(58.0, -55.0)));
+            assert!(!contains(&cam, NavGizmo::Cube, c, c + vec2(58.0, -55.0), 1.0));
         }
         assert_eq!(seen.len(), 26, "every face, edge and corner can be clicked");
     }
@@ -900,22 +913,22 @@ mod tests {
             let mut counts = Vec::new();
             for rot in [Vec3::ZERO, Vec3::new(0.3, -0.7, 0.0), Vec3::new(-0.5, 2.2, 0.0), Vec3::new(1.2, 0.4, 0.0)] {
                 let cam = CameraState { rot, ..cam() };
-                let areas = click_areas(&cam, style, c);
+                let areas = click_areas(&cam, style, c, 1.0);
                 counts.push(areas.len());
                 for a in areas.iter().filter(|a| a.is_positive()) {
                     for k in [a.left_top(), a.right_top(), a.left_bottom(), a.right_bottom()] {
                         let k = k + (a.center() - k) * 0.02;
-                        assert!(contains(&cam, style, c, k), "{style:?} {rot:?}: {a:?} reaches outside");
+                        assert!(contains(&cam, style, c, k, 1.0), "{style:?} {rot:?}: {a:?} reaches outside");
                     }
                 }
                 // every point well inside the shape takes clicks
-                let box_ = Rect::from_center_size(c, size(style) * 1.2);
+                let box_ = Rect::from_center_size(c, size(style, 1.0) * 1.2);
                 let mut y = box_.top();
                 while y < box_.bottom() {
                     let mut x = box_.left();
                     while x < box_.right() {
                         let p = pos2(x, y);
-                        let deep = [vec2(0.0, 0.0), vec2(4.0, 0.0), vec2(-4.0, 0.0), vec2(0.0, 4.0), vec2(0.0, -4.0)].iter().all(|d| contains(&cam, style, c, p + *d));
+                        let deep = [vec2(0.0, 0.0), vec2(4.0, 0.0), vec2(-4.0, 0.0), vec2(0.0, 4.0), vec2(0.0, -4.0)].iter().all(|d| contains(&cam, style, c, p + *d, 1.0));
                         if deep {
                             assert!(areas.iter().any(|a| a.contains(p)), "{style:?} {rot:?}: {p:?} doesn't take clicks");
                         }
@@ -969,8 +982,8 @@ mod tests {
     fn viewport_corners_hold_the_gizmo_and_the_moved_controls() {
         for style in [NavGizmo::ViewNames, NavGizmo::Axes, NavGizmo::Cube] {
             for view in [Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0)), Rect::from_min_size(pos2(10.0, 20.0), vec2(160.0, 90.0))] {
-                let k = corners(view, style);
-                assert_eq!(k.gizmo.size(), size(style), "always its full size");
+                let k = corners(view, style, 1.0);
+                assert_eq!(k.gizmo.size(), size(style, 1.0), "always its full size");
                 assert_eq!((k.gizmo.left(), k.gizmo.bottom()), (view.left() + 8.0, view.bottom() - 8.0), "bottom left");
                 assert_eq!((k.frame_mode.right(), k.frame_mode.bottom()), (view.right() - 8.0, view.bottom() - 6.0), "bottom right");
                 assert!(k.output_at.x <= k.frame_mode.left() && (k.output_at.y - k.frame_mode.center().y).abs() < 0.01);
@@ -978,7 +991,7 @@ mod tests {
             }
             // in a normal view nothing overlaps, and "Output 3840×2160" fits between them
             let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
-            let k = corners(view, style);
+            let k = corners(view, style, 1.0);
             assert!(!k.gizmo.intersects(k.frame_mode));
             assert!(k.output_at.x - 120.0 > k.gizmo.right(), "{style:?}: Output would run into the gizmo");
         }
@@ -1012,6 +1025,69 @@ mod tests {
         assert!(!viewport.contains(concat!("self.view_", "panel(")));
         assert!(!viewport.contains(concat!("// axis ", "indicator")) && !viewport.contains(concat!("(Vec3::X, theme::AXIS_X, ", "\"X\")")), "the old axis indicator is drawn again");
         assert_eq!(viewport.matches("self.nav_gizmo(").count(), 1, "one gizmo");
+    }
+
+    // If this fails, the "Gizmo size" preference scales the picture and the click area apart
+    // (clicks would land beside what's drawn), or lets the size leave 60–150%.
+    #[test]
+    fn gizmo_size_scales_drawing_and_click_area_together() {
+        assert_eq!(crate::prefs::Preferences::default().nav_gizmo_size, 1.0, "100% by default");
+        assert_eq!((scale(0.1), scale(9.0), scale(f32::NAN)), (SIZE_MIN, SIZE_MAX, 1.0));
+        let c = pos2(300.0, 300.0);
+        for style in [NavGizmo::ViewNames, NavGizmo::Axes, NavGizmo::Cube] {
+            for k in [SIZE_MIN, 1.25, SIZE_MAX] {
+                assert!((size(style, k) - size(style, 1.0) * k).length() < 1e-3);
+                let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
+                assert!((corners(view, style, k).gizmo.size() - size(style, k)).length() < 1e-3);
+                for rot in [Vec3::new(0.3, -0.7, 0.0), Vec3::new(-0.5, 2.2, 0.0)] {
+                    let cam = CameraState { rot, ..cam() };
+                    if style == NavGizmo::Cube {
+                        let a = cube_point(&cam, c, Vec3::ONE, 1.0);
+                        let b = cube_point(&cam, c, Vec3::ONE, k);
+                        assert!((b - c - (a - c) * k).length() < 1e-3);
+                        // every visible face's middle picks the same face at any size
+                        for ((n, _, _), _) in visible_faces(&cam) {
+                            let at = cube_point(&cam, c, dir_vec(n), k);
+                            assert_eq!(cube_hit(&cam, c, at, k), Some(n));
+                        }
+                    } else {
+                        let one = ball_ends(&cam, style, c, 1.0);
+                        let big = ball_ends(&cam, style, c, k);
+                        for (a, b) in one.iter().zip(&big) {
+                            assert_eq!(a.preset, b.preset);
+                            assert!((b.at - c - (a.at - c) * k).length() < 1e-3);
+                            assert!((end_rect(style, b).size() - end_rect(style, a).size() * k).length() < 1e-3);
+                            let covered = big.iter().any(|o| o.depth > b.depth && on_end(style, o, b.at));
+                            if !covered {
+                                assert_eq!(hit(&cam, style, c, b.at, k), Some(Item::Side(b.preset)), "{style:?} at {k}");
+                            }
+                        }
+                    }
+                    // the click area stays inside the scaled shape and covers it
+                    let areas = click_areas(&cam, style, c, k);
+                    for a in areas.iter().filter(|a| a.is_positive()) {
+                        for q in [a.left_top(), a.right_top(), a.left_bottom(), a.right_bottom()] {
+                            let q = q + (a.center() - q) * 0.02;
+                            assert!(contains(&cam, style, c, q, k), "{style:?} at {k}: {a:?} reaches outside");
+                        }
+                    }
+                    let box_ = Rect::from_center_size(c, size(style, k) * 1.2);
+                    let mut y = box_.top();
+                    while y < box_.bottom() {
+                        let mut x = box_.left();
+                        while x < box_.right() {
+                            let p = pos2(x, y);
+                            let deep = [vec2(0.0, 0.0), vec2(4.0, 0.0), vec2(-4.0, 0.0), vec2(0.0, 4.0), vec2(0.0, -4.0)].iter().all(|d| contains(&cam, style, c, p + *d, k));
+                            if deep {
+                                assert!(areas.iter().any(|a| a.contains(p)), "{style:?} at {k}: {p:?} doesn't take clicks");
+                            }
+                            x += 3.0;
+                        }
+                        y += 3.0;
+                    }
+                }
+            }
+        }
     }
 
     // If this fails, a press that moved (a drag) can still pick a view when it's let go over an

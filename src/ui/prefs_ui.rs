@@ -15,7 +15,7 @@ const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
     &["UI scale", "Show hints"],
     &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead", "Key rings while playing"],
-    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Default selection method", "Feet pick IK"],
+    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Gizmo size", "Default selection method", "Feet pick IK"],
     &["ffmpeg location", "Render folder for new projects"],
     &["AI connection (MCP)", "MCP port", "Show timings", "Config folder", "Export / import"],
     &[],
@@ -353,6 +353,15 @@ impl App {
                         for v in crate::prefs::NavGizmo::ALL {
                             ui.selectable_value(&mut self.prefs.nav_gizmo, v, v.label()).on_hover_text(v.tip());
                         }
+                    });
+                }
+                if show("Gizmo size") {
+                    ui.horizontal(|ui| {
+                        if let Some(x) = theme::value_label(ui, "Gizmo size", NAME_W, self.prefs.nav_gizmo_size, d.nav_gizmo_size) {
+                            self.prefs.nav_gizmo_size = x;
+                        }
+                        ui.add(egui::Slider::new(&mut self.prefs.nav_gizmo_size, crate::ui::navgizmo::SIZE_MIN..=crate::ui::navgizmo::SIZE_MAX).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
+                            .on_hover_text("How big the navigation gizmo is in the view (its picture and where it takes clicks)");
                     });
                 }
                 if show("Default selection method") {
