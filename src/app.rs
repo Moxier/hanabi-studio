@@ -417,6 +417,11 @@ pub struct App {
     pub prefs_changed_at: Option<Instant>,
     /// The UI scale last applied (to notice Ctrl +/- zooming).
     pub zoom_applied: f32,
+    /// A UI scale picked in Preferences but not applied yet (it changes only with Apply).
+    pub ui_scale_edit: Option<f32>,
+    /// First start (no preferences file yet): frames spent waiting to learn the screen size
+    /// for the automatic UI scale; None once it's done or not wanted.
+    pub ui_scale_auto: Option<u32>,
     /// The AI connection as it was started (changing it needs a restart).
     pub mcp_started: (bool, u16),
     pub show_prefs: bool,
@@ -601,9 +606,17 @@ pub struct Args {
     pub test_input: Option<String>,
 }
 
+/// The screen size in points at 100 % UI scale (None until the system has told it).
+pub fn screen_points(ctx: &egui::Context) -> Option<[f32; 2]> {
+    let size = ctx.input(|i| i.viewport().monitor_size)?;
+    let z = ctx.zoom_factor();
+    (size.x > 0.0 && size.y > 0.0).then(|| [size.x * z, size.y * z])
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext, args: Args) -> Self {
         theme::apply(&cc.egui_ctx);
+        let first_start = !crate::prefs::path().exists();
         let (prefs, prefs_new, prefs_msg) = crate::prefs::load();
         crate::export::set_preferred_ffmpeg(prefs.ffmpeg_path.clone());
         let (renderer, render_error) = match cc.gl.as_ref() {
@@ -697,6 +710,8 @@ impl App {
             prefs_prev: prefs.clone(),
             prefs_changed_at: if prefs_new { Some(Instant::now() - std::time::Duration::from_secs(5)) } else { None },
             zoom_applied: 0.0,
+            ui_scale_edit: None,
+            ui_scale_auto: first_start.then_some(0),
             mcp_started,
             show_prefs: false,
             ui_state_saved: Default::default(),
@@ -1083,6 +1098,23 @@ impl App {
 
     /// Apply the UI scale and save the preferences about 1 s after the last change.
     fn prefs_tick(&mut self, ctx: &egui::Context) {
+        if !self.show_prefs {
+            // closing Preferences drops a UI scale that wasn't applied
+            self.ui_scale_edit = None;
+        }
+        if let Some(n) = self.ui_scale_auto {
+            // first start: size the UI to the screen once (the screen size can take a few frames)
+            if let Some(screen) = screen_points(ctx) {
+                self.ui_scale_auto = None;
+                self.prefs.ui_scale = crate::prefs::auto_ui_scale(screen);
+                self.set_status(format!(
+                    "UI scale set to {:.0} % to suit this screen (change it in Preferences → Interface)",
+                    self.prefs.ui_scale * 100.0
+                ));
+            } else {
+                self.ui_scale_auto = (n < 60).then_some(n + 1);
+            }
+        }
         if self.layout_width.is_none() {
             let z = ctx.zoom_factor();
             if self.zoom_applied > 0.0 && (z - self.zoom_applied).abs() > 0.001 {

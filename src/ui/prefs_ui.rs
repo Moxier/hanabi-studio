@@ -118,6 +118,7 @@ impl App {
             1 => {
                 p.ui_scale = d.ui_scale;
                 p.show_hints = d.show_hints;
+                self.ui_scale_edit = None;
             }
             2 => {
                 p.new_key_curve = d.new_key_curve;
@@ -207,14 +208,36 @@ impl App {
             // ── Interface
             1 => {
                 if show("UI scale") {
+                    let screen = crate::app::screen_points(ui.ctx());
                     ui.horizontal(|ui| {
-                        if let Some(v) = theme::value_label(ui, "UI scale", NAME_W, self.prefs.ui_scale, d.ui_scale) {
-                            self.prefs.ui_scale = v;
+                        // the slider, reset and Auto only pick a value; the window changes size
+                        // on Apply (changing it while dragging moves the slider under the mouse)
+                        let cur = self.prefs.ui_scale;
+                        let mut want = self.ui_scale_edit.unwrap_or(cur);
+                        if let Some(v) = theme::value_label(ui, "UI scale", NAME_W, want, d.ui_scale) {
+                            want = v;
                         }
-                        let mut pct = (self.prefs.ui_scale * 100.0).round();
-                        if ui.add(egui::Slider::new(&mut pct, 90.0..=150.0).step_by(5.0).suffix(" %")).on_hover_text("Size of everything in the window (Ctrl +/- also changes it)").changed() {
-                            self.prefs.ui_scale = pct / 100.0;
+                        let mut pct = (want * 100.0).round();
+                        if ui.add(egui::Slider::new(&mut pct, 90.0..=150.0).step_by(5.0).suffix(" %")).on_hover_text("Size of everything in the window: pick a size, then press Apply (Ctrl +/- changes it at once)").changed() {
+                            want = pct / 100.0;
                         }
+                        let auto_tip = match screen {
+                            Some([w, h]) => format!("Pick the size that suits this screen ({w:.0}×{h:.0}): {:.0} %", crate::prefs::auto_ui_scale([w, h]) * 100.0),
+                            None => "The screen size isn't known".to_string(),
+                        };
+                        if ui.add_enabled(screen.is_some(), egui::Button::new("Auto")).on_hover_text(auto_tip).on_disabled_hover_text("The system didn't tell the screen size").clicked() {
+                            if let Some(sc) = screen {
+                                want = crate::prefs::auto_ui_scale(sc);
+                            }
+                        }
+                        let pending = ui_scale_pending(cur, want);
+                        if ui.add_enabled(pending.is_some(), egui::Button::new("Apply")).on_hover_text(format!("Change the size of everything to {:.0} %", want * 100.0)).on_disabled_hover_text("Pick a different size first").clicked() {
+                            self.prefs.ui_scale = want;
+                        }
+                        if ui.add_enabled(pending.is_some(), egui::Button::new("Cancel")).on_hover_text(format!("Keep {:.0} %", cur * 100.0)).clicked() {
+                            want = self.prefs.ui_scale;
+                        }
+                        self.ui_scale_edit = ui_scale_pending(self.prefs.ui_scale, want);
                     });
                 }
                 if show("Show hints") {
@@ -526,5 +549,24 @@ impl App {
                 });
             }
         }
+    }
+}
+
+/// The UI scale still waiting for Apply: `want` when it differs from the scale in use.
+fn ui_scale_pending(cur: f32, want: f32) -> Option<f32> {
+    ((want - cur).abs() > 0.001).then_some(want)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ui_scale_pending;
+
+    #[test]
+    fn a_ui_scale_picked_on_the_slider_waits_for_apply() {
+        // If this fails, the Apply / Cancel buttons are shown (or hidden) at the wrong time and a
+        // picked UI scale may be lost or never applied.
+        assert_eq!(ui_scale_pending(1.0, 1.25), Some(1.25));
+        assert_eq!(ui_scale_pending(1.25, 1.25), None);
+        assert_eq!(ui_scale_pending(1.0, 1.0 + 1e-5), None);
     }
 }

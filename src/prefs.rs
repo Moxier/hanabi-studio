@@ -289,6 +289,20 @@ pub fn load() -> (Preferences, bool, Option<String>) {
     (p, save_now, msg)
 }
 
+/// The UI scale that suits a screen of this size (in points at 100 %), chosen on the first start
+/// and by the "Auto" button. The window is laid out for a 1920×1080 screen: bigger screens get a
+/// bigger UI, smaller ones a smaller one (a little less than the size ratio, so a big screen still
+/// shows more), in the slider's 5 % steps within 90–150 %.
+pub fn auto_ui_scale(screen: [f32; 2]) -> f32 {
+    let [w, h] = screen;
+    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+        return 1.0;
+    }
+    let ratio = (w / 1920.0).min(h / 1080.0);
+    let s = 1.0 + (ratio - 1.0) * 0.75;
+    ((s * 20.0).round() / 20.0).clamp(0.9, 1.5)
+}
+
 /// Where older versions kept the ffmpeg location.
 pub fn old_ffmpeg_file() -> PathBuf {
     crate::ui::home::config_dir().join("ffmpeg-path.txt")
@@ -302,4 +316,40 @@ pub fn save(p: &Preferences) -> Result<(), String> {
         let _ = std::fs::remove_file(old);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auto_ui_scale;
+
+    #[test]
+    fn a_full_hd_screen_keeps_the_ui_at_100_percent() {
+        // If this fails, a first start on the most common screen size no longer opens at 100 %.
+        assert_eq!(auto_ui_scale([1920.0, 1080.0]), 1.0);
+        assert_eq!(auto_ui_scale([1920.0, 1200.0]), 1.0);
+    }
+
+    #[test]
+    fn bigger_screens_get_a_bigger_ui_and_smaller_ones_a_smaller_ui() {
+        // If this fails, the first-start UI scale no longer follows the screen size.
+        let s1440 = auto_ui_scale([2560.0, 1440.0]);
+        assert!((s1440 - 1.25).abs() < 1e-4, "{s1440}");
+        assert!(auto_ui_scale([1366.0, 768.0]) < 1.0);
+        assert!(auto_ui_scale([3840.0, 2160.0]) > s1440);
+    }
+
+    #[test]
+    fn the_auto_ui_scale_stays_on_the_slider_steps_and_range() {
+        // If this fails, Auto can pick a value the UI scale slider can't show (or a broken one).
+        for w in (400..=8000).step_by(37) {
+            let w = w as f32;
+            for s in [auto_ui_scale([w, w * 9.0 / 16.0]), auto_ui_scale([w, w * 0.8])] {
+                assert!((0.9..=1.5).contains(&s), "{w}: {s}");
+                assert!(((s * 20.0).round() - s * 20.0).abs() < 1e-3, "{w}: {s} not a 5 % step");
+            }
+        }
+        for bad in [[0.0, 0.0], [f32::NAN, 1080.0], [-1.0, 5.0], [f32::INFINITY, 1080.0]] {
+            assert_eq!(auto_ui_scale(bad), 1.0);
+        }
+    }
 }
