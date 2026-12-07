@@ -116,6 +116,39 @@ fn search_down(dir: &Path, base: &str, depth: u32) -> Option<PathBuf> {
     subdirs.into_iter().find_map(|d| search_down(&d, base, depth - 1))
 }
 
+/// Every file called `name` in `dir` and its sub-folders (up to `depth` levels down), for
+/// finding a project's files after its folder moved. Garbled Japanese names count; hidden
+/// folders are skipped; it stops after looking in `max_dirs` folders.
+pub fn find_named(dir: &Path, name: &str, depth: u32, max_dirs: usize) -> Vec<PathBuf> {
+    let want = name.to_lowercase();
+    let mut out = Vec::new();
+    let mut stack = vec![(dir.to_path_buf(), depth)];
+    let mut looked = 0;
+    while let Some((d, left)) = stack.pop() {
+        looked += 1;
+        if looked > max_dirs {
+            break;
+        }
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let mut subs = Vec::new();
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let p = e.path();
+            if ft.is_dir() {
+                if left > 0 && !e.file_name().to_string_lossy().starts_with('.') {
+                    subs.push(p);
+                }
+            } else if p.is_file() && readings(&e.file_name()).iter().any(|r| *r == want) {
+                out.push(p);
+            }
+        }
+        subs.sort();
+        stack.extend(subs.into_iter().rev().map(|s| (s, left - 1)));
+    }
+    out.sort();
+    out
+}
+
 /// Find a file a model refers to, starting from the model's folder.
 pub fn find_texture(dir: &Path, rel: &str) -> Option<PathBuf> {
     let rel = rel.trim().trim_matches('"');

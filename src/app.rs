@@ -1619,7 +1619,7 @@ impl App {
 
     pub fn load_project(&mut self, path: &std::path::Path) -> Result<String, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let (mut scene, p, problems) = crate::project::open_scene(&text, path)?;
+        let (scene, p, problems) = crate::project::open_scene(&text, path)?;
         let mut render_note = None;
         let render = match &p.render {
             Some(r) => {

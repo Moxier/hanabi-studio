@@ -43,6 +43,10 @@ pub struct ProjModel {
     pub layers: Vec<ProjLayer>,
     #[serde(default)]
     pub active_layer: usize,
+    /// Where the file is from the project's folder (with "/"), so a project moved together with
+    /// its files still finds them. Missing in older projects, which use `path` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rel_path: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -121,6 +125,8 @@ pub struct MissingModel {
     pub group: Option<u64>,
     /// Why it couldn't be loaded (file not found, or the reader's message).
     pub reason: String,
+    /// The folder of the project file it was opened from (its saved relative path starts there).
+    pub base: Option<PathBuf>,
 }
 
 impl MissingModel {
@@ -137,6 +143,64 @@ pub struct MissingAudio {
     pub offset: i32,
     pub volume: f32,
     pub muted: bool,
+    /// Its saved relative path, and the folder of the project file it was opened from.
+    pub rel: Option<String>,
+    pub base: Option<PathBuf>,
+}
+
+/// `target` as seen from the folder `dir`, with "/" (so it reads the same on every system).
+/// None when they share nothing but the drive or root, where a relative path wouldn't help.
+pub fn relative_path(dir: &std::path::Path, target: &std::path::Path) -> Option<String> {
+    use std::path::Component;
+    if !dir.is_absolute() || !target.is_absolute() {
+        return None;
+    }
+    let a: Vec<Component> = dir.components().collect();
+    let b: Vec<Component> = target.components().collect();
+    if a.iter().chain(&b).any(|c| matches!(c, Component::ParentDir)) {
+        return None;
+    }
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    if !a[..common].iter().any(|c| matches!(c, Component::Normal(_))) || common == b.len() {
+        return None;
+    }
+    let mut parts: Vec<String> = vec!["..".to_string(); a.len() - common];
+    for c in &b[common..] {
+        parts.push(c.as_os_str().to_str()?.to_string());
+    }
+    Some(parts.join("/"))
+}
+
+/// A relative path saved by `relative_path`, from the folder `dir`.
+pub fn join_relative(dir: &std::path::Path, rel: &str) -> PathBuf {
+    let mut p = dir.to_path_buf();
+    for part in rel.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".") {
+        if part == ".." {
+            p.pop();
+        } else {
+            p.push(part);
+        }
+    }
+    p
+}
+
+/// Where a file the project uses is on this computer now: its place relative to the project
+/// (a project moved together with its files), then where it was saved, then a file of the same
+/// name in the project's folder or below it, only when exactly one is there. None: not found.
+pub fn locate_file(saved: &std::path::Path, rel: Option<&str>, project_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    if let (Some(r), Some(d)) = (rel, project_dir) {
+        let p = join_relative(d, r);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if saved.is_file() {
+        return Some(saved.to_path_buf());
+    }
+    let dir = project_dir?;
+    let name = saved.file_name()?.to_str()?;
+    let mut found = crate::findfile::find_named(dir, name, 4, 4000);
+    (found.len() == 1).then(|| found.remove(0))
 }
 
 /// Picture settings that change the rendered image.
@@ -223,6 +287,9 @@ pub struct Project {
     /// The camera's live modifiers.
     #[serde(default)]
     pub camera_modifiers: Vec<crate::modifiers::Modifier>,
+    /// Where the song is from the project's folder (with "/"); see `ProjModel::rel_path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_rel: Option<String>,
 }
 
 /// The render save location as stored in a project: relative (with "/") when it's inside
@@ -272,6 +339,9 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         Loaded(usize),
         Missing(usize),
     }
+    // relative paths are worked out from the project's folder (none for an untitled backup)
+    let abs_file = project_file.map(|f| std::path::absolute(f).unwrap_or_else(|_| f.to_path_buf()));
+    let project_dir = abs_file.as_deref().and_then(|f| f.parent()).filter(|d| d.is_absolute());
     let mut order: Vec<Slot> = (0..scene.models.len()).map(Slot::Loaded).collect();
     let mut missing: Vec<usize> = (0..scene.missing_models.len()).collect();
     missing.sort_by_key(|&k| scene.missing_models[k].slot);
@@ -316,6 +386,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             modifiers: m.layer_motion(0).modifiers.clone(),
             layers: if m.layered() { (0..m.layers.len()).map(|i| ProjLayer::of(m, i)).collect() } else { Vec::new() },
             active_layer: m.active_layer,
+            rel_path: m.data.path.as_ref().and_then(|p| relative_path(project_dir?, p)),
         })
         .collect();
     let mut models: Vec<serde_json::Value> = Vec::with_capacity(order.len());
@@ -337,16 +408,20 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
                     if obj.get("group").is_some_and(|g| !g.is_null()) || mm.group.is_some() {
                         obj.insert("group".into(), mm.group.and_then(|g| scene.group_index(g)).map(|i| serde_json::json!(i)).unwrap_or(serde_json::Value::Null));
                     }
+                    let old = obj.get("rel_path").and_then(|v| v.as_str()).map(str::to_string);
+                    if let Some(r) = missing_rel(old.as_deref(), mm.path.as_deref(), mm.base.as_deref(), project_dir) {
+                        obj.insert("rel_path".into(), serde_json::json!(r));
+                    }
                 }
                 models.push(e);
             }
         }
     }
     // a song whose file is missing is written back as it was saved
-    let audio = match (&scene.audio, &scene.missing_audio) {
-        (Some(a), _) => Some((a.path.clone(), a.offset_frames, a.volume, a.muted)),
-        (None, Some(m)) => Some((m.path.clone(), m.offset, m.volume, m.muted)),
-        (None, None) => None,
+    let (audio, audio_rel) = match (&scene.audio, &scene.missing_audio) {
+        (Some(a), _) => (Some((a.path.clone(), a.offset_frames, a.volume, a.muted)), project_dir.and_then(|d| relative_path(d, &a.path))),
+        (None, Some(m)) => (Some((m.path.clone(), m.offset, m.volume, m.muted)), missing_rel(m.rel.as_deref(), Some(&m.path), m.base.as_deref(), project_dir).or_else(|| m.rel.clone())),
+        (None, None) => (None, None),
     };
     let mut p = Project {
         format: "hanabi-project".into(),
@@ -380,6 +455,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         physics_substeps: Some(scene.stage.physics_substeps),
         camera_follows_motion: Some(scene.camera_follows_motion),
         camera_modifiers: scene.camera_motion.modifiers.clone(),
+        audio_rel,
     };
     if scene.missing_models.is_empty() {
         // nothing missing: written exactly as before
@@ -389,6 +465,21 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
     let mut v = serde_json::to_value(&p).map_err(|e| e.to_string())?;
     v["models"] = serde_json::Value::Array(models);
     serde_json::to_string(&v).map_err(|e| e.to_string())
+}
+
+/// The relative path to save for a missing file: unchanged when the project is saved where it
+/// was opened from; otherwise worked out again from where the file was expected (its old
+/// relative place, else its saved path). None: leave what was saved.
+fn missing_rel(old: Option<&str>, path: Option<&std::path::Path>, base: Option<&std::path::Path>, project_dir: Option<&std::path::Path>) -> Option<String> {
+    let dir = project_dir?;
+    if old.is_some() && base == Some(dir) {
+        return None;
+    }
+    let expected = match (old, base) {
+        (Some(r), Some(b)) => join_relative(b, r),
+        _ => path?.to_path_buf(),
+    };
+    relative_path(dir, &expected)
 }
 
 /// A small fingerprint of everything except keyframes, for the unsaved-changes dot.
@@ -494,7 +585,8 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     let p = load(text)?;
     let raw: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not a valid project: {e}"))?;
     let raw_models = raw.get("models").and_then(|m| m.as_array()).cloned().unwrap_or_default();
-    let _ = file;
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+    let dir = file.parent().filter(|d| d.is_absolute());
     let mut scene = Scene::new();
     let mut problems = Vec::new();
     // each saved model: loaded (scene index) or a placeholder (its id)
@@ -504,7 +596,10 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
         let loaded = if pm.demo {
             Ok(scene.add_model(crate::demo::mannequin()))
         } else if let Some(path) = &pm.path {
-            scene.load_path(path).map(|_| scene.models.len() - 1)
+            match locate_file(path, pm.rel_path.as_deref(), dir) {
+                Some(found) => scene.load_path(&found).map(|_| scene.models.len() - 1),
+                None => Err("file not found".to_string()),
+            }
         } else {
             Err("no file saved for it".to_string())
         };
@@ -527,6 +622,7 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
                     attach_to: None,
                     group: None,
                     reason: e,
+                    base: dir.map(|d| d.to_path_buf()),
                 });
                 targets.push(AttachTarget::Missing(id));
             }
@@ -602,7 +698,8 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     scene.bpm = if p.bpm.is_finite() { p.bpm.clamp(0.0, 400.0) } else { 0.0 };
     scene.beat_offset = if p.beat_offset.is_finite() { p.beat_offset } else { 0.0 };
     if let Some((a, off)) = &p.audio {
-        match scene.load_path(a) {
+        let found = locate_file(a, p.audio_rel.as_deref(), dir).ok_or_else(|| "file not found".to_string());
+        match found.and_then(|f| scene.load_path(&f)) {
             Ok(_) => {
                 if let Some(t) = scene.audio.as_mut() {
                     t.offset_frames = *off;
@@ -613,7 +710,7 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
             Err(e) => {
                 let name = a.file_name().map(|n| crate::findfile::display_name(n)).unwrap_or_else(|| "the song".into());
                 problems.push(format!("{name}: {e}"));
-                scene.missing_audio = Some(MissingAudio { path: a.clone(), offset: *off, volume: p.audio_volume, muted: p.audio_muted });
+                scene.missing_audio = Some(MissingAudio { path: a.clone(), offset: *off, volume: p.audio_volume, muted: p.audio_muted, rel: p.audio_rel.clone(), base: dir.map(|d| d.to_path_buf()) });
             }
         }
     }
@@ -945,6 +1042,116 @@ mod tests {
 
     fn entry(text: &str, i: usize) -> serde_json::Value {
         serde_json::from_str::<serde_json::Value>(text).unwrap()["models"][i].clone()
+    }
+
+    fn open_file(file: &std::path::Path) -> (Scene, Project, Vec<String>) {
+        open_scene(&std::fs::read_to_string(file).unwrap(), file).unwrap()
+    }
+
+    fn save_to(scene: &Scene, file: &std::path::Path) -> String {
+        let look = busy_look();
+        let text = save(scene, &look.0, &look.1, &look.2, Some(file)).unwrap();
+        std::fs::write(file, &text).unwrap();
+        text
+    }
+
+    // If this fails, relative paths are worked out wrongly, and a moved project can't find
+    // the files next to it.
+    #[cfg(unix)]
+    #[test]
+    fn relative_paths_are_worked_out_from_the_project_folder() {
+        use std::path::Path;
+        assert_eq!(relative_path(Path::new("/m/dance/proj"), Path::new("/m/dance/models/a.pmx")).as_deref(), Some("../models/a.pmx"));
+        assert_eq!(relative_path(Path::new("/m/dance"), Path::new("/m/dance/models/a.pmx")).as_deref(), Some("models/a.pmx"));
+        assert_eq!(relative_path(Path::new("/m/dance"), Path::new("/x/a.pmx")), None, "only the root in common: no relative path");
+        assert_eq!(join_relative(Path::new("/n/dance/proj"), "../models/a.pmx"), Path::new("/n/dance/models/a.pmx"));
+    }
+
+    // If this fails, moving a project folder together with its models and song (another drive,
+    // another computer) makes them show as missing: their place relative to the project must be
+    // saved, and tried first when it opens.
+    #[test]
+    fn project_moved_together_with_its_files_opens_with_nothing_missing() {
+        let dir = media_folder("moved");
+        let (scene, _, problems) = open_file(&media_project(&dir));
+        assert!(problems.is_empty(), "{problems:?}");
+        // saved in its own folder next to the models: only the relative path can find them
+        std::fs::create_dir_all(dir.join("proj")).unwrap();
+        let text = save_to(&scene, &dir.join("proj/dance.hproj"));
+        assert_eq!(entry(&text, 0)["rel_path"], "../models/a.pmx");
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["audio_rel"], "../song.wav");
+        let moved = dir.with_file_name(format!("{}-new-place", dir.file_name().unwrap().to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&moved);
+        std::fs::rename(&dir, &moved).unwrap();
+        let (scene, _, problems) = open_file(&moved.join("proj/dance.hproj"));
+        assert!(problems.is_empty() && scene.missing_models.is_empty() && scene.missing_audio.is_none(), "{problems:?}");
+        assert_eq!(scene.models.len(), 3);
+        assert!(scene.models.iter().all(|m| m.data.path.as_ref().unwrap().starts_with(&moved)));
+        assert_eq!(scene.models[0].motion.key_count(), 3, "the keys came along");
+        assert!(scene.models[2].attach.is_some(), "the prop is still attached");
+        let a = scene.audio.as_ref().expect("the song was found");
+        assert_eq!((a.offset_frames, a.volume, a.muted), (12, 0.7, true));
+        let _ = std::fs::remove_dir_all(&moved);
+    }
+
+    // If this fails, projects saved before relative paths existed stop opening, or don't
+    // start saving relative paths.
+    #[test]
+    fn old_project_with_only_full_paths_opens_and_a_new_save_adds_relative_paths() {
+        let dir = media_folder("oldpaths");
+        let file = media_project(&dir);
+        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("audio_rel");
+        for m in v["models"].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("rel_path");
+        }
+        std::fs::write(&file, v.to_string()).unwrap();
+        let (scene, _, problems) = open_file(&file);
+        assert!(problems.is_empty() && scene.models.len() == 3 && scene.audio.is_some(), "{problems:?}");
+        let text = save_to(&scene, &file);
+        assert_eq!(entry(&text, 1)["rel_path"], "models/b.pmx");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap()["audio_rel"], "song.wav");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, a file moved to another sub-folder of the project isn't found by its name,
+    // or a name that matches several files picks one at random (it must ask instead).
+    #[test]
+    fn file_moved_inside_the_project_folder_is_found_by_name_only_when_one_matches() {
+        let dir = media_folder("byname");
+        let file = media_project(&dir);
+        std::fs::create_dir_all(dir.join("deep/er")).unwrap();
+        std::fs::rename(dir.join("models/b.pmx"), dir.join("deep/er/b.pmx")).unwrap();
+        // two copies of c: which one is meant can't be told
+        std::fs::create_dir_all(dir.join("one")).unwrap();
+        std::fs::create_dir_all(dir.join("two")).unwrap();
+        std::fs::copy(dir.join("models/c.pmx"), dir.join("one/c.pmx")).unwrap();
+        std::fs::rename(dir.join("models/c.pmx"), dir.join("two/c.pmx")).unwrap();
+        let (scene, _, _) = open_file(&file);
+        assert_eq!(scene.models.len(), 2, "a and b loaded");
+        assert!(scene.models.iter().any(|m| m.data.path.as_deref() == Some(&dir.join("deep/er/b.pmx"))));
+        assert_eq!(scene.missing_models.len(), 1);
+        assert!(scene.missing_models[0].path.as_ref().unwrap().ends_with("c.pmx"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, saving a project somewhere else while a file is missing leaves that file's
+    // relative path pointing from the old folder (or changes more than that path).
+    #[test]
+    fn missing_file_gets_a_new_relative_path_when_saved_elsewhere() {
+        let dir = media_folder("saveas");
+        let file = media_project(&dir);
+        let before = entry(&std::fs::read_to_string(&file).unwrap(), 1);
+        std::fs::remove_file(dir.join("models/b.pmx")).unwrap();
+        let (scene, _, _) = open_file(&file);
+        std::fs::create_dir_all(dir.join("proj")).unwrap();
+        let text = save_to(&scene, &dir.join("proj/dance.hproj"));
+        let mut after = entry(&text, 1);
+        assert_eq!(after["rel_path"], "../models/b.pmx");
+        after["rel_path"] = before["rel_path"].clone();
+        assert_eq!(after, before, "nothing else changed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // If this fails, opening a project whose model file is missing and saving it loses that
