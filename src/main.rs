@@ -51,6 +51,7 @@ mod selftest_layers;
 mod selftest_hands;
 mod selftest_meshpick;
 mod selftest_playback;
+mod selftest_view;
 mod selftest_physparts;
 mod skeleton;
 mod tools;

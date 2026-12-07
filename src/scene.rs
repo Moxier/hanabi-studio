@@ -58,6 +58,9 @@ pub struct ModelInstance {
     last_weights: Vec<f32>,
     /// Bones moved by physics (hidden from bone overlays unless asked for).
     pub physics_bones: Vec<bool>,
+    /// How much of the mesh each bone moves (bone, share), for following "the model" in the
+    /// view; physics bones and bones that move nothing are left out. See viewpreset::body_weights.
+    pub body_weights: Vec<(usize, f32)>,
     /// Physics is paused while the model is hidden and settles again when it reappears.
     physics_paused: bool,
     /// The model's own rigid bodies and joints (from its file), before any tweaks.
@@ -134,6 +137,7 @@ impl ModelInstance {
             world: Mat4::IDENTITY,
             last_weights: vec![-1.0; nm],
             physics_bones: physics_bone_flags(&data),
+            body_weights: crate::viewpreset::body_weights(&data, &physics_bone_flags(&data)),
             phys_base: Arc::new((data.rigid_bodies.clone(), data.joints.clone())),
             phys_tweaks: Default::default(),
             file_key: None,
@@ -169,6 +173,7 @@ impl ModelInstance {
             p.reset(&self.skel);
         }
         self.physics_bones = physics_bone_flags(&self.data);
+        self.body_weights = crate::viewpreset::body_weights(&self.data, &self.physics_bones);
         self.physics_paused = true;
     }
 

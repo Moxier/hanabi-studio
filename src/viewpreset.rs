@@ -119,10 +119,54 @@ pub fn orbit_pitch(x: f32, delta: f32, limit: bool) -> f32 {
     }
 }
 
-/// The model's "master" bone the view follows with "model": 全ての親 when the model has it,
-/// else センター, else the first bone with no parent.
-pub fn master_bone(d: &crate::model::ModelData) -> Option<usize> {
-    d.bone_index("全ての親").or_else(|| d.bone_index("センター")).or_else(|| d.bones.iter().position(|b| b.parent < 0))
+/// For following "the model": each bone's share of the mesh it moves (from the vertices' skin
+/// weights), so the followed point is the average of the bones weighted by how much body they
+/// carry. Bones moved by physics (hair, skirt…) are left out so the view doesn't shake with
+/// them, and bones that move no vertices (IK targets, helpers) count for nothing. The shares
+/// add up to 1; empty when no bone qualifies.
+pub fn body_weights(d: &crate::model::ModelData, physics: &[bool]) -> Vec<(usize, f32)> {
+    let mut w = vec![0.0f64; d.bones.len()];
+    for v in &d.vertices {
+        for k in 0..4 {
+            let b = v.bones[k];
+            if b >= 0 && (b as usize) < w.len() && v.weights[k] > 0.0 {
+                w[b as usize] += v.weights[k] as f64;
+            }
+        }
+    }
+    for (i, x) in w.iter_mut().enumerate() {
+        if physics.get(i).copied().unwrap_or(false) {
+            *x = 0.0;
+        }
+    }
+    let total: f64 = w.iter().sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    w.iter().enumerate().filter(|(_, x)| **x > 0.0).map(|(i, x)| (i, (*x / total) as f32)).collect()
+}
+
+/// The head and the two ankles, by the standard names (頭, 左足首, 右足首, or the demo's
+/// head, ankle_L, ankle_R).
+fn head_and_ankles(d: &crate::model::ModelData) -> Option<(usize, usize, usize)> {
+    [("頭", "左足首", "右足首"), ("head", "ankle_L", "ankle_R")].iter().find_map(|(h, l, r)| Some((d.bone_index(h)?, d.bone_index(l)?, d.bone_index(r)?)))
+}
+
+/// Where "the model" is: halfway between its head and its ankles, which is around the hips
+/// and doesn't move with the arms, hair, skirt or props. A model without those standard bones
+/// uses its bones averaged by `body_weights`, and one without any of that its first bone with
+/// no parent.
+pub fn model_point(m: &crate::scene::ModelInstance) -> Option<Vec3> {
+    let pos = |b: usize| m.bone_world(b).w_axis.truncate();
+    let p = if let Some((h, l, r)) = head_and_ankles(&m.data) {
+        (pos(h) + (pos(l) + pos(r)) * 0.5) * 0.5
+    } else if m.body_weights.is_empty() {
+        let root = m.data.bones.iter().position(|b| b.parent < 0)?;
+        m.bone_world(root).w_axis.truncate()
+    } else {
+        m.body_weights.iter().fold(Vec3::ZERO, |acc, &(b, w)| acc + m.bone_world(b).w_axis.truncate() * w)
+    };
+    p.is_finite().then_some(p)
 }
 
 /// What the view follows: a model, or one bone of a model (by the model's id, so a deleted and
@@ -148,16 +192,15 @@ pub struct FollowAnchor {
 pub fn follow_point(scene: &Scene, model: Option<usize>, bone: Option<usize>, follow_model: bool, follow_bone: bool) -> Option<(FollowWhat, Vec3)> {
     let m = scene.models.get(model?)?;
     let nb = m.data.bones.len();
-    let (what, b) = if follow_bone {
+    if follow_bone {
         let b = bone.filter(|&b| b < nb)?;
-        (FollowWhat::Bone(m.id, b), b)
+        let p = m.bone_world(b).w_axis.truncate();
+        p.is_finite().then_some((FollowWhat::Bone(m.id, b), p))
     } else if follow_model {
-        (FollowWhat::Model(m.id), master_bone(&m.data)?)
+        Some((FollowWhat::Model(m.id), model_point(m)?))
     } else {
-        return None;
-    };
-    let p = m.bone_world(b).w_axis.truncate();
-    p.is_finite().then_some((what, p))
+        None
+    }
 }
 
 /// One follow step. The view's target moves by how far the followed point moved since the
@@ -551,15 +594,42 @@ mod tests {
         scene
     }
 
-    // If this fails, "model" follow picks a strange bone: it must be 全ての親, else センター,
-    // else the first bone with no parent.
+    // If this fails, "model" follow sits somewhere odd (the feet, the head, the world's
+    // centre) instead of around the body's middle (halfway between head and ankles).
     #[test]
-    fn master_bone_is_the_parent_of_all_then_centre_then_the_root() {
-        let mut d = crate::demo::mannequin();
-        let root = d.bones.iter().position(|b| b.parent < 0).unwrap();
-        assert_eq!(master_bone(&d), d.bone_index("センター").or(Some(root)));
-        d.bones[1].name = "全ての親".into();
-        assert_eq!(master_bone(&d), Some(1));
+    fn model_follow_point_is_near_the_body_centre() {
+        let mut scene = dancer();
+        scene.set_frame(0.0);
+        scene.evaluate();
+        let m = &scene.models[0];
+        let p = model_point(m).unwrap();
+        let ys: Vec<f32> = (0..m.data.bones.len()).map(|b| m.bone_world(b).w_axis.y).collect();
+        let (lo, hi) = (ys.iter().cloned().fold(f32::MAX, f32::min), ys.iter().cloned().fold(f32::MIN, f32::max));
+        let h = (p.y - lo) / (hi - lo);
+        assert!((0.25..=0.75).contains(&h), "at {:.0}% of the height (feet 0 %, head 100 %)", h * 100.0);
+        let total: f32 = m.body_weights.iter().map(|w| w.1).sum();
+        assert!((total - 1.0).abs() < 1e-4);
+    }
+
+    // If this fails, "model" follow shakes with the hair and skirt: only physics bones moving
+    // must not move the point.
+    #[test]
+    fn model_follow_point_ignores_physics_bones() {
+        let mut scene = dancer();
+        scene.set_frame(10.0);
+        scene.evaluate();
+        let before = model_point(&scene.models[0]).unwrap();
+        let m = &mut scene.models[0];
+        let phys: Vec<usize> = (0..m.data.bones.len()).filter(|&i| m.physics_bones[i]).collect();
+        assert!(!phys.is_empty(), "the mannequin has physics bones");
+        assert!(m.body_weights.iter().all(|(b, _)| !m.physics_bones[*b]), "they carry no weight");
+        let d = m.data.clone();
+        for &b in &phys {
+            m.skel.states[b].anim_rot = glam::Quat::from_rotation_z(1.2);
+        }
+        m.skel.update(&d, false);
+        m.skel.update(&d, true);
+        assert!(model_point(&scene.models[0]).unwrap().distance(before) < 1e-4, "the point stays");
     }
 
     /// The wrist bone of the demo mannequin.
@@ -703,5 +773,38 @@ mod tests {
         let e = set_view_cmd(&mut Scene::new(), &mut flags, &serde_json::json!({"follow_model": true, "follow_bone": true})).unwrap_err();
         assert!(e.contains("not both"), "{e}");
         assert_eq!(flags, ViewFlags::default(), "nothing changed");
+    }
+
+    // If this fails, "model" follow moves when only the arms move (raising the arms must not
+    // move the view).
+    #[test]
+    fn model_follow_point_ignores_the_arms() {
+        let mut scene = dancer();
+        scene.set_frame(0.0);
+        scene.evaluate();
+        let before = model_point(&scene.models[0]).unwrap();
+        let m = &mut scene.models[0];
+        let arms: Vec<usize> = (0..m.data.bones.len()).filter(|&i| m.data.bones[i].name.starts_with("arm") || m.data.bones[i].name.starts_with("shoulder")).collect();
+        assert!(!arms.is_empty());
+        let d = m.data.clone();
+        for &b in &arms {
+            m.skel.states[b].anim_rot = glam::Quat::from_rotation_z(1.4);
+        }
+        m.skel.update(&d, false);
+        m.skel.update(&d, true);
+        assert!(model_point(&scene.models[0]).unwrap().distance(before) < 1e-4);
+    }
+
+    // If this fails, a model without the standard head / ankle bones has no "model" follow
+    // point (it must fall back to its bones averaged by how much body they move).
+    #[test]
+    fn model_follow_point_without_standard_names_still_works() {
+        let mut d = crate::demo::mannequin();
+        for b in &mut d.bones {
+            b.name = format!("x{}", b.name);
+        }
+        let m = crate::scene::ModelInstance::new(1, d);
+        let p = model_point(&m).expect("a point");
+        assert!(p.is_finite());
     }
 }
