@@ -478,19 +478,17 @@ pub struct App {
     pub last_fold_rect: egui::Rect,
     /// The message to show once a physics change has been applied (instead of the general one).
     pub phys_note: Option<String>,
-    /// View panel "track": while a model is selected, the view follows the camera keys (off:
+    /// Track (the bar above the view, or C): while a model is selected, the view follows the camera keys (off:
     /// the view is free, like MMD). Kept in ui-state.json, never in the project.
     pub track: bool,
     /// The free view while a video renders from the camera motion (put back when it ends).
     pub render_view_backup: Option<(crate::scene::CameraState, bool)>,
-    /// View panel: the view's target follows the selected model's master bone / the bone
+    /// Follow model / follow bone (the bar above the view): the view's target follows the selected model's master bone / the bone
     /// selected last (view settings, for this session only).
     pub follow_model: bool,
     pub follow_bone: bool,
     /// What the view followed and where it was last frame (follow keeps the person's offset).
     pub follow_anchor: crate::viewpreset::FollowAnchor,
-    /// The view panel in the viewport is unfolded.
-    pub view_panel_open: bool,
     /// A press on the navigation gizmo: where it started and the furthest it moved.
     pub nav_press: Option<(egui::Pos2, f32)>,
     /// The mouse is over the navigation gizmo (the view doesn't pick under it).
@@ -750,7 +748,6 @@ impl App {
             follow_model: false,
             follow_bone: false,
             follow_anchor: Default::default(),
-            view_panel_open: true,
             missing: Default::default(),
             nav_press: None,
             nav_hovered: false,
@@ -1166,7 +1163,7 @@ impl App {
             tl_curves: self.tl.curves,
             tl_curve_ch: self.tl.curve_ch,
             track: self.track,
-            view_panel_open: self.view_panel_open,
+            view_panel_open: true,
             fx_simple: self.fx_simple,
             fx_tab: match self.fx_tab {
                 FxTab::Lights => 0,
@@ -1219,7 +1216,6 @@ impl App {
         self.tl.curves = u.tl_curves;
         self.tl.curve_ch = u.tl_curve_ch;
         self.track = u.track;
-        self.view_panel_open = u.view_panel_open;
         self.fx_simple = u.fx_simple;
         self.fx_tab = match u.fx_tab {
             1 => FxTab::Materials,
@@ -1697,7 +1693,7 @@ impl App {
         !self.home && self.ws == Workspace::Animation && self.anim_model().is_some() && !self.sel_camera && !self.sel_audio
     }
 
-    /// The view panel's track (and C): while a model is selected, the view follows the camera
+    /// Track (the bar above the view, and C): while a model is selected, the view follows the camera
     /// keys (on) or stays free (off, like MMD).
     pub fn toggle_track(&mut self) {
         if !self.track_applies() {
@@ -2770,6 +2766,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("1 / 2 / 3", "View from the front / back / top"),
     ("4 / 5 / 6", "View from the model's left / right side / from below"),
     ("0", "View from the animation camera at this frame"),
+    ("Gizmo (bottom left of the view)", "Click a side to look from it, drag to orbit · style and size in Preferences → Viewport"),
     ("C", "Track: while a model is selected, the view follows the camera keys (on / off)"),
     ("Alt+P", "Reset physics to the animation pose"),
     ("Q", "Selection method: bones / mesh / both (click the model's surface to pick its bone)"),

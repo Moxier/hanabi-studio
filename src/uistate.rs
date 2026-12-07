@@ -51,9 +51,9 @@ pub struct UiState {
     pub tl_hidden_groups: Vec<String>,
     pub tl_curves: bool,
     pub tl_curve_ch: [bool; 6],
-    /// View panel: track (the view follows the camera keys while a model is selected).
+    /// Track (the view follows the camera keys while a model is selected).
     pub track: bool,
-    /// The view panel in the viewport is open (missing in older files: open).
+    /// The old View panel was open (the panel is gone; kept so older files read the same).
     pub view_panel_open: bool,
     // Effects page
     pub fx_simple: bool,

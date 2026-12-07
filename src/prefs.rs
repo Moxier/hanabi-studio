@@ -52,9 +52,9 @@ impl NavGizmo {
     }
     pub fn tip(self) -> &'static str {
         match self {
-            NavGizmo::ViewNames => "A ball with frt · bck · lft · rgt · top · btm ends; the View panel keeps camera, track, model and bone",
-            NavGizmo::Axes => "A ball with X · Y · Z ends (solid = + side); the View panel keeps all its buttons",
-            NavGizmo::Cube => "A cube: click a face, an edge or a corner (26 directions); the View panel keeps all its buttons",
+            NavGizmo::ViewNames => "A ball with MMD's view names: frt · bck · lft · rgt · top · btm",
+            NavGizmo::Axes => "A ball with X · Y · Z ends (solid = + side)",
+            NavGizmo::Cube => "A cube: click a face, an edge or a corner (26 directions)",
         }
     }
 }

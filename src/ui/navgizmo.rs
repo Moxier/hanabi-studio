@@ -331,12 +331,29 @@ pub fn pan(scene: &mut Scene, d: Vec2, h: f32, speed: f32) {
     }
 }
 
-/// Where the gizmo goes in the view: top right, under the frame buttons and the "camera moved"
-/// line (its place is kept even when they aren't shown, so it never jumps). Always drawn.
-pub fn gizmo_rect(style: NavGizmo, view: Rect) -> Rect {
+/// Where things sit in the view's corners (top left: the frame number, drawn by the view).
+pub struct Corners {
+    /// Bottom left: the navigation gizmo (always drawn, at a fixed place).
+    pub gizmo: Rect,
+    /// Bottom right: the frame-mode buttons (full view / show render area / render area only).
+    pub frame_mode: Rect,
+    /// Where "Output W×H" ends: just left of the frame-mode buttons, on their line.
+    pub output_at: Pos2,
+    /// Top right: where the "camera moved (not keyed)" line starts.
+    pub note_top: f32,
+}
+
+pub fn corners(view: Rect, style: NavGizmo) -> Corners {
+    use crate::ui::icons::BUTTON;
     let s = size(style);
-    let top = view.top() + 6.0 + crate::ui::icons::BUTTON + 6.0 + 22.0;
-    Rect::from_min_size(pos2(view.right() - 8.0 - s.x, top), s)
+    let w = BUTTON * 3.0 + 4.0;
+    let frame_mode = Rect::from_min_size(pos2(view.right() - 8.0 - w, view.bottom() - 6.0 - BUTTON), vec2(w, BUTTON));
+    Corners {
+        gizmo: Rect::from_min_size(pos2(view.left() + 8.0, view.bottom() - 8.0 - s.y), s),
+        frame_mode,
+        output_at: pos2(frame_mode.left() - 8.0, frame_mode.center().y),
+        note_top: view.top() + 6.0,
+    }
 }
 
 /// What's under the point `p`: the nearest end whose shape holds it, or the cube's face, edge
@@ -563,7 +580,7 @@ impl App {
     pub fn nav_gizmo(&mut self, ui: &mut egui::Ui, view: Rect, view_h: f32) {
         use egui::PointerButton as B;
         let style = self.prefs.nav_gizmo;
-        let center = center_in(style, gizmo_rect(style, view));
+        let center = center_in(style, corners(view, style).gizmo);
         let ptr = ui.input(|i| i.pointer.hover_pos());
         let base = ui.make_persistent_id("nav_gizmo");
         let areas = click_areas(&self.scene.camera, style, center);
@@ -944,18 +961,57 @@ mod tests {
         assert_eq!(zoomed(-1.0, 1e6, 1.0, false), -0.5, "never through the target");
     }
 
-    // If this fails, the gizmo disappears or moves in a small view: it always keeps its size and
-    // its place at the top right.
+
+    // If this fails, the gizmo moves, disappears in a small view, or covers the frame-mode
+    // buttons or the "Output W×H" line: the gizmo has the bottom left, the frame-mode buttons
+    // the bottom right with "Output" just left of them, the "camera moved" line the top right.
     #[test]
-    fn gizmo_is_always_there_at_the_same_place() {
+    fn viewport_corners_hold_the_gizmo_and_the_moved_controls() {
         for style in [NavGizmo::ViewNames, NavGizmo::Axes, NavGizmo::Cube] {
             for view in [Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0)), Rect::from_min_size(pos2(10.0, 20.0), vec2(160.0, 90.0))] {
-                let r = gizmo_rect(style, view);
-                assert_eq!(r.size(), size(style));
-                assert_eq!(r.right(), view.right() - 8.0);
-                assert_eq!(r.top(), view.top() + 6.0 + crate::ui::icons::BUTTON + 6.0 + 22.0);
+                let k = corners(view, style);
+                assert_eq!(k.gizmo.size(), size(style), "always its full size");
+                assert_eq!((k.gizmo.left(), k.gizmo.bottom()), (view.left() + 8.0, view.bottom() - 8.0), "bottom left");
+                assert_eq!((k.frame_mode.right(), k.frame_mode.bottom()), (view.right() - 8.0, view.bottom() - 6.0), "bottom right");
+                assert!(k.output_at.x <= k.frame_mode.left() && (k.output_at.y - k.frame_mode.center().y).abs() < 0.01);
+                assert_eq!(k.note_top, view.top() + 6.0);
             }
+            // in a normal view nothing overlaps, and "Output 3840×2160" fits between them
+            let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
+            let k = corners(view, style);
+            assert!(!k.gizmo.intersects(k.frame_mode));
+            assert!(k.output_at.x - 120.0 > k.gizmo.right(), "{style:?}: Output would run into the gizmo");
         }
+    }
+
+    // If this fails, a view control went missing from the bar above the view, or its tooltip
+    // lost its name or shortcut.
+    #[test]
+    fn view_controls_are_on_the_bar_above_the_view() {
+        use crate::viewpreset::ViewBarItem as V;
+        assert_eq!(V::ALL, [V::Camera, V::FollowModel, V::FollowBone, V::Track]);
+        assert!(V::Camera.tip().starts_with("Go to camera · 0"));
+        assert!(V::FollowModel.tip().starts_with("Follow model"));
+        assert!(V::FollowBone.tip().starts_with("Follow bone"));
+        assert!(V::Track.tip().starts_with("Track · C"));
+        // the shortcuts list still has the view keys and the gizmo
+        let keys: Vec<&str> = crate::app::SHORTCUTS.iter().map(|(k, _)| *k).collect();
+        for k in ["1 / 2 / 3", "4 / 5 / 6", "0", "C"] {
+            assert!(keys.contains(&k), "{k}");
+        }
+        assert!(keys.iter().any(|k| k.starts_with("Gizmo")));
+    }
+
+    // If this fails, the old View panel or the old little X/Y/Z axis indicator came back: the
+    // gizmo replaces both (only one direction indicator in the view).
+    #[test]
+    fn view_panel_and_old_axis_indicator_are_gone() {
+        let viewport = include_str!("viewport.rs");
+        let presets = include_str!("../viewpreset.rs");
+        assert!(!presets.contains(concat!("fn view_", "panel(")), "the View panel is drawn again");
+        assert!(!viewport.contains(concat!("self.view_", "panel(")));
+        assert!(!viewport.contains(concat!("// axis ", "indicator")) && !viewport.contains(concat!("(Vec3::X, theme::AXIS_X, ", "\"X\")")), "the old axis indicator is drawn again");
+        assert_eq!(viewport.matches("self.nav_gizmo(").count(), 1, "one gizmo");
     }
 
     // If this fails, a press that moved (a drag) can still pick a view when it's let go over an
@@ -966,20 +1022,11 @@ mod tests {
         assert!(!press_is_click(5.0) && !press_is_click(40.0));
     }
 
-    // If this fails, the Preferences choice doesn't reach the View panel: with the view-names
-    // ball its six direction buttons must leave the panel (they're on the ball), and new and
-    // existing users must start with that ball.
+    // If this fails, new or existing users don't start with the view-names ball.
     #[test]
-    fn view_names_ball_is_the_default_and_takes_the_six_buttons() {
+    fn view_names_ball_is_the_default() {
         assert_eq!(crate::prefs::Preferences::default().nav_gizmo, NavGizmo::ViewNames);
         let old: crate::prefs::Preferences = crate::prefs::lenient(serde_json::json!({ "orbit_speed": 1.5 }));
         assert_eq!(old.nav_gizmo, NavGizmo::ViewNames, "preferences saved before the gizmo existed");
-        let rows: Vec<&str> = crate::viewpreset::panel_rows(NavGizmo::ViewNames).concat();
-        assert_eq!(rows, ["camera", "track"]);
-        // the other styles keep all the buttons
-        for style in [NavGizmo::Axes, NavGizmo::Cube] {
-            let rows = crate::viewpreset::panel_rows(style).concat();
-            assert!(["front", "back", "top", "left", "right", "btm", "camera", "track"].iter().all(|b| rows.contains(b)), "{style:?}");
-        }
     }
 }

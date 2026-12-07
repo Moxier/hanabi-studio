@@ -229,22 +229,23 @@ impl App {
             // title-safe guide (90%)
             painter.rect_stroke(frame_rect.shrink2(frame_rect.size() * 0.05), 0.0, Stroke::new(1.0, Color32::from_white_alpha(35)), egui::StrokeKind::Inside);
         }
+        let corners = crate::ui::navgizmo::corners(full_rect, self.prefs.nav_gizmo);
         if mode != crate::app::FrameMode::Full {
-            painter.text(
-                frame_rect.left_bottom() + vec2(6.0, -6.0),
-                egui::Align2::LEFT_BOTTOM,
+            // bottom right, beside the frame-mode buttons (the gizmo has the bottom left)
+            ui.painter_at(full_rect).text(
+                corners.output_at,
+                egui::Align2::RIGHT_CENTER,
                 format!("Output {}×{}", self.render_settings.width, self.render_settings.height),
                 egui::FontId::proportional(11.0),
                 Color32::from_white_alpha(170),
             );
         }
         if !in_render_ws {
-            // one segmented control of three icons, top right
+            // one segmented control of three icons, bottom right
             use crate::app::FrameMode;
             use crate::ui::icons;
             let modes = [FrameMode::Full, FrameMode::Guide, FrameMode::Only];
-            let w = icons::BUTTON * 3.0 + 4.0;
-            let r = Rect::from_min_size(pos2(full_rect.right() - 8.0 - w, full_rect.top() + 6.0), vec2(w, icons::BUTTON));
+            let r = corners.frame_mode;
             ui.painter().rect_filled(r, theme::RADIUS, Color32::from_black_alpha(150));
             let cur = modes.iter().position(|m| *m == self.frame_mode).unwrap_or(0);
             let picked = ui
@@ -263,9 +264,7 @@ impl App {
             if let Some(i) = picked {
                 self.frame_mode = modes[i];
             }
-            // MMD-style View panel, bottom right
-            self.view_panel(ui, full_rect);
-            // navigation gizmo, top right
+            // navigation gizmo, bottom left
             self.nav_gizmo(ui, full_rect, rect.height());
         }
 
@@ -408,15 +407,6 @@ impl App {
                 }
             }
         }
-        // axis indicator
-        let o = rect.left_bottom() + vec2(36.0, -36.0);
-        let view = self.scene.camera.view();
-        for (axis, col, name) in [(Vec3::X, theme::AXIS_X, "X"), (Vec3::Y, theme::AXIS_Y, "Y"), (Vec3::Z, theme::AXIS_Z, "Z")] {
-            let v = view.transform_vector3(axis);
-            let end = o + vec2(v.x, -v.y) * 22.0;
-            painter.line_segment([o, end], Stroke::new(2.0, col));
-            painter.text(end, egui::Align2::CENTER_CENTER, name, egui::FontId::proportional(10.0), col);
-        }
         // HUD
         let hud = format!("Frame {:.0}", self.scene.frame);
         let hr = painter.text(rect.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(12.5), Color32::from_white_alpha(200));
@@ -430,11 +420,11 @@ impl App {
             painter.text(pos2(x + 6.0, hr.top()), egui::Align2::LEFT_TOP, "● unregistered pose — press Enter to key", egui::FontId::proportional(12.5), Color32::from_white_alpha(200));
         }
         if self.scene.camera_edited {
-            // measured and kept inside the view, under the frame-mode buttons (the picture may be
-            // clipped to the render area, so this uses the whole view)
+            // measured and kept inside the view, top right (the picture may be clipped to the
+            // render area, so this uses the whole view)
             let fp = ui.painter_at(full_rect);
             let g = fp.layout_no_wrap("camera moved (not keyed)".to_string(), egui::FontId::proportional(11.5), theme::KEY);
-            let top = full_rect.top() + 6.0 + crate::ui::icons::BUTTON + 6.0;
+            let top = corners.note_top;
             let x = (full_rect.right() - 10.0 - g.size().x).max(full_rect.left() + 10.0);
             let tr = Rect::from_min_size(pos2(x, top), g.size());
             fp.rect_filled(tr.expand2(vec2(5.0, 2.0)), theme::RADIUS, Color32::from_black_alpha(150));

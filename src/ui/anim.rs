@@ -276,7 +276,24 @@ impl App {
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), TOOLBAR_H));
         ui.painter().rect_filled(bar, 0.0, theme::BG1);
         ui.painter().line_segment([pos2(bar.left(), bar.bottom() - 0.5), pos2(bar.right(), bar.bottom() - 0.5)], Stroke::new(1.0, theme::BG3));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 5.0))), |ui| {
+        // the view's controls keep their room at the right end; the rest scrolls sideways
+        // (Shift + wheel) when the bar is too narrow, instead of running under them
+        let inner = bar.shrink2(vec2(8.0, 5.0));
+        let right_w = (crate::viewpreset::ViewBarItem::ALL.len() + 1) as f32 * (crate::ui::icons::BUTTON + 4.0);
+        let right = inner.with_min_x(inner.right() - right_w);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+            use crate::ui::icons;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if icons::icon_button(ui, icons::RESET_VIEW, "Reset view: target 0, 10, 0 · angle 0, 0, 0", false).clicked() {
+                self.scene.camera = crate::scene::CameraState::default();
+                self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
+            }
+            // the view's controls: go to camera, follow model / bone, track
+            self.view_bar(ui);
+        });
+        let left = inner.with_max_x(right.left() - 8.0);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+            egui::ScrollArea::horizontal().id_salt("viewport_toolbar").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 use crate::ui::icons;
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -353,31 +370,7 @@ impl App {
                 if !self.sel_camera && n > 1 {
                     ui.label(RichText::new(format!("{n} bones selected")).size(11.0).color(theme::KEY));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icons::icon_button(ui, icons::RESET_VIEW, "Reset view: target 0, 10, 0 · angle 0, 0, 0", false).clicked() {
-                        self.scene.camera = crate::scene::CameraState::default();
-                        self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
-                    }
-                    {
-                        // Track: with a model selected, the view follows the camera keys (on) or
-                        // stays free (off, like MMD); greyed with the camera or song selected
-                        let applies = self.track_applies();
-                        let on = self.track && applies;
-                        let live = on && !self.scene.camera_motion.camera.is_empty();
-                        let tip = if applies {
-                            "Track: the view follows the camera keys while a model is selected · C"
-                        } else {
-                            "Track works while a model is selected (with the camera selected, the view always follows its keys)"
-                        };
-                        let r = ui.add_enabled_ui(applies, |ui| icons::icon_button(ui, icons::CAMERA_FOLLOW, tip, on)).inner.on_disabled_hover_text(tip);
-                        if live {
-                            icons::paint(ui, icons::CAMERA_FOLLOW, r.rect, icons::ICON, theme::ACCENT);
-                        }
-                        if r.clicked() {
-                            self.toggle_track();
-                        }
-                    }
-                });
+            });
             });
         });
     }

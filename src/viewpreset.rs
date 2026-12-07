@@ -93,7 +93,7 @@ pub fn rot_for_side(d: Vec3) -> Vec3 {
     Vec3::new(-d.y.clamp(-1.0, 1.0).asin(), d.x.atan2(-d.z), 0.0)
 }
 
-/// The shortcut key of each view (as on the View panel's buttons).
+/// The shortcut key of each view (the number row, as in MMD).
 pub fn shortcut(p: ViewPreset) -> &'static str {
     match p {
         ViewPreset::Front => "1",
@@ -105,14 +105,35 @@ pub fn shortcut(p: ViewPreset) -> &'static str {
     }
 }
 
-/// The View panel's button rows for a gizmo style: the six directions leave it when the
-/// gizmo's ball has MMD's view names (they're on the ball then).
-pub fn panel_rows(style: crate::prefs::NavGizmo) -> Vec<Vec<&'static str>> {
-    match style {
-        crate::prefs::NavGizmo::ViewNames => vec![vec!["camera", "track"]],
-        _ => vec![vec!["front", "back", "top", "camera"], vec!["left", "right", "btm", "track"]],
+/// The view controls on the bar above the view, left to right.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ViewBarItem {
+    /// Go to the animation camera at the playhead.
+    Camera,
+    /// The view's centre follows the selected model.
+    FollowModel,
+    /// The view's centre follows the bone selected last.
+    FollowBone,
+    /// While a model is selected, the view follows the camera keys.
+    Track,
+}
+
+impl ViewBarItem {
+    pub const ALL: [ViewBarItem; 4] = [ViewBarItem::Camera, ViewBarItem::FollowModel, ViewBarItem::FollowBone, ViewBarItem::Track];
+
+    /// The tooltip: the full name, what it does, and the shortcut.
+    pub fn tip(self) -> &'static str {
+        match self {
+            ViewBarItem::Camera => "Go to camera · 0: the view goes to the animation camera at this frame",
+            ViewBarItem::FollowModel => "Follow model: the view's centre follows the selected model (one of model / bone at a time)",
+            ViewBarItem::FollowBone => "Follow bone: the view's centre follows the bone you selected last (one of model / bone at a time)",
+            ViewBarItem::Track => "Track · C: while a model is selected, the view follows the camera keys",
+        }
     }
 }
+
+/// Why follow model / follow bone are greyed.
+const FOLLOW_WHY: &str = "Works on the Animation page while the view isn't following the camera keys (track off, or no camera keys)";
 
 impl Scene {
     /// A view preset: like a mouse orbit, a camera that has keys is then "moved, not keyed"
@@ -339,113 +360,44 @@ pub fn set_view_cmd(scene: &mut Scene, flags: &mut ViewFlags, a: &serde_json::Va
 }
 
 impl crate::app::App {
-    /// The View panel in the bottom-right corner of the viewport, laid out like MMD's:
-    /// front · back · top · camera / left · right · btm · track / [ ] model [ ] bone. Its
-    /// header folds it away.
-    /// The View panel's size: four buttons wide (two with the view-names gizmo), a row of
-    /// buttons per row plus the model / bone row; just its header when folded.
-    pub fn view_panel_size(&self) -> egui::Vec2 {
-        let (bw, bh, gap) = (46.0, 19.0, 3.0);
-        let rows = panel_rows(self.prefs.nav_gizmo);
-        let cols = rows.iter().map(|r| r.len()).max().unwrap_or(2).max(2) as f32;
-        let w = (bw * cols + gap * (cols - 1.0) + 12.0).max(122.0);
-        let h = if self.view_panel_open { 16.0 + (bh + gap) * (rows.len() as f32 + 1.0) + 10.0 } else { 20.0 };
-        egui::vec2(w, h)
-    }
-
-    pub fn view_panel(&mut self, ui: &mut egui::Ui, view: egui::Rect) {
-        use crate::ui::theme;
-        use egui::{pos2, vec2, Color32, Rect, RichText};
-        let (bw, bh, gap) = (46.0, 19.0, 3.0);
-        let egui::Vec2 { x: w, y: h } = self.view_panel_size();
-        let r = Rect::from_min_size(pos2(view.right() - 8.0 - w, view.bottom() - 8.0 - h), vec2(w, h));
-        ui.painter().rect_filled(r, theme::RADIUS, Color32::from_black_alpha(150));
-        let applies = self.track_applies();
-        let mut act: Option<&str> = None;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 3.0))).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-            ui.spacing_mut().item_spacing = vec2(gap, gap);
-            let head = ui.horizontal(|ui| {
-                let chev = if self.view_panel_open { crate::ui::icons::CHEVRON_DOWN } else { crate::ui::icons::CHEVRON_RIGHT };
-                ui.add(crate::ui::icons::img(chev, 11.0, theme::TEXT_DIM));
-                ui.label(RichText::new("View").size(11.0).color(theme::TEXT_DIM));
-            });
-            let hr = ui.interact(head.response.rect.with_max_x(r.right() - 6.0), ui.make_persistent_id("view_panel_head"), egui::Sense::click());
-            if hr.on_hover_text(if self.view_panel_open { "Fold the View panel" } else { "Open the View panel: front, back, top, left, right, bottom, camera, track" }).clicked() {
-                act = Some("fold");
-            }
-            if !self.view_panel_open {
-                return;
-            }
-            let btn = |ui: &mut egui::Ui, label: &str, on: bool, enabled: bool, tip: &str| -> bool {
-                let text = RichText::new(label).size(11.0).color(if on { Color32::WHITE } else { Color32::from_gray(215) });
-                let b = egui::Button::new(text).fill(if on { theme::ACCENT.linear_multiply(0.45) } else { theme::BG3 }).corner_radius(4.0).min_size(vec2(bw, bh));
-                ui.add_enabled(enabled, b).on_hover_text(tip).on_disabled_hover_text(tip).clicked()
+    /// The view controls on the bar above the view (right side, next to Reset view): go to the
+    /// animation camera, follow the model, follow the bone (one at a time) and track. Drawn in
+    /// a right-to-left layout, so the last item comes first.
+    pub fn view_bar(&mut self, ui: &mut egui::Ui) {
+        use crate::ui::{icons, theme};
+        let mut act = None;
+        for item in ViewBarItem::ALL.into_iter().rev() {
+            let (icon, enabled, on, why) = match item {
+                ViewBarItem::Camera => (icons::CAMERA, !self.scene.camera_motion.camera.is_empty(), false, "There is no camera motion to go to yet · 0"),
+                ViewBarItem::FollowModel => (icons::MODEL, self.follow_available(), self.follow_model, FOLLOW_WHY),
+                ViewBarItem::FollowBone => (icons::BONE, self.follow_available(), self.follow_bone, FOLLOW_WHY),
+                ViewBarItem::Track => (icons::CAMERA_FOLLOW, self.track_applies(), self.track && self.track_applies(), "Track works while a model is selected (with the camera selected, the view always follows its keys)"),
             };
-            for row in panel_rows(self.prefs.nav_gizmo) {
-                ui.horizontal(|ui| {
-                    for name in row {
-                        let hit = match name {
-                            "camera" => btn(ui, "camera", false, !self.scene.camera_motion.camera.is_empty(), "Go to the animation camera at this frame · 0"),
-                            "track" => {
-                                let tip = if applies { "Track: the view follows the camera keys while a model is selected · C" } else { "Track works while a model is selected" };
-                                btn(ui, "track", self.track && applies, applies, tip)
-                            }
-                            _ => {
-                                let tip = match name {
-                                    "front" => "Look at the model's face",
-                                    "back" => "Look at the model's back",
-                                    "top" => "Look down from above",
-                                    "left" => "Look from the model's left side",
-                                    "right" => "Look from the model's right side",
-                                    _ => "Look up from below",
-                                };
-                                let key = parse(name).map(shortcut).unwrap_or("");
-                                btn(ui, name, false, true, &format!("{tip} · {key}"))
-                            }
-                        };
-                        if hit {
-                            act = Some(name);
-                        }
-                    }
-                });
+            let r = ui.add_enabled_ui(enabled, |ui| icons::icon_button(ui, icon, item.tip(), on)).inner.on_disabled_hover_text(why);
+            // track while it's really following keys: the icon lights up
+            if item == ViewBarItem::Track && on && !self.scene.camera_motion.camera.is_empty() {
+                icons::paint(ui, icons::CAMERA_FOLLOW, r.rect, icons::ICON, theme::ACCENT);
             }
-            ui.horizontal(|ui| {
-                let why = "Works on the Animation page while the view isn't following the camera keys (track off, or no camera keys)";
-                ui.add_enabled_ui(self.follow_available(), |ui| {
-                    let mut fm = self.follow_model;
-                    if ui.checkbox(&mut fm, RichText::new("model").size(11.0)).on_hover_text("The view's centre follows the model's master bone (全ての親 or センター)").on_disabled_hover_text(why).changed() {
-                        act = Some("model");
-                    }
-                    let mut fb = self.follow_bone;
-                    if ui.checkbox(&mut fb, RichText::new("bone").size(11.0)).on_hover_text("The view's centre follows the bone you selected last").on_disabled_hover_text(why).changed() {
-                        act = Some("bone");
-                    }
-                });
-            });
-        });
+            if r.clicked() {
+                act = Some(item);
+            }
+        }
         match act {
-            Some("fold") => self.view_panel_open = !self.view_panel_open,
-            Some("camera") => self.view_to_camera(),
-            Some("track") => self.toggle_track(),
-            Some("model") => {
+            Some(ViewBarItem::Camera) => self.view_to_camera(),
+            Some(ViewBarItem::Track) => self.toggle_track(),
+            Some(ViewBarItem::FollowModel) => {
                 self.follow_anchor = FollowAnchor::default();
                 toggle_follow(&mut self.follow_model, &mut self.follow_bone, true);
                 self.set_status(if self.follow_model { "The view follows the model" } else { "The view stops following the model" });
             }
-            Some("bone") => {
+            Some(ViewBarItem::FollowBone) => {
                 self.follow_anchor = FollowAnchor::default();
                 toggle_follow(&mut self.follow_model, &mut self.follow_bone, false);
                 self.set_status(if self.follow_bone { "The view follows the selected bone" } else { "The view stops following the bone" });
             }
-            Some(name) => {
-                if let Ok(p) = parse(name) {
-                    self.apply_view_preset(p);
-                }
-            }
             None => {}
         }
     }
-
 
     /// model / bone follow: after the scene updates, the view's target moves onto the followed
     /// bone (the angle and distance stay). Only while a model is selected on the Animation
