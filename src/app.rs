@@ -2276,6 +2276,12 @@ impl App {
                 ui.close();
                 self.open_autosave(auto);
             }
+            let missing = self.has_missing();
+            let hint = if missing { "Find the files this project uses that weren't found" } else { "Every file this project uses was found" };
+            if ui.add_enabled(missing, egui::Button::new("Relink missing files…")).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
+                ui.close();
+                self.open_missing_window();
+            }
             ui.separator();
             if ui.button("Export model motion (.vmd / .hmo)…").clicked() {
                 ui.close();
