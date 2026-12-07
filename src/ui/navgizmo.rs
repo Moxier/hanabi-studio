@@ -242,9 +242,10 @@ fn x_extent(poly: &[Pos2], y: f32) -> Option<(f32, f32)> {
     (lo < hi).then_some((lo, hi))
 }
 
-/// The cube's outline on the gizmo (a convex polygon round its eight corners).
+/// The cube's outline on the gizmo: a convex polygon round the corners of its drawn faces.
 fn cube_outline(cam: &CameraState, center: Pos2, k: f32) -> Vec<Pos2> {
-    let mut pts: Vec<Pos2> = (0..8).map(|i| cube_point(cam, center, Vec3::new(if i & 1 == 0 { -1.0 } else { 1.0 }, if i & 2 == 0 { -1.0 } else { 1.0 }, if i & 4 == 0 { -1.0 } else { 1.0 }), k)).collect();
+    // the corners of the faces that are drawn (a sliver left out takes no clicks)
+    let mut pts: Vec<Pos2> = visible_faces(cam).into_iter().flat_map(|(f, _)| face_quad(cam, center, f, k)).collect();
     pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     let cross = |o: Pos2, a: Pos2, b: Pos2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
     let mut hull: Vec<Pos2> = Vec::new();
@@ -408,8 +409,29 @@ fn cell_dir(n: [i8; 3], u: [i8; 3], v: [i8; 3], a: f32, b: f32) -> [i8; 3] {
 }
 
 /// The faces facing the viewer, with how much they face it.
+/// A face turned further from the viewer than this is a thin sliver: it's neither drawn nor
+/// clicked (from straight in front, the sides would otherwise show as stretched lines).
+pub const MIN_FACING: f32 = 0.1;
+
+/// The faces facing the viewer enough to be drawn and clicked, with how much they face it.
 fn visible_faces(cam: &CameraState) -> Vec<(([i8; 3], [i8; 3], [i8; 3]), f32)> {
-    cube_faces().into_iter().map(|f| (f, screen_dir(cam, dir_vec(f.0)).1)).filter(|(_, d)| *d > 1e-3).collect()
+    cube_faces().into_iter().map(|f| (f, screen_dir(cam, dir_vec(f.0)).1)).filter(|(_, d)| *d > MIN_FACING).collect()
+}
+
+/// A face's four corners on the gizmo.
+fn face_quad(cam: &CameraState, center: Pos2, (n, u, v): ([i8; 3], [i8; 3], [i8; 3]), k: f32) -> Vec<Pos2> {
+    let at = |a: f32, b: f32| cube_point(cam, center, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b, k);
+    vec![at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0)]
+}
+
+/// Whether a label of `text` size fits on a face whole: the face is wider than the text across
+/// its middle and taller than it (otherwise the label is hidden, never squeezed or cut).
+pub fn label_fits(quad: &[Pos2], text: Vec2) -> bool {
+    let mid = quad.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / quad.len() as f32;
+    let across = x_extent(quad, mid.y).map_or(0.0, |(a, b)| b - a);
+    let swapped: Vec<Pos2> = quad.iter().map(|p| pos2(p.y, p.x)).collect();
+    let down = x_extent(&swapped, mid.x).map_or(0.0, |(a, b)| b - a);
+    across >= text.x + 6.0 && down >= text.y + 2.0
 }
 
 /// The cube's face, edge or corner under `p` (as a direction).
@@ -445,24 +467,7 @@ fn face_label(n: [i8; 3]) -> &'static str {
 }
 
 fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[i8; 3]>, k: f32) {
-    // the ring under the cube, turning with it: the half behind the cube is drawn first, the
-    // half in front after the faces
-    let ring: Vec<(Pos2, f32)> = (0..=48)
-        .map(|i| {
-            let t = i as f32 / 48.0 * std::f32::consts::TAU;
-            let (off, depth) = screen_dir(cam, Vec3::new(52.0 * t.cos(), -1.5 * CUBE_HALF, 52.0 * t.sin()) * k);
-            (center + off, depth)
-        })
-        .collect();
-    let ring_stroke = Stroke::new(2.0 * k, Color32::from_rgb(58, 62, 75));
-    let ring_half = |front: bool| {
-        for w in ring.windows(2) {
-            if ((w[0].1 + w[1].1) > 0.0) == front {
-                p.line_segment([w[0].0, w[1].0], ring_stroke);
-            }
-        }
-    };
-    ring_half(false);
+    // (no ring under it: at a level view it was only a flat line)
     let edge = Stroke::new(k.max(0.8), Color32::from_rgb(90, 95, 112));
     for ((n, u, v), facing) in visible_faces(cam) {
         let at = |a: f32, b: f32| cube_point(cam, center, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b, k);
@@ -484,12 +489,13 @@ fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[
             }
         }
         p.add(egui::Shape::closed_line(quad(-1.0, -1.0, 1.0, 1.0), edge));
-        if facing > 0.2 {
-            let c = if lit_face { Color32::WHITE } else if top { Color32::from_rgb(225, 228, 236) } else { Color32::from_rgb(200, 204, 214) };
-            bold_text(p, at(0.0, 0.0), face_label(n), 9.0 * k, c.gamma_multiply(((facing - 0.2) / 0.3).clamp(0.0, 1.0)));
+        // the label only when the whole word fits on the face as it shows now
+        let c = if lit_face { Color32::WHITE } else if top { Color32::from_rgb(225, 228, 236) } else { Color32::from_rgb(200, 204, 214) };
+        let text = p.layout_no_wrap(face_label(n).to_string(), egui::FontId::proportional(9.0 * k), c).size();
+        if label_fits(&quad(-1.0, -1.0, 1.0, 1.0), text) {
+            bold_text(p, at(0.0, 0.0), face_label(n), 9.0 * k, c.gamma_multiply((facing / 0.35).clamp(0.4, 1.0)));
         }
     }
-    ring_half(true);
 }
 
 /// The letter on an axis end (the + side only).
@@ -507,7 +513,7 @@ fn axis_letter(p: ViewPreset) -> &'static str {
 #[cfg(test)]
 pub fn contains(cam: &CameraState, style: NavGizmo, center: Pos2, p: Pos2, k: f32) -> bool {
     if style == NavGizmo::Cube {
-        return cube_hit(cam, center, p, k).is_some();
+        return x_extent(&cube_outline(cam, center, k), p.y).is_some_and(|(a, b)| p.x >= a && p.x <= b);
     }
     let (r, _) = ball_radii(style, k);
     p.distance(center) <= r || hit(cam, style, center, p, k).is_some()
@@ -1087,6 +1093,46 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    // If this fails, a cube face seen almost edge-on (looking nearly straight at FRONT, the
+    // sides and top) is drawn as a thin stretched sliver or can be clicked: it must be left out.
+    #[test]
+    fn edge_on_cube_faces_are_neither_drawn_nor_hit() {
+        let c = pos2(60.0, 58.0);
+        // a little to the side of straight-on front: the right side faces the viewer only slightly
+        let cam = CameraState { rot: Vec3::new(0.0, -0.06, 0.0), ..cam() };
+        let faces = visible_faces(&cam);
+        assert_eq!(faces.iter().map(|f| f.0 .0).collect::<Vec<_>>(), vec![[0, 0, -1]], "only FRONT is drawn");
+        // where the sliver would be: no side is picked there, and the gizmo leaves it to the view
+        let side = [-1i8, 0, 0];
+        let facing = screen_dir(&cam, dir_vec(side)).1;
+        assert!(facing > 0.0 && facing < MIN_FACING, "the right side is just turned to the viewer ({facing})");
+        let sliver = cube_point(&cam, c, Vec3::new(-1.0, 0.0, 0.0), 1.0);
+        let front_edge = cube_point(&cam, c, Vec3::new(-1.0, 0.0, -1.0), 1.0);
+        let mid = pos2((sliver.x + front_edge.x) * 0.5, sliver.y);
+        assert!(cube_hit(&cam, c, mid, 1.0).is_none_or(|d| d[2] == -1), "a sliver is never picked");
+        assert!(!contains(&cam, NavGizmo::Cube, c, pos2(sliver.x.min(front_edge.x) - 0.5, sliver.y), 1.0));
+        // turned well round, the side is a normal face again
+        let turned = CameraState { rot: Vec3::new(0.0, -0.6, 0.0), ..super::tests::cam() };
+        assert_eq!(visible_faces(&turned).len(), 2);
+    }
+
+    // If this fails, a face label is drawn on a face too narrow for the whole word (squeezed or
+    // cut, like "RIGH"), or hidden on a face that has room.
+    #[test]
+    fn cube_labels_show_only_when_the_whole_word_fits() {
+        let text = vec2(28.0, 11.0); // "FRONT" / "RIGHT" at 9 pt, about
+        let full = [pos2(0.0, 0.0), pos2(52.0, 0.0), pos2(52.0, 52.0), pos2(0.0, 52.0)];
+        let thin = [pos2(0.0, 0.0), pos2(8.0, 0.0), pos2(8.0, 52.0), pos2(0.0, 52.0)];
+        let flat = [pos2(0.0, 0.0), pos2(52.0, 0.0), pos2(52.0, 9.0), pos2(0.0, 9.0)];
+        assert!(label_fits(&full, text));
+        assert!(!label_fits(&thin, text) && !label_fits(&flat, text));
+        // a face seen from a corner (a slanted diamond) still has room
+        let cam = CameraState { rot: Vec3::new(-0.6, 0.78, 0.0), ..cam() };
+        for (f, _) in visible_faces(&cam) {
+            assert!(label_fits(&face_quad(&cam, pos2(60.0, 58.0), f, 1.0), text), "{:?}", f.0);
         }
     }
 
