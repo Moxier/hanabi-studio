@@ -96,6 +96,7 @@ pub fn shortcut(p: ViewPreset) -> &'static str {
 pub fn panel_rows(style: crate::prefs::NavGizmo) -> Vec<Vec<&'static str>> {
     match style {
         crate::prefs::NavGizmo::ViewNames => vec![vec!["camera", "track"]],
+        _ => vec![vec!["front", "back", "top", "camera"], vec!["left", "right", "btm", "track"]],
     }
 }
 

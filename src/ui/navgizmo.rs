@@ -48,6 +48,7 @@ pub fn screen_dir(cam: &CameraState, d: Vec3) -> (Vec2, f32) {
 pub fn size(style: NavGizmo) -> Vec2 {
     match style {
         NavGizmo::ViewNames => vec2(150.0, 132.0),
+        NavGizmo::Axes => vec2(104.0, 104.0),
     }
 }
 
@@ -55,6 +56,7 @@ pub fn size(style: NavGizmo) -> Vec2 {
 fn ball_radii(style: NavGizmo) -> (f32, f32) {
     match style {
         NavGizmo::ViewNames => (62.0, 50.0),
+        NavGizmo::Axes => (50.0, 36.0),
     }
 }
 
@@ -65,7 +67,8 @@ pub struct End {
     pub at: Pos2,
     /// How much it points at the viewer.
     pub depth: f32,
-    /// Drawn solid (the end of its axis facing the viewer); the other end is a ring.
+    /// Drawn solid (view names: the end of its axis facing the viewer; axes: the + side); the
+    /// other end is a ring.
     pub filled: bool,
 }
 
@@ -112,7 +115,10 @@ pub fn ball_ends(cam: &CameraState, style: NavGizmo, center: Pos2) -> Vec<End> {
             // the end of each axis facing the viewer is solid (a tie goes to the + side)
             let o = depth(partner(p));
             let plus = p.side().x + p.side().y + p.side().z > 0.0;
-            let filled = d > o + 1e-4 || ((d - o).abs() <= 1e-4 && plus);
+            let filled = match style {
+                NavGizmo::Axes => plus,
+                _ => d > o + 1e-4 || ((d - o).abs() <= 1e-4 && plus),
+            };
             End { preset: p, at: center + off * reach, depth: d, filled }
         })
         .collect();
@@ -120,19 +126,38 @@ pub fn ball_ends(cam: &CameraState, style: NavGizmo, center: Pos2) -> Vec<End> {
     v
 }
 
-/// The clickable shape of an end.
+/// The box an end is drawn in: a pill (view names) or a disc (axes).
 fn end_rect(style: NavGizmo, e: &End) -> Rect {
     match style {
         NavGizmo::ViewNames => {
             let s = if e.filled { vec2(42.0, 18.0) } else { vec2(36.0, 17.0) };
             Rect::from_center_size(e.at, s)
         }
+        NavGizmo::Axes => Rect::from_center_size(e.at, Vec2::splat(if e.filled { 20.0 } else { 14.0 })),
+    }
+}
+
+/// Whether `p` is on an end (with a point to spare).
+fn on_end(style: NavGizmo, e: &End, p: Pos2) -> bool {
+    match style {
+        NavGizmo::Axes => p.distance(e.at) <= end_rect(style, e).width() * 0.5 + 1.0,
+        _ => end_rect(style, e).expand(1.0).contains(p),
     }
 }
 
 /// What's under the point `p`: the nearest end whose shape holds it.
 pub fn hit(cam: &CameraState, style: NavGizmo, center: Pos2, p: Pos2) -> Option<Item> {
-    ball_ends(cam, style, center).iter().rev().find(|e| end_rect(style, e).expand(1.0).contains(p)).map(|e| Item::Side(e.preset))
+    ball_ends(cam, style, center).iter().rev().find(|e| on_end(style, e, p)).map(|e| Item::Side(e.preset))
+}
+
+/// The letter on an axis end (the + side only).
+fn axis_letter(p: ViewPreset) -> &'static str {
+    match p {
+        ViewPreset::Left => "X",
+        ViewPreset::Top => "Y",
+        ViewPreset::Back => "Z",
+        _ => "",
+    }
 }
 
 /// Whether the gizmo takes the mouse at `p`: inside its ball or on one of its ends (the
@@ -163,6 +188,25 @@ fn bold_text(p: &egui::Painter, at: Pos2, text: &str, size: f32, c: Color32) {
 fn draw_ball(p: &egui::Painter, cam: &CameraState, style: NavGizmo, center: Pos2, hover: Option<Item>) {
     let (r, _) = ball_radii(style);
     p.circle_filled(center, r, Color32::from_white_alpha(18));
+    if style == NavGizmo::Axes {
+        for e in ball_ends(cam, style, center) {
+            let c = axis_colour(e.preset);
+            let lit = hover == Some(Item::Side(e.preset));
+            let rad = end_rect(style, &e).width() * 0.5;
+            if e.filled {
+                p.line_segment([center, e.at], Stroke::new(2.5, c));
+                p.circle_filled(e.at, rad, if lit { c.lerp_to_gamma(Color32::WHITE, 0.3) } else { c });
+                bold_text(p, e.at, axis_letter(e.preset), 11.0, theme::BG0);
+            } else {
+                p.circle_filled(e.at, rad, c.gamma_multiply(if lit { 0.55 } else { 0.3 }));
+                p.circle_stroke(e.at, rad, Stroke::new(1.5, c));
+            }
+            if lit {
+                p.circle_stroke(e.at, rad + 1.5, Stroke::new(1.5, Color32::WHITE));
+            }
+        }
+        return;
+    }
     for e in ball_ends(cam, style, center) {
         let c = axis_colour(e.preset);
         let lit = hover == Some(Item::Side(e.preset));
@@ -259,7 +303,7 @@ mod tests {
         CameraState { target: Vec3::new(1.5, 11.0, -2.0), rot: Vec3::new(0.3, -0.7, 0.0), distance: -37.0, fov: 25.0, ortho: false }
     }
 
-    const STYLES: [NavGizmo; 1] = [NavGizmo::ViewNames];
+    const STYLES: [NavGizmo; 2] = [NavGizmo::ViewNames, NavGizmo::Axes];
 
     // If this fails, the gizmo doesn't turn with the camera: looking from a side must put that
     // side's end in the middle of the ball, nearest the viewer, with its opposite end hidden
@@ -274,7 +318,9 @@ mod tests {
                 let ends = ball_ends(&cam, style, c);
                 let near = ends.last().unwrap();
                 assert_eq!(near.preset, p, "{style:?} looking from {}", p.name());
-                assert!(near.at.distance(c) < 0.01 && near.filled && near.depth > 0.99);
+                assert!(near.at.distance(c) < 0.01 && near.depth > 0.99);
+                let plus = p.side().x + p.side().y + p.side().z > 0.0;
+                assert_eq!(near.filled, style == NavGizmo::ViewNames || plus, "view names: the near end is solid; axes: the + side");
                 assert_eq!(ends[0].preset, partner(p));
             }
         }
@@ -297,7 +343,7 @@ mod tests {
                 for e in ball_ends(&cam, style, c) {
                     // a near end is clickable where it's drawn; a far end, where nothing nearer covers it
                     let got = hit(&cam, style, c, e.at);
-                    let covered = ball_ends(&cam, style, c).iter().any(|o| o.depth > e.depth && end_rect(style, o).expand(1.0).contains(e.at));
+                    let covered = ball_ends(&cam, style, c).iter().any(|o| o.depth > e.depth && on_end(style, o, e.at));
                     if !covered {
                         assert_eq!(got, Some(Item::Side(e.preset)), "{style:?} {rot:?}");
                     }
@@ -315,7 +361,7 @@ mod tests {
     #[test]
     fn every_end_gives_the_same_view_as_its_view_button() {
         let c = pos2(0.0, 0.0);
-        for p in ViewPreset::ALL {
+        for (style, p) in STYLES.into_iter().flat_map(|s| ViewPreset::ALL.map(|p| (s, p))) {
             // the View button
             let mut a = Scene::new();
             a.camera = cam();
@@ -323,9 +369,9 @@ mod tests {
             // the gizmo: its end for p sits along p's direction, and clicking it looks from there
             let mut b = Scene::new();
             b.camera = cam();
-            let e = ball_ends(&b.camera, NavGizmo::ViewNames, c).into_iter().find(|e| e.preset == p).unwrap();
-            assert!(e.at.distance(c + screen_dir(&b.camera, p.side()).0 * ball_radii(NavGizmo::ViewNames).1) < 1e-3);
-            let Item::Side(q) = hit(&b.camera, NavGizmo::ViewNames, c, e.at).filter(|i| *i == Item::Side(p)).unwrap_or(Item::Side(p));
+            let e = ball_ends(&b.camera, style, c).into_iter().find(|e| e.preset == p).unwrap();
+            assert!(e.at.distance(c + screen_dir(&b.camera, p.side()).0 * ball_radii(style).1) < 1e-3);
+            let Item::Side(q) = hit(&b.camera, style, c, e.at).filter(|i| *i == Item::Side(p)).unwrap_or(Item::Side(p));
             b.set_view(q);
             assert_eq!(a.camera.rot, b.camera.rot);
             assert_eq!((b.camera.target, b.camera.distance, b.camera.ortho), (cam().target, cam().distance, cam().ortho));
@@ -386,5 +432,10 @@ mod tests {
         assert_eq!(old.nav_gizmo, NavGizmo::ViewNames, "preferences saved before the gizmo existed");
         let rows: Vec<&str> = crate::viewpreset::panel_rows(NavGizmo::ViewNames).concat();
         assert_eq!(rows, ["camera", "track"]);
+        // the other styles keep all the buttons
+        for style in [NavGizmo::Axes] {
+            let rows = crate::viewpreset::panel_rows(style).concat();
+            assert!(["front", "back", "top", "left", "right", "btm", "camera", "track"].iter().all(|b| rows.contains(b)), "{style:?}");
+        }
     }
 }

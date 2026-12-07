@@ -35,18 +35,22 @@ pub enum NavGizmo {
     /// An axis ball whose ends are MMD's view names (frt, bck, lft, rgt, top, btm); the View
     /// panel then drops its six direction buttons.
     ViewNames,
+    /// A Blender-style axis ball: X, Y, Z (solid = + side, ring = − side).
+    Axes,
 }
 
 impl NavGizmo {
-    pub const ALL: [NavGizmo; 1] = [NavGizmo::ViewNames];
+    pub const ALL: [NavGizmo; 2] = [NavGizmo::ViewNames, NavGizmo::Axes];
     pub fn label(self) -> &'static str {
         match self {
             NavGizmo::ViewNames => "Axis ball with view names",
+            NavGizmo::Axes => "Axis ball",
         }
     }
     pub fn tip(self) -> &'static str {
         match self {
             NavGizmo::ViewNames => "A ball with frt · bck · lft · rgt · top · btm ends; the View panel keeps camera, track, model and bone",
+            NavGizmo::Axes => "A ball with X · Y · Z ends (solid = + side); the View panel keeps all its buttons",
         }
     }
 }
