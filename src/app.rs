@@ -310,7 +310,7 @@ pub struct App {
     pub sel_bone: Option<usize>,
     /// Other selected bones (model id, bone indices); the active bone is `sel_bone`.
     pub sel_bones: (u64, std::collections::BTreeSet<usize>),
-    /// The song is selected in the Scene panel (its settings show below the list).
+    /// The song is selected in the Scene panel (its settings show in the right panel).
     pub sel_audio: bool,
     /// The Camera & Light card was asked for (it also shows when there are camera keys).
     pub show_camera_card: bool,

@@ -376,7 +376,8 @@ impl App {
     }
 
     fn outliner(&mut self, ui: &mut egui::Ui) {
-        // The object list scrolls on its own; properties of the selection sit below it.
+        // The object list scrolls on its own; the bones and expressions sit below it (the
+        // selection's properties, the song's too, are in the right panel).
         // The line under it can be dragged to share the height between the two.
         let total = ui.available_height().max(1.0);
         let top = ui.cursor().top();
@@ -400,10 +401,6 @@ impl App {
             if resp.double_clicked() {
                 self.outliner_split = 0.55;
             }
-        }
-        if self.sel_audio && self.scene.audio.is_some() {
-            egui::ScrollArea::vertical().id_salt("audio_props").show(ui, |ui| self.audio_props(ui));
-            return;
         }
         // Bones by display frame
         let Some(mi) = self.scene.selected.filter(|_| !self.sel_camera) else {

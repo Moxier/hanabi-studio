@@ -863,6 +863,19 @@ mod tests {
     }
 
     #[test]
+    fn the_song_settings_show_in_the_right_panel_only() {
+        // If this fails, selecting the song shows "Audio properties" twice again (under the
+        // Scene list and in the right panel), or not in the right panel at all.
+        let anim = include_str!("anim.rs");
+        let left = &anim[anim.find("fn outliner(").unwrap()..];
+        let left = &left[..left.find("\n    pub fn ").or_else(|| left.find("\n    fn ")).unwrap()];
+        assert!(!left.contains("audio_props"), "the left panel still draws the song settings");
+        let insp = include_str!("inspector.rs");
+        assert!(insp.contains("(InspCtx::Song, _, _) => self.audio_props(ui)"));
+        assert!(insp.contains("if self.sel_audio && self.scene.audio.is_some() {\n            return InspCtx::Song;"));
+    }
+
+    #[test]
     fn a_model_summary_has_its_counts_and_animation_and_a_prop_has_no_animation() {
         // If this fails, the inspector header (and the row tooltip) shows the wrong kind, counts
         // or animation line for an object.
