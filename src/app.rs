@@ -491,6 +491,8 @@ pub struct App {
     pub follow_anchor: crate::viewpreset::FollowAnchor,
     /// The view panel in the viewport is unfolded.
     pub view_panel_open: bool,
+    /// A press on the navigation gizmo: where it started and the furthest it moved.
+    pub nav_press: Option<(egui::Pos2, f32)>,
     /// The Missing files window.
     pub missing: crate::ui::missing_ui::MissingUi,
     /// A shake test running: (model id, seconds so far, the bones' edits before it, physics on before).
@@ -748,6 +750,7 @@ impl App {
             follow_anchor: Default::default(),
             view_panel_open: true,
             missing: Default::default(),
+            nav_press: None,
             phys_shake: None,
             phys_loop: None,
             phys_chains: None,

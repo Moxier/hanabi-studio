@@ -79,6 +79,26 @@ pub fn turn(cam: &mut CameraState, p: ViewPreset) {
     cam.rot = p.rot();
 }
 
+/// The shortcut key of each view (as on the View panel's buttons).
+pub fn shortcut(p: ViewPreset) -> &'static str {
+    match p {
+        ViewPreset::Front => "1",
+        ViewPreset::Back => "2",
+        ViewPreset::Top => "3",
+        ViewPreset::Left => "4",
+        ViewPreset::Right => "5",
+        ViewPreset::Bottom => "6",
+    }
+}
+
+/// The View panel's button rows for a gizmo style: the six directions leave it when the
+/// gizmo's ball has MMD's view names (they're on the ball then).
+pub fn panel_rows(style: crate::prefs::NavGizmo) -> Vec<Vec<&'static str>> {
+    match style {
+        crate::prefs::NavGizmo::ViewNames => vec![vec!["camera", "track"]],
+    }
+}
+
 impl Scene {
     /// A view preset: like a mouse orbit, a camera that has keys is then "moved, not keyed"
     /// (its keys don't change).
@@ -299,12 +319,22 @@ impl crate::app::App {
     /// The View panel in the bottom-right corner of the viewport, laid out like MMD's:
     /// front · back · top · camera / left · right · btm · track / [ ] model [ ] bone. Its
     /// header folds it away.
+    /// The View panel's size: four buttons wide (two with the view-names gizmo), a row of
+    /// buttons per row plus the model / bone row; just its header when folded.
+    pub fn view_panel_size(&self) -> egui::Vec2 {
+        let (bw, bh, gap) = (46.0, 19.0, 3.0);
+        let rows = panel_rows(self.prefs.nav_gizmo);
+        let cols = rows.iter().map(|r| r.len()).max().unwrap_or(2).max(2) as f32;
+        let w = (bw * cols + gap * (cols - 1.0) + 12.0).max(122.0);
+        let h = if self.view_panel_open { 16.0 + (bh + gap) * (rows.len() as f32 + 1.0) + 10.0 } else { 20.0 };
+        egui::vec2(w, h)
+    }
+
     pub fn view_panel(&mut self, ui: &mut egui::Ui, view: egui::Rect) {
         use crate::ui::theme;
         use egui::{pos2, vec2, Color32, Rect, RichText};
         let (bw, bh, gap) = (46.0, 19.0, 3.0);
-        let w = bw * 4.0 + gap * 3.0 + 12.0;
-        let h = if self.view_panel_open { 16.0 + (bh + gap) * 3.0 + 10.0 } else { 20.0 };
+        let egui::Vec2 { x: w, y: h } = self.view_panel_size();
         let r = Rect::from_min_size(pos2(view.right() - 8.0 - w, view.bottom() - 8.0 - h), vec2(w, h));
         ui.painter().rect_filled(r, theme::RADIUS, Color32::from_black_alpha(150));
         let applies = self.track_applies();
@@ -328,27 +358,34 @@ impl crate::app::App {
                 let b = egui::Button::new(text).fill(if on { theme::ACCENT.linear_multiply(0.45) } else { theme::BG3 }).corner_radius(4.0).min_size(vec2(bw, bh));
                 ui.add_enabled(enabled, b).on_hover_text(tip).on_disabled_hover_text(tip).clicked()
             };
-            ui.horizontal(|ui| {
-                for (name, key, tip) in [("front", "1", "Look at the model's face"), ("back", "2", "Look at the model's back"), ("top", "3", "Look down from above")] {
-                    if btn(ui, name, false, true, &format!("{tip} · {key}")) {
-                        act = Some(name);
+            for row in panel_rows(self.prefs.nav_gizmo) {
+                ui.horizontal(|ui| {
+                    for name in row {
+                        let hit = match name {
+                            "camera" => btn(ui, "camera", false, !self.scene.camera_motion.camera.is_empty(), "Go to the animation camera at this frame · 0"),
+                            "track" => {
+                                let tip = if applies { "Track: the view follows the camera keys while a model is selected · C" } else { "Track works while a model is selected" };
+                                btn(ui, "track", self.track && applies, applies, tip)
+                            }
+                            _ => {
+                                let tip = match name {
+                                    "front" => "Look at the model's face",
+                                    "back" => "Look at the model's back",
+                                    "top" => "Look down from above",
+                                    "left" => "Look from the model's left side",
+                                    "right" => "Look from the model's right side",
+                                    _ => "Look up from below",
+                                };
+                                let key = parse(name).map(shortcut).unwrap_or("");
+                                btn(ui, name, false, true, &format!("{tip} · {key}"))
+                            }
+                        };
+                        if hit {
+                            act = Some(name);
+                        }
                     }
-                }
-                if btn(ui, "camera", false, !self.scene.camera_motion.camera.is_empty(), "Go to the animation camera at this frame · 0") {
-                    act = Some("camera");
-                }
-            });
-            ui.horizontal(|ui| {
-                for (name, key, tip) in [("left", "4", "Look from the model's left side"), ("right", "5", "Look from the model's right side"), ("btm", "6", "Look up from below")] {
-                    if btn(ui, name, false, true, &format!("{tip} · {key}")) {
-                        act = Some(name);
-                    }
-                }
-                let tip = if applies { "Track: the view follows the camera keys while a model is selected · C" } else { "Track works while a model is selected" };
-                if btn(ui, "track", self.track && applies, applies, tip) {
-                    act = Some("track");
-                }
-            });
+                });
+            }
             ui.horizontal(|ui| {
                 let why = "Works on the Animation page while the view isn't following the camera keys (track off, or no camera keys)";
                 ui.add_enabled_ui(self.follow_available(), |ui| {

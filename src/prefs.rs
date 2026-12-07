@@ -29,6 +29,28 @@ impl CurveFollow {
     }
 }
 
+/// The navigation gizmo in the viewport's top-right corner.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum NavGizmo {
+    /// An axis ball whose ends are MMD's view names (frt, bck, lft, rgt, top, btm); the View
+    /// panel then drops its six direction buttons.
+    ViewNames,
+}
+
+impl NavGizmo {
+    pub const ALL: [NavGizmo; 1] = [NavGizmo::ViewNames];
+    pub fn label(self) -> &'static str {
+        match self {
+            NavGizmo::ViewNames => "Axis ball with view names",
+        }
+    }
+    pub fn tip(self) -> &'static str {
+        match self {
+            NavGizmo::ViewNames => "A ball with frt · bck · lft · rgt · top · btm ends; the View panel keeps camera, track, model and bone",
+        }
+    }
+}
+
 /// What the app shows when it starts without files to open.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub enum StartScreen {
@@ -85,6 +107,8 @@ pub struct Preferences {
     pub select_method_default: crate::meshpick::SelectMethod,
     /// A click on the lower leg or foot selects the leg's IK bone (when IK drives the leg).
     pub feet_pick_ik: bool,
+    /// The navigation gizmo's style (the view-names ball unless changed).
+    pub nav_gizmo: NavGizmo,
     // ── Rendering
     /// ffmpeg picked by hand (None = look for it automatically).
     pub ffmpeg_path: Option<PathBuf>,
@@ -120,6 +144,7 @@ impl Default for Preferences {
             limit_vertical_orbit: false,
             select_method_default: crate::meshpick::SelectMethod::Both,
             feet_pick_ik: true,
+            nav_gizmo: NavGizmo::ViewNames,
             ffmpeg_path: None,
             render_folder: None,
             mcp_enabled: true,

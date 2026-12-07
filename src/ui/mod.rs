@@ -44,6 +44,7 @@ pub mod lights;
 pub mod materials;
 pub mod meshpick_ui;
 pub mod missing_ui;
+pub mod navgizmo;
 pub mod modifiers_ui;
 pub mod nodes;
 pub mod outliner;

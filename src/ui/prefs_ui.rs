@@ -15,7 +15,7 @@ const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
     &["UI scale", "Show hints"],
     &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead", "Key rings while playing"],
-    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Default selection method", "Feet pick IK"],
+    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Default selection method", "Feet pick IK"],
     &["ffmpeg location", "Render folder for new projects"],
     &["AI connection (MCP)", "MCP port", "Show timings", "Config folder", "Export / import"],
     &[],
@@ -343,6 +343,16 @@ impl App {
                             self.prefs.limit_vertical_orbit = v;
                         }
                         ui.checkbox(&mut self.prefs.limit_vertical_orbit, "game-style").on_hover_text("On: the view stops just short of straight above or below (±88.8°). Off (like MMD): orbit freely over the top and under the floor");
+                    });
+                }
+                if show("Navigation gizmo") {
+                    ui.horizontal(|ui| {
+                        if theme::reset_name(ui, "Navigation gizmo", NAME_W, self.prefs.nav_gizmo != d.nav_gizmo, d.nav_gizmo.label()) {
+                            self.prefs.nav_gizmo = d.nav_gizmo;
+                        }
+                        for v in crate::prefs::NavGizmo::ALL {
+                            ui.selectable_value(&mut self.prefs.nav_gizmo, v, v.label()).on_hover_text(v.tip());
+                        }
                     });
                 }
                 if show("Default selection method") {

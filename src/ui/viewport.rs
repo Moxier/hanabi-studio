@@ -278,6 +278,8 @@ impl App {
             }
             // MMD-style View panel, bottom right
             self.view_panel(ui, full_rect);
+            // navigation gizmo, top right
+            self.nav_gizmo(ui, full_rect);
         }
 
         // --- overlays
