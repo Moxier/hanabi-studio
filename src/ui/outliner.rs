@@ -59,6 +59,26 @@ pub fn scene_list_height(rows: f32, total: f32, dragged: Option<f32>) -> f32 {
     h.min(max).max(ROW_H)
 }
 
+/// The Scene header's ⋯ menu, in order.
+pub const SCENE_MENU: [&str; 5] = ["New group", "Load model (.pmx / .pmd)…", "Load prop / stage (.x)…", "Load motion or pose…", "Load song (.wav)…"];
+
+/// The rows pinned at the top of the Scene list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TopRow {
+    Camera,
+    Song,
+}
+
+/// The pinned rows in order: Camera & Light always (every project, new ones too), then the
+/// song when there is one.
+pub fn top_rows(has_song: bool) -> Vec<TopRow> {
+    let mut v = vec![TopRow::Camera];
+    if has_song {
+        v.push(TopRow::Song);
+    }
+    v
+}
+
 /// The ⋯ menu of an object row (also on right-click), in order. "Load animation file…" and
 /// "Reset pose" only show for objects that can move (not .x props).
 pub const OBJECT_MENU: [&str; 7] = ["Load animation file…", "Rename", "Duplicate", "Reset pose", "Move to group", "New group with this", "Delete…"];
@@ -257,21 +277,25 @@ impl App {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let more = icons::icon_button(ui, icons::MORE, "More: new group, show Camera & Light, load one kind of file", false);
+                let more = icons::icon_button(ui, icons::MORE, "More: new group, load one kind of file", false);
                 egui::Popup::menu(&more).show(|ui| {
-                    if ui.button("New group").clicked() {
-                        ops.push(Op::NewGroup(None));
-                        ui.close();
-                    }
-                    if ui.button("Show Camera & Light").on_hover_text("Key the camera and the main light by hand").clicked() {
-                        self.show_camera_card = true;
-                        self.select_camera();
-                        ui.close();
-                    }
-                    ui.separator();
-                    for (k, l) in [("model", "Load model (.pmx / .pmd)…"), ("accessory", "Load prop / stage (.x)…"), ("animation", "Load motion or pose…"), ("audio", "Load song (.wav)…")] {
-                        if ui.button(l).clicked() {
-                            self.load_dialog(k);
+                    for item in SCENE_MENU {
+                        let load = match item {
+                            "New group" => {
+                                if ui.button(item).clicked() {
+                                    ops.push(Op::NewGroup(None));
+                                    ui.close();
+                                }
+                                ui.separator();
+                                continue;
+                            }
+                            "Load model (.pmx / .pmd)…" => "model",
+                            "Load prop / stage (.x)…" => "accessory",
+                            "Load motion or pose…" => "animation",
+                            _ => "audio",
+                        };
+                        if ui.button(item).clicked() {
+                            self.load_dialog(load);
                             ui.close();
                         }
                     }
@@ -310,17 +334,15 @@ impl App {
         // Text in the rows must not catch clicks: the whole row selects its object.
         ui.style_mut().interaction.selectable_labels = false;
         ui.spacing_mut().item_spacing.y = 2.0;
-        let empty = self.scene.models.is_empty() && self.scene.groups.is_empty() && self.scene.audio.is_none() && !self.camera_card_visible();
-        if empty {
-            ui.label(RichText::new("Nothing here yet · drop files or + Add").size(11.0).color(theme::TEXT_DIM));
+        // ── Pinned: Camera & Light (always, first), then the song
+        for row in top_rows(self.scene.audio.is_some()) {
+            match row {
+                TopRow::Camera => self.camera_row(ui),
+                TopRow::Song => self.song_row(ui),
+            }
         }
-
-        // ── Pinned: camera & light, then the song
-        if self.camera_card_visible() {
-            self.camera_row(ui);
-        }
-        if self.scene.audio.is_some() {
-            self.song_row(ui);
+        if self.scene.models.is_empty() && self.scene.groups.is_empty() && self.scene.audio.is_none() {
+            ui.label(RichText::new("No models yet · drop files or + Add").size(11.0).color(theme::TEXT_DIM));
         }
 
         // ── Objects and groups
@@ -344,10 +366,6 @@ impl App {
         for op in ops {
             self.apply_op(op);
         }
-    }
-
-    pub fn camera_card_visible(&self) -> bool {
-        self.show_camera_card || !self.scene.camera_motion.camera.is_empty() || !self.scene.camera_motion.light.is_empty() || self.sel_camera
     }
 
     pub fn select_camera(&mut self) {
@@ -955,6 +973,20 @@ mod tests {
         let old: crate::uistate::UiState = crate::prefs::lenient(serde_json::json!({ "outliner_split": 0.55 }));
         assert!(!old.outliner_split_set);
         assert!(!crate::uistate::UiState::default().outliner_split_set);
+    }
+
+    #[test]
+    fn a_new_project_shows_camera_and_light_as_the_first_row() {
+        // If this fails, Camera & Light is hidden again in new projects (or not first), or the
+        // old menu item that showed it is back.
+        assert_eq!(top_rows(false), vec![TopRow::Camera]);
+        assert_eq!(top_rows(true), vec![TopRow::Camera, TopRow::Song]);
+        assert!(!SCENE_MENU.iter().any(|m| m.contains("Camera")));
+        let me = include_str!("outliner.rs");
+        let (menu, quote) = ("Show Camera", "&");
+        assert!(!me.contains(&format!("\"{menu} {quote} Light\"")), "the menu item is still drawn");
+        let app = include_str!("../app.rs");
+        assert!(!app.contains(&["show_camera", "_card"].concat()), "the flag that hid the row is still there");
     }
 
     #[test]

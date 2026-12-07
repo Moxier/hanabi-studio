@@ -312,8 +312,6 @@ pub struct App {
     pub sel_bones: (u64, std::collections::BTreeSet<usize>),
     /// The song is selected in the Scene panel (its settings show in the right panel).
     pub sel_audio: bool,
-    /// The Camera & Light card was asked for (it also shows when there are camera keys).
-    pub show_camera_card: bool,
     /// Inspector tab in the Animation workspace: 0 pose, 1 expressions, 2 tools.
     /// The right panel's last tab per kind of selection (see ui/inspector.rs).
     pub insp_tabs: std::collections::BTreeMap<String, String>,
@@ -681,7 +679,6 @@ impl App {
             sel_bone: None,
             sel_bones: (0, Default::default()),
             sel_audio: false,
-            show_camera_card: false,
             insp_tabs: Default::default(),
             sections_open: Default::default(),
             fold_scope: String::new(),
@@ -1440,9 +1437,6 @@ impl App {
                 }
                 if ext == "wav" {
                     self.select_audio();
-                }
-                if msg.starts_with("Loaded camera") {
-                    self.show_camera_card = true;
                 }
                 if msg.contains('⚠') {
                     self.set_warning(msg)
