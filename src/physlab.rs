@@ -235,11 +235,11 @@ mod tests {
         assert_eq!(base, back, "and the simulation is as before");
     }
 
-    /// A floor that follows its bone and a ball resting on it.
-    fn ball_on_floor() -> ModelData {
+    /// A floor that follows its bone and a ball on it (its centre at `y`; 1.0 = just touching).
+    fn ball_at(y: f32) -> ModelData {
         let mut d = ModelData { name: "Ball".into(), ..Default::default() };
         d.bones.push(Bone::new("root", glam::Vec3::ZERO, -1));
-        d.bones.push(Bone::new("ball", glam::Vec3::new(0.0, 1.0, 0.0), 0));
+        d.bones.push(Bone::new("ball", glam::Vec3::new(0.0, y, 0.0), 0));
         let body = |name: &str, bone, shape, size, position, mode| RigidBody {
             name: name.into(),
             bone,
@@ -257,8 +257,12 @@ mod tests {
             mode,
         };
         d.rigid_bodies.push(body("floor", 0, Shape::Box, glam::Vec3::new(10.0, 0.5, 10.0), glam::Vec3::new(0.0, -0.5, 0.0), RigidMode::FollowBone));
-        d.rigid_bodies.push(body("ball", 1, Shape::Sphere, glam::Vec3::new(1.0, 0.0, 0.0), glam::Vec3::new(0.0, 1.0, 0.0), RigidMode::Physics));
+        d.rigid_bodies.push(body("ball", 1, Shape::Sphere, glam::Vec3::new(1.0, 0.0, 0.0), glam::Vec3::new(0.0, y, 0.0), RigidMode::Physics));
         d
+    }
+
+    fn ball_on_floor() -> ModelData {
+        ball_at(1.0)
     }
 
     #[test]
@@ -266,21 +270,23 @@ mod tests {
         // If this fails, physics_settle_test doesn't report how deep parts overlap, or
         // set_physics_engine's normalized_max_corrective_velocity / warmstart_coefficient
         // don't reach the engine (or get_physics).
+        // the ball starts half sunk into the floor (0.5 deep)
         let mut app = crate::selftest_tlperf::headless_app(&egui::Context::default());
-        let mi = app.scene.add_model(ball_on_floor());
+        let mi = app.scene.add_model(ball_at(0.5));
         app.scene.selected = Some(mi);
         app.scene.stage.physics = true;
+        app.scene.physics_cfg.settle_steps = 0;
         let normal = call(&mut app, "physics_settle_test", json!({"frame": 0, "seconds": 3}));
         let max = normal["penetration_max_last_2s"].as_f64().unwrap();
         let total = normal["penetration_total_last_2s_avg"].as_f64().unwrap();
-        assert!((0.0..0.5).contains(&max) && total >= 0.0, "a resting ball barely overlaps: {max} {total}");
-        // without any push back out, the ball sinks into the floor
+        assert!((0.0..0.25).contains(&max) && total >= 0.0, "pushed back out: {max} {total}");
+        // without any push back out, it stays sunk in
         call(&mut app, "set_physics_engine", json!({"settings": {"normalized_max_corrective_velocity": 0.0, "warmstart_coefficient": 0.5}}));
         let e = &call(&mut app, "get_physics", json!({}))["settings"]["engine"];
         assert_eq!(e["normalized_max_corrective_velocity"].as_f64(), Some(0.0));
         assert_eq!(e["warmstart_coefficient"].as_f64(), Some(0.5));
         let sunk = call(&mut app, "physics_settle_test", json!({"frame": 0, "seconds": 3}));
-        assert!(sunk["penetration_max_last_2s"].as_f64().unwrap() > max, "deeper without the push-out: {sunk}");
+        assert!(sunk["penetration_max_last_2s"].as_f64().unwrap() > 0.3, "stays in without the push-out: {sunk}");
         call(&mut app, "physics_undo", json!({}));
         assert_eq!(app.scene.physics_cfg.engine, crate::physics::EngineCfg::default());
     }
