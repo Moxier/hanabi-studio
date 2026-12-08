@@ -1871,7 +1871,7 @@ impl App {
             ghosts.push(crate::render::Ghost { model_id: g.model_id, skin: g.skin.clone(), color: g.color });
         }
         let gl = frame.gl()?.clone();
-        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, false);
+        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, false, self.scene.frame, self.scene.fps);
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
             scene: &self.scene,
@@ -1911,7 +1911,7 @@ impl App {
 
     /// Render the current frame offline (separate buffers) and return RGBA pixels.
     pub fn render_offline(&mut self, gl: &Arc<glow::Context>, w: u32, h: u32, dt: f32, msaa: bool) -> Option<(u32, u32, Vec<u8>)> {
-        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, true);
+        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, true, self.scene.frame, self.scene.fps);
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
             scene: &self.scene,

@@ -118,7 +118,12 @@ impl App {
         let ppp = ui.ctx().pixels_per_point();
         let (w, h) = ((rect.width() * ppp).round() as i32, (rect.height() * ppp).round() as i32);
         let painter = ui.painter_at(rect);
-        match self.render_viewport(frame, w.max(16), h.max(16)) {
+        let shown = self.render_viewport(frame, w.max(16), h.max(16));
+        if self.backdrop_rt.waiting {
+            // a background video frame is still decoding: draw again when it's there
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
+        }
+        match shown {
             Some(tex) => {
                 painter.image(tex, rect, Rect::from_min_max(pos2(0.0, 1.0), pos2(1.0, 0.0)), Color32::WHITE);
             }

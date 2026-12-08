@@ -1213,9 +1213,75 @@ impl App {
             fit_row(ui, &mut b.picture_fit, d.picture_fit);
             ui.checkbox(&mut b.picture_in_render, "Show in render").on_hover_text("Off: the picture is only a guide in the view; renders show the colour");
         }
+        let mut pick_video: Option<std::path::PathBuf> = None;
+        if b.kind == BgKind::Video {
+            let (err, info) = match b.video.as_ref().map(|p| self.backdrop_rt.video(p).map(|v| (v.info, v.frames(), v.error()))) {
+                Some(Ok((i, n, e))) => (e, Some((i, n))),
+                Some(Err(e)) => (Some(e), None),
+                None => (None, None),
+            };
+            ui.horizontal(|ui| {
+                if theme::reset_name(ui, "Video", theme::LABEL_COL, b.video.is_some(), "none") {
+                    b.video = None;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Choose…").on_hover_text("An MP4, AVI, WebM, MOV or MKV video (read with ffmpeg)").clicked() {
+                        pick_video = rfd::FileDialog::new().add_filter("Video", &["mp4", "avi", "webm", "mov", "mkv", "MP4", "AVI", "WEBM", "MOV", "MKV"]).pick_file();
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| match &b.video {
+                        Some(p) => {
+                            let name = crate::findfile::display_name(p.file_name().unwrap_or_default());
+                            let col = if err.is_some() { Color32::from_rgb(255, 130, 120) } else { Color32::WHITE };
+                            ui.add(egui::Label::new(RichText::new(name).color(col)).truncate()).on_hover_text(err.clone().unwrap_or_else(|| p.display().to_string()));
+                        }
+                        None => {
+                            ui.label(RichText::new("none").color(theme::TEXT_DIM));
+                        }
+                    });
+                });
+            });
+            if let Some(e) = &err {
+                ui.label(RichText::new(if b.video.as_ref().is_some_and(|p| !p.exists()) { "File not found · choose it again".to_string() } else { e.clone() }).size(11.0).color(Color32::from_rgb(255, 130, 120)));
+            }
+            if let Some((i, n)) = info {
+                let secs = n as f32 / i.fps.max(1.0);
+                ui.label(RichText::new(format!("{}×{} · {:.3} fps · {:.1} s ({} frames)", i.w, i.h, i.fps, secs, n).replace(".000 fps", " fps")).size(11.0).color(theme::TEXT_DIM));
+            }
+            fit_row(ui, &mut b.video_fit, d.video_fit);
+            let playhead = self.scene.frame.round() as i32;
+            ui.horizontal(|ui| {
+                if theme::reset_name(ui, "Starts at frame", theme::LABEL_COL, b.video_offset != d.video_offset, "0") {
+                    b.video_offset = d.video_offset;
+                }
+                ui.add(egui::DragValue::new(&mut b.video_offset).speed(0.25)).on_hover_text("The timeline frame where the video's first frame shows");
+                if ui.small_button("At playhead").on_hover_text("Start the video at the current frame").clicked() {
+                    b.video_offset = playhead;
+                }
+            });
+            ui.checkbox(&mut b.video_overlay, "Reference overlay (on top)").on_hover_text("Draw the video over the models, see-through, to match poses to it");
+            ui.horizontal(|ui| {
+                if b.video_overlay {
+                    if theme::reset_name(ui, "Opacity", theme::LABEL_COL, b.overlay_opacity != d.overlay_opacity, "40%") {
+                        b.overlay_opacity = d.overlay_opacity;
+                    }
+                    let r = crate::backdrop::OVERLAY_MIN..=crate::backdrop::OVERLAY_MAX;
+                    ui.add(egui::Slider::new(&mut b.overlay_opacity, r).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                } else {
+                    if theme::reset_name(ui, "Opacity", theme::LABEL_COL, b.video_opacity != d.video_opacity, "100%") {
+                        b.video_opacity = d.video_opacity;
+                    }
+                    ui.add(egui::Slider::new(&mut b.video_opacity, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                }
+            });
+            ui.checkbox(&mut b.video_in_render, "Show in render").on_hover_text("Off (the default): the video is only a guide in the view");
+        }
         if let Some(p) = pick {
             self.backdrop_rt.forget();
             self.scene.stage.backdrop.picture = Some(p);
+        }
+        if let Some(p) = pick_video {
+            self.backdrop_rt.forget();
+            self.scene.stage.backdrop.video = Some(p);
         }
     }
 
@@ -1667,7 +1733,7 @@ pub fn on_timeline_panel_line(full: bool, p: egui::Pos2, timeline: Rect, panel: 
 }
 
 /// The background kinds offered in Stage → Background.
-const BACKDROP_KINDS: [crate::backdrop::BgKind; 2] = [crate::backdrop::BgKind::Colour, crate::backdrop::BgKind::Picture];
+const BACKDROP_KINDS: [crate::backdrop::BgKind; 3] = [crate::backdrop::BgKind::Colour, crate::backdrop::BgKind::Picture, crate::backdrop::BgKind::Video];
 
 /// "Fit: Fill / Fit / Stretch" for a background picture or video.
 fn fit_row(ui: &mut egui::Ui, fit: &mut crate::backdrop::BgFit, default: crate::backdrop::BgFit) {
