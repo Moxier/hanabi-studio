@@ -8,9 +8,9 @@ use glam::Vec3;
 
 /// Run model `m`'s physics privately at `frame`: rebuilt, put on the bones and settled as after
 /// "reset physics", then `steps` fixed steps of 1/`hz` s with the frame held (as while paused).
-/// `each(step, body states)` sees every step; states are indexed like the model's rigid bodies
-/// (None for parts that follow bones).
-pub fn run_private(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, hz: f32, steps: usize, mut each: impl FnMut(usize, &[Option<BodyMotion>])) -> Result<(), String> {
+/// `each(step, body states, simulation)` sees every step; states are indexed like the model's
+/// rigid bodies (None for parts that follow bones).
+pub fn run_private(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, hz: f32, steps: usize, mut each: impl FnMut(usize, &[Option<BodyMotion>], &crate::physics::Physics)) -> Result<(), String> {
     if m.physics.is_none() {
         return Err(format!("“{}” has no physics", m.name()));
     }
@@ -45,7 +45,7 @@ pub fn run_private(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, hz: f32,
         for (i, s) in states.iter_mut().enumerate() {
             *s = p.body_motion(i);
         }
-        each(k, &states);
+        each(k, &states, p);
     }
     (m.physics, m.physics_paused, m.physics_frozen, m.physics_enabled) = saved;
     result
@@ -129,6 +129,10 @@ pub struct SettleReport {
     /// (body index, RMS movement, max speed)
     pub bodies: Vec<(usize, f32, f32)>,
     pub window_steps: usize,
+    /// Deepest overlap of any touching pair at any step of the last 2 s.
+    pub penetration_max: f32,
+    /// All touching pairs' overlaps added up, averaged over the steps of the last 2 s.
+    pub penetration_total: f32,
 }
 
 pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds: f32, hz: f32) -> Result<SettleReport, String> {
@@ -139,11 +143,16 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
     let mut tracks: Vec<Track> = vec![Track::default(); n];
     let mut energy_sum = 0.0f64;
     let mut energy_end = 0.0f32;
-    run_private(m, cfg, frame, hz, steps, |k, st| {
+    let (mut pen_max, mut pen_sum) = (0.0f32, 0.0f64);
+    run_private(m, cfg, frame, hz, steps, |k, st, ph| {
         let e: f32 = st.iter().flatten().map(|s| s.energy).sum();
         energy_end = e;
         if k + window >= steps {
             energy_sum += e as f64;
+            for c in ph.contacts() {
+                pen_max = pen_max.max(c.depth);
+                pen_sum += c.depth as f64;
+            }
             for (t, s) in tracks.iter_mut().zip(st) {
                 if let Some(s) = s {
                     t.push(s);
@@ -153,7 +162,14 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
     })?;
     let mut bodies: Vec<(usize, f32, f32)> = tracks.iter().enumerate().filter(|(_, t)| !t.pos.is_empty()).map(|(i, t)| (i, t.rms(), t.max_speed())).collect();
     bodies.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal)));
-    Ok(SettleReport { energy_end, energy_last: (energy_sum / window.max(1) as f64) as f32, bodies, window_steps: window })
+    Ok(SettleReport {
+        energy_end,
+        energy_last: (energy_sum / window.max(1) as f64) as f32,
+        bodies,
+        window_steps: window,
+        penetration_max: pen_max,
+        penetration_total: (pen_sum / window.max(1) as f64) as f32,
+    })
 }
 
 #[cfg(test)]
@@ -243,6 +259,30 @@ mod tests {
         d.rigid_bodies.push(body("floor", 0, Shape::Box, glam::Vec3::new(10.0, 0.5, 10.0), glam::Vec3::new(0.0, -0.5, 0.0), RigidMode::FollowBone));
         d.rigid_bodies.push(body("ball", 1, Shape::Sphere, glam::Vec3::new(1.0, 0.0, 0.0), glam::Vec3::new(0.0, 1.0, 0.0), RigidMode::Physics));
         d
+    }
+
+    #[test]
+    fn the_settle_test_scores_clipping_and_the_corrective_speed_setting_changes_it() {
+        // If this fails, physics_settle_test doesn't report how deep parts overlap, or
+        // set_physics_engine's normalized_max_corrective_velocity / warmstart_coefficient
+        // don't reach the engine (or get_physics).
+        let mut app = crate::selftest_tlperf::headless_app(&egui::Context::default());
+        let mi = app.scene.add_model(ball_on_floor());
+        app.scene.selected = Some(mi);
+        app.scene.stage.physics = true;
+        let normal = call(&mut app, "physics_settle_test", json!({"frame": 0, "seconds": 3}));
+        let max = normal["penetration_max_last_2s"].as_f64().unwrap();
+        let total = normal["penetration_total_last_2s_avg"].as_f64().unwrap();
+        assert!((0.0..0.5).contains(&max) && total >= 0.0, "a resting ball barely overlaps: {max} {total}");
+        // without any push back out, the ball sinks into the floor
+        call(&mut app, "set_physics_engine", json!({"settings": {"normalized_max_corrective_velocity": 0.0, "warmstart_coefficient": 0.5}}));
+        let e = &call(&mut app, "get_physics", json!({}))["settings"]["engine"];
+        assert_eq!(e["normalized_max_corrective_velocity"].as_f64(), Some(0.0));
+        assert_eq!(e["warmstart_coefficient"].as_f64(), Some(0.5));
+        let sunk = call(&mut app, "physics_settle_test", json!({"frame": 0, "seconds": 3}));
+        assert!(sunk["penetration_max_last_2s"].as_f64().unwrap() > max, "deeper without the push-out: {sunk}");
+        call(&mut app, "physics_undo", json!({}));
+        assert_eq!(app.scene.physics_cfg.engine, crate::physics::EngineCfg::default());
     }
 
     #[test]

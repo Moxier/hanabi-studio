@@ -83,9 +83,9 @@ pub fn tools_more() -> Vec<Value> {
         tool("physics_redo", "Redo a physics change.", json!({}), &[]),
         tool("reset_physics", "Put every hair, skirt and prop part back on its bone at the current frame (reset to the animation pose).", json!({}), &[]),
         // ── Physics research (deterministic tests, engine internals, contacts, traces)
-        tool("physics_settle_test", "Does cloth come to rest? Runs a model's physics privately (the live simulation is untouched): posed at `frame`, put back on its bones and settled as after reset_physics, then `seconds` of fixed steps at step_hz (default: the scene's fixed step, else 60) with the frame held, as while paused. No real-time clock: the same input always gives the same numbers. Returns the total kinetic energy of the simulated parts (at the end, and averaged over the last 2 s) and, per part (rigid body name), its RMS movement and max speed over the last 2 s, worst first.",
+        tool("physics_settle_test", "Does cloth come to rest? Runs a model's physics privately (the live simulation is untouched): posed at `frame`, put back on its bones and settled as after reset_physics, then `seconds` of fixed steps at step_hz (default: the scene's fixed step, else 60) with the frame held, as while paused. No real-time clock: the same input always gives the same numbers. Returns the total kinetic energy of the simulated parts (at the end, and averaged over the last 2 s), contact penetration over the last 2 s (deepest overlap of any touching pair at any step, and the sum over all pairs averaged per step: \"calm\" and \"not clipping\" in one test) and, per part (rigid body name), its RMS movement and max speed over the last 2 s, worst first.",
             json!({"model": s("model name (or index as a number); default the selected model"), "frame": n("frame to hold"), "seconds": n("simulated seconds (default 10)"), "step_hz": n("steps per second (20..960)"), "limit": n("parts listed (default 30)")}), &["frame"]),
-        tool("set_physics_engine", "Change physics engine (Rapier) internals live; undoable with physics_undo, shown by get_physics under settings.engine, saved with the project. settings fields: num_solver_iterations, num_internal_pgs_iterations, num_internal_stabilization_iterations, contact_softness {natural_frequency, damping_ratio}, joint_softness {natural_frequency, damping_ratio}, length_unit, contact_skin, min_box_thickness, normalized_prediction_distance, normalized_allowed_linear_error, ccd (true/false); defaults=true puts them all back.",
+        tool("set_physics_engine", "Change physics engine (Rapier) internals live; undoable with physics_undo, shown by get_physics under settings.engine, saved with the project. settings fields: num_solver_iterations, num_internal_pgs_iterations, num_internal_stabilization_iterations, contact_softness {natural_frequency, damping_ratio}, joint_softness {natural_frequency, damping_ratio}, length_unit, contact_skin, min_box_thickness, normalized_prediction_distance, normalized_allowed_linear_error, normalized_max_corrective_velocity, warmstart_coefficient (0..1), ccd (true/false); defaults=true puts them all back.",
             json!({"settings": json!({"type": "object"})}), &["settings"]),
         tool("physics_contacts", "Pairs of a model's physics parts touching right now in the live simulation: body A, body B, deepest penetration (model units) and the normal impulse of the last step, strongest first. Shows which pair keeps pushing.",
             json!({"model": s("model name (or index as a number); default the selected model"), "filter": s("only pairs where a body name contains this"), "limit": n("pairs listed (default 50)")}), &[]),
@@ -891,6 +891,7 @@ impl App {
                 Ok(json!({
                     "model": m.name(), "frame": frame, "seconds": seconds, "step_hz": hz,
                     "kinetic_energy_end": r.energy_end, "kinetic_energy_last_2s_avg": r.energy_last,
+                    "penetration_max_last_2s": r.penetration_max, "penetration_total_last_2s_avg": r.penetration_total,
                     "window_steps": r.window_steps, "simulated_parts": r.bodies.len(),
                     "parts": r.bodies.iter().take(limit).map(|&(i, rms, sp)| json!({"name": names[i].name, "index": i, "rms_movement": rms, "max_speed": sp})).collect::<Vec<_>>(),
                 }))
@@ -920,6 +921,8 @@ impl App {
                 if let Some(v) = f(st, "min_box_thickness") { e.min_box_thickness = v.clamp(0.0001, 10.0); }
                 if let Some(v) = f(st, "normalized_prediction_distance") { e.normalized_prediction_distance = v.clamp(0.0, 1.0); }
                 if let Some(v) = f(st, "normalized_allowed_linear_error") { e.normalized_allowed_linear_error = v.clamp(0.0, 1.0); }
+                if let Some(v) = f(st, "normalized_max_corrective_velocity") { e.normalized_max_corrective_velocity = v.clamp(0.0, 1.0e6); }
+                if let Some(v) = f(st, "warmstart_coefficient") { e.warmstart_coefficient = v.clamp(0.0, 1.0); }
                 if let Some(v) = st.get("ccd").and_then(|v| v.as_bool()) { e.ccd = v; }
                 Ok(json!({"engine": self.scene.physics_cfg.engine, "default": self.scene.physics_cfg.engine == crate::physics::EngineCfg::default()}))
             })(),
@@ -964,7 +967,7 @@ impl App {
                 let mut cfg = self.scene.physics_cfg.clone();
                 if let Some(frame) = n("frame") {
                     let warm = (n("warmup").unwrap_or(0.0).clamp(0.0, 120.0) * hz).round() as usize;
-                    crate::physlab::run_private(&mut self.scene.models[mi], &cfg, frame.max(0.0), hz, warm + steps, |k, st| {
+                    crate::physlab::run_private(&mut self.scene.models[mi], &cfg, frame.max(0.0), hz, warm + steps, |k, st, _| {
                         if k >= warm {
                             record(st);
                         }

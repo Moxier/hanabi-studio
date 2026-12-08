@@ -65,6 +65,10 @@ pub struct EngineCfg {
     pub min_box_thickness: f32,
     pub normalized_prediction_distance: f32,
     pub normalized_allowed_linear_error: f32,
+    /// Fastest the solver may push overlapping parts apart (per length unit, per second).
+    pub normalized_max_corrective_velocity: f32,
+    /// How much of last step's impulses the solver starts from (0..1).
+    pub warmstart_coefficient: f32,
     /// Continuous collision detection on simulated parts.
     pub ccd: bool,
 }
@@ -86,6 +90,8 @@ impl Default for EngineCfg {
             min_box_thickness: 0.01,
             normalized_prediction_distance: p.normalized_prediction_distance,
             normalized_allowed_linear_error: p.normalized_allowed_linear_error,
+            normalized_max_corrective_velocity: p.normalized_max_corrective_velocity,
+            warmstart_coefficient: p.warmstart_coefficient,
             ccd: false,
         }
     }
@@ -825,6 +831,8 @@ impl Physics {
         p.length_unit = e.length_unit.max(1e-3);
         p.normalized_prediction_distance = e.normalized_prediction_distance.max(0.0);
         p.normalized_allowed_linear_error = e.normalized_allowed_linear_error.max(0.0);
+        p.normalized_max_corrective_velocity = e.normalized_max_corrective_velocity.max(0.0);
+        p.warmstart_coefficient = e.warmstart_coefficient.clamp(0.0, 1.0);
         if self.applied_engine == *e {
             return;
         }
