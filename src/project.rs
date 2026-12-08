@@ -293,6 +293,10 @@ pub struct Project {
     /// The background picture / video (missing: older projects, which keep the colour).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop: Option<crate::backdrop::Backdrop>,
+    /// The draw order, as places in `models` (first drawn first). Missing in older projects
+    /// and when it is the list's order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draw_order: Vec<usize>,
     /// Where the background picture and video are from the project's folder (like `audio_rel`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop_picture_rel: Option<String>,
@@ -467,6 +471,8 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         backdrop: (scene.stage.backdrop != crate::backdrop::Backdrop::default()).then(|| scene.stage.backdrop.clone()),
         backdrop_picture_rel: scene.stage.backdrop.picture.as_deref().and_then(|f| relative_path(project_dir?, f)),
         backdrop_video_rel: scene.stage.backdrop.video.as_deref().and_then(|f| relative_path(project_dir?, f)),
+        // the draw order by place in the saved list (missing models keep theirs)
+        draw_order: scene.draw_order.iter().filter_map(|&id| index_of(AttachTarget::Model(id)).or_else(|| index_of(AttachTarget::Missing(id)))).collect(),
     };
     if scene.missing_models.is_empty() {
         // nothing missing: written exactly as before
@@ -505,6 +511,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         render: &'a crate::export::RenderSettings,
         picture: Picture,
         backdrop: &'a crate::backdrop::Backdrop,
+        draw_order: &'a [u64],
         physics: (bool, u32, bool),
         fps: f32,
         range: (u32, u32),
@@ -531,6 +538,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         render,
         picture: Picture::of(&scene.stage),
         backdrop: &scene.stage.backdrop,
+        draw_order: &scene.draw_order,
         physics: (scene.stage.physics, scene.stage.physics_substeps, scene.camera_follows_motion),
         fps: scene.fps,
         range: (scene.play_start, scene.play_end),
@@ -720,6 +728,15 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
             b.video = Some(f);
         }
     }
+    // the draw order (older projects: the list's order)
+    scene.draw_order = p
+        .draw_order
+        .iter()
+        .filter_map(|&i| targets.get(i))
+        .map(|t| match *t {
+            AttachTarget::Model(id) | AttachTarget::Missing(id) => id,
+        })
+        .collect();
     scene.markers.sort_by_key(|m| m.frame);
     scene.bpm = if p.bpm.is_finite() { p.bpm.clamp(0.0, 400.0) } else { 0.0 };
     scene.beat_offset = if p.beat_offset.is_finite() { p.beat_offset } else { 0.0 };
@@ -815,6 +832,12 @@ pub fn relink_model(scene: &mut Scene, missing_id: u64, file: &std::path::Path) 
             if *t == AttachTarget::Missing(missing_id) {
                 *t = AttachTarget::Model(id);
             }
+        }
+    }
+    // its place in the draw order
+    for d in &mut scene.draw_order {
+        if *d == missing_id {
+            *d = id;
         }
     }
     scene.sync_groups();
@@ -1398,6 +1421,42 @@ mod tests {
         assert!(serde_json::from_str::<serde_json::Value>(&text).unwrap().get("backdrop").is_none());
         let _ = std::fs::remove_dir_all(&moved);
         let _ = std::fs::remove_dir_all(media_folder("backdrop-plain"));
+    }
+
+    // If this fails, the draw order of models and props is lost when the project is saved
+    // and opened again (or when one of them is missing), or older projects don't draw in
+    // the Scene list's order.
+    #[test]
+    fn draw_order_is_saved_and_old_projects_keep_the_list_order() {
+        let dir = media_folder("draworder");
+        let file = media_project(&dir);
+        let (mut scene, _, _) = open_file(&file);
+        assert!(scene.draw_order.is_empty(), "an old project keeps today's order");
+        assert_eq!(scene.draw_sequence(), vec![0, 1, 2]);
+        let ids: Vec<u64> = scene.models.iter().map(|m| m.id).collect();
+        // the list's own order isn't stored
+        scene.set_draw_order(ids.clone());
+        assert!(scene.draw_order.is_empty());
+        scene.set_draw_order(vec![ids[2], ids[0], ids[1]]);
+        assert_eq!(scene.draw_sequence(), vec![2, 0, 1]);
+        let text = save_to(&scene, &file);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap()["draw_order"], serde_json::json!([2, 0, 1]));
+        let name = |s: &Scene, i: usize| s.models[i].data.path.as_ref().unwrap().file_name().unwrap().to_string_lossy().to_string();
+        let (scene, _, _) = open_file(&file);
+        let order: Vec<String> = scene.draw_sequence().into_iter().map(|i| name(&scene, i)).collect();
+        assert_eq!(order, ["c.pmx", "a.pmx", "b.pmx"]);
+        // a missing model keeps its place in the order
+        std::fs::remove_file(dir.join("models/a.pmx")).unwrap();
+        let (scene, _, _) = open_file(&file);
+        let order: Vec<String> = scene.draw_sequence().into_iter().map(|i| name(&scene, i)).collect();
+        assert_eq!(order, ["c.pmx", "b.pmx"]);
+        let text = save_to(&scene, &file);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap()["draw_order"], serde_json::json!([2, 0, 1]));
+        // a new model goes last
+        let mut scene = scene;
+        scene.load_path(&dir.join("models/b.pmx")).unwrap();
+        assert_eq!(scene.draw_sequence().last(), Some(&2));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // If this fails, projects saved before relative paths existed stop opening, or don't

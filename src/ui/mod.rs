@@ -62,6 +62,7 @@ pub mod videohelp;
 pub mod welcome;
 pub mod links;
 pub mod credits;
+pub mod draw_order;
 pub mod curves;
 pub mod icons;
 pub mod poselib_ui;

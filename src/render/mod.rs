@@ -950,7 +950,8 @@ impl Renderer {
         unsafe {
             gl.front_face(if self.front_ccw { glow::CCW } else { glow::CW });
         }
-        for m in &scene.models {
+        // in the scene's draw order (it decides how see-through parts of models overlap)
+        for m in scene.draw_sequence().into_iter().map(|i| &scene.models[i]) {
             if !m.shown() {
                 continue;
             }

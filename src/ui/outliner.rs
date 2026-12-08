@@ -60,7 +60,7 @@ pub fn scene_list_height(rows: f32, total: f32, dragged: Option<f32>) -> f32 {
 }
 
 /// The Scene header's ⋯ menu, in order.
-pub const SCENE_MENU: [&str; 5] = ["New group", "Load model (.pmx / .pmd)…", "Load prop / stage (.x)…", "Load motion or pose…", "Load song (.wav)…"];
+pub const SCENE_MENU: [&str; 6] = ["New group", "Draw order…", "Load model (.pmx / .pmd)…", "Load prop / stage (.x)…", "Load motion or pose…", "Load song (.wav)…"];
 
 /// The rows pinned at the top of the Scene list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -300,6 +300,13 @@ impl App {
                             "New group" => {
                                 if ui.button(item).clicked() {
                                     ops.push(Op::NewGroup(None));
+                                    ui.close();
+                                }
+                                continue;
+                            }
+                            "Draw order…" => {
+                                if ui.button(item).on_hover_text("The order models and props are drawn in: how see-through parts of one show over another").clicked() {
+                                    self.show_draw_order = true;
                                     ui.close();
                                 }
                                 ui.separator();

@@ -472,6 +472,8 @@ pub struct App {
     pub last_autosave: std::time::Instant,
     pub autosave_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub show_credits: bool,
+    /// The "Draw order" window (Scene ⋯ menu).
+    pub show_draw_order: bool,
     pub show_physics: bool,
     /// Part selected in the physics panel: (model id, is joint, index).
     pub phys_sel: Option<(u64, bool, usize)>,
@@ -757,6 +759,7 @@ impl App {
             last_autosave: Instant::now(),
             autosave_busy: Default::default(),
             show_credits: false,
+            show_draw_order: false,
             show_physics: false,
             phys_sel: None,
             phys_pick: Default::default(),
@@ -2471,6 +2474,7 @@ impl App {
         self.video_help_window(ctx);
         self.missing_window(ctx);
         self.credits_window(ctx);
+        self.draw_order_window(ctx);
         self.history_window(ctx);
         self.preferences_window(ctx);
         if self.show_help {

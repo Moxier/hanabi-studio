@@ -263,7 +263,6 @@ struct Shared {
 /// A background video, decoded on its own thread into a small cache of frames. Asking for a
 /// frame never waits (the view shows the nearest decoded one), except `wait` for renders.
 pub struct VideoSource {
-    pub path: PathBuf,
     pub info: VideoInfo,
     shared: Arc<(std::sync::Mutex<Shared>, std::sync::Condvar)>,
 }
@@ -278,7 +277,7 @@ impl VideoSource {
         let shared: Arc<(std::sync::Mutex<Shared>, std::sync::Condvar)> = Default::default();
         let (sh, p) = (shared.clone(), path.to_path_buf());
         std::thread::Builder::new().name("background-video".into()).spawn(move || decode_loop(ffmpeg, p, info, sh)).map_err(|e| e.to_string())?;
-        Ok(Self { path: path.to_path_buf(), info, shared })
+        Ok(Self { info, shared })
     }
 
     /// Number of frames (the real end once the decoder reached it).

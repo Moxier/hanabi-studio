@@ -932,6 +932,10 @@ pub struct Scene {
     pub still_step: f32,
     /// While set (the Compare button is held) modifiers are skipped and the original shows.
     pub mods_bypass: bool,
+    /// The order models and props are drawn in (ids), which decides how see-through materials
+    /// of one model show over another. Empty: the Scene list's order. Ids no longer in the
+    /// scene are skipped; models not in it come after, in list order.
+    pub draw_order: Vec<u64>,
 }
 
 /// Ids for models and groups, unique for the whole run of the program, never only within one
@@ -982,6 +986,39 @@ impl Scene {
             mods_clock: 0.0,
             still_step: 1.0 / 60.0,
             mods_bypass: false,
+            draw_order: Vec::new(),
+        }
+    }
+
+    /// Model indices in the order they're drawn (see `draw_order`).
+    pub fn draw_sequence(&self) -> Vec<usize> {
+        let mut seq: Vec<usize> = Vec::with_capacity(self.models.len());
+        for id in &self.draw_order {
+            if let Some(i) = self.model_by_id(*id) {
+                if !seq.contains(&i) {
+                    seq.push(i);
+                }
+            }
+        }
+        for i in 0..self.models.len() {
+            if !seq.contains(&i) {
+                seq.push(i);
+            }
+        }
+        seq
+    }
+
+    /// Set the draw order (model ids, first drawn first). The Scene list's own order clears it,
+    /// so the drawing keeps following the list as before.
+    pub fn set_draw_order(&mut self, ids: Vec<u64>) {
+        let list: Vec<u64> = self.models.iter().map(|m| m.id).collect();
+        // missing models keep their place in the saved order
+        let kept: Vec<u64> = self.draw_order.iter().copied().filter(|id| self.missing_models.iter().any(|m| m.id == *id)).collect();
+        if ids == list {
+            self.draw_order.clear();
+        } else {
+            self.draw_order = ids;
+            self.draw_order.extend(kept);
         }
     }
 
