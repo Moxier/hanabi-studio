@@ -34,9 +34,9 @@ fn mode_name(m: RigidMode) -> &'static str {
 
 fn mode_color(m: RigidMode) -> Color32 {
     match m {
-        RigidMode::FollowBone => Color32::from_rgb(90, 200, 255),
-        RigidMode::Physics => Color32::from_rgb(255, 170, 60),
-        RigidMode::PhysicsWithBonePosition => Color32::from_rgb(140, 230, 120),
+        RigidMode::FollowBone => theme::PHYS_FOLLOW,
+        RigidMode::Physics => theme::PHYS_SIM,
+        RigidMode::PhysicsWithBonePosition => theme::PHYS_SIM_BONE,
     }
 }
 
@@ -198,9 +198,9 @@ impl App {
                 .filter_map(|m| m.physics.as_ref().filter(|p| p.flip_events > 0).map(|p| p.last_flip.iter().take(6).filter_map(|&b| m.data.bones.get(b).map(|x| x.name.clone())).collect::<Vec<_>>()))
                 .flatten()
                 .collect();
-            egui::Frame::new().fill(Color32::from_rgb(55, 45, 25)).stroke(egui::Stroke::new(1.0, theme::KEY)).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            egui::Frame::new().fill(theme::WARN_FILL).stroke(egui::Stroke::new(1.0, theme::KEY)).corner_radius(egui::CornerRadius::same(theme::R_MD as u8)).inner_margin(egui::Margin::same(theme::SP_3 as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.add(egui::Label::new(RichText::new(format!("⚠ Part of a skirt or hair turned over and stayed there (frame {:.0}): {}", self.scene.frame, parts.join(", "))).color(Color32::from_rgb(255, 225, 160))).selectable(true));
+                ui.add(egui::Label::new(RichText::new(format!("⚠ Part of a skirt or hair turned over and stayed there (frame {:.0}): {}", self.scene.frame, parts.join(", "))).color(theme::WARN_TEXT)).selectable(true));
                 let (mut reset, mut dismiss) = (false, false);
                 theme::action_grid(ui, 2, |g| {
                     reset = g.button(true, crate::ui::icons::RESET, "Reset pose", "Reset physics to the animation pose · Alt+P").clicked();
@@ -217,13 +217,13 @@ impl App {
         // Warnings with a way back
         let blown: u32 = self.scene.models.iter().filter_map(|m| m.physics.as_ref().map(|p| p.blowups)).sum();
         if blown > self.phys_blowups_seen || self.phys_warning.is_some() {
-            egui::Frame::new().fill(Color32::from_rgb(70, 40, 30)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(255, 150, 90))).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            egui::Frame::new().fill(theme::ERROR_FILL).stroke(egui::Stroke::new(1.0, theme::ERROR_EDGE)).corner_radius(egui::CornerRadius::same(theme::R_MD as u8)).inner_margin(egui::Margin::same(theme::SP_3 as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let text = match &self.phys_warning {
                     Some((_, w)) => w.clone(),
                     None => format!("Parts flew off and were put back on their bones ({} time(s)). If this started after a change, undo it.", blown - self.phys_blowups_seen),
                 };
-                ui.add(egui::Label::new(RichText::new(format!("⚠ {text}")).color(Color32::from_rgb(255, 210, 170))).selectable(true));
+                ui.add(egui::Label::new(RichText::new(format!("⚠ {text}")).color(theme::ERROR_TEXT)).selectable(true));
                 let (mut undo, mut reset, mut dismiss) = (false, false, false);
                 let can_undo = !self.undo.is_empty();
                 theme::action_grid(ui, 3, |g| {
@@ -246,7 +246,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.scene.stage.physics, "Simulate physics").on_hover_text("Hair, skirts and other parts move by themselves");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button(crate::ui::icons::img(crate::ui::icons::MORE, 14.0, Color32::from_gray(200)), |ui| {
+                ui.menu_button(crate::ui::icons::img(crate::ui::icons::MORE, 14.0, theme::TEXT_SOFT), |ui| {
                     if docked {
                         if ui.button("Pop out to a window").on_hover_text("The tool in its own window you can move anywhere").clicked() {
                             self.show_physics = true;
@@ -262,7 +262,7 @@ impl App {
         });
         self.phys_test_buttons(ui);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            ui.spacing_mut().item_spacing = vec2(theme::SP_2, theme::SP_2);
             let st = &mut self.scene.stage;
             for (on, label, tip) in [
                 (&mut st.show_rigid, "Shapes", "Show every rigid body's shape in the view (they always show while this tool is open)"),
@@ -277,7 +277,7 @@ impl App {
                 self.phys_tint_groups = !self.phys_tint_groups;
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(theme::SP_2);
         let tab = self.phys_tab;
         if let Some(i) = ui.horizontal(|ui| theme::chips(ui, &[("Parts", "Pick parts, chains, feel and collisions", tab == 1), ("Global", "Settings for the whole scene: gravity, wind, stability", tab == 0)])).inner {
             self.phys_tab = if i == 0 { 1 } else { 0 };
@@ -437,10 +437,10 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut m.physics_enabled, m.data.name.clone()).on_hover_text("Physics on for this model");
                             if !m.phys_tweaks.is_empty() {
-                                ui.label(RichText::new(format!("{} changed parts", m.phys_tweaks.bodies.len() + m.phys_tweaks.joints.len())).size(10.5).color(theme::KEY));
+                                ui.label(RichText::new(format!("{} changed parts", m.phys_tweaks.bodies.len() + m.phys_tweaks.joints.len())).size(theme::TEXT_XS).color(theme::KEY));
                             }
                             if failed {
-                                ui.label(RichText::new("physics stopped (bad data)").size(10.5).color(Color32::from_rgb(255, 130, 120)));
+                                ui.label(RichText::new("physics stopped (bad data)").size(theme::TEXT_XS).color(theme::ERROR));
                             }
                         });
                     }
@@ -482,9 +482,9 @@ impl App {
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             if n_tweaks == 0 {
-                ui.label(RichText::new("Using the model's own physics").size(11.5).color(theme::TEXT_DIM)).on_hover_text("Changes are saved with the project; the model file is never changed");
+                ui.label(RichText::new("Using the model's own physics").size(theme::TEXT_SM).color(theme::TEXT_DIM)).on_hover_text("Changes are saved with the project; the model file is never changed");
             } else {
-                ui.label(RichText::new(format!("{n_tweaks} parts changed · saved with the project")).size(11.5).color(theme::KEY)).on_hover_text("The model file is never changed");
+                ui.label(RichText::new(format!("{n_tweaks} parts changed · saved with the project")).size(theme::TEXT_SM).color(theme::KEY)).on_hover_text("The model file is never changed");
             }
             theme::action_grid(ui, 2, |g| {
                 if g.button(n_tweaks > 0, crate::ui::icons::RESET, "Revert all", "Every part back to the model's own values").clicked() {
@@ -723,8 +723,8 @@ impl App {
         };
         let mut rb = orig.clone();
         let mut changed = false;
-        ui.label(RichText::new(&label).strong().size(13.5));
-        ui.label(RichText::new(format!("on bone {bone_name}")).size(10.5).color(theme::TEXT_DIM));
+        ui.label(RichText::new(&label).strong().size(theme::TEXT_MD));
+        ui.label(RichText::new(format!("on bone {bone_name}")).size(theme::TEXT_XS).color(theme::TEXT_DIM));
         theme::labelled_row(ui, "Type", "How this part moves", |ui| {
             if let Some(m) = mode_segmented(ui, Some(rb.mode)) {
                 if m != rb.mode {
@@ -815,8 +815,8 @@ impl App {
         };
         let mut j = orig.clone();
         let mut changed = false;
-        ui.label(RichText::new(&j.name).strong().size(13.5));
-        ui.label(RichText::new(format!("joins {a_name} ↔ {b_name}")).size(10.5).color(theme::TEXT_DIM));
+        ui.label(RichText::new(&j.name).strong().size(theme::TEXT_MD));
+        ui.label(RichText::new(format!("joins {a_name} ↔ {b_name}")).size(theme::TEXT_XS).color(theme::TEXT_DIM));
         theme::hint(ui, "Same min and max locks an axis; min bigger than max leaves it free.");
         // value names reset to the model's own value (turn limits shown in degrees)
         let j0 = base.clone().unwrap_or_else(|| orig.clone());
@@ -872,13 +872,13 @@ pub fn mode_segmented(ui: &mut egui::Ui, cur: Option<RigidMode>) -> Option<Rigid
         let on = cur == Some(m);
         let hot = resp.hovered();
         let p = ui.painter();
-        p.rect_filled(rect, theme::RADIUS, if on { theme::ACCENT.linear_multiply(0.28) } else if hot { Color32::from_rgb(56, 60, 72) } else { theme::BG3 });
+        p.rect_filled(rect, theme::RADIUS, if on { theme::ACCENT.linear_multiply(0.28) } else if hot { theme::BTN_HOVER } else { theme::BG3 });
         if on {
             p.rect_stroke(rect, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.8)), egui::StrokeKind::Inside);
         }
         p.circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 4.0, mode_color(m));
-        let col = if on { Color32::WHITE } else { Color32::from_gray(200) };
-        p.text(egui::pos2(rect.left() + 19.0, rect.center().y), egui::Align2::LEFT_CENTER, labels[k], egui::FontId::proportional(12.0), col);
+        let col = if on { theme::TEXT_HI } else { theme::TEXT_SOFT };
+        p.text(egui::pos2(rect.left() + 19.0, rect.center().y), egui::Align2::LEFT_CENTER, labels[k], egui::FontId::proportional(theme::TEXT_SM), col);
         let tip = match m {
             RigidMode::Physics => "Physics: moved by the simulation",
             RigidMode::PhysicsWithBonePosition => "Physics + bone position: simulated turning, kept at the bone's position",
@@ -915,7 +915,7 @@ fn phys_tree(
     let part_row = |ui: &mut egui::Ui, i: usize, label: String, out: &mut Option<(Vec<usize>, Option<String>)>| {
         let rb = &d.rigid_bodies[i];
         ui.horizontal(|ui| {
-            ui.label(RichText::new("●").color(mode_color(rb.mode)).size(9.0)).on_hover_text(mode_name(rb.mode));
+            ui.label(RichText::new("●").color(mode_color(rb.mode)).size(theme::TEXT_XS)).on_hover_text(mode_name(rb.mode));
             let tw = if tweaks.bodies.contains_key(&i) { "  •" } else { "" };
             let r = ui.selectable_label(picked(i), format!("{label}{tw}")).on_hover_text(format!("{} · {}", rb.name, mode_name(rb.mode)));
             if scroll && active_part == Some(i) {
@@ -979,7 +979,7 @@ fn phys_tree(
                 }
                 cs.show_header(ui, |ui| {
                     let tw = if parts.iter().any(|i| tweaks.bodies.contains_key(i)) { "  •" } else { "" };
-                    let text = RichText::new(format!("{}{tw}", ch.name)).color(if some && !all { theme::KEY } else { Color32::from_gray(225) });
+                    let text = RichText::new(format!("{}{tw}", ch.name)).color(if some && !all { theme::KEY } else { theme::TEXT });
                     let r = ui.selectable_label(all, text).on_hover_text(format!("{} · {} parts · click: pick them all", ch.original, parts.len()));
                     if scroll && all && active_part.is_some_and(|a| parts.contains(&a)) {
                         r.scroll_to_me(Some(egui::Align::Center));
@@ -987,12 +987,12 @@ fn phys_tree(
                     if r.clicked() {
                         out = Some((parts.clone(), Some(ch.name.clone())));
                     }
-                    ui.label(RichText::new(format!("{} · {}", ch.original, parts.len())).size(10.5).color(theme::TEXT_DIM));
+                    ui.label(RichText::new(format!("{} · {}", ch.original, parts.len())).size(theme::TEXT_XS).color(theme::TEXT_DIM));
                 })
                 .body(|ui| {
                     for (si, sub) in ch.subs.iter().enumerate() {
                         if ch.subs.len() > 1 {
-                            let r = ui.selectable_label(sub.parts.iter().all(|&i| picked(i)), RichText::new(format!("Strand {}", si + 1)).size(11.5)).on_hover_text("Click: pick this strand's parts");
+                            let r = ui.selectable_label(sub.parts.iter().all(|&i| picked(i)), RichText::new(format!("Strand {}", si + 1)).size(theme::TEXT_SM)).on_hover_text("Click: pick this strand's parts");
                             if r.clicked() {
                                 out = Some((sub.parts.clone(), Some(format!("{} · strand {}", ch.name, si + 1))));
                             }

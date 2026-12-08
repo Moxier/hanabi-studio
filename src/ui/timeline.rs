@@ -125,7 +125,7 @@ impl Diamonds {
     /// A diamond of radius `s` filled with `col`, with a 1-point dark outline (as the shapes had).
     fn add(&mut self, c: egui::Pos2, s: f32, col: Color32) {
         let half = std::f32::consts::FRAC_1_SQRT_2 * 0.5;
-        Self::add_to(&mut self.edge, c, s + half, Color32::from_black_alpha(160), self.feather);
+        Self::add_to(&mut self.edge, c, s + half, theme::KEY_EDGE, self.feather);
         Self::add_to(&mut self.fill, c, s - half, col, self.feather);
     }
 
@@ -233,7 +233,7 @@ impl App {
         };
         let has_sel = !self.sel_keys.is_empty();
         let can_paste = !self.key_clip.is_empty();
-        ui.label(RichText::new(keys_selected(self.sel_keys.len())).size(11.0).color(theme::TEXT_DIM));
+        ui.label(RichText::new(keys_selected(self.sel_keys.len())).size(theme::TEXT_SM).color(theme::TEXT_DIM));
         if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text("Ctrl+C")).on_hover_text("Copy the selected keys · Ctrl+C").clicked() {
             *act = Some(MenuAct::Copy);
         }
@@ -575,27 +575,27 @@ impl App {
     fn show_menu(&mut self, ui: &mut egui::Ui) {
         use crate::app::{ShowMode, TrackFilter};
         ui.set_min_width(220.0);
-        ui.label(RichText::new("Mode").size(11.0).color(theme::TEXT_DIM));
+        ui.label(RichText::new("Mode").size(theme::TEXT_SM).color(theme::TEXT_DIM));
         ui.radio_value(&mut self.tl.show_mode, ShowMode::Follow, "Follow selection").on_hover_text("The selected model's tracks, or Camera & light when the camera is selected");
         ui.radio_value(&mut self.tl.show_mode, ShowMode::Everything, "Everything").on_hover_text("Camera & light and every model");
         ui.separator();
-        ui.label(RichText::new("Always show").size(11.0).color(theme::TEXT_DIM));
+        ui.label(RichText::new("Always show").size(theme::TEXT_SM).color(theme::TEXT_DIM));
         ui.checkbox(&mut self.tl.always_camera, "Camera & light");
         ui.checkbox(&mut self.tl.show_audio, "Audio waveform");
         ui.checkbox(&mut self.tl.show_markers, "Marker lane");
         ui.separator();
-        ui.label(RichText::new("Tracks").size(11.0).color(theme::TEXT_DIM));
+        ui.label(RichText::new("Tracks").size(theme::TEXT_SM).color(theme::TEXT_DIM));
         ui.radio_value(&mut self.tl.tracks, TrackFilter::All, "All tracks");
         ui.radio_value(&mut self.tl.tracks, TrackFilter::Keyed, "Keyed");
         ui.radio_value(&mut self.tl.tracks, TrackFilter::Selected, "Selected");
         ui.radio_value(&mut self.tl.tracks, TrackFilter::KeyedSelected, "Keyed + selected").on_hover_text("A selected bone gets its row even without keys, so it can be keyed");
         if !self.tl.always_groups.is_empty() || !self.tl.hidden_groups.is_empty() {
             ui.separator();
-            ui.label(RichText::new("Set by hand").size(11.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Set by hand").size(theme::TEXT_SM).color(theme::TEXT_DIM));
             let mut drop: Option<String> = None;
             for (k, what) in self.tl.always_groups.iter().map(|k| (k, "always shown")).chain(self.tl.hidden_groups.iter().map(|k| (k, "hidden"))) {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{} · {what}", group_label(k))).size(11.5));
+                    ui.label(RichText::new(format!("{} · {what}", group_label(k))).size(theme::TEXT_SM));
                     if ui.small_button("Undo").on_hover_text("Back to the Show settings above").clicked() {
                         drop = Some(k.clone());
                     }
@@ -618,7 +618,7 @@ impl App {
     fn timeline_draw(&mut self, ui: &mut egui::Ui) {
         ui.set_min_size(ui.available_size());
         self.transport(ui);
-        ui.add_space(2.0);
+        ui.add_space(theme::SP_1);
         let full = ui.available_rect_before_wrap();
         let keys_left = full.left() + LABEL_W;
         let ppf = self.tl.px_per_frame;
@@ -673,7 +673,7 @@ impl App {
             let x = fx(f as f32);
             if x >= keys_left {
                 p.line_segment([pos2(x, ruler.bottom() - 7.0), pos2(x, ruler.bottom())], Stroke::new(1.0, theme::TEXT_DIM));
-                p.text(pos2(x + 2.0, lane.bottom() + 3.0), egui::Align2::LEFT_TOP, f.to_string(), egui::FontId::monospace(10.0), theme::TEXT_DIM);
+                p.text(pos2(x + 2.0, lane.bottom() + 3.0), egui::Align2::LEFT_TOP, f.to_string(), egui::FontId::monospace(theme::TEXT_XS), theme::TEXT_DIM);
             }
             f += step;
         }
@@ -730,7 +730,7 @@ impl App {
                 let room = Rect::from_min_max(pos2((x + 10.0).max(keys_left), lane.top()), pos2((next_x - 3.0).min(ruler.right()), lane.bottom()));
                 let mut tw = 0.0;
                 if room.width() > 8.0 {
-                    let g = ui.painter().layout_no_wrap(name.clone(), egui::FontId::proportional(10.5), col);
+                    let g = ui.painter().layout_no_wrap(name.clone(), egui::FontId::proportional(theme::TEXT_XS), col);
                     tw = g.size().x.min(room.width());
                     ui.painter_at(room).galley(pos2(x + 10.0, lane.center().y - g.size().y * 0.5), g, col);
                 }
@@ -777,7 +777,7 @@ impl App {
             // a detached child, so it doesn't move the timeline's layout cursor
             let mut c = ui.new_child(egui::UiBuilder::new().max_rect(hr).layout(egui::Layout::right_to_left(egui::Align::Center)));
             let ui = &mut c;
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = theme::SP_2;
             let beats_on = self.scene.bpm > 0.5;
             let more_tip = if beats_on {
                 let v = format!("{:.2}", self.scene.bpm);
@@ -816,7 +816,7 @@ impl App {
                     self.tl.curve_drag = None;
                     self.tl.curve_frozen = None;
                 }
-                ui.add_space(2.0);
+                ui.add_space(theme::SP_1);
                 // the chip gets what's left
                 let room = ui.available_width() - 4.0;
                 self.layer_chip(ui, room);
@@ -843,7 +843,7 @@ impl App {
             let (x0, x1) = (fx(sc(lo)), fx(sc(hi)));
             let band = Rect::from_min_max(pos2(x0, ruler.bottom() - 6.0), pos2(x1, ruler.bottom() - 1.0)).intersect(ruler_keys);
             if band.width() > 0.0 {
-                p.rect_filled(band, 2.0, theme::ACCENT.linear_multiply(0.45));
+                p.rect_filled(band, theme::R_SM, theme::ACCENT.linear_multiply(0.45));
             }
             for (right, x, edge) in [(false, x0, lo), (true, x1, hi)] {
                 let hr = Rect::from_min_max(pos2(if right { x } else { x - 7.0 }, lane.bottom() + 1.0), pos2(if right { x + 7.0 } else { x }, ruler.bottom()));
@@ -855,7 +855,7 @@ impl App {
                     .on_hover_text("Drag to scale the selected keys' timing around the playhead · Alt+S")
                     .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
                 let hot = resp.hovered() || resp.dragged();
-                p.rect_filled(hr, 2.0, if hot { theme::ACCENT } else { theme::ACCENT.linear_multiply(0.7) });
+                p.rect_filled(hr, theme::R_SM, if hot { theme::ACCENT } else { theme::ACCENT.linear_multiply(0.7) });
                 if resp.drag_started() {
                     // Pivot: the playhead, unless it sits on this edge; then the other end.
                     let other = if right { lo } else { hi };
@@ -867,7 +867,7 @@ impl App {
                         let span = e0 - pivot as f32;
                         let factor = if span.abs() < 0.5 { 1.0 } else { ((xf(mp.x) - pivot as f32) / span).max(0.02) };
                         self.tl.scale_drag = Some((pivot, e0, factor));
-                        p.text(pos2(mp.x, ruler.top()), egui::Align2::CENTER_TOP, format!("{:.0} %", factor * 100.0), egui::FontId::proportional(11.0), Color32::WHITE);
+                        p.text(pos2(mp.x, ruler.top()), egui::Align2::CENTER_TOP, format!("{:.0} %", factor * 100.0), egui::FontId::proportional(theme::TEXT_XS), theme::TEXT_HI);
                     }
                 }
                 if resp.drag_stopped() {
@@ -879,7 +879,7 @@ impl App {
             if let Some((pivot, _, _)) = self.tl.scale_drag {
                 let x = fx(pivot as f32);
                 if x >= keys_left {
-                    p.line_segment([pos2(x, ruler.top()), pos2(x, ruler.bottom())], Stroke::new(1.0, Color32::WHITE));
+                    p.line_segment([pos2(x, ruler.top()), pos2(x, ruler.bottom())], Stroke::new(1.0, theme::TEXT_HI));
                 }
             }
         } else {
@@ -929,9 +929,9 @@ impl App {
         egui::ScrollArea::vertical().id_salt("tl_rows").max_height(rows_h).auto_shrink([false, false]).show(ui, |ui| {
             if rows.is_empty() {
                 let why = "Nothing to show · pick a bone, or change what Show shows";
-                ui.add_space(8.0);
+                ui.add_space(theme::SP_3);
                 ui.horizontal(|ui| {
-                    ui.add_space(12.0);
+                    ui.add_space(theme::SP_4);
                     ui.label(RichText::new(why).color(theme::TEXT_DIM));
                 });
             }
@@ -1003,11 +1003,11 @@ impl App {
                     // chevron (groups) or a dim type icon (tracks), then the name; children indented
                     let ix = label_rect.left() + 6.0 + indent;
                     let ir = Rect::from_min_size(pos2(ix, rect.top()), vec2(14.0, rect.height()));
-                    crate::ui::icons::paint(ui, lead, ir, 14.0, if is_group { Color32::from_gray(200) } else { theme::TEXT_DIM });
+                    crate::ui::icons::paint(ui, lead, ir, 14.0, if is_group { theme::TEXT_SOFT } else { theme::TEXT_DIM });
                     let pl = ui.painter_at(label_rect);
                     // a long name (Japanese bone names often are) is cut, the whole name on hover
-                    let font = if is_group { egui::FontId::proportional(12.5) } else { egui::FontId::proportional(12.0) };
-                    let col = if is_group { Color32::WHITE } else { Color32::from_gray(200) };
+                    let font = if is_group { egui::FontId::proportional(theme::TEXT_MD) } else { egui::FontId::proportional(theme::TEXT_SM) };
+                    let col = if is_group { theme::TEXT_HI } else { theme::TEXT_SOFT };
                     let room = label_rect.right() - ir.right() - 12.0;
                     let mut shown = label.to_string();
                     let mut cut = false;
@@ -1069,7 +1069,7 @@ impl App {
                     if n >= 2 {
                         let h = run_s * 0.6;
                         let r = Rect::from_min_max(pos2(a - 1.5, cy - h), pos2(b + 1.5, cy + h));
-                        dia.edge.add_colored_rect(r.expand(0.5), Color32::from_black_alpha(160));
+                        dia.edge.add_colored_rect(r.expand(0.5), theme::KEY_EDGE);
                         dia.fill.add_colored_rect(r, run_col);
                     } else {
                         dia.add(pos2(a, cy), run_s, run_col);
@@ -1118,7 +1118,7 @@ impl App {
                         // (over the row's diamonds, painted after them)
                         ghosts.push(egui::Shape::convex_polygon(diamond(g), theme::ACCENT.linear_multiply(0.55), Stroke::new(1.5, theme::ACCENT)));
                         if shift != 0.0 {
-                            pk.text(g + vec2(s + 2.0, -s - 1.0), egui::Align2::LEFT_BOTTOM, "+", egui::FontId::proportional(11.0), theme::ACCENT);
+                            pk.text(g + vec2(s + 2.0, -s - 1.0), egui::Align2::LEFT_BOTTOM, "+", egui::FontId::proportional(theme::TEXT_XS), theme::ACCENT);
                         }
                         continue;
                     }
@@ -1136,13 +1136,13 @@ impl App {
                                     None => "Ground".into(),
                                 };
                                 let room = (next - x - 14.0).min(rect.right() - c.x - 10.0);
-                                let font = egui::FontId::proportional(10.5);
+                                let font = egui::FontId::proportional(theme::TEXT_XS);
                                 let mut shown = name.clone();
-                                while pk.layout_no_wrap(shown.clone(), font.clone(), Color32::WHITE).size().x > room && shown.chars().count() > 3 {
+                                while pk.layout_no_wrap(shown.clone(), font.clone(), theme::TEXT_HI).size().x > room && shown.chars().count() > 3 {
                                     let n = shown.trim_end_matches('…').chars().count();
                                     shown = format!("{}…", name.chars().take(n - 1).collect::<String>());
                                 }
-                                pk.text(c + vec2(s + 4.0, 0.0), egui::Align2::LEFT_CENTER, shown, font, Color32::from_gray(210));
+                                pk.text(c + vec2(s + 4.0, 0.0), egui::Align2::LEFT_CENTER, shown, font, theme::TEXT);
                             }
                         }
                     }
@@ -1302,7 +1302,7 @@ impl App {
             let p = ui.painter_at(ruler);
             p.add(egui::Shape::convex_polygon(vec![pos2(x - 6.0, lane.bottom()), pos2(x + 6.0, lane.bottom()), pos2(x, lane.bottom() + 9.0)], theme::ACCENT, Stroke::NONE));
             p.line_segment([pos2(x, ruler.top()), pos2(x, ruler.bottom())], Stroke::new(1.5, theme::ACCENT));
-            let g = p.layout_no_wrap(format!("{cur}"), egui::FontId::monospace(10.5), theme::ACCENT);
+            let g = p.layout_no_wrap(format!("{cur}"), egui::FontId::monospace(theme::TEXT_XS), theme::ACCENT);
             let tp = pos2(x + 4.0, lane.bottom() + 2.0);
             p.rect_filled(Rect::from_min_size(tp, g.size() + vec2(6.0, 1.0)), 2.0, theme::BG0);
             p.galley(tp + vec2(3.0, 0.5), g, theme::ACCENT);
@@ -1311,14 +1311,14 @@ impl App {
         // editing a layer that isn't the Base: an accent outline round the keys, so it's never missed
         if self.tl_model().map(|mi| self.scene.models[mi].active_layer > 0).unwrap_or(false) {
             let r = Rect::from_min_max(pos2(keys_left + 1.0, rows_top + 1.0), pos2(full.right() - 1.0, rows_top + rows_h - 1.0));
-            ui.painter().rect_stroke(r, 2.0, Stroke::new(2.0, theme::ACCENT), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(r, theme::R_SM, Stroke::new(2.0, theme::ACCENT), egui::StrokeKind::Inside);
         }
         if let Some(a) = self.scene.audio.as_ref().filter(|_| audio_shown) {
             let (r, aresp) = ui.allocate_exact_size(vec2(full.width(), audio_h - 4.0), Sense::click_and_drag());
             let p = ui.painter_at(r);
             p.rect_filled(r, 0.0, theme::BG0);
             crate::ui::icons::paint(ui, crate::ui::icons::AUDIO, Rect::from_min_size(pos2(r.left() + 6.0, r.top()), vec2(14.0, r.height())), 14.0, theme::ACCENT2);
-            p.text(r.left_center() + vec2(26.0, 0.0), egui::Align2::LEFT_CENTER, "Audio", egui::FontId::proportional(12.0), theme::ACCENT2);
+            p.text(r.left_center() + vec2(26.0, 0.0), egui::Align2::LEFT_CENTER, "Audio", egui::FontId::proportional(theme::TEXT_SM), theme::ACCENT2);
             let fps = self.scene.fps;
             let kr = Rect::from_min_max(pos2(keys_left, r.top()), r.max);
             let pa = ui.painter_at(kr);
@@ -1346,13 +1346,13 @@ impl App {
             let (bar, bresp) = ui.allocate_exact_size(vec2(full.width(), BAR_H), Sense::click_and_drag());
             let track = Rect::from_min_max(pos2(keys_left, bar.top() + 2.0), pos2(bar.right() - 4.0, bar.bottom() - 2.0));
             let p = ui.painter_at(bar);
-            p.rect_filled(track, 4.0, theme::BG0);
+            p.rect_filled(track, theme::R_SM, theme::BG0);
             let tw = track.width();
             let thumb_w = (visible / total * tw).clamp(24.0, tw);
             let thumb_x = track.left() + (self.tl.scroll / (total - visible).max(1.0)) * (tw - thumb_w);
             let thumb = Rect::from_min_size(pos2(thumb_x.min(track.right() - thumb_w), track.top()), vec2(thumb_w, track.height()));
             let hot = bresp.hovered() || self.tl.bar_drag.is_some();
-            p.rect_filled(thumb, 4.0, if hot { Color32::from_gray(140) } else { Color32::from_gray(95) });
+            p.rect_filled(thumb, theme::R_SM, if hot { theme::SCROLL_THUMB_HOT } else { theme::SCROLL_THUMB });
             // markers on the bar: yellow ticks, the name on hover
             let hover = bresp.hover_pos();
             let mut near: Option<(f32, String)> = None;
@@ -1378,7 +1378,7 @@ impl App {
             p.line_segment([pos2(px, track.top()), pos2(px, track.bottom())], Stroke::new(2.0, theme::ACCENT));
             // Preferences → Show timings: how long the timeline takes to draw
             let timing = if self.prefs.show_timings { format!(" · timeline {:.2} ms", self.tl.draw_ms) } else { String::new() };
-            p.text(pos2(full.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, format!("frames {:.0}–{:.0} · {}{timing}", self.tl.scroll, self.tl.scroll + visible, keys_selected(self.sel_keys.len())), egui::FontId::proportional(11.0), theme::TEXT_DIM);
+            p.text(pos2(full.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, format!("frames {:.0}–{:.0} · {}{timing}", self.tl.scroll, self.tl.scroll + visible, keys_selected(self.sel_keys.len())), egui::FontId::proportional(theme::TEXT_XS), theme::TEXT_DIM);
             let per_px = (total - visible).max(1.0) / (tw - thumb_w).max(1.0);
             if bresp.drag_started() {
                 if let Some(mp) = bresp.interact_pointer_pos() {
@@ -1621,7 +1621,7 @@ impl App {
                         apply = true;
                     }
                     ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(RichText::new("OK").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Save the name · Enter").clicked() {
+                        if ui.add(egui::Button::new(RichText::new("OK").color(theme::ON_KEY)).fill(theme::KEY)).on_hover_text("Save the name · Enter").clicked() {
                             apply = true;
                         }
                         if ui.button("Cancel").on_hover_text("Keep the old name · Esc").clicked() {
@@ -1694,7 +1694,7 @@ impl App {
                 });
                 ui.checkbox(&mut self.tl.snap, "Snap dragged keys to markers and beats").on_hover_text("Hold Shift while dragging to turn snapping off for that drag");
                 if let Some(len) = self.beat_len() {
-                    ui.label(RichText::new(format!("One beat = {len:.2} frames · one bar (4 beats) = {:.1} frames", len * 4.0)).size(11.0).color(theme::TEXT_DIM));
+                    ui.label(RichText::new(format!("One beat = {len:.2} frames · one bar (4 beats) = {:.1} frames", len * 4.0)).size(theme::TEXT_SM).color(theme::TEXT_DIM));
                 }
             });
             self.tl.beats_open = open;
@@ -1733,7 +1733,7 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(RichText::new("Scale").color(Color32::BLACK)).fill(theme::KEY)).on_hover_text("Apply (Enter while this box is open)").clicked() {
+                    if ui.add(egui::Button::new(RichText::new("Scale").color(theme::ON_KEY)).fill(theme::KEY)).on_hover_text("Apply (Enter while this box is open)").clicked() {
                         apply = true;
                     }
                     if ui.button("Cancel").on_hover_text("Close without changes · Esc").clicked() {
@@ -1758,7 +1758,7 @@ impl App {
         // Below about 1400 px the play options and the right-hand group fold into a ⋯ menu.
         let compact = ui.available_width() < 1380.0;
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = theme::SP_2;
             ui.set_min_height(30.0);
             // 1. Playback
             if icons::icon_button(ui, icons::SKIP_START, "Go to start · Home", false).clicked() {
@@ -1774,7 +1774,7 @@ impl App {
                 let (r, resp) = ui.allocate_exact_size(vec2(32.0, icons::BUTTON), Sense::click());
                 let fill = if resp.hovered() { theme::ACCENT } else { theme::ACCENT.linear_multiply(0.85) };
                 ui.painter().rect_filled(r, theme::RADIUS, fill);
-                icons::paint(ui, if playing { icons::PAUSE } else { icons::PLAY }, r, icons::ICON, Color32::WHITE);
+                icons::paint(ui, if playing { icons::PAUSE } else { icons::PLAY }, r, icons::ICON, theme::TEXT_HI);
                 if resp.on_hover_text("Play / pause · Space").clicked() {
                     self.toggle_play();
                 }
@@ -1816,8 +1816,8 @@ impl App {
                 let (r, resp) = ui.allocate_exact_size(vec2(66.0, icons::BUTTON), Sense::click());
                 let fill = if resp.hovered() { theme::KEY } else { theme::KEY.linear_multiply(0.92) };
                 ui.painter().rect_filled(r, theme::RADIUS, fill);
-                icons::paint(ui, icons::KEY, Rect::from_min_size(r.min + vec2(8.0, 0.0), vec2(icons::ICON, r.height())), 14.0, Color32::BLACK);
-                ui.painter().text(pos2(r.left() + 8.0 + icons::ICON + 6.0, r.center().y), egui::Align2::LEFT_CENTER, "Key", egui::FontId::proportional(13.0), Color32::BLACK);
+                icons::paint(ui, icons::KEY, Rect::from_min_size(r.min + vec2(8.0, 0.0), vec2(icons::ICON, r.height())), 14.0, theme::ON_KEY);
+                ui.painter().text(pos2(r.left() + 8.0 + icons::ICON + 6.0, r.center().y), egui::Align2::LEFT_CENTER, "Key", egui::FontId::proportional(theme::TEXT_MD), theme::ON_KEY);
                 if resp.on_hover_text("Register key · Enter").clicked() {
                     self.register_selected();
                 }
@@ -1846,15 +1846,15 @@ impl App {
             self.new_key_curve(ui);
             // 7. Right side: snap, zoom, fps (or the ⋯ menu when narrow)
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = theme::SP_2;
                 if compact {
                     let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping, zoom and animation fps", false);
                     egui::Popup::menu(&more).show(|ui| {
                         ui.set_min_width(230.0);
-                        ui.label(RichText::new("Playback").size(11.0).color(theme::TEXT_DIM));
+                        ui.label(RichText::new("Playback").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                         ui.horizontal(|ui| self.play_options(ui));
                         ui.separator();
-                        ui.label(RichText::new("Timeline").size(11.0).color(theme::TEXT_DIM));
+                        ui.label(RichText::new("Timeline").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                         ui.horizontal(|ui| {
                             icons::icon_toggle(ui, &mut self.tl.snap, icons::SNAP, "Snap dragged keys to markers and beats (hold Shift while dragging to turn it off)");
                             self.zoom_slider(ui, 120.0);

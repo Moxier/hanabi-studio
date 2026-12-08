@@ -4,7 +4,7 @@
 use crate::app::App;
 use crate::poselib::{self, PoseEntry, CATEGORIES};
 use crate::ui::theme;
-use egui::{vec2, Color32, RichText};
+use egui::{vec2, RichText};
 
 /// What a new pose takes from the model.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -120,7 +120,7 @@ impl App {
     }
 
     pub fn pose_library_section(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
+        ui.add_space(theme::SP_2);
         let Some(mi) = self.anim_model() else { return };
         let lib = self.pose_library();
         let nsel = self.selected_bones().len();
@@ -227,7 +227,7 @@ impl App {
             // the pictures
             let shown: Vec<PoseEntry> = lib.iter().filter(|e| self.pose_cat == 0 || e.category == CATEGORIES[self.pose_cat - 1]).cloned().collect();
             if shown.is_empty() {
-                ui.label(RichText::new("No poses yet · Save pose… or Import .vpd…").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("No poses yet · Save pose… or Import .vpd…").size(theme::TEXT_SM).color(theme::TEXT_DIM));
             }
             let mut apply: Option<(PoseEntry, bool)> = None;
             ui.horizontal_wrapped(|ui| {
@@ -239,17 +239,17 @@ impl App {
                             let (r, resp) = ui.allocate_exact_size(vec2(74.0, 74.0), egui::Sense::click());
                             match &tex {
                                 Some(t) => {
-                                    ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                                    ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), theme::TEXT_HI);
                                 }
                                 None => {
-                                    ui.painter().rect_filled(r, 4.0, theme::BG0);
+                                    ui.painter().rect_filled(r, theme::R_SM, theme::BG0);
                                     crate::ui::icons::paint(ui, crate::ui::icons::BONE, r, 22.0, theme::TEXT_DIM);
                                 }
                             }
                             if resp.hovered() {
-                                ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+                                ui.painter().rect_stroke(r, theme::R_SM, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
                             }
-                            ui.add(egui::Label::new(RichText::new(&e.name).size(10.5)).truncate());
+                            ui.add(egui::Label::new(RichText::new(&e.name).size(theme::TEXT_XS)).truncate());
                             resp
                         })
                         .inner

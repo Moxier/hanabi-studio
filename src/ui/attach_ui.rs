@@ -60,7 +60,7 @@ impl App {
         if !is_prop {
             let data = self.scene.models[mi].data.clone();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("What follows").size(11.5).color(theme::TEXT_DIM)).on_hover_text("The whole model, or one of its bones (e.g. a hand, to hold hands): its children follow, IK still solves after");
+                ui.label(RichText::new("What follows").size(theme::TEXT_SM).color(theme::TEXT_DIM)).on_hover_text("The whole model, or one of its bones (e.g. a hand, to hold hands): its children follow, IK still solves after");
                 let w = (ui.available_width() - 4.0).max(120.0);
                 if let Some(c) = theme::bone_picker(ui, egui::Id::NULL.with(("attach_which", me)), &data, me, which, Some("Whole model"), w, &mut self.bone_pick) {
                     which = c;
@@ -73,7 +73,7 @@ impl App {
         let parents: Vec<(u64, String)> = self.scene.models.iter().filter(|m| !m.is_accessory() && m.id != me).map(|m| (m.id, m.name().to_string())).collect();
         let mut set: Option<Option<(u64, usize)>> = None;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Attached to").size(11.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Attached to").size(theme::TEXT_SM).color(theme::TEXT_DIM));
             let name = cur.and_then(|(pid, _)| parents.iter().find(|p| p.0 == pid)).map(|p| p.1.clone()).unwrap_or_else(|| "Ground".into());
             egui::ComboBox::from_id_salt(("attach_model", me, which)).selected_text(name).width(140.0).show_ui(ui, |ui| {
                 if ui.selectable_label(cur.is_none(), "Ground").on_hover_text("Not attached: stays where it is").clicked() && cur.is_some() {
@@ -95,7 +95,7 @@ impl App {
                 let data = self.scene.models[pi].data.clone();
                 let id = egui::Id::NULL.with(("attach_bone", me, which));
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Bone").size(11.5).color(theme::TEXT_DIM));
+                    ui.label(RichText::new("Bone").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                     let w = (ui.available_width() - 4.0).max(120.0);
                     if let Some(Some(b)) = theme::bone_picker(ui, id, &data, pid, Some(bi), None, w, &mut self.bone_pick) {
                         set = Some(Some((pid, b)));
@@ -119,7 +119,7 @@ impl App {
             }
         });
         if nkeys > 1 {
-            ui.label(RichText::new(format!("{nkeys} attach keys · changing it keys the playhead · the timeline's Attach row shows them")).size(10.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new(format!("{nkeys} attach keys · changing it keys the playhead · the timeline's Attach row shows them")).size(theme::TEXT_XS).color(theme::TEXT_DIM));
         }
         if let Some(to) = set {
             self.set_attach_key(mi, which, to);

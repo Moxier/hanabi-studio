@@ -2,7 +2,7 @@
 
 use crate::app::{App, GizmoDrag, GizmoMode};
 use crate::ui::theme;
-use egui::{pos2, vec2, Color32, Pos2, Rect, RichText, Sense, Stroke};
+use egui::{pos2, vec2, Pos2, Rect, RichText, Sense, Stroke};
 use glam::{Mat4, Quat, Vec3};
 
 pub struct Projector {
@@ -34,7 +34,7 @@ impl App {
     fn draw_motion_path(&mut self, proj: &Projector, painter: &egui::Painter) {
         let Some(mi) = self.anim_model() else { return };
         let Some(b) = self.sel_bone.filter(|&b| b < self.scene.models[mi].data.bones.len()) else {
-            painter.text(proj.rect.left_top() + vec2(10.0, 40.0), egui::Align2::LEFT_TOP, "Motion path: select a bone", egui::FontId::proportional(12.0), theme::TEXT_DIM);
+            painter.text(proj.rect.left_top() + vec2(10.0, 40.0), egui::Align2::LEFT_TOP, "Motion path: select a bone", egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_DIM);
             return;
         };
         let m = &self.scene.models[mi];
@@ -76,13 +76,13 @@ impl App {
         for &(f, p) in pts {
             if keyset.contains(&f) {
                 if let Some((s, _)) = proj.project(p) {
-                    painter.circle(s, 3.5, theme::KEY, Stroke::new(1.0, Color32::from_black_alpha(180)));
+                    painter.circle(s, 3.5, theme::KEY, Stroke::new(1.0, theme::DOT_EDGE));
                 }
             }
         }
         // the playhead's spot on the path
         if let Some((s, _)) = proj.project(self.scene.models[mi].bone_world(b).w_axis.truncate()) {
-            painter.circle_stroke(s, 6.0, Stroke::new(2.0, Color32::WHITE));
+            painter.circle_stroke(s, 6.0, Stroke::new(2.0, theme::TEXT_HI));
         }
     }
 
@@ -112,7 +112,7 @@ impl App {
             None
         };
         if mode == crate::app::FrameMode::Only && !in_render_ws {
-            ui.painter().rect_filled(full_rect, 0.0, Color32::from_rgb(10, 10, 13));
+            ui.painter().rect_filled(full_rect, 0.0, theme::VIEW_EMPTY);
         }
         self.viewport_rect = rect;
         let ppp = ui.ctx().pixels_per_point();
@@ -125,11 +125,11 @@ impl App {
         }
         match shown {
             Some(tex) => {
-                painter.image(tex, rect, Rect::from_min_max(pos2(0.0, 1.0), pos2(1.0, 0.0)), Color32::WHITE);
+                painter.image(tex, rect, Rect::from_min_max(pos2(0.0, 1.0), pos2(1.0, 0.0)), theme::TEXT_HI);
             }
             None => {
                 painter.rect_filled(rect, 0.0, theme::BG0);
-                painter.text(rect.center(), egui::Align2::CENTER_CENTER, "3D view unavailable", egui::FontId::proportional(16.0), theme::TEXT_DIM);
+                painter.text(rect.center(), egui::Align2::CENTER_CENTER, "3D view unavailable", egui::FontId::proportional(theme::TEXT_LG), theme::TEXT_DIM);
             }
         }
         let resp = ui.interact(rect, ui.scope_id().with("viewport"), Sense::click_and_drag());
@@ -154,10 +154,10 @@ impl App {
                     }
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     let fp = ui.painter_at(full_rect);
-                    let g = fp.layout_no_wrap(format!("In-between {:.0}%", t * 100.0), egui::FontId::proportional(13.0), Color32::WHITE);
+                    let g = fp.layout_no_wrap(format!("In-between {:.0}%", t * 100.0), egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_HI);
                     let r = Rect::from_min_size(p + vec2(14.0, -24.0), g.size()).expand(4.0);
-                    fp.rect_filled(r, theme::RADIUS, Color32::from_black_alpha(170));
-                    fp.galley(r.min + vec2(4.0, 4.0), g, Color32::WHITE);
+                    fp.rect_filled(r, theme::RADIUS, theme::OVERLAY_BG);
+                    fp.galley(r.min + vec2(4.0, 4.0), g, theme::TEXT_HI);
                 }
             }
             (false, Some(_)) => self.tween_drag = None,
@@ -254,15 +254,15 @@ impl App {
                     }
                     let m = &self.scene.models[ti];
                     for (i, sp) in &pts {
-                        let col = if Some(*i) == hit { Color32::WHITE } else { Color32::from_rgb(255, 200, 90) };
+                        let col = if Some(*i) == hit { theme::TEXT_HI } else { theme::MESH_PICK_DOT };
                         painter.circle_filled(*sp, if Some(*i) == hit { 5.5 } else { 3.5 }, col);
                     }
                     let name = m.name().to_string();
                     let label = hit.map(|h| crate::ui::bonepick::bone_label(&m.data, h));
                     if let (Some(l), Some(p)) = (&label, pointer) {
-                        painter.text(p + vec2(14.0, -14.0), egui::Align2::LEFT_BOTTOM, l, egui::FontId::proportional(13.0), Color32::WHITE);
+                        painter.text(p + vec2(14.0, -14.0), egui::Align2::LEFT_BOTTOM, l, egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_HI);
                     }
-                    painter.text(rect.left_top() + vec2(10.0, 40.0), egui::Align2::LEFT_TOP, format!("Click a bone of {name} · Esc cancels"), egui::FontId::proportional(13.0), theme::ACCENT);
+                    painter.text(rect.left_top() + vec2(10.0, 40.0), egui::Align2::LEFT_TOP, format!("Click a bone of {name} · Esc cancels"), egui::FontId::proportional(theme::TEXT_MD), theme::ACCENT);
                     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         self.bone_pick.request = None;
                         self.set_status("Bone pick cancelled");
@@ -281,7 +281,7 @@ impl App {
         }
         // Render-area guide
         if mode == crate::app::FrameMode::Guide {
-            let dim = Color32::from_black_alpha(140);
+            let dim = theme::VIEW_OUTSIDE;
             for r in [
                 Rect::from_min_max(full_rect.min, pos2(full_rect.right(), frame_rect.top())),
                 Rect::from_min_max(pos2(full_rect.left(), frame_rect.bottom()), full_rect.max),
@@ -292,9 +292,9 @@ impl App {
                     painter.rect_filled(r, 0.0, dim);
                 }
             }
-            painter.rect_stroke(frame_rect, 0.0, Stroke::new(1.0, Color32::from_white_alpha(120)), egui::StrokeKind::Inside);
+            painter.rect_stroke(frame_rect, 0.0, Stroke::new(1.0, theme::VIEW_FRAME), egui::StrokeKind::Inside);
             // title-safe guide (90%)
-            painter.rect_stroke(frame_rect.shrink2(frame_rect.size() * 0.05), 0.0, Stroke::new(1.0, Color32::from_white_alpha(35)), egui::StrokeKind::Inside);
+            painter.rect_stroke(frame_rect.shrink2(frame_rect.size() * 0.05), 0.0, Stroke::new(1.0, theme::VIEW_SAFE), egui::StrokeKind::Inside);
         }
         let corners = crate::ui::navgizmo::corners(full_rect, self.prefs.nav_gizmo, crate::ui::navgizmo::scale(self.prefs.nav_gizmo_size));
         if mode != crate::app::FrameMode::Full {
@@ -303,8 +303,8 @@ impl App {
                 corners.output_at,
                 egui::Align2::RIGHT_CENTER,
                 format!("Output {}×{}", self.render_settings.width, self.render_settings.height),
-                egui::FontId::proportional(11.0),
-                Color32::from_white_alpha(170),
+                egui::FontId::proportional(theme::TEXT_SM),
+                theme::HUD_TEXT_DIM,
             );
         }
         if !in_render_ws {
@@ -313,7 +313,7 @@ impl App {
             use crate::ui::icons;
             let modes = [FrameMode::Full, FrameMode::Guide, FrameMode::Only];
             let r = corners.frame_mode;
-            ui.painter().rect_filled(r, theme::RADIUS, Color32::from_black_alpha(150));
+            ui.painter().rect_filled(r, theme::RADIUS, theme::OVERLAY_BG);
             let cur = modes.iter().position(|m| *m == self.frame_mode).unwrap_or(0);
             let picked = ui
                 .scope_builder(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
@@ -389,19 +389,19 @@ impl App {
                         continue;
                     }
                     let col = if hov {
-                        Color32::WHITE
+                        theme::TEXT_HI
                     } else if is_pick {
                         theme::ACCENT
                     } else if is_sel {
-                        Color32::WHITE
+                        theme::TEXT_HI
                     } else {
                         let c = if self.phys_tint_groups {
                             crate::ui::physcoll_ui::group_color(m.data.rigid_bodies.get(i).map(|r| r.group).unwrap_or(0))
                         } else {
                             match mode {
-                                crate::model::RigidMode::FollowBone => Color32::from_rgba_unmultiplied(90, 200, 255, 120),
-                                crate::model::RigidMode::Physics => Color32::from_rgba_unmultiplied(255, 170, 60, 140),
-                                crate::model::RigidMode::PhysicsWithBonePosition => Color32::from_rgba_unmultiplied(140, 230, 120, 140),
+                                crate::model::RigidMode::FollowBone => theme::PHYS_FOLLOW_SHAPE,
+                                crate::model::RigidMode::Physics => theme::PHYS_SIM_SHAPE,
+                                crate::model::RigidMode::PhysicsWithBonePosition => theme::PHYS_SIM_BONE_SHAPE,
                             }
                         };
                         if dim { c.linear_multiply(0.3) } else { c }
@@ -455,15 +455,15 @@ impl App {
                         continue;
                     }
                     let col = if hov {
-                        Color32::WHITE
+                        theme::TEXT_HI
                     } else if is_pick {
                         theme::ACCENT
                     } else if is_sel {
-                        Color32::WHITE
+                        theme::TEXT_HI
                     } else if dim {
-                        Color32::from_rgba_unmultiplied(255, 90, 200, 170).linear_multiply(0.3)
+                        theme::PHYS_JOINT.linear_multiply(0.3)
                     } else {
-                        Color32::from_rgba_unmultiplied(255, 90, 200, 170)
+                        theme::PHYS_JOINT
                     };
                     let st = Stroke::new(if is_sel { 2.0 } else { 1.0 }, col);
                     line(ca, at, st);
@@ -476,25 +476,25 @@ impl App {
         }
         // HUD
         let hud = format!("Frame {:.0}", self.scene.frame);
-        let hr = painter.text(rect.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(12.5), Color32::from_white_alpha(200));
+        let hr = painter.text(rect.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(theme::TEXT_MD), theme::HUD_TEXT);
         let mut x = hr.right() + 6.0;
         if self.scene.playing {
             let ir = Rect::from_min_size(pos2(x, hr.top()), vec2(14.0, hr.height()));
-            crate::ui::icons::paint(ui, crate::ui::icons::PLAY, ir, 12.0, Color32::from_white_alpha(200));
+            crate::ui::icons::paint(ui, crate::ui::icons::PLAY, ir, 12.0, theme::HUD_TEXT);
             x = ir.right() + 6.0;
         }
         if self.scene.models.iter().any(|m| !m.pose_edit.is_empty() || !m.morph_edit.is_empty()) {
-            painter.text(pos2(x + 6.0, hr.top()), egui::Align2::LEFT_TOP, "● unregistered pose — press Enter to key", egui::FontId::proportional(12.5), Color32::from_white_alpha(200));
+            painter.text(pos2(x + 6.0, hr.top()), egui::Align2::LEFT_TOP, "● unregistered pose — press Enter to key", egui::FontId::proportional(theme::TEXT_MD), theme::HUD_TEXT);
         }
         if self.scene.camera_edited {
             // measured and kept inside the view, top right (the picture may be clipped to the
             // render area, so this uses the whole view)
             let fp = ui.painter_at(full_rect);
-            let g = fp.layout_no_wrap("camera moved (not keyed)".to_string(), egui::FontId::proportional(11.5), theme::KEY);
+            let g = fp.layout_no_wrap("camera moved (not keyed)".to_string(), egui::FontId::proportional(theme::TEXT_SM), theme::KEY);
             let top = corners.note_top;
             let x = (full_rect.right() - 10.0 - g.size().x).max(full_rect.left() + 10.0);
             let tr = Rect::from_min_size(pos2(x, top), g.size());
-            fp.rect_filled(tr.expand2(vec2(5.0, 2.0)), theme::RADIUS, Color32::from_black_alpha(150));
+            fp.rect_filled(tr.expand2(vec2(theme::SP_2, theme::SP_1)), theme::RADIUS, theme::OVERLAY_BG);
             fp.galley(tr.min, g, theme::KEY);
         }
         if self.scene.models.is_empty() {
@@ -502,8 +502,8 @@ impl App {
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Drop a model (.pmx / .pmd) here, or use File → Open",
-                egui::FontId::proportional(18.0),
-                Color32::from_white_alpha(170),
+                egui::FontId::proportional(theme::TEXT_LG),
+                theme::HUD_TEXT_DIM,
             );
         }
     }
@@ -554,7 +554,7 @@ impl App {
                     let pi = b.parent as usize;
                     if pi < nb && model.data.bones[pi].visible {
                         if let Some(pp) = screen[pi] {
-                            painter.line_segment([pp, sp], Stroke::new(1.6, Color32::from_rgba_unmultiplied(140, 190, 255, 150)));
+                            painter.line_segment([pp, sp], Stroke::new(1.6, theme::MOTION_PATH));
                         }
                     }
                 }
@@ -568,14 +568,14 @@ impl App {
                 let hov = hover_bone == Some(i);
                 let keyed = rings && model.motion.bone_key_at(&b.name, self.scene.frame.round() as u32);
                 let base = if b.ik.is_some() {
-                    Color32::from_rgb(255, 160, 60)
+                    theme::BONE_IK
                 } else if b.movable {
-                    Color32::from_rgb(110, 220, 140)
+                    theme::BONE_MOVE
                 } else {
-                    Color32::from_rgb(150, 200, 255)
+                    theme::BONE_ROT
                 };
                 let active = self.sel_bone == Some(i);
-                let col = if active { theme::ACCENT } else if sel { Color32::from_rgb(255, 150, 190) } else if hov { Color32::WHITE } else { base };
+                let col = if active { theme::ACCENT } else if sel { theme::BONE_DOT_SEL } else if hov { theme::TEXT_HI } else { base };
                 let r = if active { 6.0 } else if sel { 5.5 } else { 4.5 };
                 if b.ik.is_some() {
                     painter.rect_filled(Rect::from_center_size(sp, vec2(r * 2.0, r * 2.0)), 1.0, col);
@@ -627,7 +627,7 @@ impl App {
         };
         let eye = self.scene.camera.eye();
         let view_axis = (eye - center).normalize_or(Vec3::Z);
-        let colors = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z, Color32::from_gray(220)];
+        let colors = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z, theme::GIZMO_VIEW_RING];
         let mode = if self.gizmo == GizmoMode::Move && b.movable {
             GizmoMode::Move
         } else if b.rotatable {
@@ -681,10 +681,10 @@ impl App {
             self.gizmo_hover = hover_axis;
         }
         let active = self.gizmo_drag.as_ref().map(|d| d.axis).or(hover_axis);
-        painter.circle_filled(cs, radius_px + 2.0, Color32::from_rgba_unmultiplied(0, 0, 0, 25));
+        painter.circle_filled(cs, radius_px + 2.0, theme::SHADOW);
         for (ai, pts) in &shapes {
             let hl = active == Some(*ai);
-            let col = if hl { Color32::from_rgb(255, 235, 120) } else { colors[*ai] };
+            let col = if hl { theme::GIZMO_HOVER } else { colors[*ai] };
             let width = if hl { 3.2 } else { 2.0 };
             if mode == GizmoMode::Move {
                 painter.arrow(pts[0], pts[1] - pts[0], Stroke::new(width + 0.6, col));
@@ -692,7 +692,7 @@ impl App {
                 painter.add(egui::Shape::line(pts.clone(), Stroke::new(width, col)));
             }
         }
-        painter.text(cs + vec2(0.0, -radius_px - 16.0), egui::Align2::CENTER_CENTER, &b.name, egui::FontId::proportional(12.0), Color32::WHITE);
+        painter.text(cs + vec2(0.0, -radius_px - 16.0), egui::Align2::CENTER_CENTER, &b.name, egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
 
         let parent_rot = if b.parent >= 0 {
             let (_, r, _) = model.bone_world(b.parent as usize).to_scale_rotation_translation();

@@ -45,9 +45,9 @@ impl App {
                 }
             });
         });
-        ui.label(RichText::new("Collides with").size(11.5).color(theme::TEXT_DIM)).on_hover_text("Click a group to switch colliding with it on or off");
+        ui.label(RichText::new("Collides with").size(theme::TEXT_SM).color(theme::TEXT_DIM)).on_hover_text("Click a group to switch colliding with it on or off");
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            ui.spacing_mut().item_spacing = egui::vec2(theme::SP_2, theme::SP_2);
             for &g in &used {
                 let n = bodies.iter().filter(|b| b.mask & (1 << g) != 0).count();
                 let on = if n == bodies.len() { Some(true) } else if n == 0 { Some(false) } else { None };

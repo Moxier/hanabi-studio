@@ -6,7 +6,7 @@
 use crate::model::ModelData;
 use crate::physparts::friendly_bone;
 use crate::ui::{icons, theme};
-use egui::{Color32, Id, RichText};
+use egui::{Id, RichText};
 use std::collections::HashMap;
 
 /// Eyedropper requests and answers, and the recently picked bones (kept by the app).
@@ -146,7 +146,7 @@ pub fn bone_picker(ui: &mut egui::Ui, id: Id, data: &ModelData, model_id: u64, b
     };
     let popup_id = id.with("bone_popup");
     let resp = ui
-        .add_sized([width, 22.0], egui::Button::new(RichText::new(format!("{text}  ⏷")).color(if dropping { theme::ACCENT } else { Color32::WHITE })).truncate())
+        .add_sized([width, 22.0], egui::Button::new(RichText::new(format!("{text}  ⏷")).color(if dropping { theme::ACCENT } else { theme::TEXT_HI })).truncate())
         .on_hover_text(match bone {
             Some(b) => format!("{} · click to choose another bone (search, common bones, or pick it in the view)", bone_label(data, b)),
             None => "Choose a bone: search, common bones, or pick it in the view".into(),
@@ -188,7 +188,7 @@ pub fn bone_picker(ui: &mut egui::Ui, id: Id, data: &ModelData, model_id: u64, b
                 let k = nav.len();
                 nav.push(b);
                 let on = b == bone;
-                let r = ui.add(egui::Button::selectable(on || k == hl, RichText::new(label).color(if on { theme::ACCENT } else { Color32::WHITE })));
+                let r = ui.add(egui::Button::selectable(on || k == hl, RichText::new(label).color(if on { theme::ACCENT } else { theme::TEXT_HI })));
                 if k == hl && (up || down) {
                     r.scroll_to_me(None);
                 }
@@ -213,7 +213,7 @@ pub fn bone_picker(ui: &mut egui::Ui, id: Id, data: &ModelData, model_id: u64, b
             }
             let common = common_bones(data);
             if !common.is_empty() {
-                ui.label(RichText::new("Common").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("Common").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                 for (label, i) in common {
                     let name = &data.bones[i].name;
                     let text = if label.eq_ignore_ascii_case(name) { label.to_string() } else { format!("{label} · {name}") };
@@ -224,19 +224,19 @@ pub fn bone_picker(ui: &mut egui::Ui, id: Id, data: &ModelData, model_id: u64, b
             }
             let recent: Vec<usize> = st.recent.get(&model_id).map(|r| r.iter().copied().filter(|&b| b < data.bones.len()).collect()).unwrap_or_default();
             if !recent.is_empty() {
-                ui.label(RichText::new("Recent").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("Recent").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                 for i in recent {
                     if row(ui, &mut nav, Some(i), bone_label(data, i), hl_shown) {
                         out = Some(Some(i));
                     }
                 }
             }
-            ui.label(RichText::new("Every bone").size(11.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Every bone").size(theme::TEXT_SM).color(theme::TEXT_DIM));
             for (gi, (name, bones)) in frame_groups(data).into_iter().enumerate() {
                 egui::CollapsingHeader::new(format!("{name} ({})", bones.len())).id_salt(id.with(("bone_group", gi))).default_open(false).show(ui, |ui| {
                     for i in bones {
                         let on = Some(i) == bone;
-                        if ui.add(egui::Button::selectable(on, RichText::new(bone_label(data, i)).color(if on { theme::ACCENT } else { Color32::WHITE }))).clicked() {
+                        if ui.add(egui::Button::selectable(on, RichText::new(bone_label(data, i)).color(if on { theme::ACCENT } else { theme::TEXT_HI }))).clicked() {
                             out = Some(Some(i));
                         }
                     }

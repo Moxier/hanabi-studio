@@ -130,7 +130,7 @@ impl App {
             }
         });
         if list.is_empty() {
-            ui.label(RichText::new("No modifiers · use + Add modifier").size(10.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new("No modifiers · use + Add modifier").size(theme::TEXT_XS).color(theme::TEXT_DIM));
             theme::hint(ui, "Smooth and more: live changes on top of the keys. Turn one off to compare; the keys never change.");
         } else if matches!(owner, ModOwner::Model(_)) {
             theme::hint(ui, "The grey ghost shows the motion without modifiers.");
@@ -174,7 +174,7 @@ impl App {
                     ui.horizontal(|ui| {
                         changed |= ui.checkbox(&mut m.enabled, "").on_hover_text("Turn this modifier on or off").changed();
                         ui.label(RichText::new(m.kind.name()).strong().color(if m.enabled { theme::ACCENT } else { theme::TEXT_DIM }));
-                        ui.label(RichText::new(m.target_summary()).size(10.5).color(theme::TEXT_DIM));
+                        ui.label(RichText::new(m.target_summary()).size(theme::TEXT_XS).color(theme::TEXT_DIM));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if icons::icon_button(ui, icons::TRASH, "Delete this modifier", false).clicked() {
                                 act = Some(CardAct::Delete(k));
@@ -192,7 +192,7 @@ impl App {
                     // target and range
                     if let ModOwner::Model(_) = owner {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Bones").size(11.0));
+                            ui.label(RichText::new("Bones").size(theme::TEXT_SM));
                             let cur = m.target_summary();
                             egui::ComboBox::from_id_salt("target").selected_text(cur).width(150.0).show_ui(ui, |ui| {
                                 if ui.selectable_label(m.target == ModTarget::AllBones, "All bones").clicked() {
@@ -216,7 +216,7 @@ impl App {
                         });
                         changed |= ui.checkbox(&mut m.include_physics, "Also physics bones (hair, skirt)").on_hover_text("Off: bones moved by physics are left to the physics").changed();
                         if let Some(t) = &no_keys[k] {
-                            ui.label(RichText::new(t).size(10.5).color(theme::KEY)).on_hover_text("Smooth changes keyed motion; bones without keys stay as they are");
+                            ui.label(RichText::new(t).size(theme::TEXT_XS).color(theme::KEY)).on_hover_text("Smooth changes keyed motion; bones without keys stay as they are");
                         }
                     }
                     ui.horizontal(|ui| {
@@ -233,7 +233,7 @@ impl App {
                     });
                 });
             });
-            ui.add_space(4.0);
+            ui.add_space(theme::SP_2);
         }
         // the work it does, so a slow rebuild is visible (debug info: Preferences → Show timings)
         if n > 0 && self.prefs.show_timings {
@@ -244,7 +244,7 @@ impl App {
                 }
                 ModOwner::Camera => (self.scene.cam_mod_cache.last_build_ms, "camera".to_string()),
             };
-            ui.label(RichText::new(format!("{what} · worked out in {ms:.0} ms")).size(10.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new(format!("{what} · worked out in {ms:.0} ms")).size(theme::TEXT_XS).color(theme::TEXT_DIM));
         }
 
         match act {
@@ -311,7 +311,7 @@ fn smooth_params(ui: &mut egui::Ui, p: &mut SmoothParams, cam_cuts: Option<usize
             1 => "1 cut found".to_string(),
             n => format!("{n} cuts found"),
         };
-        ui.label(RichText::new(txt).size(10.0).color(theme::TEXT_DIM));
+        ui.label(RichText::new(txt).size(theme::TEXT_XS).color(theme::TEXT_DIM));
     }
     ch
 }
@@ -320,7 +320,7 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
     let d = NoiseParams::default();
     let mut ch = false;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Preset").size(11.0));
+        ui.label(RichText::new("Preset").size(theme::TEXT_SM));
         egui::ComboBox::from_id_salt("noise_preset").selected_text("Choose…").width(130.0).show_ui(ui, |ui| {
             for (name, np, tip) in noise_presets(camera) {
                 if ui.selectable_label(false, name).on_hover_text(tip).clicked() {
@@ -362,7 +362,7 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
             p.seed = (p.seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 8) % 100_000;
             ch = true;
         }
-        ui.add_space(8.0);
+        ui.add_space(theme::SP_3);
         for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
             let col = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z][k];
             let b = egui::Button::selectable(p.axes[k], RichText::new(*a).color(if p.axes[k] { col } else { theme::TEXT_DIM }).strong());
@@ -644,7 +644,7 @@ impl App {
                 Some((x, _)) => (format!("{} keys: already as few as this allows", thousands(x)), false),
                 None => ("counting…".to_string(), true),
             };
-            ui.label(RichText::new(txt).size(11.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new(txt).size(theme::TEXT_SM).color(theme::TEXT_DIM));
             let model = owner != ModOwner::Camera;
             theme::action_grid(ui, if model { 2 } else { 1 }, |g| {
                 if g.button(can, crate::ui::icons::REDUCE, "Reduce keys", "Replace the keys with fewer (Ctrl+Z goes back; no shortcut)").clicked() {
@@ -698,15 +698,15 @@ impl App {
         let layered = !camera && self.scene.selected.and_then(|i| self.scene.models.get(i)).map(|m| m.layered()).unwrap_or(false);
         egui::Modal::new(Id::NULL.with("vmd_bake_ask")).show(ctx, |ui| {
             ui.set_width(400.0);
-            ui.label(RichText::new(if layered { "Bake all layers into the exported file?" } else { "Bake modifiers into the exported file?" }).strong().size(16.0));
-            ui.add_space(4.0);
+            ui.label(RichText::new(if layered { "Bake all layers into the exported file?" } else { "Bake modifiers into the exported file?" }).strong().size(theme::TEXT_LG));
+            ui.add_space(theme::SP_2);
             ui.label(if layered { "MMD plays one motion: the layers (and any modifiers) are baked into a few keys. Only the exported file changes, not your project." } else { "MMD doesn't know modifiers (Smooth, Noise…): they're baked into a few keys. Only the exported file changes, not your project." });
             if self.scene.models.iter().any(|m| !m.attach_tracks.is_empty() || !m.prop_keys.is_empty()) {
-                ui.label(RichText::new(format!("Note: {}.", crate::app::VMD_OBJECT_NOTE)).size(11.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new(format!("Note: {}.", crate::app::VMD_OBJECT_NOTE)).size(theme::TEXT_SM).color(theme::TEXT_DIM));
             }
-            ui.add_space(10.0);
+            ui.add_space(theme::SP_4);
             ui.horizontal(|ui| {
-                let yes = ui.add(egui::Button::new(RichText::new("Bake (recommended)").color(egui::Color32::WHITE)).fill(theme::ACCENT));
+                let yes = ui.add(egui::Button::new(RichText::new("Bake (recommended)").color(theme::TEXT_HI)).fill(theme::ACCENT));
                 if yes.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     answer = Some(Some(true));
                 }
@@ -756,12 +756,12 @@ impl App {
         let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         egui::Modal::new(Id::NULL.with("import_layer_ask")).show(ctx, |ui| {
             ui.set_width(400.0);
-            ui.label(RichText::new(format!("Load “{name}”")).strong().size(16.0));
-            ui.add_space(4.0);
+            ui.label(RichText::new(format!("Load “{name}”")).strong().size(theme::TEXT_LG));
+            ui.add_space(theme::SP_2);
             ui.label("This model already has motion.");
-            ui.add_space(10.0);
+            ui.add_space(theme::SP_4);
             ui.horizontal(|ui| {
-                let yes = ui.add(egui::Button::new(RichText::new("Add as new layer").color(egui::Color32::WHITE)).fill(theme::ACCENT)).on_hover_text("On top of the motion, as an Override layer · Enter");
+                let yes = ui.add(egui::Button::new(RichText::new("Add as new layer").color(theme::TEXT_HI)).fill(theme::ACCENT)).on_hover_text("On top of the motion, as an Override layer · Enter");
                 if yes.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     answer = Some(Some(true));
                 }

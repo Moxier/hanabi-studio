@@ -61,29 +61,29 @@ impl App {
         // a detached child, so the column doesn't move the timeline's layout cursor
         let mut col = ui.new_child(egui::UiBuilder::new().max_rect(label.shrink2(vec2(8.0, 6.0))).layout(egui::Layout::top_down(egui::Align::Min)));
         (|ui: &mut egui::Ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.spacing_mut().item_spacing.y = theme::SP_1;
             let names: Vec<String> = match mi {
                 Some(mi) => bones.iter().take(MAX_BONES).map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect(),
                 None => Vec::new(),
             };
             if names.is_empty() {
-                ui.label(RichText::new("No bone selected · pick bones to see their curves").size(11.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new("No bone selected · pick bones to see their curves").size(theme::TEXT_SM).color(theme::TEXT_DIM));
             } else {
                 let more = bones.len().saturating_sub(MAX_BONES);
                 let mut t = names.join(", ");
                 if more > 0 {
                     t.push_str(&format!(" +{more} more"));
                 }
-                ui.label(RichText::new(t).size(11.5).strong()).on_hover_text("The active bone is drawn brightest; up to 4 bones are shown");
+                ui.label(RichText::new(t).size(theme::TEXT_SM).strong()).on_hover_text("The active bone is drawn brightest; up to 4 bones are shown");
             }
             for (row, base) in [("Rotation", 0usize), ("Position", 3usize)] {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    ui.add_sized(vec2(52.0, 16.0), egui::Label::new(RichText::new(row).size(11.0).color(theme::TEXT_DIM)));
+                    ui.spacing_mut().item_spacing.x = theme::SP_2;
+                    ui.add_sized(vec2(52.0, 16.0), egui::Label::new(RichText::new(row).size(theme::TEXT_SM).color(theme::TEXT_DIM)));
                     for k in 0..3 {
                         let ch = base + k;
                         let on = self.tl.curve_ch[ch];
-                        let txt = RichText::new(["X", "Y", "Z"][k]).size(11.0).strong().color(if on { ch_color(ch) } else { theme::TEXT_DIM });
+                        let txt = RichText::new(["X", "Y", "Z"][k]).size(theme::TEXT_SM).strong().color(if on { ch_color(ch) } else { theme::TEXT_DIM });
                         if ui.add(egui::Button::selectable(on, txt).min_size(vec2(22.0, 16.0))).on_hover_text(format!("Show or hide {}", CH_NAMES[ch])).clicked() {
                             self.tl.curve_ch[ch] = !on;
                             self.tl.curve_frozen = None;
@@ -103,13 +103,13 @@ impl App {
             pp.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0, theme::KEY.linear_multiply(0.35)));
         }
         let Some(mi) = mi.filter(|_| !bones.is_empty()) else {
-            pp.text(plot.center(), egui::Align2::CENTER_CENTER, "Select one or more bones to see their curves", egui::FontId::proportional(13.0), theme::TEXT_DIM);
+            pp.text(plot.center(), egui::Align2::CENTER_CENTER, "Select one or more bones to see their curves", egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_DIM);
             return;
         };
         let rot_on = self.tl.curve_ch[..3].iter().any(|&c| c);
         let pos_on = self.tl.curve_ch[3..].iter().any(|&c| c);
         if !rot_on && !pos_on {
-            pp.text(plot.center(), egui::Align2::CENTER_CENTER, "Turn on a channel on the left (X, Y or Z)", egui::FontId::proportional(13.0), theme::TEXT_DIM);
+            pp.text(plot.center(), egui::Align2::CENTER_CENTER, "Turn on a channel on the left (X, Y or Z)", egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_DIM);
             return;
         }
 
@@ -193,7 +193,7 @@ impl App {
 
         // ── draw lanes: value lines with labels, then curves, then keys
         for l in &lanes {
-            pp.rect_filled(l.rect, 0.0, Color32::from_rgb(24, 26, 32));
+            pp.rect_filled(l.rect, 0.0, theme::BG1);
             let span = l.hi - l.lo;
             let raw = span / 4.0;
             let mag = 10f32.powf(raw.log10().floor());
@@ -204,10 +204,10 @@ impl App {
                 let zero = v.abs() < nice * 1e-3;
                 pp.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], Stroke::new(1.0, if zero { theme::BG3 } else { theme::BG2 }));
                 let txt = if l.rot { format!("{v:.0}°") } else if nice >= 1.0 { format!("{v:.0}") } else { format!("{v:.1}") };
-                pp.text(pos2(plot.left() + 4.0, y - 1.0), egui::Align2::LEFT_BOTTOM, txt, egui::FontId::monospace(9.5), theme::TEXT_DIM);
+                pp.text(pos2(plot.left() + 4.0, y - 1.0), egui::Align2::LEFT_BOTTOM, txt, egui::FontId::monospace(theme::TEXT_XS), theme::TEXT_DIM);
                 v += nice;
             }
-            pp.text(pos2(plot.right() - 6.0, l.rect.top() + 3.0), egui::Align2::RIGHT_TOP, if l.rot { "Rotation (°)" } else { "Position" }, egui::FontId::proportional(10.5), theme::TEXT_DIM);
+            pp.text(pos2(plot.right() - 6.0, l.rect.top() + 3.0), egui::Align2::RIGHT_TOP, if l.rot { "Rotation (°)" } else { "Position" }, egui::FontId::proportional(theme::TEXT_XS), theme::TEXT_DIM);
         }
         let sel: std::collections::HashSet<(TrackId, u32)> = self.sel_keys.iter().cloned().collect();
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -285,7 +285,7 @@ impl App {
             }
             let hot = hover.as_ref().map(|h| &h.0 == name && h.1 == *f && h.2 == *c).unwrap_or(false);
             let r = if is_sel || hot { 4.5 } else { 3.2 };
-            pp.circle(pt, r, if is_sel { Color32::WHITE } else { ch_color(*c) }, Stroke::new(1.0, Color32::from_black_alpha(200)));
+            pp.circle(pt, r, if is_sel { theme::TEXT_HI } else { ch_color(*c) }, Stroke::new(1.0, theme::DOT_EDGE));
         }
         // playhead
         let x = fx(self.scene.frame);
@@ -485,16 +485,16 @@ impl App {
         // left column
         let mut col = ui.new_child(egui::UiBuilder::new().max_rect(label.shrink2(vec2(8.0, 6.0))).layout(egui::Layout::top_down(egui::Align::Min)));
         (|ui: &mut egui::Ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            ui.label(RichText::new("Camera").size(11.5).strong());
+            ui.spacing_mut().item_spacing.y = theme::SP_1;
+            ui.label(RichText::new("Camera").size(theme::TEXT_SM).strong());
             for (row, chans) in [("Target", &[0usize, 1, 2][..]), ("Rotation", &[3, 4, 5][..]), ("Distance", &[6][..]), ("FOV", &[7][..])] {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    ui.add_sized(vec2(56.0, 16.0), egui::Label::new(RichText::new(row).size(11.0).color(theme::TEXT_DIM)));
+                    ui.spacing_mut().item_spacing.x = theme::SP_2;
+                    ui.add_sized(vec2(56.0, 16.0), egui::Label::new(RichText::new(row).size(theme::TEXT_SM).color(theme::TEXT_DIM)));
                     for &c in chans {
                         let on = self.tl.cam_ch[c];
                         let t = if chans.len() == 1 { "on" } else { ["X", "Y", "Z"][c % 3] };
-                        let txt = RichText::new(t).size(11.0).strong().color(if on { cam_color(c) } else { theme::TEXT_DIM });
+                        let txt = RichText::new(t).size(theme::TEXT_SM).strong().color(if on { cam_color(c) } else { theme::TEXT_DIM });
                         if ui.add(egui::Button::selectable(on, txt).min_size(vec2(22.0, 16.0))).on_hover_text(format!("Show or hide {}", CAM_NAMES[c])).clicked() {
                             self.tl.cam_ch[c] = !on;
                             self.tl.curve_frozen = None;
@@ -513,12 +513,12 @@ impl App {
         }
         let keys = self.scene.camera_motion.camera.clone();
         if keys.is_empty() {
-            pp.text(plot.center(), egui::Align2::CENTER_CENTER, "The camera has no keys yet (Key camera, or Enter)", egui::FontId::proportional(13.0), theme::TEXT_DIM);
+            pp.text(plot.center(), egui::Align2::CENTER_CENTER, "The camera has no keys yet (Key camera, or Enter)", egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_DIM);
             return;
         }
         let lane_on = [[0usize, 1, 2, 6].iter().any(|&c| self.tl.cam_ch[c]), [3usize, 4, 5, 7].iter().any(|&c| self.tl.cam_ch[c])];
         if !lane_on[0] && !lane_on[1] {
-            pp.text(plot.center(), egui::Align2::CENTER_CENTER, "Turn on a line on the left", egui::FontId::proportional(13.0), theme::TEXT_DIM);
+            pp.text(plot.center(), egui::Align2::CENTER_CENTER, "Turn on a line on the left", egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_DIM);
             return;
         }
         // samples over the visible frames (keys are exact points)
@@ -593,10 +593,10 @@ impl App {
                 let y = l.y(v);
                 pp.line_segment([pos2(plot.left(), y), pos2(plot.right(), y)], Stroke::new(1.0, if v.abs() < nice * 1e-3 { theme::BG3 } else { theme::BG2 }));
                 let txt = if *kind == 1 { format!("{v:.0}°") } else if nice >= 1.0 { format!("{v:.0}") } else { format!("{v:.1}") };
-                pp.text(pos2(plot.left() + 4.0, y - 1.0), egui::Align2::LEFT_BOTTOM, txt, egui::FontId::monospace(9.5), theme::TEXT_DIM);
+                pp.text(pos2(plot.left() + 4.0, y - 1.0), egui::Align2::LEFT_BOTTOM, txt, egui::FontId::monospace(theme::TEXT_XS), theme::TEXT_DIM);
                 v += nice;
             }
-            pp.text(pos2(plot.right() - 6.0, l.rect.top() + 3.0), egui::Align2::RIGHT_TOP, if *kind == 1 { "Rotation (°) · FOV (°)" } else { "Target · Distance" }, egui::FontId::proportional(10.5), theme::TEXT_DIM);
+            pp.text(pos2(plot.right() - 6.0, l.rect.top() + 3.0), egui::Align2::RIGHT_TOP, if *kind == 1 { "Rotation (°) · FOV (°)" } else { "Target · Distance" }, egui::FontId::proportional(theme::TEXT_XS), theme::TEXT_DIM);
         }
         // lines and key dots
         let mut key_pts: Vec<(u32, usize, Pos2)> = Vec::new();
@@ -669,7 +669,7 @@ impl App {
             }
             let is_sel = sel.contains(&(TrackId::Camera, *f));
             let hot = hover_key.map(|h| h.0 == *f && h.1 == *c).unwrap_or(false);
-            pp.circle(pt, if is_sel || hot { 4.5 } else { 3.2 }, if is_sel { Color32::WHITE } else { cam_color(*c) }, Stroke::new(1.0, Color32::from_black_alpha(200)));
+            pp.circle(pt, if is_sel || hot { 4.5 } else { 3.2 }, if is_sel { theme::TEXT_HI } else { cam_color(*c) }, Stroke::new(1.0, theme::DOT_EDGE));
         }
         let x = fx(self.scene.frame);
         if x >= plot.left() {

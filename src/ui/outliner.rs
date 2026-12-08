@@ -31,11 +31,11 @@ enum Op {
     LoadAnimation,
 }
 
-const MODEL_COLOR: Color32 = Color32::from_rgb(86, 170, 110);
-const STAGE_COLOR: Color32 = Color32::from_rgb(70, 150, 160);
-const PROP_COLOR: Color32 = Color32::from_rgb(200, 140, 60);
-const AUDIO_COLOR: Color32 = Color32::from_rgb(196, 110, 200);
-const CAM_COLOR: Color32 = Color32::from_rgb(90, 130, 220);
+const MODEL_COLOR: Color32 = theme::KIND_MODEL;
+const STAGE_COLOR: Color32 = theme::KIND_STAGE;
+const PROP_COLOR: Color32 = theme::KIND_PROP;
+const AUDIO_COLOR: Color32 = theme::KIND_AUDIO;
+const CAM_COLOR: Color32 = theme::KIND_CAMERA;
 
 /// Height of one Scene list row.
 pub const ROW_H: f32 = 26.0;
@@ -175,16 +175,16 @@ pub(crate) fn scene_row(ui: &mut egui::Ui, strip: Option<Color32>, selected: boo
     let tint = strip.unwrap_or(theme::ACCENT);
     if selected {
         // selected: tinted in the row's type colour
-        ui.painter().rect_filled(rect, 5.0, theme::BG2.lerp_to_gamma(tint, 0.25));
-        ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0, tint.linear_multiply(0.85)), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(rect, theme::R_MD, theme::BG2.lerp_to_gamma(tint, 0.25));
+        ui.painter().rect_stroke(rect, theme::R_MD, Stroke::new(1.0, tint.linear_multiply(0.85)), egui::StrokeKind::Inside);
     } else if hot {
-        ui.painter().rect_filled(rect, 5.0, theme::BG2);
+        ui.painter().rect_filled(rect, theme::R_MD, theme::BG2);
     }
     if bg.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(3.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    row.spacing_mut().item_spacing.x = 5.0;
+    row.spacing_mut().item_spacing.x = theme::SP_2;
     // The grip is always there, only painted while the mouse is on the row: adding it only on
     // hover moved the automatic ids of everything after it, so a ⋯ menu lost its button (and
     // closed) as soon as the mouse left the row.
@@ -201,7 +201,7 @@ pub(crate) fn scene_row(ui: &mut egui::Ui, strip: Option<Color32>, selected: boo
     }
     if let Some(c) = strip {
         let (r, _) = row.allocate_exact_size(vec2(3.0, ROW_H - 10.0), Sense::hover());
-        row.painter().rect_filled(r, 1.5, c);
+        row.painter().rect_filled(r, theme::R_SM, c);
     }
     content(&mut row);
     bg
@@ -239,9 +239,9 @@ fn handle(ui: &mut egui::Ui, show: bool) {
 fn chevron(ui: &mut egui::Ui, collapsed: bool, tip: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(r, theme::RADIUS, Color32::from_black_alpha(60));
+        ui.painter().rect_filled(r, theme::RADIUS, theme::DRAG_SHADOW);
     }
-    icons::paint(ui, if collapsed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN }, r, 14.0, Color32::WHITE);
+    icons::paint(ui, if collapsed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN }, r, 14.0, theme::TEXT_HI);
     resp.on_hover_text(tip).clicked()
 }
 
@@ -254,7 +254,7 @@ fn eye(ui: &mut egui::Ui, visible: bool, tip: &str) -> bool {
 pub fn waveform(ui: &mut egui::Ui, peaks: &[f32], at: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     let p = ui.painter_at(r);
-    p.rect_filled(r, 3.0, theme::BG0);
+    p.rect_filled(r, theme::R_SM, theme::BG0);
     if peaks.is_empty() {
         return;
     }
@@ -266,7 +266,7 @@ pub fn waveform(ui: &mut egui::Ui, peaks: &[f32], at: f32) {
         p.line_segment([egui::pos2(x, r.center().y - v), egui::pos2(x, r.center().y + v)], Stroke::new(1.0, AUDIO_COLOR.linear_multiply(0.7)));
     }
     let x = r.left() + at.clamp(0.0, 1.0) * r.width();
-    p.line_segment([egui::pos2(x, r.top()), egui::pos2(x, r.bottom())], Stroke::new(2.0, Color32::WHITE));
+    p.line_segment([egui::pos2(x, r.top()), egui::pos2(x, r.bottom())], Stroke::new(2.0, theme::TEXT_HI));
 }
 
 impl App {
@@ -289,10 +289,10 @@ impl App {
         let open = self.sections_open.get(SCENE_FOLD).copied().unwrap_or(true);
         let mut ops: Vec<Op> = Vec::new();
         let mut toggle = false;
-        ui.add_space(4.0);
+        ui.add_space(theme::SP_2);
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = theme::SP_2;
                 let more = icons::icon_button_id(ui, more_id("scene", 0), icons::MORE, "More: new group, load one kind of file", false);
                 egui::Popup::menu(&more).show(|ui| {
                     for item in SCENE_MENU {
@@ -333,12 +333,12 @@ impl App {
                 if hot {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                let col = if hot { Color32::WHITE } else { Color32::from_gray(215) };
+                let col = if hot { theme::TEXT_HI } else { theme::TEXT };
                 let chev = egui::Rect::from_min_size(r.left_top() + vec2(2.0, 0.0), vec2(14.0, r.height()));
                 icons::paint(ui, if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, chev, 13.0, col);
                 let n = self.scene.models.len() + usize::from(self.scene.audio.is_some());
                 let title = if open { "SCENE".to_string() } else { format!("SCENE  ({n})") };
-                ui.painter().text(egui::pos2(r.left() + 20.0, r.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(12.5), col);
+                ui.painter().text(egui::pos2(r.left() + 20.0, r.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(theme::TEXT_MD), col);
                 toggle = resp.on_hover_text(if open { "Click to fold the Scene list (more room for the bones)" } else { "Click to show the Scene list" }).clicked();
             });
         });
@@ -356,7 +356,7 @@ impl App {
         let mut ops: Vec<Op> = Vec::new();
         // Text in the rows must not catch clicks: the whole row selects its object.
         ui.style_mut().interaction.selectable_labels = false;
-        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.spacing_mut().item_spacing.y = theme::SP_1;
         // ── Pinned: Camera & Light (always, first), then the song
         for row in top_rows(self.scene.audio.is_some()) {
             match row {
@@ -365,7 +365,7 @@ impl App {
             }
         }
         if self.scene.models.is_empty() && self.scene.groups.is_empty() && self.scene.audio.is_none() {
-            ui.label(RichText::new("No models yet · drop files or + Add").size(11.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new("No models yet · drop files or + Add").size(theme::TEXT_SM).color(theme::TEXT_DIM));
         }
 
         // ── Objects and groups
@@ -378,7 +378,7 @@ impl App {
         if egui::DragAndDrop::has_payload_of_type::<Drag>(ui.ctx()) {
             let (_, dropped) = ui.dnd_drop_zone::<Drag, ()>(egui::Frame::new().inner_margin(6).corner_radius(6), |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Drop here to move to the top level").size(11.0).color(theme::TEXT_DIM));
+                ui.label(RichText::new("Drop here to move to the top level").size(theme::TEXT_SM).color(theme::TEXT_DIM));
             });
             match dropped.as_deref() {
                 Some(Drag::Object(id)) => ops.push(Op::MoveObject(*id, None)),
@@ -418,7 +418,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 more_button(ui, more_id("camera", 0), "More: load camera motion", |ui| self.camera_menu(ui));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new("Camera & Light").color(Color32::WHITE)).truncate());
+                    ui.add(egui::Label::new(RichText::new("Camera & Light").color(theme::TEXT_HI)).truncate());
                 });
             });
         });
@@ -432,7 +432,7 @@ impl App {
     /// The song menu (⋯ and right-click): what was picked.
     fn song_menu(ui: &mut egui::Ui, act: &mut Option<&'static str>) {
         for item in SONG_MENU {
-            let b = if item == "Remove…" { egui::Button::new(RichText::new(item).color(Color32::from_rgb(255, 130, 120))) } else { egui::Button::new(item) };
+            let b = if item == "Remove…" { egui::Button::new(RichText::new(item).color(theme::ERROR)) } else { egui::Button::new(item) };
             if ui.add(b).clicked() {
                 *act = Some(if item == "Remove…" { "remove" } else { "replace" });
                 ui.close();
@@ -455,7 +455,7 @@ impl App {
                     act = Some("mute");
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(&name).color(if muted { theme::TEXT_DIM } else { Color32::WHITE })).truncate());
+                    ui.add(egui::Label::new(RichText::new(&name).color(if muted { theme::TEXT_DIM } else { theme::TEXT_HI })).truncate());
                 });
             });
         });
@@ -494,8 +494,8 @@ impl App {
             // the song's file name and path can be copied
             ui.add(egui::Label::new(RichText::new(&name).strong()).truncate().selectable(true)).on_hover_text(t.path.display().to_string());
             waveform(ui, &t.info.peaks, at);
-            ui.label(RichText::new(format!("{:.1} s · {} Hz · {} channel(s) · plays frames {} – {}", t.info.duration, t.info.sample_rate, t.info.channels, t.offset_frames, t.offset_frames + (t.info.duration * fps).round() as i32)).size(10.5).color(theme::TEXT_DIM));
-            ui.add_space(4.0);
+            ui.label(RichText::new(format!("{:.1} s · {} Hz · {} channel(s) · plays frames {} – {}", t.info.duration, t.info.sample_rate, t.info.channels, t.offset_frames, t.offset_frames + (t.info.duration * fps).round() as i32)).size(theme::TEXT_XS).color(theme::TEXT_DIM));
+            ui.add_space(theme::SP_2);
             ui.horizontal(|ui| {
                 let icon = if t.muted || t.volume <= 0.0 { "🔇" } else { "🔊" };
                 if ui.add(egui::Button::new(icon).frame(false)).on_hover_text(if t.muted { "Unmute" } else { "Mute (also leaves the song out of video exports)" }).clicked() {
@@ -514,7 +514,7 @@ impl App {
                 vlabel!(ui, fixes, "Starts at frame", 0.0, t.offset_frames, 0, [] |a| a.scene.audio.as_mut().map(|t| &mut t.offset_frames));
                 ui.add(egui::DragValue::new(&mut t.offset_frames).range(-1_000_000..=1_000_000).speed(0.25))
                     .on_hover_text("Start frame of the song · negative skips its beginning");
-                ui.label(RichText::new(format!("{:+.2} s", t.offset_frames as f32 / fps)).size(10.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new(format!("{:+.2} s", t.offset_frames as f32 / fps)).size(theme::TEXT_XS).color(theme::TEXT_DIM));
             });
             ui.horizontal_wrapped(|ui| {
                 for (label, d, tip) in [("−10", -10, "10 frames earlier"), ("−1", -1, "1 frame earlier"), ("+1", 1, "1 frame later"), ("+10", 10, "10 frames later")] {
@@ -528,13 +528,13 @@ impl App {
             });
         });
         self.apply_value_fixes(fixes);
-        ui.checkbox(&mut self.scene.audio_scrub, RichText::new("Play WAV with frame").size(11.5))
+        ui.checkbox(&mut self.scene.audio_scrub, RichText::new("Play WAV with frame").size(theme::TEXT_SM))
             .on_hover_text("While stopped, moving to a frame plays that bit of the song");
         ui.horizontal(|ui| {
             if ui.button("Replace song…").clicked() {
                 self.load_dialog("audio");
             }
-            if ui.button(RichText::new("Remove…").color(Color32::from_rgb(255, 130, 120))).clicked() {
+            if ui.button(RichText::new("Remove…").color(theme::ERROR)).clicked() {
                 self.ask("Remove the song?", &format!("“{name}” will be taken out of the project (the file stays on disk)."), "Remove", ConfirmAction::RemoveAudio);
             }
         });
@@ -548,7 +548,7 @@ impl App {
                 ui.indent(("group_body", gid), |ui| {
                     self.object_tree(ui, Some(gid), choices, ops);
                     if self.scene.group_object_count(gid) == 0 && !self.scene.groups.iter().any(|g| g.parent == Some(gid)) {
-                        ui.label(RichText::new("Empty group · drag objects in").size(10.5).color(theme::TEXT_DIM));
+                        ui.label(RichText::new("Empty group · drag objects in").size(theme::TEXT_XS).color(theme::TEXT_DIM));
                     }
                 });
             }
@@ -597,7 +597,7 @@ impl App {
                     }
                 }
                 _ => {
-                    if ui.button(RichText::new(item).color(Color32::from_rgb(255, 130, 120))).clicked() {
+                    if ui.button(RichText::new(item).color(theme::ERROR)).clicked() {
                         ops.push(Op::DeleteGroup(gid));
                         ui.close();
                     }
@@ -631,8 +631,8 @@ impl App {
                             }
                         }
                         _ => {
-                            ui.add(egui::Label::new(RichText::new(name).strong().color(if shown { Color32::WHITE } else { theme::TEXT_DIM })).truncate());
-                            ui.label(RichText::new(format!("({count})")).size(10.5).color(theme::TEXT_DIM));
+                            ui.add(egui::Label::new(RichText::new(name).strong().color(if shown { theme::TEXT_HI } else { theme::TEXT_DIM })).truncate());
+                            ui.label(RichText::new(format!("({count})")).size(theme::TEXT_XS).color(theme::TEXT_DIM));
                         }
                     }
                 });
@@ -641,7 +641,7 @@ impl App {
         // objects and groups dragged onto the row go into the group
         let rect = bg.rect;
         if ui.rect_contains_pointer(rect) && egui::DragAndDrop::has_payload_of_type::<Drag>(ui.ctx()) {
-            ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, theme::R_MD, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
             if ui.input(|i| i.pointer.any_released()) {
                 match egui::DragAndDrop::take_payload::<Drag>(ui.ctx()).as_deref() {
                     Some(Drag::Object(id)) => ops.push(Op::MoveObject(*id, Some(gid))),
@@ -694,7 +694,7 @@ impl App {
                 }
                 "Delete…" => {
                     ui.separator();
-                    if ui.button(RichText::new(item).color(Color32::from_rgb(255, 130, 120))).clicked() {
+                    if ui.button(RichText::new(item).color(theme::ERROR)).clicked() {
                         ops.push(Op::Object("delete", id));
                         ui.close();
                     }
@@ -743,9 +743,9 @@ impl App {
                     } else {
                         if !repairs.is_empty() {
                             // (sensing clicks so it wins the hover over the row under it)
-                            ui.add(egui::Label::new(RichText::new("⚠").color(theme::KEY).size(13.0)).sense(Sense::click())).on_hover_text(format!("Repaired when loading: {repairs}\nThe model file had broken links; they were repaired automatically, so it may move a little differently from the original. The file itself isn't changed."));
+                            ui.add(egui::Label::new(RichText::new("⚠").color(theme::KEY).size(theme::TEXT_MD)).sense(Sense::click())).on_hover_text(format!("Repaired when loading: {repairs}\nThe model file had broken links; they were repaired automatically, so it may move a little differently from the original. The file itself isn't changed."));
                         }
-                        ui.add(egui::Label::new(RichText::new(&name).color(if shown { Color32::WHITE } else { theme::TEXT_DIM })).truncate());
+                        ui.add(egui::Label::new(RichText::new(&name).color(if shown { theme::TEXT_HI } else { theme::TEXT_DIM })).truncate());
                     }
                 });
             });

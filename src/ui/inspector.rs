@@ -250,7 +250,7 @@ impl App {
             let col = if sel {
                 theme::ACCENT
             } else if resp.hovered() {
-                Color32::WHITE
+                theme::TEXT_HI
             } else {
                 theme::TEXT_DIM
             };
@@ -281,7 +281,7 @@ impl App {
         let col = if on {
             theme::ACCENT
         } else if resp.hovered() {
-            Color32::WHITE
+            theme::TEXT_HI
         } else {
             theme::TEXT_DIM
         };
@@ -330,7 +330,7 @@ impl App {
         let col = if !can_reset {
             theme::TEXT_DIM.linear_multiply(0.4)
         } else if resp.hovered() {
-            Color32::WHITE
+            theme::TEXT_HI
         } else {
             theme::TEXT_DIM
         };
@@ -374,8 +374,8 @@ impl App {
 
     /// Nothing selected: the stage and physics for the whole scene.
     fn scene_tab(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        ui.label(RichText::new("Nothing selected · pick something in the Scene list").size(11.0).color(theme::TEXT_DIM));
+        ui.add_space(theme::SP_3);
+        ui.label(RichText::new("Nothing selected · pick something in the Scene list").size(theme::TEXT_SM).color(theme::TEXT_DIM));
         self.stage_section(ui);
         if !self.fold(ui, "scene.physics", "Physics", None, true) {
             return;

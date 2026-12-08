@@ -5,7 +5,7 @@
 use crate::app::App;
 use crate::layers::{Blend, MotionLayer};
 use crate::ui::{icons, theme};
-use egui::{vec2, Color32, RichText};
+use egui::{vec2, RichText};
 
 
 /// A layer's switches without its keys (to rebuild the state before a switch was flipped).
@@ -68,9 +68,9 @@ impl App {
             let l = &self.scene.models[mi].layers[active];
             (l.name.clone(), l.lock)
         };
-        let col = if n == 1 { theme::TEXT_DIM } else if active > 0 { theme::ACCENT } else { Color32::from_gray(220) };
+        let col = if n == 1 { theme::TEXT_DIM } else if active > 0 { theme::ACCENT } else { theme::TEXT };
         // the whole name, cut ("…", tooltip) only when it really doesn't fit the room left
-        let font = egui::FontId::proportional(11.5);
+        let font = egui::FontId::proportional(theme::TEXT_SM);
         let fits = |t: &str, ui: &egui::Ui| ui.painter().layout_no_wrap(t.to_string(), font.clone(), col).size().x + 13.0 + 10.0 + 2.0 * ui.spacing().item_spacing.x + 2.0 * ui.spacing().button_padding.x <= room;
         let mut short = name.clone();
         while !fits(&short, ui) && short.chars().count() > 2 {
@@ -79,7 +79,7 @@ impl App {
         }
         let mut atoms = egui::Atoms::new(());
         atoms.push_right(icons::img(if lock { icons::LOCK } else { icons::LAYER }, 13.0, col));
-        atoms.push_right(RichText::new(short).size(11.5).color(col));
+        atoms.push_right(RichText::new(short).size(theme::TEXT_SM).color(col));
         atoms.push_right(icons::img(icons::CHEVRON_DOWN, 10.0, col));
         let tip = if n == 1 { "Layers: only the Base · click to add one".to_string() } else { format!("Editing layer: {name}{} · click for the layers", if lock { " (locked)" } else { "" }) };
         let r = ui.add(egui::Button::new(atoms).frame(n > 1 && active > 0).min_size(vec2(0.0, 22.0))).on_hover_text(tip);
@@ -202,7 +202,7 @@ impl App {
         let mut edit_begin = false;
         let n = self.scene.models[mi].layers.len();
         let active = self.scene.models[mi].active_layer;
-        ui.add_space(4.0);
+        ui.add_space(theme::SP_2);
         ui.horizontal(|ui| {
             if ui.button("+ Additive").on_hover_text("A layer whose keys add to the motion below").clicked() {
                 act = Some(LayerAct::Add(Blend::Additive));
@@ -220,12 +220,12 @@ impl App {
                 let l = &m.layers[li];
                 (li == active, l.name.clone(), l.blend, l.weight, l.mute, l.solo, l.lock, m.layer_motion(li).key_count())
             };
-            ui.add_space(4.0);
+            ui.add_space(theme::SP_2);
             egui::Frame::new()
                 .fill(if is_active { theme::ACCENT.linear_multiply(0.18) } else { theme::BG2 })
                 .stroke(egui::Stroke::new(1.0, if is_active { theme::ACCENT } else { theme::BG3 }))
-                .corner_radius(egui::CornerRadius::same(6))
-                .inner_margin(egui::Margin::symmetric(8, 5))
+                .corner_radius(egui::CornerRadius::same(theme::R_MD as u8))
+                .inner_margin(egui::Margin::symmetric(theme::SP_3 as i8, theme::SP_2 as i8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let edit_id = ui.make_persistent_id(("layer_rename_edit", li));
@@ -249,12 +249,12 @@ impl App {
                                 }
                             }
                         } else {
-                            let txt = RichText::new(&name).strong().color(if is_active { Color32::WHITE } else { Color32::from_gray(210) });
+                            let txt = RichText::new(&name).strong().color(if is_active { theme::TEXT_HI } else { theme::TEXT });
                             ui.add(egui::Label::new(txt).selectable(false).sense(egui::Sense::hover()).truncate());
                         }
                         let icons_rect = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if li > 0 {
-                                ui.menu_button(icons::img(icons::MORE, 14.0, Color32::from_gray(200)), |ui| {
+                                ui.menu_button(icons::img(icons::MORE, 14.0, theme::TEXT_SOFT), |ui| {
                                     if ui.add_enabled(li + 1 < n, egui::Button::new("Move up")).clicked() {
                                         act = Some(LayerAct::Move(li, li + 1));
                                     }
@@ -281,7 +281,7 @@ impl App {
                                     }
                                 });
                             } else {
-                                ui.menu_button(icons::img(icons::MORE, 14.0, Color32::from_gray(200)), |ui| {
+                                ui.menu_button(icons::img(icons::MORE, 14.0, theme::TEXT_SOFT), |ui| {
                                     if ui.add_enabled(n > 1, egui::Button::new("Flatten all")).on_hover_text("Merge every layer that isn't muted into the Base").clicked() {
                                         act = Some(LayerAct::Flatten);
                                     }

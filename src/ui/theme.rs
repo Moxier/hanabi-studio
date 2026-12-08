@@ -34,6 +34,7 @@ pub const SP_1: f32 = 2.0;
 pub const SP_2: f32 = 4.0;
 pub const SP_3: f32 = 8.0;
 pub const SP_4: f32 = 12.0;
+#[allow(dead_code)]
 pub const SP_5: f32 = 16.0;
 
 /// Corner radius of chips, small buttons and fields.
@@ -68,6 +69,9 @@ pub const ERROR_FILL: Color32 = Color32::from_rgb(70, 40, 30);
 pub const ERROR_EDGE: Color32 = Color32::from_rgb(255, 150, 90);
 pub const ERROR_TEXT: Color32 = Color32::from_rgb(255, 210, 170);
 
+/// Text and icons on the yellow Key button, and its shortcut hint.
+pub const ON_KEY: Color32 = Color32::BLACK;
+pub const ON_KEY_HINT: Color32 = Color32::from_black_alpha(140);
 /// Button and chip fill under the pointer.
 pub const BTN_HOVER: Color32 = Color32::from_rgb(56, 60, 72);
 /// egui's own widgets under the pointer (strong and weak fill).
@@ -249,7 +253,7 @@ fn load_fonts(ctx: &egui::Context) {
 /// row (horizontal layout) it is just the title.
 pub fn section(ui: &mut egui::Ui, title: &str) {
     if ui.layout().is_horizontal() {
-        ui.label(egui::RichText::new(title.to_uppercase()).size(10.5).color(TEXT_DIM).strong());
+        ui.label(egui::RichText::new(title.to_uppercase()).size(TEXT_XS).color(TEXT_DIM).strong());
         return;
     }
     section_with_note(ui, title, None);
@@ -257,16 +261,16 @@ pub fn section(ui: &mut egui::Ui, title: &str) {
 
 /// Section header with a short note on the right (e.g. "moved, not keyed").
 pub fn section_with_note(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>) {
-    ui.add_space(12.0);
+    ui.add_space(SP_4);
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 15.0), egui::Sense::hover());
     let p = ui.painter();
-    p.text(r.left_center(), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(10.5), TEXT_DIM);
+    p.text(r.left_center(), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(TEXT_XS), TEXT_DIM);
     if let Some((t, c)) = note {
-        p.text(r.right_center(), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(10.5), c);
+        p.text(r.right_center(), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(TEXT_XS), c);
     }
     let y = r.bottom() + 2.5;
     p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
-    ui.add_space(6.0);
+    ui.add_space(SP_3);
 }
 
 /// A beginner's hint sentence (how-to or a description) under a section. Panels show state,
@@ -275,7 +279,7 @@ pub fn hint(ui: &mut egui::Ui, text: &str) {
     if !HINTS.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    ui.label(egui::RichText::new(text).size(10.5).color(TEXT_DIM));
+    ui.label(egui::RichText::new(text).size(TEXT_XS).color(TEXT_DIM));
 }
 
 /// A description cut to one tooltip line: its first sentence, at most about 80 characters.
@@ -294,36 +298,36 @@ pub static HINTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// A plain section header whose title explains itself on hover (one line).
 pub fn section_tip(ui: &mut egui::Ui, title: &str, tip: &str) {
-    ui.add_space(12.0);
+    ui.add_space(SP_4);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 15.0), egui::Sense::hover());
     let p = ui.painter();
-    p.text(r.left_center(), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(10.5), TEXT_DIM);
+    p.text(r.left_center(), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(TEXT_XS), TEXT_DIM);
     let y = r.bottom() + 2.5;
     p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
-    ui.add_space(6.0);
+    ui.add_space(SP_3);
     resp.on_hover_text(tip);
 }
 
 /// A section header that folds its section: chevron, title and an optional note on the right.
 /// Returns the header's response (clicked = toggle).
 pub fn fold_header(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>, open: bool, tip: Option<&str>) -> egui::Response {
-    ui.add_space(10.0);
+    ui.add_space(SP_4);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::click());
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let col = if hovered { Color32::WHITE } else { TEXT_DIM };
+    let col = if hovered { TEXT_HI } else { TEXT_DIM };
     let chev = egui::Rect::from_min_size(r.left_top(), egui::vec2(14.0, r.height()));
     crate::ui::icons::paint(ui, if open { crate::ui::icons::CHEVRON_DOWN } else { crate::ui::icons::CHEVRON_RIGHT }, chev, 12.0, col);
     let p = ui.painter();
-    p.text(egui::pos2(r.left() + 17.0, r.center().y), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(10.5), col);
+    p.text(egui::pos2(r.left() + 17.0, r.center().y), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(TEXT_XS), col);
     if let Some((t, c)) = note {
-        p.text(r.right_center(), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(10.5), c);
+        p.text(r.right_center(), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(TEXT_XS), c);
     }
     let y = r.bottom() + 2.0;
     p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
-    ui.add_space(if open { 6.0 } else { 2.0 });
+    ui.add_space(if open { SP_3 } else { SP_1 });
     let how = if open { "Click: fold · Alt+click: fold all" } else { "Click: open · Alt+click: open all" };
     match tip {
         Some(t) => resp.on_hover_text(format!("{t} · {how}")),
@@ -365,8 +369,8 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
         .fill(BG2)
         .stroke(Stroke::new(1.0, BG3))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(8))
+        .corner_radius(CornerRadius::same(R_MD as u8))
+        .inner_margin(egui::Margin::same(SP_3 as i8))
         .show(ui, add)
         .inner
 }
@@ -517,8 +521,8 @@ pub fn reset_name(ui: &mut egui::Ui, name: &str, width: f32, changed: bool, defa
 /// The look shared by value names: pointer and BG3 background on hover, accent tint while
 /// changed, a short accent flash after a reset. Returns the response, the flash key and now.
 fn label_button(ui: &mut egui::Ui, name: &str, width: f32, changed: bool) -> (egui::Response, egui::Id, f64) {
-    let font = egui::FontId::proportional(11.5);
-    let g = ui.painter().layout_no_wrap(name.to_string(), font.clone(), Color32::WHITE);
+    let font = egui::FontId::proportional(TEXT_SM);
+    let g = ui.painter().layout_no_wrap(name.to_string(), font.clone(), TEXT_HI);
     let w = width.max(g.size().x + 6.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click());
     let now = ui.input(|i| i.time);
@@ -532,14 +536,14 @@ fn label_button(ui: &mut egui::Ui, name: &str, width: f32, changed: bool) -> (eg
     let text_rect = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - g.size().y * 0.5), g.size()).expand2(egui::vec2(2.0, 1.0));
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        ui.painter().rect_filled(text_rect, 4.0, BG3);
+        ui.painter().rect_filled(text_rect, R_SM, BG3);
     }
     let col = if flashing {
         ACCENT
     } else if changed {
         if hovered { ACCENT } else { ACCENT.linear_multiply(0.8) }
     } else if hovered {
-        Color32::from_rgb(225, 228, 236)
+        TEXT_HOVER
     } else {
         TEXT_DIM
     };
@@ -551,11 +555,11 @@ fn label_button(ui: &mut egui::Ui, name: &str, width: f32, changed: bool) -> (eg
 
 /// Height of an action button.
 pub const ACTION_H: f32 = 26.0;
-const ACTION_GAP: f32 = 4.0;
+const ACTION_GAP: f32 = SP_2;
 
 /// A label cut to `max_w` with "…" (one line).
 fn action_galley(ui: &egui::Ui, text: &str, max_w: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(12.5), color);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(TEXT_MD), color);
     job.wrap.max_width = max_w.max(8.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -570,27 +574,27 @@ fn paint_action(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, icon: eg
     let hot = on && resp.hovered();
     let k = if on { 1.0 } else { 0.4 };
     let (fill, fg) = if key {
-        (if hot { KEY } else { KEY.linear_multiply(0.92) }, Color32::BLACK)
+        (if hot { KEY } else { KEY.linear_multiply(0.92) }, ON_KEY)
     } else {
-        (if hot { Color32::from_rgb(56, 60, 72) } else { BG3 }, if hot { Color32::WHITE } else { Color32::from_gray(225) })
+        (if hot { BTN_HOVER } else { BG3 }, if hot { TEXT_HI } else { TEXT })
     };
     let p = ui.painter();
     p.rect_filled(rect, RADIUS, fill.linear_multiply(k));
     let icon_r = egui::Rect::from_min_size(rect.min + egui::vec2(7.0, 0.0), egui::vec2(14.0, rect.height()));
     crate::ui::icons::paint(ui, icon, icon_r, 14.0, fg.linear_multiply(k));
-    let hint_g = hint.map(|h| action_galley(ui, h, 60.0, if key { Color32::from_black_alpha(140) } else { TEXT_DIM }));
+    let hint_g = hint.map(|h| action_galley(ui, h, 60.0, if key { ON_KEY_HINT } else { TEXT_DIM }));
     let hint_w = hint_g.as_ref().map(|g| g.size().x + 10.0).unwrap_or(0.0);
     let tx = rect.left() + 7.0 + 14.0 + 5.0;
     let g = action_galley(ui, label, rect.right() - 6.0 - hint_w - tx, fg.linear_multiply(k));
     p.galley(egui::pos2(tx, rect.center().y - g.size().y * 0.5), g, fg.linear_multiply(k));
     if let Some(h) = hint_g {
-        p.galley(egui::pos2(rect.right() - 8.0 - h.size().x, rect.center().y - h.size().y * 0.5), h, Color32::BLACK);
+        p.galley(egui::pos2(rect.right() - 8.0 - h.size().x, rect.center().y - h.size().y * 0.5), h, ON_KEY);
     }
 }
 
 /// An action button sized to its label (follows `ui.is_enabled()`).
 pub fn action_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str, tooltip: &str) -> egui::Response {
-    let g = action_galley(ui, label, 400.0, Color32::WHITE);
+    let g = action_galley(ui, label, 400.0, TEXT_HI);
     let w = 8.0 + 14.0 + 6.0 + g.size().x + 12.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click());
     paint_action(ui, rect, &resp, icon, label, false, None);
@@ -668,7 +672,7 @@ pub fn labelled_row<R>(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOn
     ui.horizontal(|ui| {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(LABEL_COL, ACTION_H), egui::Sense::hover());
         // the same look as the value rows' names (11.5 pt, dim), so the columns line up
-        let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), TEXT_DIM);
+        let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(TEXT_SM), TEXT_DIM);
         ui.painter().galley(egui::pos2(r.left() + 2.0, r.center().y - g.size().y * 0.5), g, TEXT_DIM);
         if !tip.is_empty() {
             resp.on_hover_text(tip);
@@ -692,9 +696,9 @@ pub fn chips(ui: &mut egui::Ui, items: &[(&str, &str, bool)]) -> Option<usize> {
             p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(if hot { 0.38 } else { 0.28 }));
             p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8)), egui::StrokeKind::Inside);
         } else {
-            p.rect_filled(rect, RADIUS, if hot { Color32::from_rgb(56, 60, 72) } else { BG3 });
+            p.rect_filled(rect, RADIUS, if hot { BTN_HOVER } else { BG3 });
         }
-        let col = if *on { Color32::WHITE } else { Color32::from_gray(200) };
+        let col = if *on { TEXT_HI } else { TEXT_SOFT };
         let g = action_galley(ui, label, w - 12.0, col);
         ui.painter().galley(rect.center() - g.size() * 0.5, g, col);
         if resp.on_hover_text(*tip).clicked() {
@@ -716,7 +720,7 @@ pub fn chip(ui: &mut egui::Ui, label: &str, on: Option<bool>, tip: &str) -> egui
         None => "– ",
     };
     let text = format!("{mark}{label}");
-    let g = action_galley(ui, &text, 300.0, Color32::WHITE);
+    let g = action_galley(ui, &text, 300.0, TEXT_HI);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, ACTION_H - 4.0), egui::Sense::click());
     let hot = resp.hovered();
     let p = ui.painter();
@@ -729,10 +733,10 @@ pub fn chip(ui: &mut egui::Ui, label: &str, on: Option<bool>, tip: &str) -> egui
             p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT2.linear_multiply(0.5)), egui::StrokeKind::Inside);
         }
         Some(false) => {
-            p.rect_filled(rect, RADIUS, if hot { Color32::from_rgb(56, 60, 72) } else { BG3 });
+            p.rect_filled(rect, RADIUS, if hot { BTN_HOVER } else { BG3 });
         }
     }
-    let col = if on == Some(false) { TEXT_DIM } else { Color32::WHITE };
+    let col = if on == Some(false) { TEXT_DIM } else { TEXT_HI };
     ui.painter().galley(rect.center() - g.size() * 0.5, action_galley(ui, &text, 300.0, col), col);
     resp.on_hover_text(tip)
 }

@@ -6,7 +6,7 @@
 use crate::app::App;
 use crate::meshpick::{PickAsk, PickRig};
 use crate::ui::theme;
-use egui::{vec2, Color32, Pos2, Rect};
+use egui::{vec2, Pos2, Rect};
 use glam::{Mat4, Vec2};
 use std::hash::{Hash, Hasher};
 
@@ -144,10 +144,10 @@ impl App {
                 Some((m.id, t, rig.region_mask(t, self.prefs.feet_pick_ik)))
             }
         };
-        let g = painter.layout_no_wrap(b.name.clone(), egui::FontId::proportional(12.0), Color32::WHITE);
+        let g = painter.layout_no_wrap(b.name.clone(), egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
         let r = Rect::from_min_size(p + vec2(14.0, 10.0), g.size()).expand2(vec2(5.0, 3.0));
-        painter.rect_filled(r, theme::RADIUS, Color32::from_black_alpha(185));
+        painter.rect_filled(r, theme::RADIUS, theme::OVERLAY_BG);
         painter.rect_stroke(r, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.7)), egui::StrokeKind::Inside);
-        painter.galley(r.min + vec2(5.0, 3.0), g, Color32::WHITE);
+        painter.galley(r.min + vec2(5.0, 3.0), g, theme::TEXT_HI);
     }
 }

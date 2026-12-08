@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::physparts::{ray_shape, Chains};
 use crate::ui::theme;
 use crate::ui::viewport::Projector;
-use egui::{vec2, Color32, Pos2, Rect};
+use egui::{vec2, Pos2, Rect};
 use glam::{Vec3, Vec4};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -117,11 +117,11 @@ impl App {
             } else {
                 chains.part_label(d, i)
             };
-            let g = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), Color32::WHITE);
+            let g = painter.layout_no_wrap(text, egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
             let r = Rect::from_min_size(p + vec2(14.0, 10.0), g.size()).expand2(vec2(5.0, 3.0));
-            painter.rect_filled(r, theme::RADIUS, Color32::from_black_alpha(190));
-            painter.rect_stroke(r, theme::RADIUS, egui::Stroke::new(1.0, Color32::from_white_alpha(120)), egui::StrokeKind::Inside);
-            painter.galley(r.min + vec2(5.0, 3.0), g, Color32::WHITE);
+            painter.rect_filled(r, theme::RADIUS, theme::OVERLAY_BG);
+            painter.rect_stroke(r, theme::RADIUS, egui::Stroke::new(1.0, theme::OVERLAY_EDGE), egui::StrokeKind::Inside);
+            painter.galley(r.min + vec2(5.0, 3.0), g, theme::TEXT_HI);
         }
     }
 

@@ -4,7 +4,7 @@
 
 use crate::app::{App, ValueFix};
 use crate::ui::{outliner, theme};
-use egui::{vec2, Color32, RichText, Sense, Stroke};
+use egui::{vec2, RichText, Sense, Stroke};
 
 /// Move the item at `from` so it lands before the item now at `to` (`to` = len: last).
 pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
@@ -26,8 +26,8 @@ impl App {
         let mut moved: Option<(usize, usize)> = None;
         let mut reset = false;
         egui::Window::new("Draw order").open(&mut open).collapsible(false).resizable(false).default_width(340.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-            ui.label(RichText::new("Drag to reorder. Models lower in the list are drawn later, so their see-through parts (hair tips, glass, effects) show over the ones above.").size(11.5).color(theme::TEXT_DIM));
-            ui.add_space(6.0);
+            ui.label(RichText::new("Drag to reorder. Models lower in the list are drawn later, so their see-through parts (hair tips, glass, effects) show over the ones above.").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+            ui.add_space(theme::SP_3);
             if seq.is_empty() {
                 ui.label(RichText::new("No models or props in the scene yet").color(theme::TEXT_DIM));
             }
@@ -44,14 +44,14 @@ impl App {
                             let (r, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
                             for k in 0..3 {
                                 let y = r.top() + 4.0 + k as f32 * 4.0;
-                                ui.painter().hline(r.x_range(), y, Stroke::new(1.5, Color32::from_gray(120)));
+                                ui.painter().hline(r.x_range(), y, Stroke::new(1.5, theme::DROP_LINE));
                             }
                             ui.label(RichText::new(format!("{}", row + 1)).monospace().color(theme::TEXT_DIM));
                             ui.add(egui::Image::new(kind.icon()).fit_to_exact_size(vec2(14.0, 14.0)).tint(kind.color()));
-                            let shown = if m.shown() { Color32::WHITE } else { theme::TEXT_DIM };
+                            let shown = if m.shown() { theme::TEXT_HI } else { theme::TEXT_DIM };
                             ui.add(egui::Label::new(RichText::new(m.data.name.as_str()).color(shown)).truncate());
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(kind.name()).size(11.0).color(kind.color()));
+                                ui.label(RichText::new(kind.name()).size(theme::TEXT_SM).color(kind.color()));
                             });
                         });
                     })
@@ -64,14 +64,14 @@ impl App {
                     }
                 }
             }
-            ui.add_space(6.0);
+            ui.add_space(theme::SP_3);
             ui.horizontal(|ui| {
                 let custom = !self.scene.draw_order.is_empty();
                 if ui.add_enabled(custom, egui::Button::new("Scene list order")).on_hover_text("Draw in the Scene list's order again (the default)").clicked() {
                     reset = true;
                 }
                 if !custom {
-                    ui.label(RichText::new("Following the Scene list").size(11.0).color(theme::TEXT_DIM));
+                    ui.label(RichText::new("Following the Scene list").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                 }
             });
         });

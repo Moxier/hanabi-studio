@@ -1098,7 +1098,7 @@ impl App {
         let (nu, nr) = (self.undo.len(), self.redo.len());
         egui::Window::new("Undo history").open(&mut open).default_width(300.0).default_height(360.0).show(ctx, |ui| {
             theme::hint(ui, "Click a step to go back or forward to it. Animation edits only (keys, markers, beat grid); physics tweaks have their own undo in the Physics window.");
-            ui.label(RichText::new(format!("{} step(s){}", nu + nr, if nr > 0 { format!(" · {nr} undone (grey)") } else { String::new() })).size(11.0));
+            ui.label(RichText::new(format!("{} step(s){}", nu + nr, if nr > 0 { format!(" · {nr} undone (grey)") } else { String::new() })).size(theme::TEXT_SM));
             ui.separator();
             let ago = |t: std::time::Instant| {
                 let s = t.elapsed().as_secs();
@@ -2245,7 +2245,7 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         egui::Panel::top("top")
             .exact_size(38.0)
-            .frame(egui::Frame::new().fill(theme::BG0).inner_margin(egui::Margin::symmetric(10, 5)))
+            .frame(egui::Frame::new().fill(theme::BG0).inner_margin(egui::Margin::symmetric(theme::SP_3 as i8, theme::SP_2 as i8)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
@@ -2255,18 +2255,18 @@ impl App {
                         let d = egui::vec2(a.cos(), a.sin());
                         p.line_segment([r.center() + d * 3.0, r.center() + d * 9.0], egui::Stroke::new(2.0, if k % 2 == 0 { theme::ACCENT } else { theme::KEY }));
                     }
-                    if ui.add(egui::Button::new(RichText::new("Hanabi Studio").strong().size(15.0).color(Color32::WHITE)).frame(false)).on_hover_text("Welcome screen and recent projects").clicked() {
+                    if ui.add(egui::Button::new(RichText::new("Hanabi Studio").strong().size(theme::TEXT_LG).color(theme::TEXT_HI)).frame(false)).on_hover_text("Welcome screen and recent projects").clicked() {
                         self.guard_unsaved(crate::ui::home::ConfirmAction::GoHome, "Leave this project");
                     }
                     let pname = self.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
-                    ui.label(RichText::new(format!("{pname}{}", if self.dirty { " •" } else { "" })).size(12.0).color(theme::TEXT_DIM))
+                    ui.label(RichText::new(format!("{pname}{}", if self.dirty { " •" } else { "" })).size(theme::TEXT_SM).color(theme::TEXT_DIM))
                         .on_hover_text(if self.dirty { "Unsaved changes (Ctrl+S to save)" } else { "All changes saved" });
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SP_3);
                     self.menus(ui, frame);
                     // undo / redo / history, right after the menus
                     {
                         use crate::ui::icons;
-                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().item_spacing.x = theme::SP_2;
                         theme::toolbar_sep(ui);
                         if ui.add_enabled_ui(!self.undo.is_empty(), |ui| icons::icon_button(ui, icons::UNDO, "Undo · Ctrl+Z", false)).inner.clicked() {
                             self.do_undo();
@@ -2277,9 +2277,9 @@ impl App {
                         if icons::icon_button(ui, icons::HISTORY, "Undo history · Ctrl+H", self.show_history).clicked() {
                             self.show_history = !self.show_history;
                         }
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.spacing_mut().item_spacing.x = theme::SP_2;
                     }
-                    ui.add_space(12.0);
+                    ui.add_space(theme::SP_4);
                     // workspace tabs
                     // icons only when the bar is short of room (big UI scale, narrow window)
                     let compact = ui.available_width() < 5.0 * 100.0 + 120.0;
@@ -2287,19 +2287,19 @@ impl App {
                         // drawn by hand at a fixed size: egui's button trims its padding by the
                         // hover outline, which made the selected tab 2 px narrower on hover
                         let sel = self.ws == w;
-                        let font = egui::FontId::proportional(13.5);
-                        let g = ui.painter().layout_no_wrap(if compact { String::new() } else { w.label().to_string() }, font, Color32::WHITE);
+                        let font = egui::FontId::proportional(theme::TEXT_MD);
+                        let g = ui.painter().layout_no_wrap(if compact { String::new() } else { w.label().to_string() }, font, theme::TEXT_HI);
                         let width = if compact { 40.0 } else { (12.0 + 16.0 + 6.0 + g.size().x + 14.0).max(96.0) };
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
                         let hot = resp.hovered();
                         let p = ui.painter();
                         if sel {
-                            p.rect_filled(r, 13.0, theme::ACCENT.linear_multiply(0.35));
-                            p.rect_stroke(r, 13.0, egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+                            p.rect_filled(r, r.height() * 0.5, theme::ACCENT.linear_multiply(0.35));
+                            p.rect_stroke(r, r.height() * 0.5, egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
                         } else if hot {
-                            p.rect_filled(r, 13.0, theme::BG3);
+                            p.rect_filled(r, r.height() * 0.5, theme::BG3);
                         }
-                        let col = if sel || hot { Color32::WHITE } else { theme::TEXT_DIM };
+                        let col = if sel || hot { theme::TEXT_HI } else { theme::TEXT_DIM };
                         let content = if compact { 16.0 } else { 16.0 + 6.0 + g.size().x };
                         let x0 = r.center().x - content * 0.5;
                         crate::ui::icons::paint(ui, w.icon(), egui::Rect::from_min_size(egui::pos2(x0, r.top()), egui::vec2(16.0, r.height())), 16.0, col);
@@ -2316,10 +2316,10 @@ impl App {
                             ui.painter().rect_filled(r, theme::RADIUS, theme::BG3);
                         }
                         let ir = egui::Rect::from_min_size(r.min + egui::vec2(4.0, 4.0), egui::vec2(16.0, 16.0));
-                        crate::ui::icons::paint(ui, crate::ui::icons::MCP, ir, 16.0, if mcp_on { Color32::from_rgb(214, 218, 228) } else { theme::TEXT_DIM });
+                        crate::ui::icons::paint(ui, crate::ui::icons::MCP, ir, 16.0, if mcp_on { theme::TEXT } else { theme::TEXT_DIM });
                         let dot = egui::pos2(ir.right() + 6.0, r.center().y);
                         if mcp_on {
-                            ui.painter().circle_filled(dot, 3.5, Color32::from_rgb(110, 220, 140));
+                            ui.painter().circle_filled(dot, 3.5, theme::OK);
                         } else {
                             ui.painter().circle_stroke(dot, 3.0, egui::Stroke::new(1.0, theme::TEXT_DIM));
                         }
@@ -2327,10 +2327,10 @@ impl App {
                         if resp.on_hover_text(tip).clicked() {
                             self.show_mcp = true;
                         }
-                        ui.label(RichText::new(format!("{:.0} fps", self.fps)).size(12.0).color(theme::TEXT_DIM).monospace());
+                        ui.label(RichText::new(format!("{:.0} fps", self.fps)).size(theme::TEXT_SM).color(theme::TEXT_DIM).monospace());
                         // the GPU line only when it fits (narrow windows keep the tabs clear)
                         if let Some(r) = self.renderer.as_ref().filter(|_| self.prefs.show_timings && ui.available_width() > 250.0) {
-                            ui.label(RichText::new(format!("{:.1} ms GPU · {} draws · {}k tris", r.stats.gpu_ms, r.stats.draw_calls, r.stats.triangles / 1000)).size(11.5).color(theme::TEXT_DIM));
+                            ui.label(RichText::new(format!("{:.1} ms GPU · {} draws · {}k tris", r.stats.gpu_ms, r.stats.draw_calls, r.stats.triangles / 1000)).size(theme::TEXT_SM).color(theme::TEXT_DIM));
                         }
                     });
                 });
@@ -2493,12 +2493,12 @@ impl App {
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("status")
             .exact_size(24.0)
-            .frame(egui::Frame::new().fill(theme::BG0).inner_margin(egui::Margin::symmetric(10, 3)))
+            .frame(egui::Frame::new().fill(theme::BG0).inner_margin(egui::Margin::symmetric(theme::SP_3 as i8, theme::SP_1 as i8)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let c = if self.status_err { Color32::from_rgb(255, 120, 110) } else if self.status_warn { theme::KEY } else { theme::TEXT_DIM };
+                    let c = if self.status_err { theme::ERROR } else if self.status_warn { theme::KEY } else { theme::TEXT_DIM };
                     // status and error messages can be selected and copied
-                    ui.add(egui::Label::new(RichText::new(&self.status).size(12.0).color(c)).selectable(true));
+                    ui.add(egui::Label::new(RichText::new(&self.status).size(theme::TEXT_SM).color(c)).selectable(true));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let n: usize = self.scene.models.iter().map(|m| m.physics.as_ref().map(|p| p.body_count()).unwrap_or(0)).sum();
                         let parts = self.renderer.as_ref().map(|r| r.stats.particles).unwrap_or(0);
@@ -2510,7 +2510,7 @@ impl App {
                             n,
                             parts,
                             self.graph.preset_name
-                        )).size(12.0).color(theme::TEXT_DIM));
+                        )).size(theme::TEXT_SM).color(theme::TEXT_DIM));
                     });
                 });
             });
@@ -2549,10 +2549,10 @@ impl App {
                 ui.style_mut().interaction.selectable_labels = true;
                 match port {
                     Some(p) => {
-                        ui.label(RichText::new(format!("● Listening on http://127.0.0.1:{p}/mcp")).color(Color32::from_rgb(110, 220, 140)));
+                        ui.label(RichText::new(format!("● Listening on http://127.0.0.1:{p}/mcp")).color(theme::OK));
                     }
                     None => {
-                        ui.label(RichText::new("HTTP server is off (port busy or disabled).").color(Color32::from_rgb(255, 140, 120)));
+                        ui.label(RichText::new("HTTP server is off (port busy or disabled).").color(theme::ERROR));
                     }
                 }
                 ui.label(format!("Tool calls handled this session: {calls}"));
@@ -2568,14 +2568,14 @@ impl App {
                 ui.label(RichText::new("Or connect to the running app over HTTP at the address above.").color(theme::TEXT_DIM));
                 ui.separator();
                 ui.label(RichText::new("Claude Code").strong());
-                ui.label(RichText::new("Run one of these once in a terminal, then ask Claude things like “load my model and dance, then render a 1080p video”.").size(11.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new("Run one of these once in a terminal, then ask Claude things like “load my model and dance, then render a 1080p video”.").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                 let quoted = if exe.contains(' ') { format!("\"{exe}\"") } else { exe.clone() };
                 let stdio_cmd = format!("claude mcp add hanabi-studio -- {quoted} --mcp-stdio");
                 let http_cmd = format!("claude mcp add --transport http hanabi-studio http://127.0.0.1:{}/mcp", port.unwrap_or(7860));
                 for (label, cmd) in [("Claude starts the studio:", stdio_cmd), ("Use the studio that's already open:", http_cmd)] {
-                    ui.label(RichText::new(label).size(11.5));
+                    ui.label(RichText::new(label).size(theme::TEXT_SM));
                     ui.horizontal(|ui| {
-                        ui.add(egui::Label::new(RichText::new(&cmd).monospace().size(11.0).color(theme::KEY)).wrap());
+                        ui.add(egui::Label::new(RichText::new(&cmd).monospace().size(theme::TEXT_SM).color(theme::KEY)).wrap());
                         if ui.small_button("Copy").clicked() {
                             ui.ctx().copy_text(cmd.clone());
                         }
@@ -2585,7 +2585,7 @@ impl App {
                     if let Some(arr) = crate::mcp::tools().as_array() {
                         for t in arr {
                             ui.label(RichText::new(t["name"].as_str().unwrap_or("")).monospace().color(theme::KEY));
-                            ui.label(RichText::new(t["description"].as_str().unwrap_or("")).size(11.5).color(theme::TEXT_DIM));
+                            ui.label(RichText::new(t["description"].as_str().unwrap_or("")).size(theme::TEXT_SM).color(theme::TEXT_DIM));
                         }
                     }
                 });
@@ -2595,7 +2595,7 @@ impl App {
         if let Some(e) = self.render_error.clone() {
             egui::Window::new("Graphics problem").collapsible(false).show(ctx, |ui| {
                 ui.label("The 3D view could not start. Your graphics driver needs OpenGL 3.3.");
-                ui.label(RichText::new(e).monospace().size(11.0));
+                ui.label(RichText::new(e).monospace().size(theme::TEXT_SM));
             });
         }
     }

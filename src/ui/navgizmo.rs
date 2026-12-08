@@ -468,12 +468,12 @@ fn face_label(n: [i8; 3]) -> &'static str {
 
 fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[i8; 3]>, k: f32) {
     // (no ring under it: at a level view it was only a flat line)
-    let edge = Stroke::new(k.max(0.8), Color32::from_rgb(90, 95, 112));
+    let edge = Stroke::new(k.max(0.8), theme::CUBE_EDGE);
     for ((n, u, v), facing) in visible_faces(cam) {
         let at = |a: f32, b: f32| cube_point(cam, center, dir_vec(n) + dir_vec(u) * a + dir_vec(v) * b, k);
         let quad = |a0: f32, b0: f32, a1: f32, b1: f32| vec![at(a0, b0), at(a1, b0), at(a1, b1), at(a0, b1)];
         let top = n[1] != 0;
-        let fill = if top { Color32::from_rgb(58, 62, 75) } else { Color32::from_rgb(44, 47, 57) };
+        let fill = if top { theme::CUBE_TOP } else { theme::CUBE_SIDE };
         p.add(egui::Shape::convex_polygon(quad(-1.0, -1.0, 1.0, 1.0), fill, Stroke::NONE));
         // the hovered face, edge or corner lights up (its cells on every face it touches)
         let cuts = [-1.0, -CUBE_EDGE, CUBE_EDGE, 1.0];
@@ -490,7 +490,7 @@ fn draw_cube(p: &egui::Painter, cam: &CameraState, center: Pos2, hover: Option<[
         }
         p.add(egui::Shape::closed_line(quad(-1.0, -1.0, 1.0, 1.0), edge));
         // the label only when the whole word fits on the face as it shows now
-        let c = if lit_face { Color32::WHITE } else if top { Color32::from_rgb(225, 228, 236) } else { Color32::from_rgb(200, 204, 214) };
+        let c = if lit_face { theme::TEXT_HI } else if top { theme::TEXT_HOVER } else { theme::TEXT_SOFT };
         let text = p.layout_no_wrap(face_label(n).to_string(), egui::FontId::proportional(9.0 * k), c).size();
         if label_fits(&quad(-1.0, -1.0, 1.0, 1.0), text) {
             bold_text(p, at(0.0, 0.0), face_label(n), 9.0 * k, c.gamma_multiply((facing / 0.35).clamp(0.4, 1.0)));
@@ -539,7 +539,7 @@ fn bold_text(p: &egui::Painter, at: Pos2, text: &str, size: f32, c: Color32) {
 
 fn draw_ball(p: &egui::Painter, cam: &CameraState, style: NavGizmo, center: Pos2, hover: Option<Item>, k: f32) {
     let (r, _) = ball_radii(style, k);
-    p.circle_filled(center, r, Color32::from_white_alpha(18));
+    p.circle_filled(center, r, theme::CUBE_HALO);
     if style == NavGizmo::Axes {
         for e in ball_ends(cam, style, center, k) {
             let c = axis_colour(e.preset);
@@ -547,14 +547,14 @@ fn draw_ball(p: &egui::Painter, cam: &CameraState, style: NavGizmo, center: Pos2
             let rad = end_rect(style, &e).width() * 0.5;
             if e.filled {
                 p.line_segment([center, e.at], Stroke::new(2.5 * k, c));
-                p.circle_filled(e.at, rad, if lit { c.lerp_to_gamma(Color32::WHITE, 0.3) } else { c });
+                p.circle_filled(e.at, rad, if lit { c.lerp_to_gamma(theme::TEXT_HI, 0.3) } else { c });
                 bold_text(p, e.at, axis_letter(e.preset), 11.0 * k, theme::BG0);
             } else {
                 p.circle_filled(e.at, rad, c.gamma_multiply(if lit { 0.55 } else { 0.3 }));
                 p.circle_stroke(e.at, rad, Stroke::new(1.5 * k, c));
             }
             if lit {
-                p.circle_stroke(e.at, rad + 1.5 * k, Stroke::new(1.5 * k, Color32::WHITE));
+                p.circle_stroke(e.at, rad + 1.5 * k, Stroke::new(1.5 * k, theme::TEXT_HI));
             }
         }
         return;
@@ -565,15 +565,15 @@ fn draw_ball(p: &egui::Painter, cam: &CameraState, style: NavGizmo, center: Pos2
         let rect = end_rect(style, &e);
         if e.filled {
             p.line_segment([center, e.at], Stroke::new(2.0 * k, c));
-            p.rect_filled(rect, rect.height() * 0.5, if lit { c.lerp_to_gamma(Color32::WHITE, 0.3) } else { c });
+            p.rect_filled(rect, rect.height() * 0.5, if lit { c.lerp_to_gamma(theme::TEXT_HI, 0.3) } else { c });
             bold_text(p, rect.center(), short_name(e.preset), 10.0 * k, theme::BG0);
         } else {
             p.rect_filled(rect, rect.height() * 0.5, c.gamma_multiply(if lit { 0.5 } else { 0.25 }));
             p.rect_stroke(rect, rect.height() * 0.5, Stroke::new(1.2 * k, c), egui::StrokeKind::Inside);
-            p.text(rect.center(), egui::Align2::CENTER_CENTER, short_name(e.preset), egui::FontId::proportional(10.0 * k), c.lerp_to_gamma(Color32::WHITE, 0.7));
+            p.text(rect.center(), egui::Align2::CENTER_CENTER, short_name(e.preset), egui::FontId::proportional(10.0 * k), c.lerp_to_gamma(theme::TEXT_HI, 0.7));
         }
         if lit {
-            p.rect_stroke(rect.expand(k), rect.height() * 0.5 + k, Stroke::new(1.5 * k, Color32::WHITE), egui::StrokeKind::Outside);
+            p.rect_stroke(rect.expand(k), rect.height() * 0.5 + k, Stroke::new(1.5 * k, theme::TEXT_HI), egui::StrokeKind::Outside);
         }
     }
 }

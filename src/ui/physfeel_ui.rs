@@ -95,7 +95,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&title).strong());
                 if moving == 0 {
-                    ui.label(RichText::new("(these follow bones: only Weight matters)").size(10.5).color(theme::TEXT_DIM));
+                    ui.label(RichText::new("(these follow bones: only Weight matters)").size(theme::TEXT_XS).color(theme::TEXT_DIM));
                 }
             });
             // a representative part for the "original → new" tooltips
@@ -144,7 +144,7 @@ impl App {
                     changed = true;
                 }
             });
-            ui.label(RichText::new("Ready-made").size(11.0).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Ready-made").size(theme::TEXT_SM).color(theme::TEXT_DIM));
             let mut preset = None;
             let mut back = false;
             theme::action_grid(ui, 2, |g| {
@@ -184,7 +184,7 @@ impl App {
         let (mut bch, mut jch) = (false, false);
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("{} parts · {} joints · “—”: the parts differ", parts.len(), joints.len())).size(10.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new(format!("{} parts · {} joints · “—”: the parts differ", parts.len(), joints.len())).size(theme::TEXT_XS).color(theme::TEXT_DIM));
             // type and shape
             let cur_mode = bodies.iter().all(|b| b.mode == bodies[0].mode).then_some(bodies[0].mode);
             theme::labelled_row(ui, "Type", "How the parts move", |ui| {

@@ -57,7 +57,7 @@ impl App {
     pub fn hands_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
         let (l, r) = self.hand_rigs(mi);
         if l.is_none() && r.is_none() {
-            ui.add_space(6.0);
+            ui.add_space(theme::SP_3);
             ui.label(RichText::new("No finger bones found on this model").color(theme::TEXT_DIM));
             return;
         }
@@ -93,7 +93,7 @@ impl App {
         if self.fold(ui, "hands.presets", "Hand shapes", None, true) {
             ui.horizontal_wrapped(|ui| {
                 for (name, tip, p) in presets() {
-                    let resp = ui.add(egui::Button::new(RichText::new(name).size(12.0)).min_size(vec2(0.0, 24.0))).on_hover_text(tip);
+                    let resp = ui.add(egui::Button::new(RichText::new(name).size(theme::TEXT_SM)).min_size(vec2(0.0, 24.0))).on_hover_text(tip);
                     if resp.clicked() {
                         pose = p;
                         changed = true;
@@ -140,7 +140,7 @@ impl App {
                     if !main.has(f) {
                         continue;
                     }
-                    ui.label(RichText::new(FINGERS[f]).size(11.5).strong());
+                    ui.label(RichText::new(FINGERS[f]).size(theme::TEXT_SM).strong());
                     ui.horizontal(|ui| {
                         let mut c = pose.curl[f] * 100.0;
                         if theme::reset_name(ui, "Curl", theme::LABEL_COL, false, "0 %") {
