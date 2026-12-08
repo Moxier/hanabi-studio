@@ -28,10 +28,15 @@ impl App {
         if self.sel_camera {
             // Enter keys the camera, and the light too only if it was changed.
             let light = self.scene.light_edited;
+            let shadow = self.shadow_changed();
             self.key_camera();
             if light {
                 self.key_light();
                 self.set_status(format!("Camera and light keys at frame {frame}"));
+            }
+            if shadow {
+                self.key_shadow();
+                self.set_status(format!("Camera{} and self-shadow keys at frame {frame}", if light { ", light" } else { "" }));
             }
             return;
         }
@@ -121,7 +126,7 @@ impl App {
         let keys = std::mem::take(&mut self.sel_keys);
         for (t, f) in &keys {
             let removed = match t {
-                TrackId::Camera | TrackId::Light => self.scene.camera_motion.delete_key(t, *f),
+                TrackId::Camera | TrackId::Light | TrackId::Shadow => self.scene.camera_motion.delete_key(t, *f),
                 TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_key_op(t, *f, None, false),
                 _ => self.scene.selected.map(|mi| self.scene.models[mi].motion.delete_key(t, *f)).unwrap_or(false),
             };
@@ -143,8 +148,8 @@ impl App {
                     TrackId::Morph(n) => m.motion.morphs.get(n).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Morph),
                     TrackId::Camera => self.scene.camera_motion.camera.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Camera),
                     TrackId::Light => self.scene.camera_motion.light.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Light),
-                    // attach and prop keys move with the timeline but aren't copied
-                    TrackId::Attach(..) | TrackId::Prop(_) => None,
+                    // attach, prop and self-shadow keys move with the timeline but aren't copied
+                    TrackId::Attach(..) | TrackId::Prop(_) | TrackId::Shadow => None,
                 };
                 if let Some(it) = item {
                     clip.push((t.clone(), rel, it));
@@ -1014,6 +1019,28 @@ impl App {
         self.set_status(format!("Light key at frame {frame}"));
     }
 
+    /// Self shadow and its range changed by hand since the self-shadow keys last set them?
+    pub fn shadow_changed(&self) -> bool {
+        let st = &self.scene.stage;
+        match self.scene.camera_motion.eval_shadow(self.scene.frame) {
+            Some(k) => (k.mode != 0) != st.self_shadow || (st.self_shadow && (crate::motion::shadow_range(k.distance) - st.shadow_distance).abs() > 0.05),
+            None => false,
+        }
+    }
+
+    /// Register a self-shadow key (on/off and the shadow range) at this frame.
+    pub fn key_shadow(&mut self) {
+        let frame = self.scene.frame.round() as u32;
+        self.checkpoint();
+        let st = &self.scene.stage;
+        // MMD's two shadow modes: keep mode 2 when the key before used it
+        let was2 = self.scene.camera_motion.eval_shadow(frame as f32).is_some_and(|k| k.mode == 2);
+        let mode = if !st.self_shadow { 0 } else if was2 { 2 } else { 1 };
+        let k = crate::motion::ShadowKey { frame, mode, distance: crate::motion::shadow_distance(st.shadow_distance) };
+        self.scene.camera_motion.set_shadow_key(k);
+        self.set_status(format!("Self-shadow key at frame {frame} ({})", if mode == 0 { "off" } else { "on" }));
+    }
+
     /// Everything for the camera on one page (the project graph's camera node).
     pub fn camera_inspector(&mut self, ui: &mut egui::Ui) {
         self.camera_header(ui);
@@ -1193,12 +1220,37 @@ impl App {
             self.backdrop_rows(ui, &mut fixes);
             let st = &mut self.scene.stage;
             let sdef = crate::scene::StageSettings::default();
+            ui.checkbox(&mut st.self_shadow, "Self shadow").on_hover_text("Shadows models cast on themselves and each other (the ground shadow is separate). Self-shadow keys switch it during playback.");
             ui.horizontal(|ui| {
                 ui.add(egui::Slider::new(&mut st.shadow_distance, 10.0..=300.0));
                 vlabel!(ui, fixes, "Shadow range", 0.0, st.shadow_distance, sdef.shadow_distance, [] |a| Some(&mut a.scene.stage.shadow_distance));
             });
         });
         self.apply_value_fixes(fixes);
+        // self-shadow keys, like the light's
+        let kf = self.key_frame();
+        let keyed = self.scene.camera_motion.shadow.iter().any(|k| k.frame == kf);
+        let changed = self.shadow_changed();
+        let nkeys = self.scene.camera_motion.shadow.len();
+        ui.horizontal(|ui| {
+            if crate::ui::icons::key_button(ui, "Key shadow", Some("Enter"), "Register a self-shadow key at this frame: on/off and the shadow range (Enter with the camera selected keys it too when you changed it)").clicked() {
+                self.key_shadow();
+            }
+            let tip = if keyed { "Delete the self-shadow key at this frame" } else { "No self-shadow key at this frame" };
+            if ui.add_enabled_ui(keyed, |ui| crate::ui::icons::icon_text_button(ui, crate::ui::icons::TRASH, "Delete", tip)).inner.clicked() {
+                self.checkpoint();
+                self.scene.camera_motion.delete_key(&TrackId::Shadow, kf);
+            }
+            if !self.scene.playing {
+                if keyed {
+                    ui.label(RichText::new("● keyed").size(11.0).color(theme::KEY)).on_hover_text("Self shadow has a key at this frame");
+                } else if changed {
+                    ui.label(RichText::new("● changed, not keyed").size(11.0).color(theme::KEY)).on_hover_text("Changed by hand: the self-shadow keys set it back when the playhead moves");
+                } else if nkeys > 0 {
+                    ui.label(RichText::new(format!("{nkeys} keys")).size(11.0).color(theme::TEXT_DIM));
+                }
+            }
+        });
     }
 
     /// Stage → Background: Colour / Picture / Video, and the chosen one's settings.

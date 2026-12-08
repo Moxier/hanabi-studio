@@ -544,7 +544,7 @@ impl App {
     /// The selected keys "Remove unchanged keys" works on (none: every key).
     fn unchanged_scope(&self, owner: ModOwner) -> Vec<(TrackId, u32)> {
         let cam = owner == ModOwner::Camera;
-        self.sel_keys.iter().filter(|(t, _)| matches!(t, TrackId::Camera | TrackId::Light) == cam).cloned().collect()
+        self.sel_keys.iter().filter(|(t, _)| matches!(t, TrackId::Camera | TrackId::Light | TrackId::Shadow) == cam).cloned().collect()
     }
 
     /// "Remove unchanged keys" (one undo step): keys holding the same value as both neighbours.
@@ -569,8 +569,8 @@ impl App {
             ModOwner::Model(mi) => self.scene.models[mi].motion = probe,
         }
         self.sel_keys.retain(|(t, f)| match owner {
-            ModOwner::Camera => self.scene.camera_motion.track_frames(t).contains(f) || !matches!(t, TrackId::Camera | TrackId::Light),
-            ModOwner::Model(mi) => self.scene.models[mi].motion.track_frames(t).contains(f) || matches!(t, TrackId::Camera | TrackId::Light),
+            ModOwner::Camera => self.scene.camera_motion.track_frames(t).contains(f) || !matches!(t, TrackId::Camera | TrackId::Light | TrackId::Shadow),
+            ModOwner::Model(mi) => self.scene.models[mi].motion.track_frames(t).contains(f) || matches!(t, TrackId::Camera | TrackId::Light | TrackId::Shadow),
         });
         self.scene.mods_check = true;
         self.set_status(format!("Removed {n} keys"));
@@ -783,8 +783,8 @@ impl App {
                 self.checkpoint();
                 let data = self.scene.models[mi].data.clone();
                 mo.fit_to_model(&data);
-                if !mo.camera.is_empty() || !mo.light.is_empty() {
-                    let cam = crate::motion::Motion { camera: std::mem::take(&mut mo.camera), light: std::mem::take(&mut mo.light), ..Default::default() };
+                if !mo.camera.is_empty() || !mo.light.is_empty() || !mo.shadow.is_empty() {
+                    let cam = crate::motion::Motion { camera: std::mem::take(&mut mo.camera), light: std::mem::take(&mut mo.light), shadow: std::mem::take(&mut mo.shadow), ..Default::default() };
                     self.scene.camera_motion.merge(&cam, 0);
                 }
                 let keys = mo.key_count();

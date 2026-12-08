@@ -180,7 +180,7 @@ impl App {
 
     fn track_frames(&self, t: &TrackId) -> Vec<u32> {
         match t {
-            TrackId::Camera | TrackId::Light => self.scene.camera_motion.track_frames(t),
+            TrackId::Camera | TrackId::Light | TrackId::Shadow => self.scene.camera_motion.track_frames(t),
             TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_track_frames(t),
             _ => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).map(|m| m.motion.track_frames(t)).unwrap_or_default(),
         }
@@ -189,7 +189,7 @@ impl App {
     /// Key frames of a track that fall inside [from, to] (binary search).
     fn track_frames_in(&self, t: &TrackId, from: u32, to: u32) -> Vec<u32> {
         match t {
-            TrackId::Camera | TrackId::Light => self.scene.camera_motion.track_frames_in(t, from, to),
+            TrackId::Camera | TrackId::Light | TrackId::Shadow => self.scene.camera_motion.track_frames_in(t, from, to),
             TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_track_frames(t).into_iter().filter(|f| *f >= from && *f <= to).collect(),
             _ => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).map(|m| m.motion.track_frames_in(t, from, to)).unwrap_or_default(),
         }
@@ -223,7 +223,7 @@ impl App {
         let rows = self.build_rows();
         let shown = |k: &str| rows.iter().any(|r| matches!(r, Row::Group { key, .. } if key == k || key.starts_with(&format!("{k}/"))));
         let cm = &self.scene.camera_motion;
-        if (!cm.camera.is_empty() || !cm.light.is_empty()) && !shown("stage") {
+        if (!cm.camera.is_empty() || !cm.light.is_empty() || !cm.shadow.is_empty()) && !shown("stage") {
             return true;
         }
         if self.scene.audio.is_some() && !self.tl.show_audio {
@@ -244,7 +244,7 @@ impl App {
         let cm = &self.scene.camera_motion;
         let cam_on = !hidden("stage") && (everything || self.sel_camera || nothing || self.tl.always_camera || always("stage"));
         if cam_on {
-            let stage: Vec<(TrackId, &str)> = [(TrackId::Camera, "Camera", !cm.camera.is_empty()), (TrackId::Light, "Light", !cm.light.is_empty())]
+            let stage: Vec<(TrackId, &str)> = [(TrackId::Camera, "Camera", !cm.camera.is_empty()), (TrackId::Light, "Light", !cm.light.is_empty()), (TrackId::Shadow, "Self shadow", !cm.shadow.is_empty())]
                 .into_iter()
                 .filter(|(_, _, keyed)| self.track_passes(*keyed, self.sel_camera))
                 .map(|(t, l, _)| (t, l))
@@ -759,13 +759,14 @@ impl App {
                     Row::Track { id, label } => {
                         let sel = match id {
                             TrackId::Bone(n) => self.scene.selected.and_then(|mi| self.scene.models[mi].data.bone_index(n).map(|b| self.is_bone_selected(mi, b))).unwrap_or(false),
-                            TrackId::Camera | TrackId::Light => self.sel_camera,
+                            TrackId::Camera | TrackId::Light | TrackId::Shadow => self.sel_camera,
                             TrackId::Morph(n) => self.sel_morph.and_then(|mo| self.scene.selected.map(|mi| self.scene.models[mi].data.morphs.get(mo).map(|m| &m.name == n).unwrap_or(false))).unwrap_or(false),
                             TrackId::Attach(..) | TrackId::Prop(_) => false,
                         };
                         let kind = match id {
                             TrackId::Camera => crate::ui::icons::CAMERA,
                             TrackId::Light => crate::ui::icons::LIGHT,
+                            TrackId::Shadow => crate::ui::icons::SHADOW,
                             TrackId::Bone(_) => crate::ui::icons::BONE,
                             TrackId::Morph(_) => crate::ui::icons::MORPH,
                             TrackId::Attach(..) => crate::ui::icons::FOLLOW,
@@ -1238,7 +1239,7 @@ impl App {
                         continue;
                     }
                     match &t {
-                        TrackId::Camera | TrackId::Light => {
+                        TrackId::Camera | TrackId::Light | TrackId::Shadow => {
                             if dup_drag {
                                 self.scene.camera_motion.copy_key(&t, f, to);
                             } else {

@@ -217,6 +217,9 @@ impl Motion {
         if let Some(k) = self.light.last() {
             m = m.max(k.frame);
         }
+        if let Some(k) = self.shadow.last() {
+            m = m.max(k.frame);
+        }
         m
     }
 
@@ -241,6 +244,7 @@ impl Motion {
             TrackId::Morph(n) => self.morphs.get(n).map(|v| slice(v, |k| k.frame, from, to)).unwrap_or_default(),
             TrackId::Camera => slice(&self.camera, |k| k.frame, from, to),
             TrackId::Light => slice(&self.light, |k| k.frame, from, to),
+            TrackId::Shadow => slice(&self.shadow, |k| k.frame, from, to),
             // object keys live on the object (see Scene::obj_track_frames)
             TrackId::Attach(..) | TrackId::Prop(_) => Vec::new(),
         }
@@ -251,6 +255,7 @@ impl Motion {
             + self.morphs.values().map(|v| v.len()).sum::<usize>()
             + self.camera.len()
             + self.light.len()
+            + self.shadow.len()
     }
 
     pub fn eval_bone(&self, name: &str, frame: f32) -> Option<(Vec3, Quat)> {
@@ -339,6 +344,19 @@ impl Motion {
         Some((ka.color.lerp(kb.color, t), ka.direction.lerp(kb.direction, t)))
     }
 
+    /// The self-shadow key in force at `frame` (they hold until the next one).
+    pub fn eval_shadow(&self, frame: f32) -> Option<&ShadowKey> {
+        let i = self.shadow.partition_point(|k| k.frame as f32 <= frame + 1e-4);
+        self.shadow.get(i.checked_sub(1)?)
+    }
+
+    pub fn set_shadow_key(&mut self, key: ShadowKey) {
+        match self.shadow.binary_search_by_key(&key.frame, |k| k.frame) {
+            Ok(i) => self.shadow[i] = key,
+            Err(i) => self.shadow.insert(i, key),
+        }
+    }
+
     pub fn eval_visible(&self, frame: f32) -> (bool, Vec<(String, bool)>) {
         if self.show_ik.is_empty() {
             return (true, vec![]);
@@ -405,6 +423,11 @@ impl Motion {
                 self.light.retain(|k| k.frame != frame);
                 return l != self.light.len();
             }
+            TrackId::Shadow => {
+                let l = self.shadow.len();
+                self.shadow.retain(|k| k.frame != frame);
+                return l != self.shadow.len();
+            }
             TrackId::Attach(..) | TrackId::Prop(_) => {}
         }
         false
@@ -436,6 +459,11 @@ impl Motion {
                 let Some(mut k) = self.light.iter().find(|k| k.frame == from).cloned() else { return false };
                 k.frame = to;
                 self.set_light_key(k);
+            }
+            TrackId::Shadow => {
+                let Some(mut k) = self.shadow.iter().find(|k| k.frame == from).cloned() else { return false };
+                k.frame = to;
+                self.set_shadow_key(k);
             }
             TrackId::Attach(..) | TrackId::Prop(_) => return false,
         }
@@ -488,6 +516,15 @@ impl Motion {
                     self.light.insert(p, k);
                 }
             }
+            TrackId::Shadow => {
+                if let Some(i) = self.shadow.iter().position(|k| k.frame == from) {
+                    let mut k = self.shadow.remove(i);
+                    k.frame = to;
+                    self.shadow.retain(|k| k.frame != to);
+                    let p = self.shadow.partition_point(|x| x.frame < to);
+                    self.shadow.insert(p, k);
+                }
+            }
             TrackId::Attach(..) | TrackId::Prop(_) => {}
         }
     }
@@ -498,6 +535,7 @@ impl Motion {
             TrackId::Morph(n) => self.morphs.get(n).map(|v| v.iter().map(|k| k.frame).collect()).unwrap_or_default(),
             TrackId::Camera => self.camera.iter().map(|k| k.frame).collect(),
             TrackId::Light => self.light.iter().map(|k| k.frame).collect(),
+            TrackId::Shadow => self.shadow.iter().map(|k| k.frame).collect(),
             TrackId::Attach(..) | TrackId::Prop(_) => Vec::new(),
         }
     }
@@ -528,9 +566,12 @@ impl Motion {
             k.frame += at;
             self.set_light_key(k);
         }
-        self.shadow.extend(other.shadow.iter().cloned());
+        for k in &other.shadow {
+            let mut k = k.clone();
+            k.frame += at;
+            self.set_shadow_key(k);
+        }
         self.show_ik.extend(other.show_ik.iter().cloned());
-        sort_keys(&mut self.shadow, |k| k.frame);
         sort_keys(&mut self.show_ik, |k| k.frame);
     }
 
@@ -615,7 +656,7 @@ impl Motion {
     }
 
     pub fn is_camera_motion(&self) -> bool {
-        self.bones.is_empty() && self.morphs.is_empty() && (!self.camera.is_empty() || !self.light.is_empty())
+        self.bones.is_empty() && self.morphs.is_empty() && (!self.camera.is_empty() || !self.light.is_empty() || !self.shadow.is_empty())
     }
 }
 
@@ -629,6 +670,24 @@ pub enum TrackId {
     Attach(u64, Option<usize>),
     /// A prop's placement / opacity / visible keys (object id).
     Prop(u64),
+    /// Self-shadow keys (on the camera motion): on/off and the shadow range.
+    Shadow,
+}
+
+/// VMD shadow keys store `distance`; MMD's own slider shows 10000 − distance × 100000 (so the
+/// usual 0.0125 is 8750, and a bigger slider number means a shorter, sharper shadow). Our Stage
+/// "Shadow range" is the size of the shadowed area in world units (10..300, 60 by default), so
+/// the stored distance maps straight onto it: 0.0125 ↔ 60.
+pub const SHADOW_RANGE_PER_DISTANCE: f32 = 4800.0;
+
+/// Stage "Shadow range" for a VMD shadow distance.
+pub fn shadow_range(distance: f32) -> f32 {
+    if distance.is_finite() { (distance * SHADOW_RANGE_PER_DISTANCE).clamp(10.0, 300.0) } else { 60.0 }
+}
+
+/// VMD shadow distance for a Stage "Shadow range".
+pub fn shadow_distance(range: f32) -> f32 {
+    range / SHADOW_RANGE_PER_DISTANCE
 }
 
 pub fn euler_deg(q: Quat) -> Vec3 {

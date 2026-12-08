@@ -245,3 +245,41 @@ mod tests {
         assert_eq!(at(&mut scene, 10.0).0, 10.0);
     }
 }
+
+#[cfg(test)]
+mod shadow_tests {
+    use crate::motion::{Motion, ShadowKey};
+
+    #[test]
+    fn self_shadow_keys_from_a_vmd_switch_the_self_shadow_at_their_frames() {
+        // If this fails, a camera VMD's self-shadow keys (MMD's on/off and distance) are read
+        // but don't switch the self shadow or set the shadow range when the playhead reaches them.
+        let mut m = Motion::default();
+        m.shadow = vec![ShadowKey { frame: 0, mode: 1, distance: 0.0125 }, ShadowKey { frame: 40, mode: 0, distance: 0.0125 }, ShadowKey { frame: 80, mode: 2, distance: 0.025 }];
+        let bytes = crate::formats::vmd::write(&m);
+        let dir = std::env::temp_dir().join(format!("hanabi-shadow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shadow.vmd");
+        std::fs::write(&path, bytes).unwrap();
+        let mut scene = crate::scene::Scene::new();
+        scene.models.clear();
+        scene.stage.physics = false;
+        scene.load_path(&path).expect("a VMD with only shadow keys opens as a camera motion");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(scene.camera_motion.shadow.len(), 3);
+        let at = |s: &mut crate::scene::Scene, f: f32| {
+            s.frame = f;
+            s.evaluate();
+            (s.stage.self_shadow, s.stage.shadow_distance)
+        };
+        assert_eq!(at(&mut scene, 10.0), (true, 60.0), "on, at the usual range");
+        assert!(!at(&mut scene, 40.0).0, "off on cue");
+        assert!(!at(&mut scene, 79.0).0, "stays off until the next key");
+        assert_eq!(at(&mut scene, 80.0), (true, 120.0), "back on, with twice the distance → twice the range");
+        // a hand change holds until the playhead moves, then the keys win again
+        scene.stage.self_shadow = false;
+        assert!(!at(&mut scene, 80.0).0, "hand change holds while still");
+        assert!(at(&mut scene, 81.0).0, "keys take over again after moving");
+        assert!((crate::motion::shadow_distance(crate::motion::shadow_range(0.02)) - 0.02).abs() < 1e-6, "range ↔ distance round trip");
+    }
+}

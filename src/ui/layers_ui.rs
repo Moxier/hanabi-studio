@@ -565,8 +565,8 @@ impl App {
         self.checkpoint();
         let data = self.scene.models[mi].data.clone();
         mo.fit_to_model(&data);
-        if !mo.camera.is_empty() || !mo.light.is_empty() {
-            let cam = crate::motion::Motion { camera: std::mem::take(&mut mo.camera), light: std::mem::take(&mut mo.light), ..Default::default() };
+        if !mo.camera.is_empty() || !mo.light.is_empty() || !mo.shadow.is_empty() {
+            let cam = crate::motion::Motion { camera: std::mem::take(&mut mo.camera), light: std::mem::take(&mut mo.light), shadow: std::mem::take(&mut mo.shadow), ..Default::default() };
             self.scene.camera_motion.merge(&cam, 0);
         }
         let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Imported".into());

@@ -1422,6 +1422,14 @@ impl Scene {
         self.refresh_modifiers();
         let still = (frame - self.last_eval_frame).abs() < 1e-4 && !self.playing;
         if !still {
+            // the playhead moved: the self-shadow keys (if any) switch the self shadow and its
+            // range; a change made by hand holds until then
+            if let Some(k) = self.camera_motion.eval_shadow(frame) {
+                self.stage.self_shadow = k.mode != 0;
+                if k.mode != 0 {
+                    self.stage.shadow_distance = crate::motion::shadow_range(k.distance);
+                }
+            }
             // the playhead moved: hand edits of keyed props give way to their keys
             for m in &mut self.models {
                 m.prop_edited = false;
@@ -1608,7 +1616,9 @@ impl Scene {
                 motion.fit_to_model(&m.data);
                 let matched = motion.bones.keys().filter(|n| m.data.bone_index(n).is_some()).count();
                 let total = motion.bones.len();
-                let cam = (!motion.camera.is_empty() || !motion.light.is_empty()).then(|| Motion { camera: motion.camera.clone(), light: motion.light.clone(), ..Default::default() });
+                // camera, light and self-shadow keys belong to the camera
+                let cam = (!motion.camera.is_empty() || !motion.light.is_empty() || !motion.shadow.is_empty())
+                    .then(|| Motion { camera: std::mem::take(&mut motion.camera), light: std::mem::take(&mut motion.light), shadow: std::mem::take(&mut motion.shadow), ..Default::default() });
                 m.motion.merge_owned(motion, 0);
                 if let Some(cam) = cam {
                     self.camera_motion.merge(&cam, 0);
