@@ -48,8 +48,15 @@ pub struct ModelInstance {
     pub morph_dirty: bool,
     pub materials: Vec<MaterialState>,
     pub skin: Vec<Mat4>,
-    /// Accessory placement (for .x props): parent model id + bone, offset transform.
+    /// What the whole object follows at the current frame: parent model id + bone (worked out
+    /// from `attach_tracks` each frame; set it with `set_attach`).
     pub attach: Option<(u64, usize)>,
+    /// Attach keys: the whole object and/or (models) single bones following other models' bones.
+    pub attach_tracks: Vec<crate::attach::AttachTrack>,
+    /// Prop keys (placement, opacity, visible), for .x props.
+    pub prop_keys: Vec<crate::attach::PropKey>,
+    /// The prop's placement was changed by hand and isn't keyed yet (kept until the playhead moves).
+    pub prop_edited: bool,
     pub acc_pos: Vec3,
     pub acc_rot: Vec3,
     pub acc_scale: f32,
@@ -130,6 +137,9 @@ impl ModelInstance {
             materials,
             skin: Vec::new(),
             attach: None,
+            attach_tracks: Vec::new(),
+            prop_keys: Vec::new(),
+            prop_edited: false,
             acc_pos: Vec3::ZERO,
             acc_rot: Vec3::ZERO,
             acc_scale: if is_acc { 10.0 } else { 1.0 },
@@ -444,6 +454,16 @@ impl ModelInstance {
     }
 
     /// The keys of layer `i` (the active layer's are in `motion`).
+    /// Follow `to` for the whole song (one attach key at frame 0, right on the bone), or
+    /// nothing. Keys of single bones are kept.
+    pub fn set_attach(&mut self, to: Option<(u64, usize)>) {
+        self.attach_tracks.retain(|t| t.bone.is_some());
+        if let Some(to) = to {
+            self.attach_tracks.insert(0, crate::attach::AttachTrack { bone: None, keys: vec![crate::attach::AttachKey { frame: 0, to: Some(to), offset: Mat4::IDENTITY }] });
+        }
+        self.attach = to;
+    }
+
     pub fn layer_motion(&self, i: usize) -> &Motion {
         if i == self.active_layer || i >= self.layers.len() { &self.motion } else { &self.layers[i].motion }
     }
@@ -990,6 +1010,63 @@ impl Scene {
         }
     }
 
+    /// The world frame of what an attach key follows, now (the world itself for None).
+    pub fn attach_target_now(&self, to: Option<(u64, usize)>) -> Mat4 {
+        to.and_then(|(pid, bi)| self.models.iter().find(|m| m.id == pid).and_then(|p| p.skel.states.get(bi).map(|s| p.world * s.global))).unwrap_or(Mat4::IDENTITY)
+    }
+
+    /// Where object `mi` (or its bone `which`) hangs from now, in world space: what an attach
+    /// key's target × offset gives.
+    pub fn attach_frame_now(&self, mi: usize, which: Option<usize>) -> Mat4 {
+        let m = &self.models[mi];
+        match which {
+            Some(b) => m.world * m.skel.parent_frame(&m.data.bones, b),
+            None if m.is_accessory() => m.world * crate::attach::prop_local(m.acc_pos, m.acc_rot, m.acc_scale).inverse(),
+            None => m.world,
+        }
+    }
+
+    /// Can object `mi` follow `to`? Not itself, and not something that already follows it
+    /// (A→B→A), at any frame.
+    pub fn attach_check(&self, mi: usize, to: Option<(u64, usize)>) -> Result<(), String> {
+        let Some((tid, _)) = to else { return Ok(()) };
+        let me = self.models[mi].id;
+        let objs: Vec<(u64, &[crate::attach::AttachTrack])> = self.models.iter().map(|m| (m.id, m.attach_tracks.as_slice())).collect();
+        if crate::attach::makes_cycle(&crate::attach::edges(&objs), me, tid) {
+            let a = self.models[mi].name().to_string();
+            let b = self.model_by_id(tid).map(|i| self.models[i].name().to_string()).unwrap_or_default();
+            return Err(if tid == me { format!("{a} can't follow its own bones") } else { format!("Can't attach {a} to {b}: {b} already follows {a} (they'd follow each other in a loop)") });
+        }
+        Ok(())
+    }
+
+    /// Make object `mi` (`which` None) or its bone follow `to` (None: the world). With no keys
+    /// yet: one key at frame 0 for the whole song, right on the bone for a whole object. After
+    /// that: a key at the playhead that keeps it where it is now (no jump), or that stays on
+    /// the bone when the key it replaces was. Returns the key's frame.
+    pub fn key_attach(&mut self, mi: usize, which: Option<usize>, to: Option<(u64, usize)>) -> Result<u32, String> {
+        self.attach_check(mi, to)?;
+        let frame = self.frame.round().max(0.0) as u32;
+        let now = self.attach_frame_now(mi, which);
+        let target = self.attach_target_now(to);
+        let m = &mut self.models[mi];
+        let ti = m.attach_tracks.iter().position(|t| t.bone == which);
+        let keys = ti.map_or(0, |t| m.attach_tracks[t].keys.len());
+        let (key_frame, offset) = if keys == 0 {
+            (0, if which.is_none() && to.is_some() { Mat4::IDENTITY } else { crate::attach::keep_world(target, now) })
+        } else {
+            let t = &m.attach_tracks[ti.unwrap_or(0)];
+            let snapped = which.is_none() && to.is_some() && t.keys.iter().find(|k| k.frame == frame).is_some_and(|k| k.offset == Mat4::IDENTITY && k.to.is_some());
+            (frame, if snapped { Mat4::IDENTITY } else { crate::attach::keep_world(target, now) })
+        };
+        let key = crate::attach::AttachKey { frame: key_frame, to, offset };
+        match ti {
+            Some(t) => m.attach_tracks[t].set(key),
+            None => m.attach_tracks.push(crate::attach::AttachTrack { bone: which, keys: vec![key] }),
+        }
+        Ok(key_frame)
+    }
+
     /// Model indices in the order they're drawn (see `draw_order`).
     pub fn draw_sequence(&self) -> Vec<usize> {
         let mut seq: Vec<usize> = Vec::with_capacity(self.models.len());
@@ -1036,12 +1113,25 @@ impl Scene {
     pub fn remove_model(&mut self, i: usize) {
         if i < self.models.len() {
             let id = self.models[i].id;
+            // what followed it stays where it is now, on the ground
+            let gone = self.models[i].world;
+            let bones: Vec<Mat4> = self.models[i].skel.states.iter().map(|s| gone * s.global).collect();
             self.models.remove(i);
             for m in &mut self.models {
+                for t in &mut m.attach_tracks {
+                    for k in &mut t.keys {
+                        if let Some((pid, bi)) = k.to.filter(|t| t.0 == id) {
+                            let _ = pid;
+                            k.offset = bones.get(bi).copied().unwrap_or(Mat4::IDENTITY) * k.offset;
+                            k.to = None;
+                        }
+                    }
+                }
                 if matches!(m.attach, Some((pid, _)) if pid == id) {
                     m.attach = None;
                 }
             }
+            self.draw_order.retain(|d| *d != id);
             self.selected = if self.models.is_empty() { None } else { Some(i.min(self.models.len() - 1)) };
         }
     }
@@ -1280,33 +1370,60 @@ impl Scene {
         let cfg = self.physics_cfg.clone();
         let fps = self.fps.max(1.0);
         self.refresh_modifiers();
-        // Models first (accessories may follow their bones).
         let still = (frame - self.last_eval_frame).abs() < 1e-4 && !self.playing;
-        for m in self.models.iter_mut().filter(|m| !m.is_accessory()) {
-            if let Some(p) = m.physics.as_mut() {
-                p.substeps = substeps;
-            }
-            // When paused on the same frame, keep simulating gently so hair settles while posing.
-            let s = if still { Some(self.still_step) } else { step };
-            m.evaluate(frame, s, physics, &cfg, frame / fps);
-        }
-        let mut worlds = Vec::new();
-        for (i, m) in self.models.iter().enumerate() {
+        // Each object after what it follows now (models before the props on them, a model
+        // before one holding its hand); props after models as before.
+        let ids: Vec<u64> = self.models.iter().map(|m| m.id).collect();
+        let deps: Vec<Vec<usize>> = self
+            .models
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut d: Vec<usize> = m.attach_tracks.iter().filter_map(|t| t.at(frame)?.to).filter_map(|(pid, _)| ids.iter().position(|x| *x == pid)).filter(|&j| j != i).collect();
+                if m.is_accessory() {
+                    d.extend((0..ids.len()).filter(|&j| j != i && !self.models[j].is_accessory()));
+                }
+                d
+            })
+            .collect();
+        for i in crate::attach::eval_order(&deps) {
+            // the world frame of what a key follows (the world itself when nothing)
+            let target = |to: Option<(u64, usize)>| -> Mat4 {
+                to.and_then(|(pid, bi)| self.models.iter().find(|x| x.id == pid).and_then(|p| p.skel.states.get(bi).map(|s| p.world * s.global))).unwrap_or(Mat4::IDENTITY)
+            };
+            let m = &self.models[i];
+            let whole = crate::attach::whole(&m.attach_tracks).and_then(|t| t.at(frame)).map(|k| (k.to, target(k.to) * k.offset));
+            let bones: Vec<(usize, Mat4)> = m.attach_tracks.iter().filter_map(|t| Some((t.bone?, t.at(frame)?))).map(|(b, k)| (b, target(k.to) * k.offset)).collect();
+            let m = &mut self.models[i];
+            m.attach = whole.and_then(|w| w.0);
+            let parent = whole.map_or(Mat4::IDENTITY, |w| w.1);
             if m.is_accessory() {
-                let parent = m.attach.and_then(|(pid, bi)| {
-                    self.models.iter().find(|x| x.id == pid).and_then(|p| p.skel.states.get(bi).map(|s| p.world * s.global))
-                });
-                let local = Mat4::from_scale_rotation_translation(
-                    Vec3::splat(m.acc_scale),
-                    Quat::from_euler(EulerRot::YXZ, m.acc_rot.y.to_radians(), m.acc_rot.x.to_radians(), m.acc_rot.z.to_radians()),
-                    m.acc_pos,
-                );
-                worlds.push((i, parent.unwrap_or(Mat4::IDENTITY) * local));
+                if !m.prop_edited {
+                    if let Some(k) = crate::attach::eval_prop(&m.prop_keys, frame) {
+                        (m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.visible) = (k.pos, k.rot, k.scale, k.opacity, k.visible);
+                    }
+                }
+                m.world = parent * crate::attach::prop_local(m.acc_pos, m.acc_rot, m.acc_scale);
+                m.evaluate(frame, step, false, &cfg, frame / fps);
+            } else {
+                m.world = parent;
+                // single bones following another model: their parent frame, in model space
+                let inv = m.world.inverse();
+                for o in m.skel.parent_override.iter_mut() {
+                    *o = None;
+                }
+                for (b, w) in bones {
+                    if let Some(o) = m.skel.parent_override.get_mut(b) {
+                        *o = Some(inv * w);
+                    }
+                }
+                if let Some(p) = m.physics.as_mut() {
+                    p.substeps = substeps;
+                }
+                // When paused on the same frame, keep simulating gently so hair settles while posing.
+                let s = if still { Some(self.still_step) } else { step };
+                m.evaluate(frame, s, physics, &cfg, frame / fps);
             }
-        }
-        for (i, w) in worlds {
-            self.models[i].world = w;
-            self.models[i].evaluate(frame, step, false, &cfg, frame / fps);
         }
         if self.camera_follows_motion && !self.camera_edited && !self.view_free {
             if let Some(mut k) = self.camera_motion.eval_camera(frame) {

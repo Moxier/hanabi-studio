@@ -273,6 +273,8 @@ pub struct Snapshot {
     /// Each model's other motion layers and which one is active.
     pub layers: Vec<(u64, Vec<crate::layers::MotionLayer>, usize)>,
     pub camera: Motion,
+    /// Each object's attach keys and prop keys.
+    pub objects: Vec<(u64, Vec<crate::attach::AttachTrack>, Vec<crate::attach::PropKey>)>,
     pub markers: Vec<crate::scene::Marker>,
     /// Beat grid (BPM, first-beat frame).
     pub beats: (f32, f32),
@@ -476,6 +478,8 @@ pub struct App {
     pub show_draw_order: bool,
     /// The bone pickers' eyedropper and recent bones.
     pub bone_pick: crate::ui::bonepick::BonePickState,
+    /// Per model: which of its bones the Attach panel works on (None: the whole model).
+    pub attach_which: std::collections::HashMap<u64, Option<usize>>,
     pub show_physics: bool,
     /// Part selected in the physics panel: (model id, is joint, index).
     pub phys_sel: Option<(u64, bool, usize)>,
@@ -763,6 +767,7 @@ impl App {
             show_credits: false,
             show_draw_order: false,
             bone_pick: Default::default(),
+            attach_which: Default::default(),
             show_physics: false,
             phys_sel: None,
             phys_pick: Default::default(),
@@ -992,6 +997,7 @@ impl App {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
             layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
             camera: self.scene.camera_motion.clone(),
+            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone())).collect(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
             label: String::new(),
@@ -1028,6 +1034,13 @@ impl App {
                 md.active_layer = active.min(md.layers.len().saturating_sub(1));
             }
         }
+        for (id, tracks, props) in s.objects {
+            if let Some(i) = self.scene.model_by_id(id) {
+                self.scene.models[i].attach_tracks = tracks;
+                self.scene.models[i].prop_keys = props;
+                self.scene.models[i].prop_edited = false;
+            }
+        }
         self.scene.mods_check = true;
         self.scene.camera_motion = s.camera;
         self.scene.markers = s.markers;
@@ -1039,6 +1052,7 @@ impl App {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
             layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
             camera: self.scene.camera_motion.clone(),
+            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone())).collect(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
             label: String::new(),

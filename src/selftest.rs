@@ -467,6 +467,7 @@ pub fn run(root: &Path, deep: bool) -> i32 {
         failures += crate::selftest_physparts::run(&all);
         failures += crate::selftest_view::run(&all);
         failures += crate::selftest_edit::run(&motions, root);
+        failures += crate::selftest_edit::run_attach(&ds, &ms);
     }
     // Crowd: five dancers with physics on the biggest stage, all on one timeline.
     if dancers.len() >= 2 && !dances.is_empty() {

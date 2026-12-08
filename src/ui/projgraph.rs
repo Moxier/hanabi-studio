@@ -587,7 +587,7 @@ impl App {
             if let (Some(pi), Some(ti)) = (self.scene.model_by_id(pid), self.scene.model_by_id(tid)) {
                 if self.scene.models[pi].is_accessory() && !self.scene.models[ti].is_accessory() {
                     let bone = crate::tools::find_bone(&self.scene.models[ti].data, crate::tools::CENTER).and_then(|n| self.scene.models[ti].data.bone_index(&n)).unwrap_or(0);
-                    self.scene.models[pi].attach = Some((tid, bone));
+                    self.scene.models[pi].set_attach(Some((tid, bone)));
                     self.set_status("Attached the prop (pick the exact bone in the panel on the right)");
                 }
             }

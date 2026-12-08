@@ -244,7 +244,7 @@ impl App {
                     m.acc_opacity = v.clamp(0.0, 1.0);
                 }
                 if let Some(at) = attach {
-                    m.attach = at;
+                    m.set_attach(at);
                 }
                 if let Some(g) = group {
                     m.group = g;
@@ -257,7 +257,7 @@ impl App {
                 let i = self.obj_index(a)?;
                 let (data, motion, attach, pos, rot, scale, group) = {
                     let m = &self.scene.models[i];
-                    ((*m.data).clone(), m.motion.clone(), m.attach, m.acc_pos, m.acc_rot, m.acc_scale, m.group)
+                    ((*m.data).clone(), m.motion.clone(), (m.attach, m.attach_tracks.clone(), m.prop_keys.clone()), m.acc_pos, m.acc_rot, m.acc_scale, m.group)
                 };
                 let mut data = data;
                 data.name = format!("{} copy", data.name);
@@ -265,7 +265,7 @@ impl App {
                 let ni = self.scene.add_model(data);
                 let m = &mut self.scene.models[ni];
                 m.motion = motion;
-                m.attach = attach;
+                (m.attach, m.attach_tracks, m.prop_keys) = attach;
                 m.acc_pos = pos + glam::Vec3::new(5.0, 0.0, 0.0);
                 m.acc_rot = rot;
                 m.acc_scale = scale;

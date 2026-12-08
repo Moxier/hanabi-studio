@@ -33,6 +33,7 @@ macro_rules! vlabel {
 }
 
 pub mod anim;
+pub mod attach_ui;
 pub mod animtools;
 pub mod bonepick;
 pub mod color;

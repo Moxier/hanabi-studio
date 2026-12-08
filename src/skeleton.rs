@@ -42,6 +42,9 @@ pub struct Skeleton {
     pub children: Vec<Vec<usize>>,
     pub ik_enabled: Vec<bool>,
     pub ik_globally_enabled: bool,
+    /// Bones following another model's bone (attach): what stands in for their parent's
+    /// global transform this frame (model space). Children follow; IK still solves after.
+    pub parent_override: Vec<Option<Mat4>>,
 }
 
 impl Skeleton {
@@ -61,6 +64,7 @@ impl Skeleton {
             children,
             ik_enabled: vec![true; n],
             ik_globally_enabled: true,
+            parent_override: vec![None; n],
         };
         for i in 0..n {
             s.states[i].global = Mat4::from_translation(m.bones[i].position);
@@ -78,7 +82,15 @@ impl Skeleton {
         }
     }
 
+    /// The frame bone `i` hangs from (its parent's global, or what stands in for it).
+    pub fn parent_frame(&self, bones: &[Bone], i: usize) -> Mat4 {
+        self.parent_global(bones, i)
+    }
+
     fn parent_global(&self, bones: &[Bone], i: usize) -> Mat4 {
+        if let Some(Some(o)) = self.parent_override.get(i) {
+            return *o;
+        }
         let p = bones[i].parent;
         if p >= 0 && (p as usize) < bones.len() && p as usize != i {
             self.states[p as usize].global
@@ -190,9 +202,9 @@ impl Skeleton {
                 continue;
             }
             let p = bones[i].parent;
-            if p >= 0 && (p as usize) < bones.len() {
+            if (p >= 0 && (p as usize) < bones.len()) || self.parent_override.get(i).is_some_and(|o| o.is_some()) {
                 let (t, r) = self.compute_local(bones, i);
-                self.states[i].global = self.states[p as usize].global * Mat4::from_rotation_translation(r, t);
+                self.states[i].global = self.parent_global(bones, i) * Mat4::from_rotation_translation(r, t);
             }
         }
     }

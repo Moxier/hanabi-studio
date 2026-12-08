@@ -660,7 +660,7 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
                 match to {
                     AttachTarget::Model(pid) => {
                         if let Some(bi) = scene.model_by_id(pid).and_then(|pi| scene.models[pi].data.bone_index(bone)) {
-                            scene.models[i].attach = Some((pid, bi));
+                            scene.models[i].set_attach(Some((pid, bi)));
                         }
                     }
                     AttachTarget::Missing(mid) => scene.pending_attach.push((id, mid, bone.clone())),
@@ -812,7 +812,7 @@ pub fn relink_model(scene: &mut Scene, missing_id: u64, file: &std::path::Path) 
         match *t {
             AttachTarget::Model(pid) => {
                 if let Some(bi) = scene.model_by_id(pid).and_then(|pi| scene.models[pi].data.bone_index(bone)) {
-                    scene.models[at].attach = Some((pid, bi));
+                    scene.models[at].set_attach(Some((pid, bi)));
                 }
             }
             AttachTarget::Missing(pmid) => scene.pending_attach.push((id, pmid, bone.clone())),
@@ -824,7 +824,7 @@ pub fn relink_model(scene: &mut Scene, missing_id: u64, file: &std::path::Path) 
     for (child, _, bone) in waiting {
         let bi = scene.models[at].data.bone_index(&bone);
         if let (Some(ci), Some(bi)) = (scene.model_by_id(child), bi) {
-            scene.models[ci].attach = Some((id, bi));
+            scene.models[ci].set_attach(Some((id, bi)));
         }
     }
     for o in &mut scene.missing_models {
@@ -1228,7 +1228,7 @@ mod tests {
             m.phys_tweaks.bodies.get_mut(&1).unwrap().mass = 9.0;
         }
         let bone = scene.models[1].data.bone_index("上半身").unwrap();
-        scene.models[2].attach = Some((b_id, bone));
+        scene.models[2].set_attach(Some((b_id, bone)));
         let file = dir.join("dance.hproj");
         let look = busy_look();
         std::fs::write(&file, save(&scene, &look.0, &look.1, &look.2, Some(&file)).unwrap()).unwrap();

@@ -644,6 +644,17 @@ impl App {
         if load_anim {
             self.load_dialog("animation");
         }
+        // models follow other models too (a mic in a hand, a rider, holding hands)
+        if !self.scene.models[mi].is_accessory() {
+            let n = self.scene.models[mi].attach_tracks.iter().filter(|t| !t.keys.is_empty()).count();
+            let title = if n > 0 { format!("Attach ({n})") } else { "Attach".to_string() };
+            if self.fold(ui, "model.attach", &title, None, n > 0) {
+                theme::card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.attach_row(ui, mi);
+                });
+            }
+        }
     }
 
     pub fn pose_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
@@ -910,49 +921,6 @@ impl App {
             });
         });
         self.apply_value_fixes(fixes);
-    }
-
-    /// "Attached to": the model it follows ("Ground" for none) and the bone, with the one
-    /// bone picker.
-    pub fn attach_row(&mut self, ui: &mut egui::Ui, mi: usize) {
-        let me = self.scene.models[mi].id;
-        let parents: Vec<(u64, String)> = self.scene.models.iter().filter(|m| !m.is_accessory() && m.id != me).map(|m| (m.id, m.name().to_string())).collect();
-        let cur = self.scene.models[mi].attach;
-        let mut set: Option<Option<(u64, usize)>> = None;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Attached to").size(11.5).color(theme::TEXT_DIM));
-            let name = cur.and_then(|(pid, _)| parents.iter().find(|p| p.0 == pid)).map(|p| p.1.clone()).unwrap_or_else(|| "Ground".into());
-            egui::ComboBox::from_id_salt(("attach_model", me)).selected_text(name).width(120.0).show_ui(ui, |ui| {
-                if ui.selectable_label(cur.is_none(), "Ground").on_hover_text("Not attached: stays where it is placed").clicked() {
-                    set = Some(None);
-                }
-                for (pid, pname) in &parents {
-                    if ui.selectable_label(cur.is_some_and(|c| c.0 == *pid), pname).clicked() && cur.map(|c| c.0) != Some(*pid) {
-                        // a new model: start on its root (or first) bone
-                        let d = &self.scene.models[self.scene.model_by_id(*pid).unwrap_or(0)].data;
-                        let root = crate::ui::bonepick::common_bones(d).iter().find(|c| c.0 == "Root").map(|c| c.1).unwrap_or(0);
-                        set = Some(Some((*pid, root)));
-                    }
-                }
-            });
-        });
-        // the bone, on its own line so long names fit
-        if let Some((pid, bi)) = cur {
-            if let Some(pi) = self.scene.model_by_id(pid) {
-                let data = self.scene.models[pi].data.clone();
-                let id = egui::Id::NULL.with(("attach_bone", me));
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Bone").size(11.5).color(theme::TEXT_DIM));
-                    let w = (ui.available_width() - 4.0).max(120.0);
-                    if let Some(Some(b)) = theme::bone_picker(ui, id, &data, pid, Some(bi), None, w, &mut self.bone_pick) {
-                        set = Some(Some((pid, b)));
-                    }
-                });
-            }
-        }
-        if let Some(a) = set {
-            self.scene.models[mi].attach = a;
-        }
     }
 
     pub fn key_camera(&mut self) {

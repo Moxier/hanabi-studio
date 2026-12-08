@@ -613,7 +613,6 @@ impl App {
             ui.label(RichText::new("No model selected · pick one in the Scene list").color(theme::TEXT_DIM));
             return;
         };
-        let nsel = self.selected_bones().len();
         use crate::ui::icons as ic;
         // ── Timing (labelled rows; buttons in equal cells, so nothing wraps)
         if self.fold(ui, "tools.timing", "Timing", None, true) {
