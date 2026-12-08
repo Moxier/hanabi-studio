@@ -32,9 +32,24 @@ pub enum Scope {
     All,
 }
 
+/// What Multiply & offset changes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum XTarget {
+    Bones,
+    Camera,
+    Expressions,
+}
+
 /// Settings of the Tools tab (kept between frames).
 pub struct ToolParams {
     pub scope: Scope,
+    /// Multiply & offset: bones, the camera or expressions.
+    pub target: XTarget,
+    pub dist_mul: f32,
+    pub fov_mul: f32,
+    pub weight_mul: f32,
+    /// Expressions: every one (else only the selected one).
+    pub all_morphs: bool,
     pub pos_mul: Vec3,
     pub rot_mul: f32,
     pub pos_add: Vec3,
@@ -47,7 +62,7 @@ pub struct ToolParams {
 
 impl Default for ToolParams {
     fn default() -> Self {
-        Self { scope: Scope::Pose, pos_mul: Vec3::ONE, rot_mul: 1.0, pos_add: Vec3::ZERO, rot_add: Vec3::ZERO, frames: 10, stretch: 1.0, with_camera: false, only_selected: false }
+        Self { scope: Scope::Pose, target: XTarget::Bones, dist_mul: 1.0, fov_mul: 1.0, weight_mul: 1.0, all_morphs: false, pos_mul: Vec3::ONE, rot_mul: 1.0, pos_add: Vec3::ZERO, rot_add: Vec3::ZERO, frames: 10, stretch: 1.0, with_camera: false, only_selected: false }
     }
 }
 
@@ -288,6 +303,217 @@ impl App {
         });
     }
 
+    /// The camera's Multiply & offset values.
+    fn cam_xform(&self) -> crate::tools::CamXform {
+        let t = &self.tool;
+        crate::tools::CamXform { pos_mul: t.pos_mul, pos_add: t.pos_add, rot_mul: t.rot_mul, rot_add_deg: t.rot_add, dist_mul: t.dist_mul, fov_mul: t.fov_mul }
+    }
+
+    /// The expressions Multiply & offset changes: the selected one, or all (indices).
+    fn xform_morphs(&self, mi: usize) -> Vec<usize> {
+        let n = self.scene.models.get(mi).map_or(0, |m| m.data.morphs.len());
+        match self.sel_morph.filter(|&k| k < n && !self.tool.all_morphs) {
+            Some(k) => vec![k],
+            None => (0..n).collect(),
+        }
+    }
+
+    /// Multiply & offset the camera (MMD's multiply camera frame): the view now, the keys in
+    /// the play range, or every key.
+    pub fn transform_camera(&mut self) {
+        let x = self.cam_xform();
+        let (a, b) = (self.scene.play_start, self.scene.play_end);
+        self.checkpoint();
+        match self.tool.scope {
+            Scope::Pose => {
+                let c = &mut self.scene.camera;
+                x.apply(&mut c.target, &mut c.rot, &mut c.distance, &mut c.fov);
+                self.scene.camera_edited = true;
+                self.set_status("Changed the camera view — press Enter on the camera to key it");
+            }
+            s => {
+                let range = (s == Scope::Range).then_some((a, b));
+                let n = crate::tools::multiply_camera_keys(&mut self.scene.camera_motion.camera, &x, range);
+                self.scene.mods_check = true;
+                self.set_status(format!("Changed {n} camera key(s)"));
+            }
+        }
+    }
+
+    /// Multiply the weight of the selected expression (or all of them), within 0..1 (MMD's
+    /// multiply of facial expression).
+    pub fn transform_morphs(&mut self) {
+        let Some(mi) = self.anim_model() else { return };
+        let idx = self.xform_morphs(mi);
+        if idx.is_empty() {
+            self.set_error("This model has no expressions");
+            return;
+        }
+        let mul = self.tool.weight_mul;
+        let (a, b) = (self.scene.play_start, self.scene.play_end);
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        self.checkpoint();
+        let m = &mut self.scene.models[mi];
+        match self.tool.scope {
+            Scope::Pose => {
+                for &k in &idx {
+                    let w = (m.morph_weights.get(k).copied().unwrap_or(0.0) * mul).clamp(0.0, 1.0);
+                    m.morph_edit.insert(k, w);
+                    if let Some(x) = m.morph_weights.get_mut(k) {
+                        *x = w;
+                    }
+                }
+                if self.auto_key {
+                    for &k in &idx {
+                        m.register_morph_key(k, frame);
+                    }
+                }
+                self.set_status(format!("Changed {} expression(s) ×{mul} — press Enter to key", idx.len()));
+            }
+            s => {
+                let names: Vec<String> = idx.iter().map(|&k| m.data.morphs[k].name.clone()).collect();
+                let n = crate::tools::multiply_morph_keys(&mut m.motion, &names, mul, (s == Scope::Range).then_some((a, b)));
+                self.scene.mods_check = true;
+                self.set_status(format!("Changed {n} expression key(s) ×{mul}"));
+            }
+        }
+    }
+
+    /// The Multiply & offset card: bones (the selected ones), the camera or expressions.
+    /// `camera_only`: in the camera's Tools tab.
+    pub fn multiply_card(&mut self, ui: &mut egui::Ui, camera_only: bool) {
+        use crate::ui::icons as ic;
+        if !self.fold(ui, "tools.xform", "Multiply & offset", None, false) {
+            return;
+        }
+        let mi = self.anim_model();
+        let camera_only = camera_only || mi.is_none();
+        let nsel = self.selected_bones().len();
+        let sel_morph = mi.and_then(|mi| self.sel_morph.and_then(|k| self.scene.models[mi].data.morphs.get(k)).map(|m| m.name.clone()));
+        let n_morphs = mi.map_or(0, |mi| self.scene.models[mi].data.morphs.len());
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let (pa, pb) = (self.scene.play_start, self.scene.play_end);
+            if !camera_only {
+                // what it applies to: the whole width, so the names fit
+                let t = &mut self.tool;
+                ui.horizontal(|ui| {
+                    if let Some(i) = theme::chips(ui, &[
+                        ("Bones", "Applies to the selected bones", t.target == XTarget::Bones),
+                        ("Camera", "Applies to the camera (MMD's multiply camera frame)", t.target == XTarget::Camera),
+                        ("Expressions", "Applies to expression weights (MMD's multiply of facial expression)", t.target == XTarget::Expressions),
+                    ]) {
+                        t.target = [XTarget::Bones, XTarget::Camera, XTarget::Expressions][i];
+                    }
+                });
+            }
+            let target = if camera_only { XTarget::Camera } else { self.tool.target };
+            let what = match target {
+                XTarget::Bones => "the selected bones",
+                XTarget::Camera => "the camera",
+                XTarget::Expressions => "the expressions",
+            };
+            theme::labelled_row(ui, "Keys", &format!("What of {what} changes"), |ui| {
+                let t = &mut self.tool;
+                if let Some(i) = theme::chips(ui, &[
+                    ("Pose", "The pose here, at the playhead (press Enter to key it)", t.scope == Scope::Pose),
+                    ("Range", &format!("The keys in the play range, frame {pa} to {pb}"), t.scope == Scope::Range),
+                    ("All keys", "Every key", t.scope == Scope::All),
+                ]) {
+                    t.scope = [Scope::Pose, Scope::Range, Scope::All][i];
+                }
+            });
+            if target == XTarget::Expressions {
+                theme::labelled_row(ui, "Expressions", "Which expressions change (pick one in the Expressions tab)", |ui| {
+                    let t = &mut self.tool;
+                    let one = sel_morph.clone().map(|n| format!("Selected: {n}"));
+                    let mut items: Vec<(&str, &str, bool)> = Vec::new();
+                    if let Some(o) = one.as_deref() {
+                        items.push((o, "Only the expression selected in the Expressions tab", !t.all_morphs));
+                    }
+                    items.push(("All", "Every expression of the model", t.all_morphs || one.is_none()));
+                    if let Some(i) = theme::chips(ui, &items) {
+                        t.all_morphs = one.is_none() || i == 1;
+                    }
+                });
+            }
+            let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+            let t = &mut self.tool;
+            // the row names reset their row (double-click) and copy / paste it (right-click)
+            egui::Grid::new("xform").num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
+                if target == XTarget::Expressions {
+                    vlabel!(ui, fixes, "Weight ×", theme::LABEL_COL, t.weight_mul, 1.0, [] |a| Some(&mut a.tool.weight_mul));
+                    theme::num(ui, egui::DragValue::new(&mut t.weight_mul).speed(0.01).range(0.0..=5.0).max_decimals(3)).on_hover_text("Scale the weights (e.g. 0.8 = the mouth opens 80 %); kept within 0–1");
+                    ui.end_row();
+                    return;
+                }
+                let moves = if target == XTarget::Camera { "the camera's look-at point moves" } else { "bones move" };
+                vlabel!(ui, fixes, "Position ×", theme::LABEL_COL, t.pos_mul, Vec3::ONE, [] |a| Some(&mut a.tool.pos_mul));
+                ui.horizontal(|ui| {
+                    for k in 0..3 {
+                        theme::num(ui, egui::DragValue::new(&mut t.pos_mul[k]).speed(0.01).range(-10.0..=10.0).max_decimals(3)).on_hover_text(format!("{}: scale how far {moves} (e.g. 0.5 = half the travel)", ["X", "Y", "Z"][k]));
+                    }
+                });
+                ui.end_row();
+                vlabel!(ui, fixes, "Rotation ×", theme::LABEL_COL, t.rot_mul, 1.0, [] |a| Some(&mut a.tool.rot_mul));
+                theme::num(ui, egui::DragValue::new(&mut t.rot_mul).speed(0.01).range(-5.0..=5.0).max_decimals(3)).on_hover_text(if target == XTarget::Camera { "Scale the camera's angles" } else { "Scale how far bones turn (e.g. 1.2 = 20% bigger moves)" });
+                ui.end_row();
+                vlabel!(ui, fixes, "Position +", theme::LABEL_COL, t.pos_add, Vec3::ZERO, [] |a| Some(&mut a.tool.pos_add));
+                ui.horizontal(|ui| {
+                    for k in 0..3 {
+                        theme::num(ui, egui::DragValue::new(&mut t.pos_add[k]).speed(0.02).max_decimals(3));
+                    }
+                });
+                ui.end_row();
+                vlabel!(ui, fixes, "Rotation + °", theme::LABEL_COL, t.rot_add, Vec3::ZERO, [] |a| Some(&mut a.tool.rot_add));
+                ui.horizontal(|ui| {
+                    for k in 0..3 {
+                        theme::num(ui, egui::DragValue::new(&mut t.rot_add[k]).speed(0.5).max_decimals(2));
+                    }
+                });
+                ui.end_row();
+                if target == XTarget::Camera {
+                    vlabel!(ui, fixes, "Distance ×", theme::LABEL_COL, t.dist_mul, 1.0, [] |a| Some(&mut a.tool.dist_mul));
+                    theme::num(ui, egui::DragValue::new(&mut t.dist_mul).speed(0.01).range(0.01..=10.0).max_decimals(3)).on_hover_text("Scale the distance (e.g. 1.2 to fit a taller model)");
+                    ui.end_row();
+                    vlabel!(ui, fixes, "FOV ×", theme::LABEL_COL, t.fov_mul, 1.0, [] |a| Some(&mut a.tool.fov_mul));
+                    theme::num(ui, egui::DragValue::new(&mut t.fov_mul).speed(0.01).range(0.05..=6.0).max_decimals(3)).on_hover_text("Scale the field of view (kept within 1–175°)");
+                    ui.end_row();
+                }
+            });
+            self.apply_value_fixes(fixes);
+            let mut op = 0u8;
+            let (can, tip) = match target {
+                XTarget::Bones => (nsel > 0, "Apply to the selected bones"),
+                XTarget::Camera => (true, "Apply to the camera"),
+                XTarget::Expressions => (n_morphs > 0, "Apply to the expressions"),
+            };
+            theme::action_grid(ui, 2, |g| {
+                if g.button(can, ic::CHECK, "Apply", tip).clicked() {
+                    op = 1;
+                }
+                if g.button(true, ic::CLOSE, "Clear", "Back to ×1 and +0").clicked() {
+                    op = 2;
+                }
+            });
+            match op {
+                1 => match target {
+                    XTarget::Bones => self.transform_selected(),
+                    XTarget::Camera => self.transform_camera(),
+                    XTarget::Expressions => self.transform_morphs(),
+                },
+                2 => {
+                    let (s, tg, all) = (self.tool.scope, self.tool.target, self.tool.all_morphs);
+                    let (frames, stretch, wc, os) = (self.tool.frames, self.tool.stretch, self.tool.with_camera, self.tool.only_selected);
+                    self.tool = Default::default();
+                    (self.tool.scope, self.tool.target, self.tool.all_morphs) = (s, tg, all);
+                    (self.tool.frames, self.tool.stretch, self.tool.with_camera, self.tool.only_selected) = (frames, stretch, wc, os);
+                }
+                _ => {}
+            }
+        });
+    }
+
     /// Delete the keys of the selected bones at the playhead.
     pub fn delete_selected_bone_keys(&mut self) {
         let Some(mi) = self.anim_model() else { return };
@@ -459,70 +685,7 @@ impl App {
             });
         }
         // ── Multiply / offset
-        if self.fold(ui, "tools.xform", "Multiply & offset", None, false) {
-            theme::card(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let (pa, pb) = (self.scene.play_start, self.scene.play_end);
-                theme::labelled_row(ui, "Apply to", "What of the selected bones changes", |ui| {
-                    let t = &mut self.tool;
-                    if let Some(i) = theme::chips(ui, &[
-                        ("Pose", "The current pose of the selected bones", t.scope == Scope::Pose),
-                        ("Range", &format!("Their keys from frame {pa} to {pb}"), t.scope == Scope::Range),
-                        ("All keys", "All their keys", t.scope == Scope::All),
-                    ]) {
-                        t.scope = [Scope::Pose, Scope::Range, Scope::All][i];
-                    }
-                });
-                let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
-                let t = &mut self.tool;
-                // the row names reset their row (double-click) and copy / paste it (right-click)
-                egui::Grid::new("xform").num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
-                    vlabel!(ui, fixes, "Position ×", theme::LABEL_COL, t.pos_mul, Vec3::ONE, [] |a| Some(&mut a.tool.pos_mul));
-                    ui.horizontal(|ui| {
-                        for k in 0..3 {
-                            theme::num(ui, egui::DragValue::new(&mut t.pos_mul[k]).speed(0.01).range(-10.0..=10.0).max_decimals(3)).on_hover_text(format!("{}: scale how far bones move (e.g. 0.5 = half the travel)", ["X", "Y", "Z"][k]));
-                        }
-                    });
-                    ui.end_row();
-                    vlabel!(ui, fixes, "Rotation ×", theme::LABEL_COL, t.rot_mul, 1.0, [] |a| Some(&mut a.tool.rot_mul));
-                    theme::num(ui, egui::DragValue::new(&mut t.rot_mul).speed(0.01).range(-5.0..=5.0).max_decimals(3)).on_hover_text("Scale how far bones turn (e.g. 1.2 = 20% bigger moves)");
-                    ui.end_row();
-                    vlabel!(ui, fixes, "Position +", theme::LABEL_COL, t.pos_add, Vec3::ZERO, [] |a| Some(&mut a.tool.pos_add));
-                    ui.horizontal(|ui| {
-                        for k in 0..3 {
-                            theme::num(ui, egui::DragValue::new(&mut t.pos_add[k]).speed(0.02).max_decimals(3));
-                        }
-                    });
-                    ui.end_row();
-                    vlabel!(ui, fixes, "Rotation + °", theme::LABEL_COL, t.rot_add, Vec3::ZERO, [] |a| Some(&mut a.tool.rot_add));
-                    ui.horizontal(|ui| {
-                        for k in 0..3 {
-                            theme::num(ui, egui::DragValue::new(&mut t.rot_add[k]).speed(0.5).max_decimals(2));
-                        }
-                    });
-                    ui.end_row();
-                });
-                self.apply_value_fixes(fixes);
-                let mut op = 0u8;
-                theme::action_grid(ui, 2, |g| {
-                    if g.button(nsel > 0, ic::CHECK, "Apply", "Apply to the selected bones").clicked() {
-                        op = 1;
-                    }
-                    if g.button(true, ic::CLOSE, "Clear", "Back to ×1 and +0").clicked() {
-                        op = 2;
-                    }
-                });
-                match op {
-                    1 => self.transform_selected(),
-                    2 => {
-                        let s = self.tool.scope;
-                        self.tool = Default::default();
-                        self.tool.scope = s;
-                    }
-                    _ => {}
-                }
-            });
-        }
+        self.multiply_card(ui, false);
         // ── In-between
         if self.fold(ui, "tools.tween", "In-between", None, false) {
             theme::card(ui, |ui| {

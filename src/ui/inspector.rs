@@ -363,7 +363,10 @@ impl App {
             (InspCtx::Camera, InspTab::Light, _) => self.light_tab(ui),
             (InspCtx::Camera, InspTab::Stage, _) => self.stage_section(ui),
             (InspCtx::Camera, InspTab::Modifiers, _) => self.modifiers_section(ui, ModOwner::Camera),
-            (InspCtx::Camera, InspTab::Tools, _) => self.operations_card(ui, ModOwner::Camera),
+            (InspCtx::Camera, InspTab::Tools, _) => {
+                self.multiply_card(ui, true);
+                self.operations_card(ui, ModOwner::Camera);
+            }
             (InspCtx::Song, _, _) => self.audio_props(ui),
             _ => self.scene_tab(ui),
         });

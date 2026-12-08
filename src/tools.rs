@@ -244,3 +244,85 @@ mod unchanged_tests {
         assert_eq!(sel.bones["arm"].len(), 6);
     }
 }
+
+/// Multiply & offset for the camera (MMD's multiply camera frame): position (the point it looks
+/// at) ×/+, rotation ×/+ (degrees), distance ×, field of view ×.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CamXform {
+    pub pos_mul: Vec3,
+    pub pos_add: Vec3,
+    pub rot_mul: f32,
+    pub rot_add_deg: Vec3,
+    pub dist_mul: f32,
+    pub fov_mul: f32,
+}
+
+impl CamXform {
+    pub fn apply(&self, target: &mut Vec3, rot: &mut Vec3, distance: &mut f32, fov: &mut f32) {
+        *target = *target * self.pos_mul + self.pos_add;
+        *rot = *rot * self.rot_mul + self.rot_add_deg * (std::f32::consts::PI / 180.0);
+        *distance *= self.dist_mul;
+        *fov = (*fov * self.fov_mul).clamp(1.0, 175.0);
+    }
+}
+
+/// Apply `x` to the camera keys (those from `range.0` to `range.1`, or all). Returns how many.
+pub fn multiply_camera_keys(keys: &mut [CameraKey], x: &CamXform, range: Option<(u32, u32)>) -> usize {
+    let mut n = 0;
+    for k in keys.iter_mut().filter(|k| range.is_none_or(|(a, b)| k.frame >= a && k.frame <= b)) {
+        x.apply(&mut k.target, &mut k.rot, &mut k.distance, &mut k.fov);
+        n += 1;
+    }
+    n
+}
+
+/// Multiply the weights of the named expressions' keys (in `range`, or all), kept within 0..1
+/// (MMD's multiply of facial expression). Returns how many keys changed.
+pub fn multiply_morph_keys(m: &mut Motion, names: &[String], mul: f32, range: Option<(u32, u32)>) -> usize {
+    let mut n = 0;
+    for name in names {
+        if let Some(v) = m.morphs.get_mut(name) {
+            for k in v.iter_mut().filter(|k| range.is_none_or(|(a, b)| k.frame >= a && k.frame <= b)) {
+                k.weight = (k.weight * mul).clamp(0.0, 1.0);
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[cfg(test)]
+mod multiply_tests {
+    use super::*;
+
+    #[test]
+    fn camera_times_1_2_scales_the_moves_and_expressions_times_0_8_lower_every_key() {
+        // If this fails, Multiply & offset for the camera or for expressions changes the wrong
+        // keys or by the wrong amount (or lets a weight go above 1).
+        let mut keys: Vec<CameraKey> = [(0, 10.0, -40.0), (30, 12.0, -50.0), (60, 8.0, -30.0)]
+            .iter()
+            .map(|&(f, y, d)| CameraKey { frame: f, target: Vec3::new(1.0, y, 0.0), rot: Vec3::new(0.1, 0.2, 0.0), distance: d, fov: 30.0, ortho: false, curves: [Curve::LINEAR; 6] })
+            .collect();
+        let x = CamXform { pos_mul: Vec3::splat(1.2), pos_add: Vec3::ZERO, rot_mul: 1.0, rot_add_deg: Vec3::ZERO, dist_mul: 1.2, fov_mul: 1.0 };
+        assert_eq!(multiply_camera_keys(&mut keys, &x, None), 3);
+        assert!((keys[1].target.y - 14.4).abs() < 1e-5 && (keys[1].distance + 60.0).abs() < 1e-4);
+        assert!((keys[2].target.x - 1.2).abs() < 1e-6 && keys[2].fov == 30.0 && keys[0].rot == Vec3::new(0.1, 0.2, 0.0));
+        // only the range
+        let x = CamXform { pos_add: Vec3::new(0.0, 1.0, 0.0), pos_mul: Vec3::ONE, dist_mul: 1.0, fov_mul: 2.0, rot_mul: 1.0, rot_add_deg: Vec3::new(0.0, 90.0, 0.0) };
+        assert_eq!(multiply_camera_keys(&mut keys, &x, Some((20, 40))), 1);
+        assert!((keys[1].target.y - 15.4).abs() < 1e-4 && keys[1].fov == 60.0 && (keys[1].rot.y - (0.2 + std::f32::consts::FRAC_PI_2)).abs() < 1e-5);
+        assert!((keys[0].target.y - 12.0).abs() < 1e-5);
+
+        let mut m = Motion::default();
+        for (f, w) in [(0, 0.0), (10, 1.0), (20, 0.5)] {
+            m.set_morph_key("mouth", MorphKey { frame: f, weight: w });
+            m.set_morph_key("blink", MorphKey { frame: f, weight: w });
+        }
+        assert_eq!(multiply_morph_keys(&mut m, &["mouth".into()], 0.8, None), 3);
+        let w: Vec<f32> = m.morphs["mouth"].iter().map(|k| k.weight).collect();
+        assert!((w[1] - 0.8).abs() < 1e-6 && (w[2] - 0.4).abs() < 1e-6 && w[0] == 0.0);
+        assert_eq!(m.morphs["blink"][1].weight, 1.0, "other expressions untouched");
+        multiply_morph_keys(&mut m, &["blink".into()], 3.0, None);
+        assert_eq!(m.morphs["blink"][2].weight, 1.0, "kept within 0..1");
+    }
+}
