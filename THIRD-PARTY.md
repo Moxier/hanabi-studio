@@ -21,7 +21,6 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | atomic-waker | v1.1.2 | Apache-2.0 OR MIT |
 | autocfg | v1.5.1 | Apache-2.0 OR MIT |
 | base64 | v0.22.1 | MIT OR Apache-2.0 |
-| bit-vec | v0.8.0 | Apache-2.0 OR MIT |
 | bitflags | v1.3.2 | MIT/Apache-2.0 |
 | bitflags | v2.13.2 | MIT OR Apache-2.0 |
 | block2 | v0.5.1 | MIT |
@@ -98,7 +97,8 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | gif | v0.14.2 | MIT OR Apache-2.0 |
 | gl_generator | v0.14.0 | Apache-2.0 |
 | glam | v0.30.10 | MIT OR Apache-2.0 |
-| glamx | v0.1.3 | MIT OR Apache-2.0 |
+| glam | v0.33.12 | MIT OR Apache-2.0 |
+| glamx | v0.3.1 | MIT OR Apache-2.0 |
 | glow | v0.17.0 | MIT OR Apache-2.0 OR Zlib |
 | glutin | v0.32.3 | Apache-2.0 |
 | glutin_egl_sys | v0.7.1 | Apache-2.0 |
@@ -144,14 +144,14 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | miniz_oxide | v0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | moxcms | v0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | multiversion_no_op | v1.0.0 | Apache-2.0 OR MIT |
-| nalgebra | v0.34.2 | Apache-2.0 |
+| nalgebra | v0.35.0 | Apache-2.0 |
 | nalgebra-macros | v0.3.0 | Apache-2.0 |
 | ndk | v0.9.0 | MIT OR Apache-2.0 |
 | ndk-context | v0.1.1 | MIT OR Apache-2.0 |
 | ndk-sys | v0.6.0+11769913 | MIT OR Apache-2.0 |
 | nohash-hasher | v0.2.0 | Apache-2.0 OR MIT |
 | num-complex | v0.4.6 | MIT OR Apache-2.0 |
-| num-derive | v0.4.2 | MIT OR Apache-2.0 |
+| num-derive | v0.5.1 | MIT OR Apache-2.0 |
 | num_enum | v0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 |
 | num_enum_derive | v0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 |
 | num-integer | v0.1.47 | MIT OR Apache-2.0 |
@@ -174,8 +174,7 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | ordered-float | v5.5.1 | MIT |
 | parking_lot | v0.12.5 | MIT OR Apache-2.0 |
 | parking_lot_core | v0.9.12 | MIT OR Apache-2.0 |
-| parry3d | v0.26.1 | Apache-2.0 |
-| paste | v1.0.15 | MIT OR Apache-2.0 |
+| parry3d | v0.31.1 | Apache-2.0 |
 | peniko | v0.6.1 | Apache-2.0 OR MIT |
 | percent-encoding | v2.3.2 | MIT OR Apache-2.0 |
 | pico-args | v0.5.0 | MIT |
@@ -198,7 +197,7 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | quote | v1.0.47 | MIT OR Apache-2.0 |
 | r-efi | v5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
 | r-efi | v6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
-| rapier3d | v0.32.0 | Apache-2.0 |
+| rapier3d | v0.36.1 | Apache-2.0 |
 | raw-window-handle | v0.6.2 | MIT OR Apache-2.0 OR Zlib |
 | rawpointer | v0.2.1 | MIT/Apache-2.0 |
 | rayon | v1.12.0 | MIT OR Apache-2.0 |
@@ -213,13 +212,13 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | rgb | v0.8.53 | MIT |
 | robust | v1.2.0 | MIT OR Apache-2.0 |
 | roxmltree | v0.20.0 | MIT OR Apache-2.0 |
-| rstar | v0.12.2 | MIT OR Apache-2.0 |
+| rstar | v0.13.1 | MIT OR Apache-2.0 |
 | rustc-hash | v2.1.3 | Apache-2.0 OR MIT |
 | rustc_version | v0.4.1 | MIT OR Apache-2.0 |
 | rustix | v0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | rustix | v1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | rustversion | v1.0.23 | MIT OR Apache-2.0 |
-| safe_arch | v0.7.4 | Zlib OR Apache-2.0 OR MIT |
+| safe_arch | v1.2.0 | Zlib OR Apache-2.0 OR MIT |
 | same-file | v1.0.6 | Unlicense/MIT |
 | scoped-tls | v1.0.1 | MIT/Apache-2.0 |
 | scopeguard | v1.2.0 | MIT OR Apache-2.0 |
@@ -231,7 +230,7 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | serde_derive | v1.0.229 | MIT OR Apache-2.0 |
 | serde_json | v1.0.154 | MIT OR Apache-2.0 |
 | shlex | v2.0.1 | MIT OR Apache-2.0 |
-| simba | v0.9.1 | Apache-2.0 |
+| simba | v0.10.2 | Apache-2.0 |
 | simd-adler32 | v0.3.10 | MIT |
 | simd_cesu8 | v1.2.0 | Apache-2.0 OR MIT |
 | simdutf8 | v0.1.5 | MIT OR Apache-2.0 |
@@ -269,7 +268,6 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | unicode-segmentation | v1.13.3 | MIT OR Apache-2.0 |
 | usvg | v0.45.1 | Apache-2.0 OR MIT |
 | uuid | v1.29.2 | Apache-2.0 OR MIT |
-| vec_map | v0.8.2 | MIT/Apache-2.0 |
 | vello_common | v0.2.0 | Apache-2.0 OR MIT |
 | vello_cpu | v0.2.0 | Apache-2.0 OR MIT |
 | version_check | v0.9.5 | MIT/Apache-2.0 |
@@ -292,7 +290,7 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | web-sys | v0.3.107 | MIT OR Apache-2.0 |
 | web-time | v1.1.0 | MIT OR Apache-2.0 |
 | weezl | v0.1.12 | MIT OR Apache-2.0 |
-| wide | v0.7.33 | Zlib OR Apache-2.0 OR MIT |
+| wide | v1.7.1 | Zlib OR Apache-2.0 OR MIT |
 | winapi-util | v0.1.11 | Unlicense OR MIT |
 | windows_aarch64_gnullvm | v0.52.6 | MIT OR Apache-2.0 |
 | windows_aarch64_msvc | v0.52.6 | MIT OR Apache-2.0 |

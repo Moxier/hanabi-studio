@@ -120,6 +120,11 @@ Open **Physics…** in the toolbar: the tool docks in the right panel so the vie
 - **Shake test** and **Loop 2 s** to see changes without scrubbing the dance.
 - Changes are saved with your project; the model file is never changed.
 
+**What's new in physics (December 2026):** the engine is now Rapier 0.36, tuned with a warm start
+of 0.5 and 2 stabilization passes, so capes and skirts settle much more calmly. Joints that may
+slide less than 0.05 units count as locked, and parts welded on every axis (such as a rigid hair
+strand) move as one body with several shapes, so they no longer stretch or tear on fast moves.
+
 ## 📁 Files it opens and saves
 
 | | Formats |
