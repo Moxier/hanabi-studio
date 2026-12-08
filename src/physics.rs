@@ -170,6 +170,7 @@ pub struct Physics {
     joints: ImpulseJointSet,
     multibody: MultibodyJointSet,
     ccd: CCDSolver,
+    soft: SoftBodySet,
     handles: Vec<Option<RigidBodyHandle>>,
     /// Rigid body transform relative to its bone.
     offsets: Vec<Mat4>,
@@ -249,16 +250,36 @@ const FLIP_DEG: f32 = 150.0;
 /// A skirt counts as flipped up when its hem has lifted this share of the way to the hip bone.
 const HEM_LIFT: f32 = 0.6;
 
+/// Rapier 0.36 uses a newer glam than the app: convert at the edge.
+type RVec3 = rapier3d::math::Vec3;
+type RQuat = rapier3d::glamx::Quat;
+
+fn rv(v: Vec3) -> RVec3 {
+    RVec3::new(v.x, v.y, v.z)
+}
+
+fn gv(v: RVec3) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
+fn rq(q: Quat) -> RQuat {
+    RQuat::from_xyzw(q.x, q.y, q.z, q.w)
+}
+
+fn gq(q: RQuat) -> Quat {
+    Quat::from_xyzw(q.x, q.y, q.z, q.w)
+}
+
 fn to_pose(m: &Mat4) -> Pose {
     let (_, r, t) = m.to_scale_rotation_translation();
     if !t.is_finite() || !r.is_finite() || r.length_squared() < 1e-12 {
-        return Pose::from_parts(if t.is_finite() { t } else { Vec3::ZERO }, Quat::IDENTITY);
+        return Pose::from_parts(rv(if t.is_finite() { t } else { Vec3::ZERO }), RQuat::IDENTITY);
     }
-    Pose::from_parts(t, r.normalize())
+    Pose::from_parts(rv(t), rq(r.normalize()))
 }
 
 fn from_pose(p: &Pose) -> Mat4 {
-    Mat4::from_rotation_translation(p.rotation, p.translation)
+    Mat4::from_rotation_translation(gq(p.rotation), gv(p.translation))
 }
 
 fn damping(d: f32) -> f32 {
@@ -432,6 +453,7 @@ impl Physics {
             joints,
             multibody: MultibodyJointSet::new(),
             ccd: CCDSolver::new(),
+            soft: SoftBodySet::new(),
             handles,
             offsets,
             inv_offsets,
@@ -573,8 +595,8 @@ impl Physics {
             let p = to_pose(&(bg * self.offsets[i]));
             let b = &mut self.bodies[h];
             b.set_position(p, true);
-            b.set_linvel(Vec3::ZERO, true);
-            b.set_angvel(Vec3::ZERO, true);
+            b.set_linvel(RVec3::ZERO, true);
+            b.set_angvel(RVec3::ZERO, true);
         }
     }
 
@@ -601,7 +623,7 @@ impl Physics {
                 let target = to_pose(&(bg * self.offsets[i]));
                 let d = target.translation - self.bodies[h].translation();
                 max_jump = max_jump.max(d.length());
-                sum += d;
+                sum += gv(d);
                 count += 1.0;
                 targets.push((h, target));
             }
@@ -621,7 +643,7 @@ impl Physics {
                         if self.modes[i] != RigidMode::FollowBone {
                             let b = &mut self.bodies[h];
                             let mut pose = *b.position();
-                            pose.translation += avg;
+                            pose.translation += rv(avg);
                             b.set_position(pose, true);
                             let v = b.linvel();
                             b.set_linvel(v * 0.3, true);
@@ -666,7 +688,7 @@ impl Physics {
                 let fi = i as f32;
                 let gust = 1.0 + cfg.wind_gusts * (0.6 * (time * 1.7 + fi * 0.37).sin() + 0.4 * (time * 0.53 + fi * 1.3).sin());
                 let m = b.mass();
-                b.add_force(wind * gust.max(0.0) * m, true);
+                b.add_force(rv(wind * gust.max(0.0) * m), true);
             }
             b.set_linear_damping(self.base_damping[i] * cfg.damping_mul + cfg.air_drag * 5.0);
             b.set_angular_damping(self.base_ang_damping[i] * cfg.damping_mul);
@@ -702,7 +724,7 @@ impl Physics {
                     }
                 }
                 self.pipeline.step(
-                    self.gravity,
+                    rv(self.gravity),
                     &self.params,
                     &mut self.islands,
                     &mut self.broad,
@@ -711,6 +733,7 @@ impl Physics {
                     &mut self.colliders,
                     &mut self.joints,
                     &mut self.multibody,
+                    &mut self.soft,
                     &mut self.ccd,
                     &(),
                     &(),
@@ -737,7 +760,7 @@ impl Physics {
                 continue;
             }
             let target = (skel.states[self.bones[i] as usize].global * self.offsets[i]).w_axis.truncate();
-            let d = (self.bodies[h].translation() - target).length();
+            let d = (gv(self.bodies[h].translation()) - target).length();
             if !d.is_finite() {
                 broken = true;
                 continue;
@@ -752,8 +775,8 @@ impl Physics {
                 let bg = skel.states[self.bones[i] as usize].global;
                 let body = &mut self.bodies[h];
                 body.set_position(to_pose(&(bg * self.offsets[i])), true);
-                body.set_linvel(Vec3::ZERO, true);
-                body.set_angvel(Vec3::ZERO, true);
+                body.set_linvel(RVec3::ZERO, true);
+                body.set_angvel(RVec3::ZERO, true);
             }
             if self.jointed[i] {
                 ratios.push(d / self.guard_dist);
@@ -785,7 +808,7 @@ impl Physics {
                 b.set_angvel(w.normalize() * 60.0, false);
             }
             if !b.translation().is_finite() {
-                b.set_linvel(Vec3::ZERO, false);
+                b.set_linvel(RVec3::ZERO, false);
             }
         }
         // Write simulated transforms back to bones, parents first. "Physics + bone position"
@@ -841,7 +864,7 @@ impl Physics {
             let soft = SpringCoefficients { natural_frequency: e.joint_natural_frequency.max(0.01), damping_ratio: e.joint_damping_ratio.max(0.0) };
             for (jh, ..) in &self.joint_info {
                 if let Some(j) = self.joints.get_mut(*jh, true) {
-                    j.data.set_softness(soft);
+                    let _ = j.data.set_softness(soft);
                 }
             }
         }
@@ -871,7 +894,7 @@ impl Physics {
             return None;
         }
         let b = &self.bodies[(*self.handles.get(i)?)?];
-        Some(BodyMotion { pos: b.translation(), vel: b.linvel(), angvel: b.angvel(), energy: b.kinetic_energy() })
+        Some(BodyMotion { pos: gv(b.translation()), vel: gv(b.linvel()), angvel: gv(b.angvel()), energy: b.kinetic_energy() })
     }
 
     /// Pairs of parts touching right now (with an active contact).
@@ -1007,7 +1030,7 @@ impl Physics {
             if !d.is_finite() || d.length() < 0.3 {
                 continue;
             }
-            pose.translation += d;
+            pose.translation += rv(d);
             body.set_position(pose, false);
         }
     }
