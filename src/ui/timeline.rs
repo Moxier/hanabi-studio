@@ -219,8 +219,7 @@ impl App {
     }
 
     /// Something with keys is hidden by Show (for the dot on its icon).
-    fn show_hides_something(&self) -> bool {
-        let rows = self.build_rows();
+    fn show_hides_something(&self, rows: &[Row]) -> bool {
         let shown = |k: &str| rows.iter().any(|r| matches!(r, Row::Group { key, .. } if key == k || key.starts_with(&format!("{k}/"))));
         let cm = &self.scene.camera_motion;
         if (!cm.camera.is_empty() || !cm.light.is_empty() || !cm.shadow.is_empty()) && !shown("stage") {
@@ -572,6 +571,8 @@ impl App {
                 self.set_status(format!("Deleted marker “{}”", m.name));
             }
         }
+        // The rows, worked out once per frame (the Show dot uses them too).
+        let rows = self.build_rows();
         // Corner above the track names: Show, Curves and the layer chip on the left; ⋯ (markers,
         // beat grid) at the right end, laid out first so nothing overlaps it.
         {
@@ -605,7 +606,7 @@ impl App {
                 }
             });
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                let dot = self.show_hides_something();
+                let dot = self.show_hides_something(&rows);
                 let r = icons::icon_button(ui, icons::SHOW, if dot { "Show: what the timeline shows · some tracks with keys are hidden" } else { "Show: what the timeline shows" }, false);
                 if dot {
                     ui.painter().circle_filled(r.rect.right_top() + vec2(-5.0, 5.0), 3.0, theme::ACCENT);
@@ -692,7 +693,6 @@ impl App {
 
 
         // Rows
-        let rows = self.build_rows();
         let audio_shown = self.scene.audio.is_some() && self.tl.show_audio;
         let audio_h = if audio_shown { 34.0 } else { 0.0 };
         // Rows + audio strip must add up to exactly the space left, or the panel grows every frame.
