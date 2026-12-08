@@ -173,3 +173,74 @@ pub fn smooth_track(keys: &mut [BoneKey], strength: f32) {
         keys[i].rot = orig[i].1.slerp(mid_r, strength * 0.5);
     }
 }
+
+/// Drop the inner keys of a track that hold the same value as the keys on both sides of them
+/// (nothing changes there, whatever the curves). `scope` says which keys may go (by frame).
+/// Returns how many were removed.
+fn drop_unchanged<T>(keys: &mut Vec<T>, frame: impl Fn(&T) -> u32, same: impl Fn(&T, &T) -> bool, scope: impl Fn(u32) -> bool) -> usize {
+    if keys.len() < 3 {
+        return 0;
+    }
+    let n = keys.len();
+    let gone: Vec<bool> = (0..n).map(|i| i > 0 && i + 1 < n && scope(frame(&keys[i])) && same(&keys[i - 1], &keys[i]) && same(&keys[i], &keys[i + 1])).collect();
+    let mut i = 0;
+    keys.retain(|_| {
+        i += 1;
+        !gone[i - 1]
+    });
+    gone.iter().filter(|g| **g).count()
+}
+
+/// "Remove unchanged keys" (MMD's delete unused frames): drops every key whose value is the
+/// same as its neighbours' on both sides, exactly (tolerance 0), so the motion plays the same.
+/// `scope(track, frame)` says which keys may go (the selection, or everything). Bones, morphs,
+/// camera and light. Returns how many keys were removed.
+pub fn remove_unchanged_keys(m: &mut Motion, scope: impl Fn(&TrackId, u32) -> bool) -> usize {
+    let mut n = 0;
+    for (name, v) in m.bones.iter_mut() {
+        let t = TrackId::Bone(name.clone());
+        n += drop_unchanged(v, |k| k.frame, |a, b| a.pos == b.pos && a.rot == b.rot, |f| scope(&t, f));
+    }
+    for (name, v) in m.morphs.iter_mut() {
+        let t = TrackId::Morph(name.clone());
+        n += drop_unchanged(v, |k| k.frame, |a, b| a.weight == b.weight, |f| scope(&t, f));
+    }
+    n += drop_unchanged(&mut m.camera, |k| k.frame, |a, b| a.target == b.target && a.rot == b.rot && a.distance == b.distance && a.fov == b.fov && a.ortho == b.ortho, |f| scope(&TrackId::Camera, f));
+    n += drop_unchanged(&mut m.light, |k| k.frame, |a, b| a.color == b.color && a.direction == b.direction, |f| scope(&TrackId::Light, f));
+    n
+}
+
+#[cfg(test)]
+mod unchanged_tests {
+    use super::*;
+
+    #[test]
+    fn remove_unchanged_keys_keeps_the_motion_and_only_drops_held_keys() {
+        // If this fails, "Remove unchanged keys" changes how the motion plays, removes a key
+        // where something moves, or ignores the selection.
+        let mut m = Motion::default();
+        let key = |f, a: f32| BoneKey { frame: f, pos: Vec3::ZERO, rot: Quat::from_rotation_z(a), curves: [Curve::EASE_IN_OUT; 4] };
+        // held from 0 to 30, then a move, then held again
+        for (f, a) in [(0, 0.2), (10, 0.2), (20, 0.2), (30, 0.2), (40, 0.9), (50, 0.9), (60, 0.9)] {
+            m.set_bone_key("arm", key(f, a));
+        }
+        for (f, w) in [(0, 0.0), (5, 0.0), (9, 0.5), (12, 0.5)] {
+            m.set_morph_key("smile", MorphKey { frame: f, weight: w });
+        }
+        let before = m.clone();
+        let mut sel = m.clone();
+        let n = remove_unchanged_keys(&mut m, |_, _| true);
+        // arm: 10, 20 and 50 go (30 is next to the move, 0 and 60 are the ends); smile: none
+        assert_eq!(n, 3);
+        assert_eq!(m.bones["arm"].iter().map(|k| k.frame).collect::<Vec<_>>(), vec![0, 30, 40, 60]);
+        assert_eq!(m.morphs["smile"].len(), 4);
+        for f in 0..=70 {
+            let (a, b) = (before.eval_bone("arm", f as f32).unwrap(), m.eval_bone("arm", f as f32).unwrap());
+            assert!((a.1.dot(b.1).abs() - 1.0).abs() < 1e-6 && a.0 == b.0, "frame {f} plays differently");
+        }
+        // only the selected keys
+        let n = remove_unchanged_keys(&mut sel, |t, f| *t == TrackId::Bone("arm".into()) && f == 20);
+        assert_eq!(n, 1);
+        assert_eq!(sel.bones["arm"].len(), 6);
+    }
+}

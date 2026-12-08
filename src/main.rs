@@ -48,6 +48,7 @@ mod scene;
 mod selftest;
 mod selftest_mods;
 mod selftest_dof;
+mod selftest_edit;
 mod selftest_layers;
 mod selftest_hands;
 mod selftest_meshpick;

@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::modifiers::*;
+use crate::motion::TrackId;
 use crate::ui::{icons, theme};
 use egui::{vec2, Id, RichText};
 
@@ -540,6 +541,41 @@ impl App {
         self.set_status(format!("Reduced keys: {} → {} ({:.0}% left)", thousands(before), thousands(after), 100.0 * after as f32 / before.max(1) as f32));
     }
 
+    /// The selected keys "Remove unchanged keys" works on (none: every key).
+    fn unchanged_scope(&self, owner: ModOwner) -> Vec<(TrackId, u32)> {
+        let cam = owner == ModOwner::Camera;
+        self.sel_keys.iter().filter(|(t, _)| matches!(t, TrackId::Camera | TrackId::Light) == cam).cloned().collect()
+    }
+
+    /// "Remove unchanged keys" (one undo step): keys holding the same value as both neighbours.
+    pub fn remove_unchanged(&mut self, owner: ModOwner) {
+        let sel = self.unchanged_scope(owner);
+        let scope = |t: &TrackId, f: u32| sel.is_empty() || sel.iter().any(|(st, sf)| st == t && *sf == f);
+        let mut probe = match owner {
+            ModOwner::Camera => self.scene.camera_motion.clone(),
+            ModOwner::Model(mi) => match self.scene.models.get(mi) {
+                Some(m) => m.motion.clone(),
+                None => return,
+            },
+        };
+        let n = crate::tools::remove_unchanged_keys(&mut probe, scope);
+        if n == 0 {
+            self.set_status(if sel.is_empty() { "No unchanged keys to remove" } else { "No unchanged keys among the selected ones" });
+            return;
+        }
+        self.checkpoint();
+        match owner {
+            ModOwner::Camera => self.scene.camera_motion = probe,
+            ModOwner::Model(mi) => self.scene.models[mi].motion = probe,
+        }
+        self.sel_keys.retain(|(t, f)| match owner {
+            ModOwner::Camera => self.scene.camera_motion.track_frames(t).contains(f) || !matches!(t, TrackId::Camera | TrackId::Light),
+            ModOwner::Model(mi) => self.scene.models[mi].motion.track_frames(t).contains(f) || matches!(t, TrackId::Camera | TrackId::Light),
+        });
+        self.scene.mods_check = true;
+        self.set_status(format!("Removed {n} keys"));
+    }
+
     /// Bake and Reduce keys, for a model (Tools tab) or the camera (camera panel).
     pub fn operations_card(&mut self, ui: &mut egui::Ui, owner: ModOwner) {
         let (id, title) = if owner == ModOwner::Camera { ("ops.camera", "Camera key tools") } else { ("ops.model", "Bake & reduce keys") };
@@ -553,6 +589,8 @@ impl App {
         let (a, b) = (self.scene.play_start, self.scene.play_end);
         let mut bake: Option<Option<(u32, u32)>> = None;
         let mut reduce = false;
+        let mut unchanged = false;
+        let nsel_keys = self.unchanged_scope(owner).len();
         let mut fixes_tol = None;
         let d = crate::keyfit::Tolerance::default();
         theme::card(ui, |ui| {
@@ -616,7 +654,21 @@ impl App {
                     smooth = true;
                 }
             });
+            ui.separator();
+            ui.label(RichText::new("Remove unchanged keys").strong()).on_hover_text("Keys where nothing changes: the same value as the keys on both sides");
+            let what = if owner == ModOwner::Camera { "camera and light" } else { "bone and expression" };
+            let scope = if nsel_keys > 0 { format!("the {nsel_keys} selected keys") } else { format!("every {what} key") };
+            theme::hint(ui, &format!("Deletes keys that hold the same value as their neighbours on both sides, among {scope}. Exact: the motion plays the same."));
+            theme::action_grid(ui, 1, |g| {
+                let label = if nsel_keys > 0 { "Remove unchanged (selection)" } else { "Remove unchanged keys" };
+                if g.button(true, crate::ui::icons::REDUCE, label, "Delete keys where nothing changes (Ctrl+Z goes back; no shortcut). Select keys first to limit it to them").clicked() {
+                    unchanged = true;
+                }
+            });
         });
+        if unchanged {
+            self.remove_unchanged(owner);
+        }
         if let Some(t) = fixes_tol {
             self.reduce_tol = t;
         }
