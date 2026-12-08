@@ -79,6 +79,15 @@ fn union_frames<'a>(lists: impl Iterator<Item = &'a [u32]> + Clone) -> Vec<u32> 
     }
 }
 
+/// Is a key at frame `f` on one of a row's tracks selected? `row_sel` holds, for the row's
+/// tracks that have selected keys, (track, its selected keys as (frame, index in `keys`) sorted).
+fn sel_at(row_sel: &[(&TrackId, &[(u32, usize)])], keys: &[(TrackId, u32)], f: u32) -> bool {
+    row_sel.iter().any(|(t, v)| {
+        let s = v.partition_point(|e| e.0 < f);
+        v[s..].iter().take_while(|e| e.0 == f).any(|e| keys.get(e.1).is_some_and(|k| &k.0 == *t))
+    })
+}
+
 const LABEL_W: f32 = 244.0;
 const ROW_H: f32 = 22.0;
 /// Height of the marker strip at the top of the ruler.
@@ -833,7 +842,17 @@ impl App {
         // Only the keys in view are fetched and drawn; selection lookups use a set.
         let vis_from = xf(keys_left - 8.0).floor().max(0.0) as u32;
         let vis_to = xf(full.right() + 8.0).ceil() as u32 + 1;
-        let sel_set: std::collections::HashSet<(TrackId, u32)> = self.sel_keys.iter().cloned().collect();
+        // the selected keys per track (by the track's hash, checked against the key itself),
+        // sorted by frame: a row tests its keys with a binary search, nothing is copied
+        let mut sel_by_track: std::collections::HashMap<u64, Vec<(u32, usize)>> = std::collections::HashMap::new();
+        for (i, (t, f)) in self.sel_keys.iter().enumerate() {
+            sel_by_track.entry(hash_of(t)).or_default().push((*f, i));
+        }
+        for v in sel_by_track.values_mut() {
+            v.sort_unstable();
+        }
+        // a key grabbed to drag becomes the selection once the rows are drawn
+        let mut drag_sel: Option<Vec<(TrackId, u32)>> = None;
         let rows_top = ui.cursor().top();
         let (mut cache, mut cache_others) = std::mem::take(&mut self.tl.key_cache);
         self.tl.rows_geom = [rows_top, ROW_H + sp, keys_left];
@@ -875,7 +894,7 @@ impl App {
                     }
                 }
                 // (label, tracks, selected, leading icon, indent)
-                let (label, tracks, selected_row, lead, indent) = match row {
+                let (label, tracks, selected_row, lead, indent): (&str, &[TrackId], bool, _, f32) = match row {
                     Row::Group { id, label, tracks, model, .. } => {
                         let ch = if model.is_some() {
                             crate::ui::icons::MODEL
@@ -884,7 +903,7 @@ impl App {
                         } else {
                             crate::ui::icons::CHEVRON_DOWN
                         };
-                        (label.clone(), tracks.clone(), false, ch, 0.0)
+                        (label.as_str(), tracks.as_slice(), false, ch, 0.0)
                     }
                     Row::Track { id, label } => {
                         let sel = match id {
@@ -902,7 +921,7 @@ impl App {
                             TrackId::Attach(..) => crate::ui::icons::FOLLOW,
                             TrackId::Prop(_) => crate::ui::icons::STAGE,
                         };
-                        (label.clone(), vec![id.clone()], sel, kind, 14.0)
+                        (label.as_str(), std::slice::from_ref(id), sel, kind, 14.0)
                     }
                 };
                 if selected_row {
@@ -918,7 +937,7 @@ impl App {
                     let font = if is_group { egui::FontId::proportional(12.5) } else { egui::FontId::proportional(12.0) };
                     let col = if is_group { Color32::WHITE } else { Color32::from_gray(200) };
                     let room = label_rect.right() - ir.right() - 12.0;
-                    let mut shown = label.clone();
+                    let mut shown = label.to_string();
                     let mut cut = false;
                     while pl.layout_no_wrap(shown.clone(), font.clone(), col).size().x > room && shown.chars().count() > 2 {
                         let n = shown.trim_end_matches('…').chars().count();
@@ -927,7 +946,7 @@ impl App {
                     }
                     pl.text(pos2(ir.right() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, shown, font, col);
                     if cut {
-                        ui.interact(label_rect, ui.scope_id().with(("tl_label", ri)), Sense::hover()).on_hover_text(label.clone());
+                        ui.interact(label_rect, ui.scope_id().with(("tl_label", ri)), Sense::hover()).on_hover_text(label);
                     }
                 }
                 p.line_segment([pos2(keys_left, rect.top()), pos2(keys_left, rect.bottom())], Stroke::new(1.0, theme::BG3));
@@ -936,7 +955,7 @@ impl App {
                 let owned: Vec<u32>;
                 let cached: Option<&[u32]> = match row {
                     Row::Group { model: Some(mi), .. } => Some(self.model_frames(&mut cache, *mi)),
-                    Row::Group { .. } if tracks.len() > 1 => self.group_frames(&mut cache, &tracks),
+                    Row::Group { .. } if tracks.len() > 1 => self.group_frames(&mut cache, tracks),
                     _ => None,
                 };
                 let frames: &[u32] = match cached {
@@ -951,10 +970,18 @@ impl App {
                         &owned
                     }
                 };
+                let mut row_sel: Vec<(&TrackId, &[(u32, usize)])> = Vec::new();
+                if !sel_by_track.is_empty() {
+                    for t in tracks {
+                        if let Some(v) = sel_by_track.get(&hash_of(t)) {
+                            row_sel.push((t, v));
+                        }
+                    }
+                }
                 let pk = ui.painter_at(key_rect);
                 let mut last_x = f32::MIN;
                 for &f in frames {
-                    let is_sel = !sel_set.is_empty() && tracks.iter().any(|t| sel_set.contains(&(t.clone(), f)));
+                    let is_sel = !row_sel.is_empty() && sel_at(&row_sel, &self.sel_keys, f);
                     // While an edge of the selection is dragged, selected keys preview their new place.
                     let x = match (&scale_preview, is_sel) {
                         (Some(sc), true) => fx(sc(f)),
@@ -987,7 +1014,7 @@ impl App {
                     let col = if is_sel { theme::ACCENT } else if is_group { theme::KEY.linear_multiply(0.6) } else { theme::KEY };
                     pk.add(egui::Shape::convex_polygon(diamond(c), col, Stroke::new(1.0, Color32::from_black_alpha(160))));
                     // an attach key names what it follows from here (when there's room)
-                    if let (false, [TrackId::Attach(id, b)]) = (is_group, tracks.as_slice()) {
+                    if let (false, [TrackId::Attach(id, b)]) = (is_group, tracks) {
                         let next = frames.iter().find(|&&g| g > f).map(|&g| fx(g as f32)).unwrap_or(f32::MAX);
                         if next - x > 44.0 {
                             let to = self.scene.model_by_id(*id).and_then(|i| self.scene.models[i].attach_tracks.iter().find(|t| t.bone == *b)).and_then(|t| t.keys.iter().find(|k| k.frame == f)).map(|k| k.to);
@@ -1011,7 +1038,7 @@ impl App {
                 // the other layers' keys, small and dim (Layers panel → show other layers)
                 if self.tl.show_other_layers {
                     if self.scene.selected.and_then(|mi| self.scene.models.get(mi)).is_some_and(|m| m.layered()) {
-                        let all = self.other_layer_frames(&mut cache_others, &tracks);
+                        let all = self.other_layer_frames(&mut cache_others, tracks);
                         let others = &all[visible(all)];
                         let mut last = f32::MIN;
                         for &f in others {
@@ -1068,12 +1095,12 @@ impl App {
                         let on_keys = key_rect.contains(mp);
                         let hit = if on_keys { frames.iter().copied().filter(|&f| (fx(f as f32) - mp.x).abs() < 6.0).min_by_key(|&f| ((fx(f as f32) - mp.x).abs() * 10.0) as i32) } else { None };
                         if let Some(f) = hit {
-                            if !tracks.iter().any(|t| sel_set.contains(&(t.clone(), f))) {
+                            if !sel_at(&row_sel, &self.sel_keys, f) {
                                 select = Some((tracks.iter().map(|t| (t.clone(), f)).collect(), false));
                             }
                         }
                         let f = hit.unwrap_or(if on_keys { xf(mp.x).round() as u32 } else { cur });
-                        self.tl.ctx_target = Some((tracks.clone(), f));
+                        self.tl.ctx_target = Some((tracks.to_vec(), f));
                     }
                 }
                 resp.context_menu(|ui| self.timeline_menu(ui, &mut menu_act));
@@ -1088,9 +1115,8 @@ impl App {
                             let hit = frames.iter().copied().find(|&f| (fx(f as f32) - mp.x).abs() < 6.0);
                             match hit {
                                 Some(f) => {
-                                    let already = tracks.iter().any(|t| self.sel_keys.contains(&(t.clone(), f)));
-                                    if !already {
-                                        self.sel_keys = tracks.iter().map(|t| (t.clone(), f)).collect();
+                                    if !sel_at(&row_sel, &self.sel_keys, f) {
+                                        drag_sel = Some(tracks.iter().map(|t| (t.clone(), f)).collect());
                                     }
                                     self.tl.drag_from = Some((mp.x, f));
                                     self.tl.drag_delta = 0;
@@ -1149,6 +1175,9 @@ impl App {
         });
         }
         self.tl.key_cache = (cache, cache_others);
+        if let Some(k) = drag_sel {
+            self.sel_keys = k;
+        }
         // playhead on ruler
         let x = fx(self.scene.frame);
         if x >= keys_left {
