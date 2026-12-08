@@ -80,6 +80,39 @@ pub const LOCK_LINEAR_BELOW: f32 = 0.05;
 /// A joint's turning range narrower than this (radians) is treated as no turning at all.
 pub const LOCK_ANGLE_BELOW: f32 = 1e-5;
 
+/// For each part, the first part of its welded group: parts that simulate and are joined with
+/// every axis locked (e.g. a hair strand built as a rigid chain) become one engine body with
+/// several shapes, so the strand can't stretch. Parts that follow bones are never merged.
+fn welded_groups(m: &ModelData) -> Vec<usize> {
+    let n = m.rigid_bodies.len();
+    let mut up: Vec<usize> = (0..n).collect();
+    fn find(up: &mut [usize], mut x: usize) -> usize {
+        while up[x] != x {
+            up[x] = up[up[x]];
+            x = up[x];
+        }
+        x
+    }
+    for j in &m.joints {
+        let (a, b) = (j.a, j.b);
+        if a < 0 || b < 0 || a as usize >= n || b as usize >= n || a == b {
+            continue;
+        }
+        let (a, b) = (a as usize, b as usize);
+        if m.rigid_bodies[a].mode == RigidMode::FollowBone || m.rigid_bodies[b].mode == RigidMode::FollowBone {
+            continue;
+        }
+        if locked_axes(j).contains(JointAxesMask::LOCKED_FIXED_AXES) {
+            let (ra, rb) = (find(&mut up, a), find(&mut up, b));
+            if ra != rb {
+                up[ra.max(rb)] = ra.min(rb);
+            }
+        }
+    }
+    (0..n).map(|i| find(&mut up, i)).collect()
+}
+
+
 /// Which of a joint's axes don't move at all (too narrow a range counts as none).
 fn locked_axes(j: &crate::model::Joint) -> JointAxesMask {
     let lin_bits = [JointAxesMask::LIN_X, JointAxesMask::LIN_Y, JointAxesMask::LIN_Z];
@@ -197,6 +230,16 @@ pub struct Physics {
     ccd: CCDSolver,
     soft: SoftBodySet,
     handles: Vec<Option<RigidBodyHandle>>,
+    /// Parts welded together (every axis of the joint between them locked) share one engine
+    /// body: the part that body was built from, each part's place on it, and its share of the
+    /// shared body's mass (for per-part energy). Unwelded parts are their own root.
+    weld_root: Vec<usize>,
+    locals: Vec<Mat4>,
+    inv_locals: Vec<Mat4>,
+    mass_share: Vec<f32>,
+    /// Joints inside a welded group (no engine joint; kept for the view): model joint index,
+    /// the two parts, and the joint point in the shared body's space.
+    weld_joints: Vec<(usize, usize, usize, Vec3)>,
     /// Rigid body transform relative to its bone.
     offsets: Vec<Mat4>,
     inv_offsets: Vec<Mat4>,
@@ -318,7 +361,7 @@ impl Physics {
         }
         let mut bodies = RigidBodySet::new();
         let mut colliders = ColliderSet::new();
-        let mut handles = Vec::new();
+        let mut handles: Vec<Option<RigidBodyHandle>> = Vec::new();
         let mut offsets = Vec::new();
         let mut inv_offsets = Vec::new();
         let mut modes = Vec::new();
@@ -332,12 +375,23 @@ impl Physics {
         // and mixing the two put every joint in the wrong place when physics was rebuilt at a
         // frame other than the rest pose.
         let mut rest_worlds: Vec<Mat4> = Vec::with_capacity(m.rigid_bodies.len());
-        for rb in &m.rigid_bodies {
+        // Research round 6: a fully welded 9-part hair strand (RacingMiku) stretched x2.9 as
+        // separate bodies held by fixed joints; as one body it can't (x1.8, main x1.85).
+        let weld_root = welded_groups(m);
+        let mut locals = Vec::new();
+        let mut group_mass = vec![0.0f32; m.rigid_bodies.len()];
+        for (i, rb) in m.rigid_bodies.iter().enumerate() {
+            group_mass[weld_root[i]] += rb.mass.max(0.001);
+        }
+        for (i, rb) in m.rigid_bodies.iter().enumerate() {
             let rot = Quat::from_euler(EulerRot::YXZ, rb.rotation.y, rb.rotation.x, rb.rotation.z);
             let world = Mat4::from_rotation_translation(rot, rb.position);
             // Same rounding as the engine's own pose, so building at the rest pose gives exactly the
             // joint frames it always did.
             rest_worlds.push(from_pose(&to_pose(&world)));
+            let root = weld_root[i];
+            let local = if root == i { Mat4::IDENTITY } else { rest_worlds[root].inverse() * rest_worlds[i] };
+            locals.push(local);
             let bone = if rb.bone >= 0 && (rb.bone as usize) < m.bones.len() { rb.bone } else { -1 };
             let bone_rest = if bone >= 0 { Mat4::from_translation(m.bones[bone as usize].position) } else { Mat4::IDENTITY };
             let offset = bone_rest.inverse() * world;
@@ -349,8 +403,8 @@ impl Physics {
                     .linear_damping(damping(rb.linear_damping))
                     .angular_damping(damping(rb.angular_damping)),
             };
-            let body = builder.pose(to_pose(&start)).build();
-            let h = bodies.insert(body);
+            // A welded part joins the engine body of its group's first part (built earlier).
+            let h = if root == i { bodies.insert(builder.pose(to_pose(&start)).build()) } else { handles[root].unwrap() };
             let shape = ColliderBuilder::new(part_shape(rb.shape, rb.size, EngineCfg::default().min_box_thickness));
             let groups = InteractionGroups::new(
                 Group::from_bits_truncate(1u32 << (rb.group.min(15) as u32)),
@@ -358,6 +412,7 @@ impl Physics {
                 InteractionTestMode::And,
             );
             let col = shape
+                .position(to_pose(&local))
                 .mass(if rb.mode == RigidMode::FollowBone { 1.0 } else { rb.mass.max(0.001) })
                 .friction(rb.friction)
                 .restitution(rb.restitution)
@@ -376,6 +431,8 @@ impl Physics {
         let mut joint_info = Vec::new();
         let mut joints = ImpulseJointSet::new();
         let mut links: Vec<(usize, usize, Vec3, Vec3)> = Vec::new();
+        let mut welded_pairs: Vec<(usize, usize)> = Vec::new();
+        let mut weld_joints = Vec::new();
 
         for (ji, j) in m.joints.iter().enumerate() {
             let (a, b) = (j.a, j.b);
@@ -385,8 +442,15 @@ impl Physics {
             let (ha, hb) = (handles[a as usize].unwrap(), handles[b as usize].unwrap());
             let rot = Quat::from_euler(EulerRot::YXZ, j.rotation.y, j.rotation.x, j.rotation.z);
             let jw = Mat4::from_rotation_translation(rot, j.position);
-            let pa = rest_worlds[a as usize];
-            let pb = rest_worlds[b as usize];
+            if weld_root[a as usize] == weld_root[b as usize] {
+                welded_pairs.push((a as usize, b as usize));
+                let at = (rest_worlds[weld_root[a as usize]].inverse() * jw).w_axis.truncate();
+                weld_joints.push((ji, a as usize, b as usize, at));
+                continue;
+            }
+            // Joint frames are in the engine body's space (a welded group's first part).
+            let pa = rest_worlds[weld_root[a as usize]];
+            let pb = rest_worlds[weld_root[b as usize]];
             let f1 = to_pose(&(pa.inverse() * jw));
             let f2 = to_pose(&(pb.inverse() * jw));
             let lin_locked = (0..3).all(|k| (j.lin_max[k] - j.lin_min[k]).abs() < LOCK_LINEAR_BELOW.max(1e-3));
@@ -444,6 +508,13 @@ impl Physics {
         let mut queue: std::collections::VecDeque<usize> = (0..n).filter(|&i| seen[i]).collect();
         let mut chain = Vec::new();
         while let Some(p) = queue.pop_front() {
+            // Welded parts move with p as one piece: carry on from them too.
+            for q in 0..n {
+                if weld_root[q] == weld_root[p] && !seen[q] {
+                    seen[q] = true;
+                    queue.push_back(q);
+                }
+            }
             for &(c, lp, lc) in &adj[p] {
                 if !seen[c] {
                     seen[c] = true;
@@ -456,6 +527,10 @@ impl Physics {
         for (_, _, a, b, _, _) in &joint_info {
             jointed[*a] = true;
             jointed[*b] = true;
+        }
+        for &(a, b) in &welded_pairs {
+            jointed[a] = true;
+            jointed[b] = true;
         }
         let mut params = IntegrationParameters::default();
         params.dt = 1.0 / 60.0;
@@ -472,6 +547,11 @@ impl Physics {
             ccd: CCDSolver::new(),
             soft: SoftBodySet::new(),
             handles,
+            mass_share: (0..m.rigid_bodies.len()).map(|i| m.rigid_bodies[i].mass.max(0.001) / group_mass[weld_root[i]]).collect(),
+            inv_locals: locals.iter().map(|l| l.inverse()).collect(),
+            locals,
+            weld_root,
+            weld_joints,
             offsets,
             inv_offsets,
             modes,
@@ -608,6 +688,9 @@ impl Physics {
         self.accum = 0.0;
         for i in 0..self.handles.len() {
             let Some(h) = self.handles[i] else { continue };
+            if self.weld_root[i] != i {
+                continue;
+            }
             let bg = if self.bones[i] >= 0 { skel.states[self.bones[i] as usize].global } else { Mat4::IDENTITY };
             let p = to_pose(&(bg * self.offsets[i]));
             let b = &mut self.bodies[h];
@@ -657,7 +740,7 @@ impl Physics {
                     let avg = sum / count;
                     for i in 0..self.handles.len() {
                         let Some(h) = self.handles[i] else { continue };
-                        if self.modes[i] != RigidMode::FollowBone {
+                        if self.modes[i] != RigidMode::FollowBone && self.weld_root[i] == i {
                             let b = &mut self.bodies[h];
                             let mut pose = *b.position();
                             pose.translation += rv(avg);
@@ -696,7 +779,7 @@ impl Physics {
         let wind = cfg.wind_vec();
         for i in 0..self.handles.len() {
             let Some(h) = self.handles[i] else { continue };
-            if self.modes[i] == RigidMode::FollowBone {
+            if self.modes[i] == RigidMode::FollowBone || self.weld_root[i] != i {
                 continue;
             }
             let b = &mut self.bodies[h];
@@ -777,7 +860,7 @@ impl Physics {
                 continue;
             }
             let target = (skel.states[self.bones[i] as usize].global * self.offsets[i]).w_axis.truncate();
-            let d = (gv(self.bodies[h].translation()) - target).length();
+            let d = ((from_pose(self.bodies[h].position()) * self.locals[i]).w_axis.truncate() - target).length();
             if !d.is_finite() {
                 broken = true;
                 continue;
@@ -791,7 +874,7 @@ impl Physics {
                 // Put this one part back.
                 let bg = skel.states[self.bones[i] as usize].global;
                 let body = &mut self.bodies[h];
-                body.set_position(to_pose(&(bg * self.offsets[i])), true);
+                body.set_position(to_pose(&(bg * self.offsets[i] * self.inv_locals[i])), true);
                 body.set_linvel(RVec3::ZERO, true);
                 body.set_angvel(RVec3::ZERO, true);
             }
@@ -812,7 +895,7 @@ impl Physics {
         // Keep things from flying off: cap how fast simulated parts may move.
         for i in 0..self.handles.len() {
             let Some(h) = self.handles[i] else { continue };
-            if self.modes[i] == RigidMode::FollowBone {
+            if self.modes[i] == RigidMode::FollowBone || self.weld_root[i] != i {
                 continue;
             }
             let b = &mut self.bodies[h];
@@ -839,7 +922,7 @@ impl Physics {
                 continue;
             }
             let bi = self.bones[i] as usize;
-            let body = from_pose(self.bodies[h].position());
+            let body = from_pose(self.bodies[h].position()) * self.locals[i];
             let mut g = body * self.inv_offsets[i];
             if self.modes[i] == RigidMode::PhysicsWithBonePosition {
                 let par = self.bone_parent[i];
@@ -911,7 +994,8 @@ impl Physics {
             return None;
         }
         let b = &self.bodies[(*self.handles.get(i)?)?];
-        Some(BodyMotion { pos: gv(b.translation()), vel: gv(b.linvel()), angvel: gv(b.angvel()), energy: b.kinetic_energy() })
+        let pos = (from_pose(b.position()) * self.locals[i]).w_axis.truncate();
+        Some(BodyMotion { pos, vel: gv(b.linvel()), angvel: gv(b.angvel()), energy: b.kinetic_energy() * self.mass_share[i] })
     }
 
     /// Pairs of parts touching right now (with an active contact).
@@ -1057,7 +1141,7 @@ impl Physics {
         let mut v = Vec::new();
         for (i, rb) in m.rigid_bodies.iter().enumerate() {
             if let Some(Some(h)) = self.handles.get(i) {
-                v.push((i, from_pose(self.bodies[*h].position()), rb.shape, rb.size, rb.mode));
+                v.push((i, from_pose(self.bodies[*h].position()) * self.locals[i], rb.shape, rb.size, rb.mode));
             }
         }
         v
@@ -1065,14 +1149,21 @@ impl Physics {
 
     /// Joints for the view: (model joint index, joint point, centre of body A, centre of body B).
     pub fn debug_joints(&self) -> Vec<(usize, Vec3, Vec3, Vec3)> {
-        self.joint_info
+        let centre = |i: usize| Some((from_pose(self.bodies[self.handles[i]?].position()) * self.locals[i]).w_axis.truncate());
+        let mut v: Vec<_> = self
+            .joint_info
             .iter()
             .filter_map(|(_, ji, a, b, la, _)| {
                 let pa = from_pose(self.bodies[self.handles[*a]?].position());
-                let pb = from_pose(self.bodies[self.handles[*b]?].position());
-                Some((*ji, pa.transform_point3(*la), pa.w_axis.truncate(), pb.w_axis.truncate()))
+                Some((*ji, pa.transform_point3(*la), centre(*a)?, centre(*b)?))
             })
-            .collect()
+            .collect();
+        for &(ji, a, b, at) in &self.weld_joints {
+            let Some(h) = self.handles[a] else { continue };
+            let Some((ca, cb)) = centre(a).zip(centre(b)) else { continue };
+            v.push((ji, from_pose(self.bodies[h].position()).transform_point3(at), ca, cb));
+        }
+        v
     }
 }
 
@@ -1132,5 +1223,76 @@ mod lock_tests {
         // a real sliding range stays free to slide, and a real turning range to turn
         let m = locked_axes(&joint(0.2, 45.0));
         assert!(!m.contains(JointAxesMask::LIN_Y) && !m.contains(JointAxesMask::ANG_X));
+    }
+
+    /// A part that follows its bone, with a two-part arm hanging off it sideways: the first
+    /// joint turns freely, the second is welded (every axis locked).
+    fn welded_arm() -> ModelData {
+        use crate::model::{Bone, RigidBody};
+        let mut d = ModelData { name: "Arm".into(), ..Default::default() };
+        d.bones.push(Bone::new("base", Vec3::new(0.0, 10.0, 0.0), -1));
+        d.bones.push(Bone::new("upper", Vec3::new(2.0, 10.0, 0.0), 0));
+        d.bones.push(Bone::new("lower", Vec3::new(4.0, 10.0, 0.0), 1));
+        let body = |name: &str, bone: i32, x: f32, mode| RigidBody {
+            name: name.into(),
+            bone,
+            group: 0,
+            mask: 0,
+            shape: Shape::Sphere,
+            size: Vec3::new(0.5, 0.0, 0.0),
+            position: Vec3::new(x, 10.0, 0.0),
+            rotation: Vec3::ZERO,
+            mass: 1.0,
+            linear_damping: 0.1,
+            angular_damping: 0.1,
+            restitution: 0.0,
+            friction: 0.5,
+            mode,
+        };
+        d.rigid_bodies.push(body("base", 0, 0.0, RigidMode::FollowBone));
+        d.rigid_bodies.push(body("upper", 1, 2.0, RigidMode::Physics));
+        d.rigid_bodies.push(body("lower", 2, 4.0, RigidMode::Physics));
+        let mut hinge = joint(0.0, 0.0);
+        hinge.lin_max = Vec3::ZERO;
+        hinge.position = Vec3::new(1.0, 10.0, 0.0);
+        hinge.ang_min = Vec3::splat(-3.0);
+        hinge.ang_max = Vec3::splat(3.0);
+        let mut weld = joint(0.0, 0.0);
+        weld.lin_max = Vec3::ZERO;
+        weld.position = Vec3::new(3.0, 10.0, 0.0);
+        (weld.a, weld.b) = (1, 2);
+        d.joints = vec![hinge, weld];
+        d
+    }
+
+    #[test]
+    fn welded_parts_become_one_body_but_parts_that_follow_bones_or_turn_stay_apart() {
+        // If this fails, a fully locked joint no longer merges its two simulated parts into
+        // one engine body (RacingMiku's welded hair strand stretches again), or parts that
+        // follow a bone or may turn got merged by mistake.
+        let d = welded_arm();
+        assert_eq!(welded_groups(&d), vec![0, 1, 1]);
+        let ph = Physics::new(&d, &Skeleton::new(&d)).unwrap();
+        assert_eq!(ph.body_count(), 3, "every model part is still reported");
+        assert_eq!(ph.bodies.len(), 2, "upper and lower share one engine body");
+        assert_eq!(ph.debug_joints().len(), 2, "the welded joint still shows in the view");
+    }
+
+    #[test]
+    fn a_welded_arm_swings_down_without_stretching() {
+        // If this fails, bones on a welded group aren't placed from the shared body (the
+        // lower bone drifts from the upper one), or the group doesn't simulate at all.
+        let d = welded_arm();
+        let mut skel = Skeleton::new(&d);
+        let mut ph = Physics::new(&d, &skel).unwrap();
+        let cfg = PhysicsCfg::default();
+        for k in 0..120 {
+            ph.step(&mut skel, 1.0 / 60.0, &cfg, k as f32 / 60.0);
+            let gap = (skel.global_pos(2) - skel.global_pos(1)).length();
+            assert!((gap - 2.0).abs() < 1e-3, "step {k}: upper-lower gap {gap}");
+        }
+        assert!(skel.global_pos(2).y < 8.0, "the arm swung down: {:?}", skel.global_pos(2));
+        let e: Vec<f32> = (1..3).map(|i| ph.body_motion(i).unwrap().energy).collect();
+        assert!((e[0] - e[1]).abs() < 1e-3 * e[0].max(1.0), "energy split by mass: {e:?}");
     }
 }
