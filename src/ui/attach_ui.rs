@@ -137,8 +137,8 @@ impl App {
                     let off = keep_world(self.scene.attach_target_now(to), self.scene.attach_frame_now(mi, which));
                     let m = &mut self.scene.models[mi];
                     match m.attach_tracks.iter_mut().find(|t| t.bone == which) {
-                        Some(t) => t.set(AttachKey { frame: f, to, offset: off }),
-                        None => m.attach_tracks.push(AttachTrack { bone: which, keys: vec![AttachKey { frame: f, to, offset: off }] }),
+                        Some(t) => t.set(AttachKey::new(f, to, off)),
+                        None => m.attach_tracks.push(AttachTrack { bone: which, keys: vec![AttachKey::new(f, to, off)] }),
                     }
                     self.set_status(format!("Attach key at frame {f}: {}", self.attach_name(to)));
                 }

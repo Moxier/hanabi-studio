@@ -459,7 +459,7 @@ impl ModelInstance {
     pub fn set_attach(&mut self, to: Option<(u64, usize)>) {
         self.attach_tracks.retain(|t| t.bone.is_some());
         if let Some(to) = to {
-            self.attach_tracks.insert(0, crate::attach::AttachTrack { bone: None, keys: vec![crate::attach::AttachKey { frame: 0, to: Some(to), offset: Mat4::IDENTITY }] });
+            self.attach_tracks.insert(0, crate::attach::AttachTrack { bone: None, keys: vec![crate::attach::AttachKey::new(0, Some(to), Mat4::IDENTITY)] });
         }
         self.attach = to;
     }
@@ -1029,7 +1029,10 @@ impl Scene {
     /// Can object `mi` follow `to`? Not itself, and not something that already follows it
     /// (A→B→A), at any frame.
     pub fn attach_check(&self, mi: usize, to: Option<(u64, usize)>) -> Result<(), String> {
-        let Some((tid, _)) = to else { return Ok(()) };
+        let Some((tid, tb)) = to else { return Ok(()) };
+        if self.model_by_id(tid).is_none_or(|i| tb >= self.models[i].data.bones.len()) {
+            return Err("That bone isn't there any more".into());
+        }
         let me = self.models[mi].id;
         let objs: Vec<(u64, &[crate::attach::AttachTrack])> = self.models.iter().map(|m| (m.id, m.attach_tracks.as_slice())).collect();
         if crate::attach::makes_cycle(&crate::attach::edges(&objs), me, tid) {
@@ -1046,6 +1049,9 @@ impl Scene {
     /// the bone when the key it replaces was. Returns the key's frame.
     pub fn key_attach(&mut self, mi: usize, which: Option<usize>, to: Option<(u64, usize)>) -> Result<u32, String> {
         self.attach_check(mi, to)?;
+        if which.is_some_and(|b| b >= self.models[mi].data.bones.len()) {
+            return Err("That bone isn't there any more".into());
+        }
         let frame = self.frame.round().max(0.0) as u32;
         let now = self.attach_frame_now(mi, which);
         let target = self.attach_target_now(to);
@@ -1059,7 +1065,7 @@ impl Scene {
             let snapped = which.is_none() && to.is_some() && t.keys.iter().find(|k| k.frame == frame).is_some_and(|k| k.offset == Mat4::IDENTITY && k.to.is_some());
             (frame, if snapped { Mat4::IDENTITY } else { crate::attach::keep_world(target, now) })
         };
-        let key = crate::attach::AttachKey { frame: key_frame, to, offset };
+        let key = crate::attach::AttachKey::new(key_frame, to, offset);
         match ti {
             Some(t) => m.attach_tracks[t].set(key),
             None => m.attach_tracks.push(crate::attach::AttachTrack { bone: which, keys: vec![key] }),

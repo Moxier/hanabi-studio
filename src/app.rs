@@ -263,6 +263,9 @@ pub struct NodeUi {
 
 /// A reset or pasted value: Undo / Redo call `swap`, which exchanges the value now in the app
 /// with the one it holds (so the same closure works both ways).
+/// Said when a motion is exported while objects have attach or prop keys.
+pub const VMD_OBJECT_NOTE: &str = "attach and prop keys aren't part of VMD; they stay in the project";
+
 pub struct ValueFix {
     pub status: String,
     pub swap: Box<dyn FnMut(&mut App)>,
@@ -1576,7 +1579,9 @@ impl App {
             }
             std::fs::write(path, crate::formats::vmd::write(&motion)).map_err(|e| e.to_string())?;
         }
-        Ok(format!("Saved {} keys to {}{}", count, path.display(), if baking { " (modifiers baked in)" } else { "" }))
+        // attach and prop keys have no place in a VMD
+        let objects = ext != "hmo" && self.scene.models.iter().any(|m| !m.attach_tracks.is_empty() || !m.prop_keys.is_empty());
+        Ok(format!("Saved {} keys to {}{}{}", count, path.display(), if baking { " (modifiers baked in)" } else { "" }, if objects { " · " } else { "" }.to_string() + if objects { VMD_OBJECT_NOTE } else { "" }))
     }
 
     pub fn save_motion_dialog(&mut self, camera: bool) {

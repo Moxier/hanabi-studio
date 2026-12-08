@@ -701,6 +701,9 @@ impl App {
             ui.label(RichText::new(if layered { "Bake all layers into the exported file?" } else { "Bake modifiers into the exported file?" }).strong().size(16.0));
             ui.add_space(4.0);
             ui.label(if layered { "MMD plays one motion: the layers (and any modifiers) are baked into a few keys. Only the exported file changes, not your project." } else { "MMD doesn't know modifiers (Smooth, Noise…): they're baked into a few keys. Only the exported file changes, not your project." });
+            if self.scene.models.iter().any(|m| !m.attach_tracks.is_empty() || !m.prop_keys.is_empty()) {
+                ui.label(RichText::new(format!("Note: {}.", crate::app::VMD_OBJECT_NOTE)).size(11.5).color(theme::TEXT_DIM));
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let yes = ui.add(egui::Button::new(RichText::new("Bake (recommended)").color(egui::Color32::WHITE)).fill(theme::ACCENT));

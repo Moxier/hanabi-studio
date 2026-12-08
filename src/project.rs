@@ -47,6 +47,28 @@ pub struct ProjModel {
     /// its files still finds them. Missing in older projects, which use `path` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rel_path: Option<String>,
+    /// Attach keys: what the object (or one of its bones) follows over time. Missing in older
+    /// projects, which use `attach` (one attach for the whole song).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attach_keys: Vec<ProjAttachTrack>,
+    /// Prop keys (placement, opacity, visible).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prop_keys: Vec<crate::attach::PropKey>,
+}
+
+/// One attach track as saved: the object's own bone by name (None: the whole object).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ProjAttachTrack {
+    pub bone: Option<String>,
+    pub keys: Vec<ProjAttachKey>,
+}
+
+/// One attach key as saved: the target by its place in `models` and the bone by name.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ProjAttachKey {
+    pub frame: u32,
+    pub to: Option<(usize, String)>,
+    pub offset: [f32; 16],
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -369,6 +391,17 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         })
     };
     let attach_of = |m: &crate::scene::ModelInstance| -> Option<(usize, String)> {
+        // (older versions read this one attach: the whole object's first attach key)
+        if let Some(k) = crate::attach::whole(&m.attach_tracks).and_then(|t| t.keys.first()) {
+            if let Some((pid, b)) = k.to {
+                let idx = scene.model_by_id(pid)?;
+                return Some((index_of(AttachTarget::Model(pid))?, scene.models[idx].data.bones.get(b)?.name.clone()));
+            }
+            if let Some((mid, name)) = &k.missing {
+                return Some((index_of(AttachTarget::Missing(*mid))?, name.clone()));
+            }
+            return None;
+        }
         if let Some((id, b)) = m.attach {
             let idx = scene.model_by_id(id)?;
             return Some((index_of(AttachTarget::Model(id))?, scene.models[idx].data.bones.get(b)?.name.clone()));
@@ -399,6 +432,28 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             layers: if m.layered() { (0..m.layers.len()).map(|i| ProjLayer::of(m, i)).collect() } else { Vec::new() },
             active_layer: m.active_layer,
             rel_path: m.data.path.as_ref().and_then(|p| relative_path(project_dir?, p)),
+            attach_keys: m
+                .attach_tracks
+                .iter()
+                .filter(|t| !t.keys.is_empty())
+                .map(|t| ProjAttachTrack {
+                    bone: t.bone.and_then(|b| m.data.bones.get(b)).map(|b| b.name.clone()),
+                    keys: t
+                        .keys
+                        .iter()
+                        .map(|k| ProjAttachKey {
+                            frame: k.frame,
+                            to: match (&k.to, &k.missing) {
+                                (Some((pid, bi)), _) => scene.model_by_id(*pid).and_then(|pi| Some((index_of(AttachTarget::Model(*pid))?, scene.models[pi].data.bones.get(*bi)?.name.clone()))),
+                                (None, Some((mid, bone))) => index_of(AttachTarget::Missing(*mid)).map(|i| (i, bone.clone())),
+                                _ => None,
+                            },
+                            offset: k.offset.to_cols_array(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            prop_keys: m.prop_keys.clone(),
         })
         .collect();
     let mut models: Vec<serde_json::Value> = Vec::with_capacity(order.len());
@@ -512,6 +567,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         picture: Picture,
         backdrop: &'a crate::backdrop::Backdrop,
         draw_order: &'a [u64],
+        object_keys: Vec<String>,
         physics: (bool, u32, bool),
         fps: f32,
         range: (u32, u32),
@@ -539,6 +595,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         picture: Picture::of(&scene.stage),
         backdrop: &scene.stage.backdrop,
         draw_order: &scene.draw_order,
+        object_keys: scene.models.iter().map(|m| format!("{:?}{:?}", m.attach_tracks, m.prop_keys)).collect(),
         physics: (scene.stage.physics, scene.stage.physics_substeps, scene.camera_follows_motion),
         fps: scene.fps,
         range: (scene.play_start, scene.play_end),
@@ -567,6 +624,43 @@ pub fn load(text: &str) -> Result<Project, String> {
 /// Put a model's saved settings on a loaded model (keys, layers, modifiers, name, visibility,
 /// physics, outline, prop placement, physics tweaks). Used when a project opens and when a
 /// missing model's file is found again.
+/// The saved attach tracks of model `i`, with targets found again by place and bone name (a
+/// missing target model is kept by its placeholder, so it comes back when it's found).
+fn attach_tracks_of(scene: &Scene, targets: &[AttachTarget], i: usize, saved: &[ProjAttachTrack]) -> Vec<crate::attach::AttachTrack> {
+    let me = &scene.models[i];
+    let mut out = Vec::new();
+    for t in saved {
+        let bone = match &t.bone {
+            None => None,
+            Some(n) => match me.data.bone_index(n) {
+                Some(b) => Some(b),
+                None => continue,
+            },
+        };
+        let mut keys: Vec<crate::attach::AttachKey> = t
+            .keys
+            .iter()
+            .map(|k| {
+                let mut key = crate::attach::AttachKey::new(k.frame, None, glam::Mat4::from_cols_array(&k.offset));
+                if let Some((ti, name)) = &k.to {
+                    match targets.get(*ti) {
+                        Some(AttachTarget::Model(pid)) => key.to = scene.model_by_id(*pid).map(|pi| (*pid, scene.models[pi].data.bone_index(name).unwrap_or(0))),
+                        Some(AttachTarget::Missing(mid)) => key.missing = Some((*mid, name.clone())),
+                        None => {}
+                    }
+                }
+                key
+            })
+            .collect();
+        keys.sort_by_key(|k| k.frame);
+        keys.dedup_by_key(|k| k.frame);
+        if !keys.is_empty() {
+            out.push(crate::attach::AttachTrack { bone, keys });
+        }
+    }
+    out
+}
+
 pub fn apply_saved(m: &mut crate::scene::ModelInstance, pm: &ProjModel) {
     m.motion = pm.motion.clone();
     m.motion.modifiers = pm.modifiers.clone();
@@ -585,6 +679,8 @@ pub fn apply_saved(m: &mut crate::scene::ModelInstance, pm: &ProjModel) {
     m.acc_rot = pm.acc_rot;
     m.acc_scale = pm.acc_scale;
     m.acc_opacity = pm.acc_opacity;
+    m.prop_keys = pm.prop_keys.clone();
+    m.prop_keys.sort_by_key(|k| k.frame);
     if let Some(n) = pm.name.as_ref().filter(|n| !n.trim().is_empty()) {
         std::sync::Arc::make_mut(&mut m.data).name = n.clone();
     }
@@ -652,6 +748,15 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     // attachments after all models exist, by their place in the saved list (so a missing model
     // before a prop doesn't move the prop onto another model)
     for (slot, pm) in p.models.iter().enumerate() {
+        // attach keys (newer projects) instead of the one attach
+        if let (false, AttachTarget::Model(id)) = (pm.attach_keys.is_empty(), targets[slot]) {
+            if let Some(i) = scene.model_by_id(id) {
+                let tracks = attach_tracks_of(&scene, &targets, i, &pm.attach_keys);
+                scene.models[i].attach = crate::attach::whole(&tracks).and_then(|t| t.at(p.frame)).and_then(|k| k.to);
+                scene.models[i].attach_tracks = tracks;
+            }
+            continue;
+        }
         let Some((pi, bone)) = &pm.attach else { continue };
         let Some(&to) = targets.get(*pi) else { continue };
         match targets[slot] {
@@ -831,6 +936,20 @@ pub fn relink_model(scene: &mut Scene, missing_id: u64, file: &std::path::Path) 
         if let Some((t, _)) = &mut o.attach_to {
             if *t == AttachTarget::Missing(missing_id) {
                 *t = AttachTarget::Model(id);
+            }
+        }
+    }
+    // attach keys that were waiting for it
+    let found = scene.models[at].data.clone();
+    for m in &mut scene.models {
+        for t in &mut m.attach_tracks {
+            for k in &mut t.keys {
+                if let Some((mid, name)) = k.missing.clone() {
+                    if mid == missing_id {
+                        k.to = Some((id, found.bone_index(&name).unwrap_or(0)));
+                        k.missing = None;
+                    }
+                }
             }
         }
     }
@@ -1456,6 +1575,70 @@ mod tests {
         let mut scene = scene;
         scene.load_path(&dir.join("models/b.pmx")).unwrap();
         assert_eq!(scene.draw_sequence().last(), Some(&2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, attach keys (whole object and single bones) or prop keys are lost when the
+    // project is saved and opened again, or a key on a missing model doesn't come back when
+    // the model is found.
+    #[test]
+    fn attach_keys_and_prop_keys_survive_save_and_reopen() {
+        let dir = media_folder("attachkeys");
+        let file = media_project(&dir);
+        let (mut scene, _, _) = open_file(&file);
+        let (a, b) = (scene.models[0].id, scene.models[1].id);
+        // c (a prop-like object, already on b) gets keys: b's bone 1, then the world, then a
+        scene.frame = 0.0;
+        scene.evaluate();
+        scene.frame = 30.0;
+        scene.evaluate();
+        scene.key_attach(2, None, None).unwrap();
+        scene.frame = 60.0;
+        scene.evaluate();
+        scene.key_attach(2, None, Some((a, 1))).unwrap();
+        // a's bone 1 holds b's bone 1
+        scene.key_attach(0, Some(1), Some((b, 1))).unwrap();
+        scene.models[2].prop_keys = vec![crate::attach::PropKey { frame: 5, pos: Vec3::new(1.0, 2.0, 3.0), rot: Vec3::new(0.0, 90.0, 0.0), scale: 2.0, opacity: 0.5, visible: false }];
+        let before: Vec<(Vec<crate::attach::AttachTrack>, Vec<crate::attach::PropKey>)> = scene.models.iter().map(|m| (m.attach_tracks.clone(), m.prop_keys.clone())).collect();
+        save_to(&scene, &file);
+        let (again, _, _) = open_file(&file);
+        let ids = |s: &Scene| s.models.iter().map(|m| m.id).collect::<Vec<u64>>();
+        let (old_ids, new_ids) = (ids(&scene), ids(&again));
+        let renamed = |t: &[crate::attach::AttachTrack]| -> Vec<crate::attach::AttachTrack> {
+            t.iter().cloned().map(|mut t| {
+                for k in &mut t.keys {
+                    k.to = k.to.map(|(id, bi)| (new_ids[old_ids.iter().position(|x| *x == id).unwrap()], bi));
+                }
+                t
+            }).collect()
+        };
+        for (i, (tracks, props)) in before.iter().enumerate() {
+            assert_eq!(again.models[i].attach_tracks, renamed(tracks), "model {i}'s attach keys");
+            assert_eq!(&again.models[i].prop_keys, props, "model {i}'s prop keys");
+        }
+        assert_eq!(again.models[2].attach_tracks[0].keys.len(), 3);
+        // an older project (only "attach"): the prop's attach becomes one key at frame 0
+        let mut old: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        for m in old["models"].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("attach_keys");
+        }
+        old["models"][2]["attach"] = serde_json::json!([1, scene.models[1].data.bones[1].name]);
+        let (older, _, _) = open_scene(&old.to_string(), &file).unwrap();
+        let t = &older.models[2].attach_tracks;
+        assert_eq!((t.len(), t[0].keys.len(), t[0].keys[0].frame), (1, 1, 0));
+        assert_eq!(t[0].keys[0].to, Some((older.models[1].id, 1)));
+        assert!(older.models[0].attach_tracks.is_empty());
+        // b missing: the keys on it wait, and come back when it's found
+        std::fs::rename(dir.join("models/b.pmx"), dir.join("b-moved.pmx")).unwrap();
+        let (mut gone, _, _) = open_file(&file);
+        let waiting = gone.models[0].attach_tracks.iter().find(|t| t.bone == Some(1)).unwrap().keys[0].clone();
+        assert!(waiting.to.is_none() && waiting.missing.as_ref().is_some_and(|m| m.1 == scene.models[1].data.bones[1].name));
+        let text = save_to(&gone, &dir.join("gone.hproj"));
+        assert!(text.contains("attach_keys"));
+        let mid = gone.missing_models[0].id;
+        let at = relink_model(&mut gone, mid, &dir.join("b-moved.pmx")).unwrap();
+        let back = gone.models[0].attach_tracks.iter().find(|t| t.bone == Some(1)).unwrap().keys[0].clone();
+        assert_eq!(back.to, Some((gone.models[at].id, 1)), "back on b's bone when b is found");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -12,6 +12,15 @@ pub struct AttachKey {
     pub to: Option<(u64, usize)>,
     /// Where the object's frame sits relative to the target's (identity: right on the bone).
     pub offset: Mat4,
+    /// A target whose model file is missing: (its placeholder id, bone name). Until it's
+    /// found the key follows the world; saving keeps it.
+    pub missing: Option<(u64, String)>,
+}
+
+impl AttachKey {
+    pub fn new(frame: u32, to: Option<(u64, usize)>, offset: Mat4) -> Self {
+        Self { frame, to, offset, missing: None }
+    }
 }
 
 /// What follows: the whole object (`bone` None) or one bone of a model; its keys, by frame.
@@ -114,7 +123,7 @@ pub fn eval_order(deps: &[Vec<usize>]) -> Vec<usize> {
 }
 
 /// A prop key: placement (in the parent's space when attached), opacity and visibility.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PropKey {
     pub frame: u32,
     pub pos: Vec3,
@@ -166,13 +175,13 @@ mod tests {
         // If this fails, an attach key holds for the wrong frames, a loop like A→B→A isn't
         // refused, or a parent is worked out after what follows it.
         let mut t = AttachTrack::default();
-        t.set(AttachKey { frame: 0, to: Some((7, 3)), offset: Mat4::IDENTITY });
-        t.set(AttachKey { frame: 300, to: None, offset: Mat4::IDENTITY });
-        t.set(AttachKey { frame: 600, to: Some((7, 3)), offset: Mat4::IDENTITY });
+        t.set(AttachKey::new(0, Some((7, 3)), Mat4::IDENTITY));
+        t.set(AttachKey::new(300, None, Mat4::IDENTITY));
+        t.set(AttachKey::new(600, Some((7, 3)), Mat4::IDENTITY));
         assert_eq!(t.at(299.9).unwrap().to, Some((7, 3)));
         assert_eq!(t.at(300.0).unwrap().to, None, "a step, no in-between");
         assert_eq!(t.at(650.0).unwrap().frame, 600);
-        t.set(AttachKey { frame: 300, to: Some((8, 1)), offset: Mat4::IDENTITY });
+        t.set(AttachKey::new(300, Some((8, 1)), Mat4::IDENTITY));
         assert_eq!(t.keys.len(), 3, "same frame replaces");
         let e = vec![(1, 2), (2, 3)];
         assert!(makes_cycle(&e, 3, 1), "3→1 closes 1→2→3→1");
