@@ -16,8 +16,126 @@ pub const AXIS_Y: Color32 = Color32::from_rgb(120, 210, 90);
 pub const AXIS_Z: Color32 = Color32::from_rgb(80, 140, 245);
 /// Auto-key on: the record-style red dot.
 pub const RECORD: Color32 = Color32::from_rgb(240, 70, 85);
-/// Corner radius of buttons (cards use 8).
-pub const RADIUS: f32 = 6.0;
+
+// ── Design tokens: the one place sizes, spacing, corner radii and colours live ─────────────
+// Panels use these names, never numbers or colour literals of their own.
+
+/// Text sizes (only these four): badges, counts and timeline numbers.
+pub const TEXT_XS: f32 = 10.5;
+/// Secondary text: hints, units, value names.
+pub const TEXT_SM: f32 = 11.5;
+/// Normal labels and values (egui body text).
+pub const TEXT_MD: f32 = 13.0;
+/// Panel titles (the model name in the inspector header).
+pub const TEXT_LG: f32 = 15.0;
+
+/// Spacing steps: inside a row SP_2, between groups SP_3, before a section SP_4.
+pub const SP_1: f32 = 2.0;
+pub const SP_2: f32 = 4.0;
+pub const SP_3: f32 = 8.0;
+pub const SP_4: f32 = 12.0;
+pub const SP_5: f32 = 16.0;
+
+/// Corner radius of chips, small buttons and fields.
+pub const R_SM: f32 = 4.0;
+/// Corner radius of buttons and cards.
+pub const R_MD: f32 = 6.0;
+/// Corner radius of popups and windows.
+pub const R_LG: f32 = 8.0;
+/// Corner radius of buttons (the same as R_MD).
+pub const RADIUS: f32 = R_MD;
+
+/// Normal text and icons.
+pub const TEXT: Color32 = Color32::from_rgb(214, 218, 228);
+/// Text that isn't interactive (plain labels).
+pub const TEXT_SOFT: Color32 = Color32::from_rgb(200, 204, 214);
+/// Text under the pointer (value names, view-cube faces).
+pub const TEXT_HOVER: Color32 = Color32::from_rgb(225, 228, 236);
+/// Hovered, selected or emphasised text.
+pub const TEXT_HI: Color32 = Color32::WHITE;
+/// Accent-coloured text on an "on" (accent-tinted) background. Plain ACCENT there only reaches
+/// 3.8 : 1; this lighter pink keeps 4.5 : 1 or more.
+pub const ACCENT_TEXT: Color32 = Color32::from_rgb(255, 156, 184);
+/// Something went wrong (text and icons).
+pub const ERROR: Color32 = Color32::from_rgb(255, 130, 120);
+/// Running / connected (text and dots).
+pub const OK: Color32 = Color32::from_rgb(110, 220, 140);
+/// Warning box (a skirt turned over): fill and text; the edge is KEY.
+pub const WARN_FILL: Color32 = Color32::from_rgb(55, 45, 25);
+pub const WARN_TEXT: Color32 = Color32::from_rgb(255, 225, 160);
+/// Error box (physics failed): fill, edge and text.
+pub const ERROR_FILL: Color32 = Color32::from_rgb(70, 40, 30);
+pub const ERROR_EDGE: Color32 = Color32::from_rgb(255, 150, 90);
+pub const ERROR_TEXT: Color32 = Color32::from_rgb(255, 210, 170);
+
+/// Button and chip fill under the pointer.
+pub const BTN_HOVER: Color32 = Color32::from_rgb(56, 60, 72);
+/// egui's own widgets under the pointer (strong and weak fill).
+pub const HOVER_FILL: Color32 = Color32::from_rgb(58, 62, 75);
+pub const HOVER_WEAK: Color32 = Color32::from_rgb(52, 56, 68);
+/// Scroll thumb, idle and under the pointer.
+pub const SCROLL_THUMB: Color32 = Color32::from_gray(95);
+pub const SCROLL_THUMB_HOT: Color32 = Color32::from_gray(140);
+/// Where a dragged row will land.
+pub const DROP_LINE: Color32 = Color32::from_gray(120);
+/// Behind a row being dragged.
+pub const DRAG_SHADOW: Color32 = Color32::from_black_alpha(60);
+/// Floating labels and menus over the 3D view.
+pub const OVERLAY_BG: Color32 = Color32::from_black_alpha(170);
+/// Thin light edge of an overlay panel.
+pub const OVERLAY_EDGE: Color32 = Color32::from_rgba_premultiplied(120, 120, 120, 120);
+/// Text on the 3D view (frame number, notes) and its dimmer form.
+pub const HUD_TEXT: Color32 = Color32::from_rgba_premultiplied(200, 200, 200, 200);
+pub const HUD_TEXT_DIM: Color32 = Color32::from_rgba_premultiplied(170, 170, 170, 170);
+/// The view outside the camera frame, the frame line and its safe-area line.
+pub const VIEW_OUTSIDE: Color32 = Color32::from_black_alpha(140);
+pub const VIEW_FRAME: Color32 = Color32::from_rgba_premultiplied(120, 120, 120, 120);
+pub const VIEW_SAFE: Color32 = Color32::from_rgba_premultiplied(35, 35, 35, 35);
+/// The 3D view before anything is drawn.
+pub const VIEW_EMPTY: Color32 = Color32::from_rgb(10, 10, 13);
+/// Dark edge around dots (keys, curve points) so they read on any background.
+pub const DOT_EDGE: Color32 = Color32::from_black_alpha(190);
+/// Dark edge of timeline key diamonds.
+pub const KEY_EDGE: Color32 = Color32::from_black_alpha(160);
+/// Soft shadow under the rotate gizmo.
+pub const SHADOW: Color32 = Color32::from_black_alpha(25);
+
+/// Bones: IK, movable and rotate-only (dots in the view and names in the list), and a picked
+/// (not active) bone's dot.
+pub const BONE_IK: Color32 = Color32::from_rgb(255, 160, 60);
+pub const BONE_MOVE: Color32 = Color32::from_rgb(110, 220, 140);
+pub const BONE_ROT: Color32 = Color32::from_rgb(150, 200, 255);
+pub const BONE_DOT_SEL: Color32 = Color32::from_rgb(255, 150, 190);
+/// Points that can be clicked on a mesh (pick a vertex).
+pub const MESH_PICK_DOT: Color32 = Color32::from_rgb(255, 200, 90);
+/// The path a bone travels over time.
+pub const MOTION_PATH: Color32 = Color32::from_rgba_unmultiplied_const(140, 190, 255, 150);
+/// The view ring of the rotate gizmo, and a gizmo ring under the pointer.
+pub const GIZMO_VIEW_RING: Color32 = Color32::from_gray(220);
+pub const GIZMO_HOVER: Color32 = Color32::from_rgb(255, 235, 120);
+/// View cube (navigation gizmo): edges, top and side faces, and the halo behind it.
+pub const CUBE_EDGE: Color32 = Color32::from_rgb(90, 95, 112);
+pub const CUBE_TOP: Color32 = HOVER_FILL;
+pub const CUBE_SIDE: Color32 = BG3;
+pub const CUBE_HALO: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+
+/// Physics parts by kind: following a bone, simulated, simulated with the bone's position.
+pub const PHYS_FOLLOW: Color32 = Color32::from_rgb(90, 200, 255);
+pub const PHYS_SIM: Color32 = Color32::from_rgb(255, 170, 60);
+pub const PHYS_SIM_BONE: Color32 = Color32::from_rgb(140, 230, 120);
+/// The same, see-through, for the shapes drawn in the 3D view.
+pub const PHYS_FOLLOW_SHAPE: Color32 = Color32::from_rgba_unmultiplied_const(90, 200, 255, 120);
+pub const PHYS_SIM_SHAPE: Color32 = Color32::from_rgba_unmultiplied_const(255, 170, 60, 140);
+pub const PHYS_SIM_BONE_SHAPE: Color32 = Color32::from_rgba_unmultiplied_const(140, 230, 120, 140);
+/// Physics joints in the 3D view.
+pub const PHYS_JOINT: Color32 = Color32::from_rgba_unmultiplied_const(255, 90, 200, 170);
+
+/// Scene list: the colour strip of each kind of item.
+pub const KIND_MODEL: Color32 = Color32::from_rgb(86, 170, 110);
+pub const KIND_STAGE: Color32 = Color32::from_rgb(70, 150, 160);
+pub const KIND_PROP: Color32 = Color32::from_rgb(200, 140, 60);
+pub const KIND_AUDIO: Color32 = Color32::from_rgb(196, 110, 200);
+pub const KIND_CAMERA: Color32 = Color32::from_rgb(90, 130, 220);
 
 /// Separator between groups inside a toolbar: a 1 px BG3 line, 16 px high, 6 px space each side.
 pub fn toolbar_sep(ui: &mut egui::Ui) {
@@ -39,16 +157,17 @@ pub fn apply(ctx: &egui::Context) {
     // One look for every toggle and selected option: ON = a light accent background with
     // accent text; OFF = no background. Solid ACCENT is kept for the one main action of an area.
     v.selection.bg_fill = ACCENT.linear_multiply(0.25);
-    v.selection.stroke = Stroke::new(1.0, ACCENT);
+    // selected text sits on that light accent: the lighter pink keeps it readable (4.5 : 1)
+    v.selection.stroke = Stroke::new(1.0, ACCENT_TEXT);
     v.hyperlink_color = ACCENT2;
     v.widgets.noninteractive.bg_fill = BG1;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BG3);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(200, 204, 214));
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_SOFT);
     v.widgets.inactive.bg_fill = BG3;
     v.widgets.inactive.weak_bg_fill = BG2;
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(214, 218, 228));
-    v.widgets.hovered.bg_fill = Color32::from_rgb(58, 62, 75);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 56, 68);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    v.widgets.hovered.bg_fill = HOVER_FILL;
+    v.widgets.hovered.weak_bg_fill = HOVER_WEAK;
     v.widgets.active.bg_fill = ACCENT.linear_multiply(0.7);
     v.widgets.active.weak_bg_fill = ACCENT.linear_multiply(0.5);
     let r = CornerRadius::same(RADIUS as u8);
@@ -61,7 +180,8 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.hovered.expansion = 0.0;
     v.widgets.active.expansion = 0.0;
     v.widgets.open.expansion = 0.0;
-    v.window_corner_radius = CornerRadius::same(8);
+    v.window_corner_radius = CornerRadius::same(R_LG as u8);
+    v.menu_corner_radius = CornerRadius::same(R_LG as u8);
     ctx.set_visuals(v);
     ctx.all_styles_mut(|s: &mut Style| {
         s.spacing.item_spacing = egui::vec2(6.0, 5.0);

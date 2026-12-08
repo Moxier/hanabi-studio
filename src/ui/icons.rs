@@ -191,7 +191,7 @@ pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: 
     paint_bg(ui, rect, selected, hovered);
     let col = icon_color(ui, selected, hovered);
     paint(ui, src, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(ICON, BUTTON)), ICON, col);
-    let tc = if selected { theme::ACCENT } else { col };
+    let tc = if selected { theme::ACCENT_TEXT } else { col };
     ui.painter().galley_with_override_text_color(pos2(rect.left() + 8.0 + ICON + 6.0, rect.center().y - g.size().y * 0.5), g, tc);
     resp.on_hover_text(tooltip)
 }
