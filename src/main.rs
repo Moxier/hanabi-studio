@@ -51,6 +51,7 @@ mod selftest_mods;
 mod selftest_dof;
 mod selftest_edit;
 mod selftest_tlperf;
+mod selftest_settle;
 mod selftest_layers;
 mod selftest_hands;
 mod selftest_meshpick;
@@ -122,6 +123,13 @@ fn main() -> eframe::Result<()> {
                     back
                 );
                 std::process::exit(0);
+            }
+            "--physics-settle" => {
+                // how far cloth still moves after 10 s paused (MODEL MOTION FRAME)
+                let m = it.next().map(PathBuf::from).unwrap_or_default();
+                let mo = it.next().map(PathBuf::from).unwrap_or_default();
+                let f = it.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+                std::process::exit(selftest_settle::run_cli(&m, &mo, f));
             }
             "--timeline-perf" => {
                 // only the timeline timing from the selftest (quick to repeat)
