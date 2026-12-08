@@ -37,6 +37,7 @@ mod modifiers;
 mod motion;
 mod motionbin;
 mod physics;
+mod physlab;
 mod physparts;
 mod phystune;
 mod poselib;

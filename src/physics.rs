@@ -39,6 +39,86 @@ pub struct PhysicsCfg {
     pub spring_mul: f32,
     /// Fixed physics step in seconds; 0 = follow the frame rate (split into sub-steps).
     pub fixed_step: f32,
+    /// Physics engine internals (for research over MCP; the defaults are what the app uses).
+    pub engine: EngineCfg,
+}
+
+/// Rapier internals that can be changed live (MCP set_physics_engine). The defaults reproduce
+/// the app's normal simulation exactly.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EngineCfg {
+    pub num_solver_iterations: u32,
+    pub num_internal_pgs_iterations: u32,
+    pub num_internal_stabilization_iterations: u32,
+    /// Contact softness: spring frequency (Hz) and damping ratio of contact constraints.
+    pub contact_natural_frequency: f32,
+    pub contact_damping_ratio: f32,
+    /// Joint softness (the locked axes of every joint).
+    pub joint_natural_frequency: f32,
+    pub joint_damping_ratio: f32,
+    /// Size of one engine "metre" in model units (scales the engine's tolerances).
+    pub length_unit: f32,
+    /// Gap kept around every collider.
+    pub contact_skin: f32,
+    /// Smallest half-size of a box, ball or capsule.
+    pub min_box_thickness: f32,
+    pub normalized_prediction_distance: f32,
+    pub normalized_allowed_linear_error: f32,
+    /// Continuous collision detection on simulated parts.
+    pub ccd: bool,
+}
+
+impl Default for EngineCfg {
+    fn default() -> Self {
+        let p = IntegrationParameters::default();
+        let j = SpringCoefficients::<f32>::joint_defaults();
+        Self {
+            num_solver_iterations: p.num_solver_iterations as u32,
+            num_internal_pgs_iterations: p.num_internal_pgs_iterations as u32,
+            num_internal_stabilization_iterations: p.num_internal_stabilization_iterations as u32,
+            contact_natural_frequency: p.contact_softness.natural_frequency,
+            contact_damping_ratio: p.contact_softness.damping_ratio,
+            joint_natural_frequency: j.natural_frequency,
+            joint_damping_ratio: j.damping_ratio,
+            length_unit: p.length_unit,
+            contact_skin: 0.0,
+            min_box_thickness: 0.01,
+            normalized_prediction_distance: p.normalized_prediction_distance,
+            normalized_allowed_linear_error: p.normalized_allowed_linear_error,
+            ccd: false,
+        }
+    }
+}
+
+/// A simulated part's state right now (for research tools).
+#[derive(Clone, Copy, Debug)]
+pub struct BodyMotion {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub angvel: Vec3,
+    /// Kinetic energy (moving and turning).
+    pub energy: f32,
+}
+
+/// Two parts touching right now: body indices, deepest overlap (model units, 0 when only
+/// within the prediction distance) and the normal impulse of the last step.
+#[derive(Clone, Copy, Debug)]
+pub struct BodyContact {
+    pub a: usize,
+    pub b: usize,
+    pub depth: f32,
+    pub impulse: f32,
+}
+
+/// A collider shape for a model part, every half-size at least `min`.
+fn part_shape(shape: Shape, size: Vec3, min: f32) -> SharedShape {
+    let s = size.max(Vec3::splat(min.max(1e-4)));
+    match shape {
+        Shape::Sphere => SharedShape::ball(s.x),
+        Shape::Box => SharedShape::cuboid(s.x, s.y, s.z),
+        Shape::Capsule => SharedShape::capsule_y(s.y * 0.5, s.x),
+    }
 }
 
 impl Default for PhysicsCfg {
@@ -58,6 +138,7 @@ impl Default for PhysicsCfg {
             spring_mul: 1.0,
             // Fixed 1/60 s steps: steadier and less likely to break than following the frame rate.
             fixed_step: 1.0 / 60.0,
+            engine: EngineCfg::default(),
         }
     }
 }
@@ -149,6 +230,11 @@ pub struct Physics {
     /// Parent bone of each body's bone, and the body indices in parent-first bone order.
     bone_parent: Vec<i32>,
     order: Vec<usize>,
+    /// Each body's collider and its shape as read from the model (for live engine settings).
+    collider_of: Vec<ColliderHandle>,
+    shape_src: Vec<(Shape, Vec3)>,
+    /// Engine settings the colliders, joints and bodies were last set up with.
+    applied_engine: EngineCfg,
 }
 
 /// A simulated part counts as flipped when it has turned more than this far from its rest
@@ -187,6 +273,8 @@ impl Physics {
         let mut bone_ids = Vec::new();
         let mut base_damping = Vec::new();
         let mut base_ang_damping = Vec::new();
+        let mut collider_of = Vec::new();
+        let mut shape_src = Vec::new();
         // Each body's rest-pose transform (from the model file). Joint anchors must be worked out
         // in the rest pose: the bodies themselves start at the current (possibly mid-dance) pose,
         // and mixing the two put every joint in the wrong place when physics was rebuilt at a
@@ -211,12 +299,7 @@ impl Physics {
             };
             let body = builder.pose(to_pose(&start)).build();
             let h = bodies.insert(body);
-            let s = rb.size.max(Vec3::splat(0.01));
-            let shape = match rb.shape {
-                Shape::Sphere => ColliderBuilder::ball(s.x),
-                Shape::Box => ColliderBuilder::cuboid(s.x, s.y, s.z),
-                Shape::Capsule => ColliderBuilder::capsule_y(s.y * 0.5, s.x),
-            };
+            let shape = ColliderBuilder::new(part_shape(rb.shape, rb.size, EngineCfg::default().min_box_thickness));
             let groups = InteractionGroups::new(
                 Group::from_bits_truncate(1u32 << (rb.group.min(15) as u32)),
                 Group::from_bits_truncate(rb.mask as u32),
@@ -228,7 +311,8 @@ impl Physics {
                 .restitution(rb.restitution)
                 .collision_groups(groups)
                 .build();
-            colliders.insert_with_parent(col, h, &mut bodies);
+            collider_of.push(colliders.insert_with_parent(col, h, &mut bodies));
+            shape_src.push((rb.shape, rb.size));
             handles.push(Some(h));
             offsets.push(offset);
             inv_offsets.push(offset.inverse());
@@ -464,6 +548,9 @@ impl Physics {
                 o
             },
             bone_parent: bone_ids.iter().map(|&b| if b >= 0 { m.bones[b as usize].parent } else { -1 }).collect(),
+            collider_of,
+            shape_src,
+            applied_engine: EngineCfg::default(),
         })
     }
 
@@ -495,6 +582,7 @@ impl Physics {
             return;
         }
         self.gravity = cfg.gravity_vec();
+        self.apply_engine(&cfg.engine);
         // Drive bone-following bodies, and notice when the character jumped far this frame.
         let mut max_jump = 0.0f32;
         let mut sum = Vec3::ZERO;
@@ -724,6 +812,73 @@ impl Physics {
             skel.states[bi].physics_driven = true;
         }
         self.check_chains(skel);
+    }
+
+    /// Put the engine settings in place: solver numbers every step (cheap), colliders, joints
+    /// and bodies only when they changed.
+    fn apply_engine(&mut self, e: &EngineCfg) {
+        let p = &mut self.params;
+        p.num_solver_iterations = e.num_solver_iterations.clamp(1, 64) as usize;
+        p.num_internal_pgs_iterations = e.num_internal_pgs_iterations.clamp(1, 64) as usize;
+        p.num_internal_stabilization_iterations = e.num_internal_stabilization_iterations.clamp(0, 64) as usize;
+        p.contact_softness = SpringCoefficients { natural_frequency: e.contact_natural_frequency.max(0.01), damping_ratio: e.contact_damping_ratio.max(0.0) };
+        p.length_unit = e.length_unit.max(1e-3);
+        p.normalized_prediction_distance = e.normalized_prediction_distance.max(0.0);
+        p.normalized_allowed_linear_error = e.normalized_allowed_linear_error.max(0.0);
+        if self.applied_engine == *e {
+            return;
+        }
+        let was = std::mem::replace(&mut self.applied_engine, e.clone());
+        if was.joint_natural_frequency != e.joint_natural_frequency || was.joint_damping_ratio != e.joint_damping_ratio {
+            let soft = SpringCoefficients { natural_frequency: e.joint_natural_frequency.max(0.01), damping_ratio: e.joint_damping_ratio.max(0.0) };
+            for (jh, ..) in &self.joint_info {
+                if let Some(j) = self.joints.get_mut(*jh, true) {
+                    j.data.set_softness(soft);
+                }
+            }
+        }
+        if was.contact_skin != e.contact_skin || was.min_box_thickness != e.min_box_thickness {
+            for (i, &ch) in self.collider_of.iter().enumerate() {
+                if let Some(c) = self.colliders.get_mut(ch) {
+                    c.set_contact_skin(e.contact_skin.max(0.0));
+                    if was.min_box_thickness != e.min_box_thickness {
+                        let (shape, size) = self.shape_src[i];
+                        c.set_shape(part_shape(shape, size, e.min_box_thickness));
+                    }
+                }
+            }
+        }
+        if was.ccd != e.ccd {
+            for i in 0..self.handles.len() {
+                if let (Some(h), false) = (self.handles[i], self.modes[i] == RigidMode::FollowBone) {
+                    self.bodies[h].enable_ccd(e.ccd);
+                }
+            }
+        }
+    }
+
+    /// A simulated part's position, speed and energy (None for parts that follow bones).
+    pub fn body_motion(&self, i: usize) -> Option<BodyMotion> {
+        if self.modes.get(i) == Some(&RigidMode::FollowBone) {
+            return None;
+        }
+        let b = &self.bodies[(*self.handles.get(i)?)?];
+        Some(BodyMotion { pos: b.translation(), vel: b.linvel(), angvel: b.angvel(), energy: b.kinetic_energy() })
+    }
+
+    /// Pairs of parts touching right now (with an active contact).
+    pub fn contacts(&self) -> Vec<BodyContact> {
+        let body_of: std::collections::HashMap<ColliderHandle, usize> = self.collider_of.iter().enumerate().map(|(i, &c)| (c, i)).collect();
+        let mut v = Vec::new();
+        for pair in self.narrow.contact_pairs() {
+            if !pair.has_any_active_contact() {
+                continue;
+            }
+            let (Some(&a), Some(&b)) = (body_of.get(&pair.collider1), body_of.get(&pair.collider2)) else { continue };
+            let depth = pair.find_deepest_contact().map(|(_, c)| (-c.dist).max(0.0)).unwrap_or(0.0);
+            v.push(BodyContact { a, b, depth, impulse: pair.total_impulse_magnitude() });
+        }
+        v
     }
 
     /// Second blow-up check, on the chains themselves: links pulled far from their parent

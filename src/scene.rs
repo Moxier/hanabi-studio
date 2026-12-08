@@ -69,7 +69,7 @@ pub struct ModelInstance {
     /// view; physics bones and bones that move nothing are left out. See viewpreset::body_weights.
     pub body_weights: Vec<(usize, f32)>,
     /// Physics is paused while the model is hidden and settles again when it reappears.
-    physics_paused: bool,
+    pub(crate) physics_paused: bool,
     /// The model's own rigid bodies and joints (from its file), before any tweaks.
     pub phys_base: Arc<(Vec<RigidBody>, Vec<Joint>)>,
     /// Tweaks made in the physics panel, kept in a preset file per model (see phystune.rs).

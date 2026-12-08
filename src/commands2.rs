@@ -69,7 +69,7 @@ pub fn tools_more() -> Vec<Value> {
         tool("undo_history", "The animation undo history: every kept step with its name and frame, and which step is current. go_to=N undoes or redoes until N steps are applied (0 = before all of them).",
             json!({"go_to": n("number of steps to have applied")}), &[]),
         // ── Physics
-        tool("get_physics", "Physics settings (gravity, time step, sub-steps, damping and spring multipliers, wind, stability), per-model state (on, tweaked parts, blow-ups) and physics undo steps.", json!({}), &[]),
+        tool("get_physics", "Physics settings (gravity, time step, sub-steps, damping and spring multipliers, wind, stability; engine internals under settings.engine), per-model state (on, tweaked parts, blow-ups) and physics undo steps.", json!({}), &[]),
         tool("set_physics", "Change scene physics (live; undoable with physics_undo). Fields: enabled, gravity, gravity_dir [x,y,z], time_step ('frame' or 60/120/240 for fixed 1/N s), substeps (only used with time_step 'frame'; a fixed step sets the step size itself), damping_multiplier, spring_multiplier, wind_strength, wind_dir (degrees), wind_gusts, air_drag, max_speed, big_move (snap|carry|off), big_move_distance, settle_steps, show_rigid_bodies, show_joints, show_physics_bones, defaults=true resets all.",
             json!({"settings": json!({"type": "object"})}), &["settings"]),
         tool("list_rigid_bodies", "Rigid bodies of the selected model (index, name, bone, mode, shape, size, mass, damping, bounce, friction, group, collides_with, changed).", json!({"filter": s("name contains")}), &[]),
@@ -82,6 +82,15 @@ pub fn tools_more() -> Vec<Value> {
         tool("physics_undo", "Undo the last physics change (settings or parts).", json!({}), &[]),
         tool("physics_redo", "Redo a physics change.", json!({}), &[]),
         tool("reset_physics", "Put every hair, skirt and prop part back on its bone at the current frame (reset to the animation pose).", json!({}), &[]),
+        // ── Physics research (deterministic tests, engine internals, contacts, traces)
+        tool("physics_settle_test", "Does cloth come to rest? Runs a model's physics privately (the live simulation is untouched): posed at `frame`, put back on its bones and settled as after reset_physics, then `seconds` of fixed steps at step_hz (default: the scene's fixed step, else 60) with the frame held, as while paused. No real-time clock: the same input always gives the same numbers. Returns the total kinetic energy of the simulated parts (at the end, and averaged over the last 2 s) and, per part (rigid body name), its RMS movement and max speed over the last 2 s, worst first.",
+            json!({"model": s("model name (or index as a number); default the selected model"), "frame": n("frame to hold"), "seconds": n("simulated seconds (default 10)"), "step_hz": n("steps per second (20..960)"), "limit": n("parts listed (default 30)")}), &["frame"]),
+        tool("set_physics_engine", "Change physics engine (Rapier) internals live; undoable with physics_undo, shown by get_physics under settings.engine, saved with the project. settings fields: num_solver_iterations, num_internal_pgs_iterations, num_internal_stabilization_iterations, contact_softness {natural_frequency, damping_ratio}, joint_softness {natural_frequency, damping_ratio}, length_unit, contact_skin, min_box_thickness, normalized_prediction_distance, normalized_allowed_linear_error, ccd (true/false); defaults=true puts them all back.",
+            json!({"settings": json!({"type": "object"})}), &["settings"]),
+        tool("physics_contacts", "Pairs of a model's physics parts touching right now in the live simulation: body A, body B, deepest penetration (model units) and the normal impulse of the last step, strongest first. Shows which pair keeps pushing.",
+            json!({"model": s("model name (or index as a number); default the selected model"), "filter": s("only pairs where a body name contains this"), "limit": n("pairs listed (default 50)")}), &[]),
+        tool("physics_trace", "Position and velocity of chosen physics parts at every step, with each part's RMS movement, drift (slow creep) and main swing frequency (Hz). Without `frame` the live simulation continues at the current frame for `steps` fixed steps; with `frame` a private, repeatable run starts from a physics reset there (after `warmup` seconds).",
+            json!({"model": s("model name (or index as a number); default the selected model"), "bodies": json!({"type": "array", "items": {}, "description": "rigid body names or indices"}), "steps": n("steps to record (default 120, up to 2400)"), "step_hz": n("steps per second (20..960)"), "frame": n("start a private run at this frame"), "warmup": n("seconds simulated before recording (private run)")}), &["bodies"]),
         // ── View
         tool("set_view", "Turn the view like MMD's View panel. view: front | back | top | bottom (or btm) | left | right (the model's own left/right) | camera (the animation camera at the playhead). It turns the one camera the animation uses, keeps its target, distance and perspective, and never changes camera keys. track (while a model is selected the view follows the camera keys), follow_model (the view's centre follows the selected model's master bone), follow_bone (follows the bone selected last): view settings, not saved in the project.",
             json!({"view": s("front | back | top | bottom | btm | left | right | camera"), "track": b("follow the camera keys while a model is selected"), "follow_model": b("centre on the model's master bone"), "follow_bone": b("centre on the selected bone")}), &[]),
@@ -107,6 +116,25 @@ impl App {
 
     fn group_by_name(&self, name: &str) -> Option<u64> {
         self.scene.groups.iter().find(|g| g.name == name).or_else(|| self.scene.groups.iter().find(|g| g.name.eq_ignore_ascii_case(name))).map(|g| g.id)
+    }
+
+    /// The model a physics research tool works on: `model` (name, or index as a number), or the
+    /// selected model.
+    fn lab_model(&self, a: &Value) -> Result<usize, String> {
+        match a.get("model") {
+            Some(Value::Number(n)) => {
+                let i = n.as_u64().unwrap_or(u64::MAX) as usize;
+                if i < self.scene.models.len() { Ok(i) } else { Err("model index out of range".into()) }
+            }
+            Some(Value::String(nm)) => self.scene.models.iter().position(|m| m.name() == nm).or_else(|| self.scene.models.iter().position(|m| m.name().contains(nm.as_str()))).ok_or(format!("no model named {nm}")),
+            _ => self.sel_model(),
+        }
+    }
+
+    /// Steps per second for a research run: `step_hz`, else the scene's fixed step, else 60.
+    fn phys_hz(&self, a: &Value) -> f32 {
+        let f = self.scene.physics_cfg.fixed_step;
+        a.get("step_hz").and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or(if f > 0.0 { 1.0 / f } else { 60.0 }).clamp(20.0, 960.0)
     }
 
     fn sel_model(&self) -> Result<usize, String> {
@@ -850,6 +878,131 @@ impl App {
                 self.scene.force_reset_physics();
                 Ok(json!("physics reset to the animation pose"))
             }
+            "physics_settle_test" => (|| {
+                let mi = self.lab_model(a)?;
+                let frame = n("frame").ok_or("frame is required")?.max(0.0);
+                let seconds = n("seconds").unwrap_or(10.0);
+                let hz = self.phys_hz(a);
+                let limit = n("limit").map(|v| v.max(1.0) as usize).unwrap_or(30);
+                let cfg = self.scene.physics_cfg.clone();
+                let m = &mut self.scene.models[mi];
+                let r = crate::physlab::settle_test(m, &cfg, frame, seconds, hz)?;
+                let names = &m.data.rigid_bodies;
+                Ok(json!({
+                    "model": m.name(), "frame": frame, "seconds": seconds, "step_hz": hz,
+                    "kinetic_energy_end": r.energy_end, "kinetic_energy_last_2s_avg": r.energy_last,
+                    "window_steps": r.window_steps, "simulated_parts": r.bodies.len(),
+                    "parts": r.bodies.iter().take(limit).map(|&(i, rms, sp)| json!({"name": names[i].name, "index": i, "rms_movement": rms, "max_speed": sp})).collect::<Vec<_>>(),
+                }))
+            })(),
+            "set_physics_engine" => (|| {
+                let st = a.get("settings").ok_or("settings is required")?;
+                self.phys_push_undo("physics engine setting (AI)");
+                let e = &mut self.scene.physics_cfg.engine;
+                if st.get("defaults").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    *e = Default::default();
+                }
+                let f = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
+                let count = |k: &str, lo: u32| f(st, k).map(|v| (v.round().max(lo as f32) as u32).min(64));
+                if let Some(v) = count("num_solver_iterations", 1) { e.num_solver_iterations = v; }
+                if let Some(v) = count("num_internal_pgs_iterations", 1) { e.num_internal_pgs_iterations = v; }
+                if let Some(v) = count("num_internal_stabilization_iterations", 0) { e.num_internal_stabilization_iterations = v; }
+                if let Some(c) = st.get("contact_softness") {
+                    if let Some(v) = f(c, "natural_frequency") { e.contact_natural_frequency = v.max(0.01); }
+                    if let Some(v) = f(c, "damping_ratio") { e.contact_damping_ratio = v.max(0.0); }
+                }
+                if let Some(c) = st.get("joint_softness") {
+                    if let Some(v) = f(c, "natural_frequency") { e.joint_natural_frequency = v.max(0.01); }
+                    if let Some(v) = f(c, "damping_ratio") { e.joint_damping_ratio = v.max(0.0); }
+                }
+                if let Some(v) = f(st, "length_unit") { e.length_unit = v.clamp(0.001, 1000.0); }
+                if let Some(v) = f(st, "contact_skin") { e.contact_skin = v.clamp(0.0, 10.0); }
+                if let Some(v) = f(st, "min_box_thickness") { e.min_box_thickness = v.clamp(0.0001, 10.0); }
+                if let Some(v) = f(st, "normalized_prediction_distance") { e.normalized_prediction_distance = v.clamp(0.0, 1.0); }
+                if let Some(v) = f(st, "normalized_allowed_linear_error") { e.normalized_allowed_linear_error = v.clamp(0.0, 1.0); }
+                if let Some(v) = st.get("ccd").and_then(|v| v.as_bool()) { e.ccd = v; }
+                Ok(json!({"engine": self.scene.physics_cfg.engine, "default": self.scene.physics_cfg.engine == crate::physics::EngineCfg::default()}))
+            })(),
+            "physics_contacts" => (|| {
+                let mi = self.lab_model(a)?;
+                let m = &self.scene.models[mi];
+                let p = m.physics.as_ref().ok_or(format!("“{}” has no physics", m.name()))?;
+                let names = &m.data.rigid_bodies;
+                let filter = s("filter").unwrap_or_default();
+                let mut v: Vec<_> = p.contacts().into_iter().filter(|c| filter.is_empty() || names[c.a].name.contains(&filter) || names[c.b].name.contains(&filter)).collect();
+                v.sort_by(|x, y| y.impulse.partial_cmp(&x.impulse).unwrap_or(std::cmp::Ordering::Equal).then(y.depth.partial_cmp(&x.depth).unwrap_or(std::cmp::Ordering::Equal)));
+                let limit = n("limit").map(|v| v.max(1.0) as usize).unwrap_or(50);
+                Ok(json!({
+                    "model": m.name(), "count": v.len(),
+                    "pairs": v.iter().take(limit).map(|c| json!({"a": names[c.a].name, "b": names[c.b].name, "a_index": c.a, "b_index": c.b, "penetration": c.depth, "normal_impulse": c.impulse})).collect::<Vec<_>>(),
+                }))
+            })(),
+            "physics_trace" => (|| {
+                let mi = self.lab_model(a)?;
+                let hz = self.phys_hz(a);
+                let steps = n("steps").map(|v| v.round().max(1.0) as usize).unwrap_or(120).min(2400);
+                let names: Vec<String> = self.scene.models[mi].data.rigid_bodies.iter().map(|b| b.name.clone()).collect();
+                let want = a.get("bodies").and_then(|v| v.as_array()).ok_or("bodies is required (names or indices)")?;
+                let mut picked: Vec<usize> = Vec::new();
+                for w in want.iter().take(16) {
+                    let i = match w {
+                        Value::Number(x) => x.as_u64().map(|x| x as usize).filter(|&x| x < names.len()).ok_or(format!("no body {x}"))?,
+                        Value::String(nm) => names.iter().position(|x| x == nm).or_else(|| names.iter().position(|x| x.contains(nm.as_str()))).ok_or(format!("no body named {nm}"))?,
+                        _ => return Err("bodies holds names or indices".into()),
+                    };
+                    picked.push(i);
+                }
+                let mut tracks: Vec<crate::physlab::Track> = vec![Default::default(); picked.len()];
+                let mut record = |st: &[Option<crate::physics::BodyMotion>]| {
+                    for (t, &i) in tracks.iter_mut().zip(&picked) {
+                        if let Some(s) = &st[i] {
+                            t.push(s);
+                        }
+                    }
+                };
+                let live = n("frame").is_none();
+                let mut cfg = self.scene.physics_cfg.clone();
+                if let Some(frame) = n("frame") {
+                    let warm = (n("warmup").unwrap_or(0.0).clamp(0.0, 120.0) * hz).round() as usize;
+                    crate::physlab::run_private(&mut self.scene.models[mi], &cfg, frame.max(0.0), hz, warm + steps, |k, st| {
+                        if k >= warm {
+                            record(st);
+                        }
+                    })?;
+                } else {
+                    // the live simulation carries on at the current frame, in fixed steps
+                    if !self.scene.stage.physics {
+                        return Err("physics is off (set_physics enabled=true)".into());
+                    }
+                    let dt = 1.0 / hz;
+                    cfg.fixed_step = dt;
+                    let frame = self.scene.frame;
+                    let m = &mut self.scene.models[mi];
+                    if m.physics.is_none() {
+                        return Err(format!("“{}” has no physics", m.name()));
+                    }
+                    let mut st: Vec<Option<crate::physics::BodyMotion>> = vec![None; names.len()];
+                    for k in 0..steps {
+                        m.evaluate(frame, Some(dt), true, &cfg, (k + 1) as f32 * dt);
+                        let Some(p) = m.physics.as_ref() else { break };
+                        for (i, s) in st.iter_mut().enumerate() {
+                            *s = p.body_motion(i);
+                        }
+                        record(&st);
+                    }
+                }
+                let r = |x: f32| (x as f64 * 1e5).round() / 1e5;
+                Ok(json!({
+                    "model": self.scene.models[mi].name(), "live": live, "step_hz": hz, "steps": steps,
+                    "sample": "[time s, x, y, z, vx, vy, vz]",
+                    "bodies": picked.iter().zip(&tracks).map(|(&i, t)| json!({
+                        "name": names[i], "index": i,
+                        "follows_bone": t.pos.is_empty(),
+                        "rms_movement": t.rms(), "max_speed": t.max_speed(), "drift": t.drift(), "frequency_hz": t.frequency(hz),
+                        "samples": t.pos.iter().zip(&t.vel).enumerate().map(|(k, (p, v))| json!([r((k + 1) as f32 / hz), r(p.x), r(p.y), r(p.z), r(v.x), r(v.y), r(v.z)])).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                }))
+            })(),
             "set_view" => (|| {
                 let mut flags = crate::viewpreset::ViewFlags { track: self.track, follow_model: self.follow_model, follow_bone: self.follow_bone };
                 let was_track = self.track;
