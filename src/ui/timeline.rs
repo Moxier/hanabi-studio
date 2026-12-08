@@ -1051,6 +1051,25 @@ impl App {
                 let mut dia = Diamonds::new(ui.ctx().pixels_per_point());
                 let mut ghosts: Vec<egui::Shape> = Vec::new();
                 let mut last_x = f32::MIN;
+                // Zoomed far out, keys a few pixels apart are drawn as one thin bar per run
+                // (selected keys keep their diamonds, over the bars). Attach keys are few and name
+                // their target, so they stay diamonds.
+                let bars = ppf < 1.5 && !matches!(tracks, [TrackId::Attach(..)]);
+                let mut sel_dia = Diamonds::new(ui.ctx().pixels_per_point());
+                let mut run: Option<(f32, f32, u32)> = None;
+                let cy = rect.center().y;
+                let run_col = if is_group { theme::KEY.linear_multiply(0.6) } else { theme::KEY };
+                let run_s = if is_group { 4.0 } else { 5.0 };
+                let flush = |dia: &mut Diamonds, (a, b, n): (f32, f32, u32)| {
+                    if n >= 2 {
+                        let h = run_s * 0.6;
+                        let r = Rect::from_min_max(pos2(a - 1.5, cy - h), pos2(b + 1.5, cy + h));
+                        dia.edge.add_colored_rect(r.expand(0.5), Color32::from_black_alpha(160));
+                        dia.fill.add_colored_rect(r, run_col);
+                    } else {
+                        dia.add(pos2(a, cy), run_s, run_col);
+                    }
+                };
                 for &f in frames {
                     let is_sel = !row_sel.is_empty() && sel_at(&row_sel, &self.sel_keys, f);
                     // While an edge of the selection is dragged, selected keys preview their new place.
@@ -1061,6 +1080,22 @@ impl App {
                     if x < keys_left - 6.0 || x > rect.right() + 6.0 {
                         continue;
                     }
+                    if bars && !is_sel {
+                        match run.as_mut() {
+                            Some(r) if x - r.1 < 3.0 => {
+                                r.1 = x;
+                                r.2 += 1;
+                            }
+                            _ => {
+                                if let Some(r) = run.take() {
+                                    flush(&mut dia, r);
+                                }
+                                run = Some((x, x, 1));
+                            }
+                        }
+                        continue;
+                    }
+                    let dia = if bars { &mut sel_dia } else { &mut dia };
                     // when zoomed out, keys closer than a few pixels are drawn once
                     if !is_sel && x - last_x < 3.0 {
                         continue;
@@ -1124,7 +1159,11 @@ impl App {
                         }
                     }
                 }
+                if let Some(r) = run.take() {
+                    flush(&mut dia, r);
+                }
                 dia.paint(&pk);
+                sel_dia.paint(&pk);
                 pk.extend(ghosts);
                 // interaction
                 let mp = resp.interact_pointer_pos();
