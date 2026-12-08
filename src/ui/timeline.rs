@@ -944,6 +944,11 @@ impl App {
                         self.tl.reveal = Some((id, b, false));
                     }
                 }
+                // a row scrolled out of view costs nothing (unless a drag that began on it is
+                // still going, so its end is still handled)
+                if !ui.is_rect_visible(rect) && !resp.dragged() && !resp.drag_stopped() && !resp.is_pointer_button_down_on() {
+                    continue;
+                }
                 let p = ui.painter_at(rect);
                 let is_group = matches!(row, Row::Group { .. });
                 let bg = if is_group { theme::BG3 } else if ri % 2 == 0 { theme::BG1 } else { theme::BG2 };
