@@ -579,6 +579,9 @@ impl Physics {
         }
         // Either split this frame's time into sub-steps, or advance in equal fixed steps
         // (carrying left-over time to the next frame) and move bone-following parts evenly.
+        // `substeps` only applies to the first: a fixed step already is the step size (the
+        // Physics window hides Sub-steps then). Splitting fixed steps further was tried on a
+        // cape that never settles while paused (TakaneLui): 1/120 and 1/240 s didn't help.
         let n = if fixed {
             let h = cfg.fixed_step.clamp(1.0 / 960.0, 1.0 / 20.0);
             self.params.dt = h;

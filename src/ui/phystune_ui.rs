@@ -342,11 +342,14 @@ impl App {
                         }
                     });
                 });
-                let follow = c.fixed_step <= 0.0;
-                ui.horizontal(|ui| {
-                    vlabel!(ui, fixes, "Sub-steps", lc, self.scene.stage.physics_substeps, sdef.physics_substeps, [] |a| Some(&mut a.scene.stage.physics_substeps));
-                    ui.add_enabled(follow, egui::Slider::new(&mut self.scene.stage.physics_substeps, 1..=8)).on_hover_text("Physics steps per frame: more = steadier, slower").on_disabled_hover_text("Only used with Time step “Follow frame rate”");
-                });
+                // sub-steps only split a frame's time when following the frame rate; a fixed
+                // step already sets the step size, so the setting is shown only then
+                if c.fixed_step <= 0.0 {
+                    ui.horizontal(|ui| {
+                        vlabel!(ui, fixes, "Sub-steps", lc, self.scene.stage.physics_substeps, sdef.physics_substeps, [] |a| Some(&mut a.scene.stage.physics_substeps));
+                        ui.add(egui::Slider::new(&mut self.scene.stage.physics_substeps, 1..=8)).on_hover_text("Physics steps per frame: more = steadier, slower");
+                    });
+                }
                 let c = &mut self.scene.physics_cfg;
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Damping ×", lc, c.damping_mul, dflt.damping_mul, [] |a| Some(&mut a.scene.physics_cfg.damping_mul));
