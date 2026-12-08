@@ -127,12 +127,52 @@ pub fn has_known_word(name: &str) -> bool {
 
 /// "左髪" → "Hair L", "スカート前" → "Skirt front"; unknown text stays as it is.
 pub fn friendly(name: &str) -> String {
+    friendly_with(name, WORDS)
+}
+
+/// Body words for bone names (checked with the part words above, longest first).
+const BODY_WORDS: &[(&str, &str, bool)] = &[
+    ("全ての親", "Root", false),
+    ("センター", "Center", false),
+    ("グルーブ", "Groove", false),
+    ("つま先", "Toe", false),
+    ("手首", "Wrist", false),
+    ("足首", "Ankle", false),
+    ("親指", "Thumb", false),
+    ("人指", "Index", false),
+    ("人差指", "Index", false),
+    ("中指", "Middle", false),
+    ("薬指", "Ring", false),
+    ("小指", "Little", false),
+    ("両目", "Eyes", false),
+    ("ひじ", "Elbow", false),
+    ("ひざ", "Knee", false),
+    ("手", "Hand", false),
+    ("肩", "Shoulder", false),
+    ("首", "Neck", false),
+    ("目", "Eye", false),
+    ("腰", "Waist", false),
+    ("捩", "Twist", false),
+    ("先", "Tip", false),
+];
+
+/// A bone's friendly name: "右手首" → "Wrist R", "左足ＩＫ" → "Leg IK L"; unknown words stay.
+pub fn friendly_bone(name: &str) -> String {
+    let mut words: Vec<(&str, &str, bool)> = BODY_WORDS.iter().chain(WORDS.iter()).copied().collect();
+    // longest first, so 手首 wins over 手 and 首
+    words.sort_by_key(|w| std::cmp::Reverse(w.0.chars().count()));
+    // full-width letters and digits as plain ones ("ＩＫ" → "IK", "１" → "1")
+    let plain: String = name.chars().map(|c| if ('\u{FF01}'..='\u{FF5E}').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap_or(c) } else { c }).collect();
+    friendly_with(&plain, &words)
+}
+
+fn friendly_with(name: &str, words: &[(&str, &str, bool)]) -> String {
     let mut nouns: Vec<String> = Vec::new();
     let mut sides: Vec<&str> = Vec::new();
     let mut unknown = String::new();
     let mut rest = name.trim();
     while !rest.is_empty() {
-        if let Some((w, en, side)) = WORDS.iter().find(|(w, ..)| rest.starts_with(w)) {
+        if let Some((w, en, side)) = words.iter().find(|(w, ..)| rest.starts_with(w)) {
             if !unknown.trim().is_empty() {
                 nouns.push(unknown.trim().to_string());
             }

@@ -616,3 +616,6 @@ pub fn chip(ui: &mut egui::Ui, label: &str, on: Option<bool>, tip: &str) -> egui
     ui.painter().galley(rect.center() - g.size() * 0.5, action_galley(ui, &text, 300.0, col), col);
     resp.on_hover_text(tip)
 }
+
+/// The one bone picker (see `ui::bonepick`).
+pub use crate::ui::bonepick::bone_picker;

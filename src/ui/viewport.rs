@@ -219,6 +219,66 @@ impl App {
         let aspect = rect.width() / rect.height().max(1.0);
         let pm = self.view_proj.unwrap_or_else(|| self.scene.camera.proj(aspect));
         let proj = Projector { vp: pm * self.scene.camera.view(), rect };
+        // Bone picker eyedropper: the next click on a bone of that model picks it (its bones
+        // show as dots; on the posed model the mesh under the cursor works too)
+        if let Some((pid, model_id)) = self.bone_pick.request {
+            picking = true;
+            match self.scene.model_by_id(model_id) {
+                None => self.bone_pick.request = None,
+                Some(ti) => {
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                    }
+                    let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+                    let mut pts: Vec<(usize, Pos2)> = Vec::new();
+                    let mut best: Option<(usize, f32)> = None;
+                    {
+                        let m = &self.scene.models[ti];
+                        for (i, b) in m.data.bones.iter().enumerate() {
+                            if !b.visible {
+                                continue;
+                            }
+                            let Some((sp, _)) = proj.project(m.bone_world(i).w_axis.truncate()) else { continue };
+                            pts.push((i, sp));
+                            if let Some(p) = pointer {
+                                let d = (sp - p).length();
+                                if d < 14.0 && best.is_none_or(|b| d < b.1) {
+                                    best = Some((i, d));
+                                }
+                            }
+                        }
+                    }
+                    let mut hit = best.map(|b| b.0);
+                    if hit.is_none() && Some(ti) == self.anim_model() && pointer.is_some() {
+                        hit = self.mesh_pick_frame(frame, rect, ui.ctx().pixels_per_point(), proj.vp, pointer, resp.clicked());
+                    }
+                    let m = &self.scene.models[ti];
+                    for (i, sp) in &pts {
+                        let col = if Some(*i) == hit { Color32::WHITE } else { Color32::from_rgb(255, 200, 90) };
+                        painter.circle_filled(*sp, if Some(*i) == hit { 5.5 } else { 3.5 }, col);
+                    }
+                    let name = m.name().to_string();
+                    let label = hit.map(|h| crate::ui::bonepick::bone_label(&m.data, h));
+                    if let (Some(l), Some(p)) = (&label, pointer) {
+                        painter.text(p + vec2(14.0, -14.0), egui::Align2::LEFT_BOTTOM, l, egui::FontId::proportional(13.0), Color32::WHITE);
+                    }
+                    painter.text(rect.left_top() + vec2(10.0, 40.0), egui::Align2::LEFT_TOP, format!("Click a bone of {name} · Esc cancels"), egui::FontId::proportional(13.0), theme::ACCENT);
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        self.bone_pick.request = None;
+                        self.set_status("Bone pick cancelled");
+                    } else if resp.clicked() {
+                        match (hit, label) {
+                            (Some(h), Some(l)) => {
+                                self.bone_pick.request = None;
+                                self.bone_pick.done = Some((pid, h));
+                                self.set_status(format!("Picked {l}"));
+                            }
+                            _ => self.set_status("No bone there · click on a dot (Esc cancels)"),
+                        }
+                    }
+                }
+            }
+        }
         // Render-area guide
         if mode == crate::app::FrameMode::Guide {
             let dim = Color32::from_black_alpha(140);

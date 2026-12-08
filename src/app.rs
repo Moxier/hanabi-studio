@@ -474,6 +474,8 @@ pub struct App {
     pub show_credits: bool,
     /// The "Draw order" window (Scene ⋯ menu).
     pub show_draw_order: bool,
+    /// The bone pickers' eyedropper and recent bones.
+    pub bone_pick: crate::ui::bonepick::BonePickState,
     pub show_physics: bool,
     /// Part selected in the physics panel: (model id, is joint, index).
     pub phys_sel: Option<(u64, bool, usize)>,
@@ -760,6 +762,7 @@ impl App {
             autosave_busy: Default::default(),
             show_credits: false,
             show_draw_order: false,
+            bone_pick: Default::default(),
             show_physics: false,
             phys_sel: None,
             phys_pick: Default::default(),

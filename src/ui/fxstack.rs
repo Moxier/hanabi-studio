@@ -26,6 +26,9 @@ pub fn param_c(a: &mut App, id: u32, pi: usize) -> Option<&mut [f32; 3]> {
 /// camera's field of view), and whether the focus eyedropper was pressed.
 pub struct NodeCtx {
     pub models: Vec<(String, Vec<String>)>,
+    /// The same models' data and ids (for the bone picker).
+    pub datas: Vec<(std::sync::Arc<crate::model::ModelData>, u64)>,
+    pub bone_pick: crate::ui::bonepick::BonePickState,
     pub fov: f32,
     pub pick: bool,
 }
@@ -33,11 +36,16 @@ pub struct NodeCtx {
 impl App {
     pub fn node_ctx(&self) -> NodeCtx {
         let models = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| (m.name().to_string(), m.data.bones.iter().map(|b| b.name.clone()).collect())).collect();
-        NodeCtx { models, fov: self.scene.camera.fov, pick: false }
+        let datas = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| (m.data.clone(), m.id)).collect();
+        NodeCtx { models, datas, bone_pick: self.bone_pick.clone(), fov: self.scene.camera.fov, pick: false }
     }
 
     /// After an effect's settings were drawn: the eyedropper starts picking a focus point.
     pub fn after_node_params(&mut self, ctx: &NodeCtx, id: u32) {
+        if ctx.bone_pick.request.is_some() && ctx.bone_pick.request != self.bone_pick.request {
+            self.set_status("Click a bone in the view to focus on it · Esc cancels");
+        }
+        self.bone_pick = ctx.bone_pick.clone();
         if ctx.pick {
             self.dof_pick = Some(id);
             self.set_status("Click in the view to focus there · Esc cancels");
@@ -119,13 +127,14 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
             if let Some(PVal::I(b)) = node.values.get_mut(bi) {
                 let bones = ctx.models.get(cur_model).map(|x| x.1.as_slice()).unwrap_or(&[]);
                 let auto = ["頭", "首", "センター", "head", "neck", "center"].iter().find(|n| bones.iter().any(|b| b == *n)).copied().unwrap_or("first bone");
-                let text = if *b == 0 { format!("Auto ({auto})") } else { bones.get(*b - 1).cloned().unwrap_or_else(|| format!("Auto ({auto})")) };
-                egui::ComboBox::from_id_salt((id, "focus_bone")).selected_text(text).width(150.0).height(320.0).show_ui(ui, |ui| {
-                    changed |= ui.selectable_value(b, 0, format!("Auto ({auto})")).changed();
-                    for (k, n) in bones.iter().enumerate() {
-                        changed |= ui.selectable_value(b, k + 1, n).changed();
+                if let Some((data, mid)) = ctx.datas.get(cur_model).cloned() {
+                    let cur = (*b > 0 && *b - 1 < data.bones.len()).then(|| *b - 1);
+                    let pid = egui::Id::NULL.with(("focus_bone", id));
+                    if let Some(c) = crate::ui::theme::bone_picker(ui, pid, &data, mid, cur, Some(&format!("Auto ({auto})")), 190.0, &mut ctx.bone_pick) {
+                        *b = c.map_or(0, |k| k + 1);
+                        changed = true;
                     }
-                });
+                }
             }
             ui.label("Bone");
         });
