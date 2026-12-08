@@ -202,6 +202,8 @@ pub struct TimelineState {
     pub draw_ms: f32,
     /// The rows' key frames and the other layers' ones, kept between frames.
     pub key_cache: (crate::ui::timeline::KeyCache, crate::ui::timeline::KeyCache),
+    /// The visible key frames of the row being drawn (reused, so drawing allocates nothing).
+    pub frame_buf: Vec<u32>,
     /// Where the first row starts, the distance from one row to the next and where the keys
     /// start (for tests).
     pub rows_geom: [f32; 3],
@@ -249,6 +251,7 @@ impl Default for TimelineState {
             bone_handle: None,
             draw_ms: 0.0,
             key_cache: Default::default(),
+            frame_buf: Vec::new(),
             rows_geom: [0.0; 3],
         }
     }

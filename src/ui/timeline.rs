@@ -271,10 +271,20 @@ impl App {
 
     /// Key frames of a track that fall inside [from, to] (binary search).
     fn track_frames_in(&self, t: &TrackId, from: u32, to: u32) -> Vec<u32> {
+        let mut v = Vec::new();
+        self.track_frames_into(t, from, to, &mut v);
+        v
+    }
+
+    /// Add a track's key frames inside [from, to] to `out`, read straight from the keys.
+    fn track_frames_into(&self, t: &TrackId, from: u32, to: u32, out: &mut Vec<u32>) {
         match t {
-            TrackId::Camera | TrackId::Light | TrackId::Shadow => self.scene.camera_motion.track_frames_in(t, from, to),
-            TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_track_frames(t).into_iter().filter(|f| *f >= from && *f <= to).collect(),
-            _ => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).map(|m| m.motion.track_frames_in(t, from, to)).unwrap_or_default(),
+            TrackId::Attach(..) | TrackId::Prop(_) => out.extend(self.scene.obj_track_frames(t).into_iter().filter(|f| *f >= from && *f <= to)),
+            _ => {
+                if let Some(mo) = self.track_motion(t) {
+                    out.extend(mo.key_frames(t).within(from, to).iter());
+                }
+            }
         }
     }
 
@@ -855,6 +865,7 @@ impl App {
         let mut drag_sel: Option<Vec<(TrackId, u32)>> = None;
         let rows_top = ui.cursor().top();
         let (mut cache, mut cache_others) = std::mem::take(&mut self.tl.key_cache);
+        let mut buf = std::mem::take(&mut self.tl.frame_buf);
         self.tl.rows_geom = [rows_top, ROW_H + sp, keys_left];
         if self.tl.curves {
             self.curves_view(ui, rows_h, full, keys_left, ppf, scroll, &grid, &marker_lines);
@@ -952,7 +963,6 @@ impl App {
                 p.line_segment([pos2(keys_left, rect.top()), pos2(keys_left, rect.bottom())], Stroke::new(1.0, theme::BG3));
                 // keys: the ones in view (group and model rows from their cached lists)
                 let visible = |all: &'_ [u32]| -> std::ops::Range<usize> { all.partition_point(|&f| f < vis_from)..all.partition_point(|&f| f <= vis_to) };
-                let owned: Vec<u32>;
                 let cached: Option<&[u32]> = match row {
                     Row::Group { model: Some(mi), .. } => Some(self.model_frames(&mut cache, *mi)),
                     Row::Group { .. } if tracks.len() > 1 => self.group_frames(&mut cache, tracks),
@@ -961,13 +971,16 @@ impl App {
                 let frames: &[u32] = match cached {
                     Some(all) => &all[visible(all)],
                     None => {
-                        let mut v: Vec<u32> = tracks.iter().flat_map(|t| self.track_frames_in(t, vis_from, vis_to)).collect();
-                        if tracks.len() > 1 {
-                            v.sort_unstable();
-                            v.dedup();
+                        // one buffer for every row, kept between frames
+                        buf.clear();
+                        for t in tracks {
+                            self.track_frames_into(t, vis_from, vis_to, &mut buf);
                         }
-                        owned = v;
-                        &owned
+                        if tracks.len() > 1 {
+                            buf.sort_unstable();
+                            buf.dedup();
+                        }
+                        &buf
                     }
                 };
                 let mut row_sel: Vec<(&TrackId, &[(u32, usize)])> = Vec::new();
@@ -1175,6 +1188,7 @@ impl App {
         });
         }
         self.tl.key_cache = (cache, cache_others);
+        self.tl.frame_buf = buf;
         if let Some(k) = drag_sel {
             self.sel_keys = k;
         }

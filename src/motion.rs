@@ -234,19 +234,19 @@ impl Motion {
 
     /// Key frames of one track inside [from, to] (binary search, no full scan).
     pub fn track_frames_in(&self, track: &TrackId, from: u32, to: u32) -> Vec<u32> {
-        fn slice<T>(v: &[T], f: impl Fn(&T) -> u32, a: u32, b: u32) -> Vec<u32> {
-            let s = v.partition_point(|k| f(k) < a);
-            let e = v.partition_point(|k| f(k) <= b);
-            v[s..e.max(s)].iter().map(|k| f(k)).collect()
-        }
+        self.key_frames(track).within(from, to).iter().collect()
+    }
+
+    /// The key frames of one track, read from the keys themselves (nothing copied).
+    pub fn key_frames(&self, track: &TrackId) -> KeyFrames<'_> {
         match track {
-            TrackId::Bone(n) => self.bones.get(n).map(|v| slice(v, |k| k.frame, from, to)).unwrap_or_default(),
-            TrackId::Morph(n) => self.morphs.get(n).map(|v| slice(v, |k| k.frame, from, to)).unwrap_or_default(),
-            TrackId::Camera => slice(&self.camera, |k| k.frame, from, to),
-            TrackId::Light => slice(&self.light, |k| k.frame, from, to),
-            TrackId::Shadow => slice(&self.shadow, |k| k.frame, from, to),
+            TrackId::Bone(n) => self.bones.get(n).map(|v| KeyFrames::Bone(v)).unwrap_or(KeyFrames::Bone(&[])),
+            TrackId::Morph(n) => self.morphs.get(n).map(|v| KeyFrames::Morph(v)).unwrap_or(KeyFrames::Morph(&[])),
+            TrackId::Camera => KeyFrames::Camera(&self.camera),
+            TrackId::Light => KeyFrames::Light(&self.light),
+            TrackId::Shadow => KeyFrames::Shadow(&self.shadow),
             // object keys live on the object (see Scene::obj_track_frames)
-            TrackId::Attach(..) | TrackId::Prop(_) => Vec::new(),
+            TrackId::Attach(..) | TrackId::Prop(_) => KeyFrames::Bone(&[]),
         }
     }
 
@@ -672,6 +672,58 @@ pub enum TrackId {
     Prop(u64),
     /// Self-shadow keys (on the camera motion): on/off and the shadow range.
     Shadow,
+}
+
+/// One track's keys seen as their frames (sorted, as the keys are).
+#[derive(Clone, Copy)]
+pub enum KeyFrames<'a> {
+    Bone(&'a [BoneKey]),
+    Morph(&'a [MorphKey]),
+    Camera(&'a [CameraKey]),
+    Light(&'a [LightKey]),
+    Shadow(&'a [ShadowKey]),
+}
+
+impl<'a> KeyFrames<'a> {
+    pub fn len(&self) -> usize {
+        match self {
+            KeyFrames::Bone(v) => v.len(),
+            KeyFrames::Morph(v) => v.len(),
+            KeyFrames::Camera(v) => v.len(),
+            KeyFrames::Light(v) => v.len(),
+            KeyFrames::Shadow(v) => v.len(),
+        }
+    }
+
+    pub fn get(&self, i: usize) -> u32 {
+        match self {
+            KeyFrames::Bone(v) => v[i].frame,
+            KeyFrames::Morph(v) => v[i].frame,
+            KeyFrames::Camera(v) => v[i].frame,
+            KeyFrames::Light(v) => v[i].frame,
+            KeyFrames::Shadow(v) => v[i].frame,
+        }
+    }
+
+    /// Only the keys inside [from, to] (binary search).
+    pub fn within(self, from: u32, to: u32) -> Self {
+        fn cut<T>(v: &[T], f: impl Fn(&T) -> u32, a: u32, b: u32) -> &[T] {
+            let s = v.partition_point(|k| f(k) < a);
+            let e = v.partition_point(|k| f(k) <= b);
+            &v[s..e.max(s)]
+        }
+        match self {
+            KeyFrames::Bone(v) => KeyFrames::Bone(cut(v, |k| k.frame, from, to)),
+            KeyFrames::Morph(v) => KeyFrames::Morph(cut(v, |k| k.frame, from, to)),
+            KeyFrames::Camera(v) => KeyFrames::Camera(cut(v, |k| k.frame, from, to)),
+            KeyFrames::Light(v) => KeyFrames::Light(cut(v, |k| k.frame, from, to)),
+            KeyFrames::Shadow(v) => KeyFrames::Shadow(cut(v, |k| k.frame, from, to)),
+        }
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = u32> + Clone + 'a {
+        (0..self.len()).map(move |i| self.get(i))
+    }
 }
 
 /// VMD shadow keys store `distance`; MMD's own slider shows 10000 − distance × 100000 (so the
