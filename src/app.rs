@@ -200,6 +200,8 @@ pub struct TimelineState {
     pub bone_handle: Option<(String, HandleDrag)>,
     /// How long drawing the timeline took, smoothed (Preferences → Show timings).
     pub draw_ms: f32,
+    /// The rows' key frames and the other layers' ones, kept between frames.
+    pub key_cache: (crate::ui::timeline::KeyCache, crate::ui::timeline::KeyCache),
     /// Where the first row starts, the distance from one row to the next and where the keys
     /// start (for tests).
     pub rows_geom: [f32; 3],
@@ -246,6 +248,7 @@ impl Default for TimelineState {
             cam_handle: None,
             bone_handle: None,
             draw_ms: 0.0,
+            key_cache: Default::default(),
             rows_geom: [0.0; 3],
         }
     }

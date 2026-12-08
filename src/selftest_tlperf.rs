@@ -261,6 +261,20 @@ mod tests {
     }
 
     #[test]
+    fn a_key_added_while_posing_shows_up_on_the_group_row_at_once() {
+        // If this fails, the group rows' cached key lists aren't rebuilt when a key is added
+        // without an undo step (auto-key while dragging a bone), so the new key is missing there.
+        let (mut d, mut app) = small();
+        let mi = app.scene.selected.unwrap();
+        let k = app.scene.models[mi].motion.bones["bone000"][0].clone();
+        app.scene.models[mi].motion.set_bone_key("bone000", crate::motion::BoneKey { frame: 5, ..k });
+        d.idle(&mut app, 1);
+        let p = key_pos(&app, 0, 5);
+        d.click(&mut app, p, Modifiers::NONE);
+        assert!(app.sel_keys.iter().any(|k| k == &(bone(0), 5)), "the group row has the new key: {:?}", app.sel_keys);
+    }
+
+    #[test]
     fn dragging_keys_moves_them_and_alt_drag_copies_them() {
         // If this fails, dragging a key in the timeline doesn't move it by the frames dragged,
         // or Alt+drag doesn't leave the original and drop a copy.

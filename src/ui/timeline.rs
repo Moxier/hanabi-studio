@@ -5,6 +5,80 @@ use crate::motion::{Curve, TrackId};
 use crate::ui::theme;
 use egui::{pos2, vec2, Color32, Rect, RichText, Sense, Stroke};
 
+/// Key frames of timeline rows, kept between frames and built again only when what they come
+/// from changes (dense motions have a key on every frame of hundreds of tracks).
+#[derive(Default)]
+pub struct KeyCache {
+    /// row key → (what it was built from, sorted frames without repeats)
+    rows: std::collections::HashMap<u64, (u64, Vec<u32>)>,
+}
+
+impl KeyCache {
+    /// The frames for `key`, built by `build` unless `sig` says the stored ones are current.
+    fn get(&mut self, key: u64, sig: u64, build: impl FnOnce() -> Vec<u32>) -> &[u32] {
+        if self.rows.len() > 4096 {
+            self.rows.clear();
+        }
+        let e = self.rows.entry(key).or_insert_with(|| (sig.wrapping_add(1), Vec::new()));
+        if e.0 != sig {
+            *e = (sig, build());
+        }
+        &e.1
+    }
+}
+
+fn hash_of(v: impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+/// How many keys a track has and its first and last frame: with the edit counter, enough to
+/// tell that a cached list of frames is out of date.
+fn track_shape(mo: &crate::motion::Motion, t: &TrackId) -> (usize, u32, u32) {
+    fn s<T>(v: &[T], f: impl Fn(&T) -> u32) -> (usize, u32, u32) {
+        (v.len(), v.first().map(&f).unwrap_or(0), v.last().map(&f).unwrap_or(0))
+    }
+    match t {
+        TrackId::Bone(n) => mo.bones.get(n).map(|v| s(v, |k| k.frame)).unwrap_or_default(),
+        TrackId::Morph(n) => mo.morphs.get(n).map(|v| s(v, |k| k.frame)).unwrap_or_default(),
+        TrackId::Camera => s(&mo.camera, |k| k.frame),
+        TrackId::Light => s(&mo.light, |k| k.frame),
+        TrackId::Shadow => s(&mo.shadow, |k| k.frame),
+        TrackId::Attach(..) | TrackId::Prop(_) => (0, 0, 0),
+    }
+}
+
+/// Every frame in `lists` once, sorted (a bit per frame when the frames are not too far out).
+fn union_frames<'a>(lists: impl Iterator<Item = &'a [u32]> + Clone) -> Vec<u32> {
+    let max = lists.clone().filter_map(|l| l.last()).max().copied();
+    let Some(max) = max else { return Vec::new() };
+    if max < 4_000_000 {
+        let mut bits = vec![0u64; max as usize / 64 + 1];
+        for l in lists {
+            for &f in l {
+                bits[f as usize / 64] |= 1 << (f % 64);
+            }
+        }
+        let mut out = Vec::new();
+        for (w, &b) in bits.iter().enumerate() {
+            let mut b = b;
+            while b != 0 {
+                let i = b.trailing_zeros();
+                out.push(w as u32 * 64 + i);
+                b &= b - 1;
+            }
+        }
+        out
+    } else {
+        let mut v: Vec<u32> = lists.flat_map(|l| l.iter().copied()).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
 const LABEL_W: f32 = 244.0;
 const ROW_H: f32 = 22.0;
 /// Height of the marker strip at the top of the ruler.
@@ -357,22 +431,69 @@ impl App {
         }
     }
 
-    /// Key frames of a model that isn't selected (every layer, every track), in [from, to].
-    fn model_frames_in(&self, mi: usize, from: u32, to: u32) -> Vec<u32> {
+    /// The motion a track row's keys come from: the camera's, or the selected model's active
+    /// layer (None for attach and prop keys, which live on the object).
+    fn track_motion(&self, t: &TrackId) -> Option<&crate::motion::Motion> {
+        match t {
+            TrackId::Camera | TrackId::Light | TrackId::Shadow => Some(&self.scene.camera_motion),
+            TrackId::Attach(..) | TrackId::Prop(_) => None,
+            _ => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).map(|m| &m.motion),
+        }
+    }
+
+    /// What a cached list for these tracks of the selected model depends on.
+    fn tracks_sig(&self, tracks: &[TrackId]) -> Option<u64> {
+        let m = self.scene.selected.and_then(|mi| self.scene.models.get(mi));
+        let mut shapes = Vec::with_capacity(tracks.len());
+        for t in tracks {
+            shapes.push(track_shape(self.track_motion(t)?, t));
+        }
+        Some(hash_of((self.edit_rev, m.map(|m| (m.id, m.active_layer, m.layers.len())), shapes)))
+    }
+
+    /// All key frames of a group row's tracks (cached; None when a track isn't a motion track).
+    fn group_frames<'c>(&self, cache: &'c mut KeyCache, tracks: &[TrackId]) -> Option<&'c [u32]> {
+        let sig = self.tracks_sig(tracks)?;
+        let key = hash_of((0u8, tracks));
+        Some(cache.get(key, sig, || {
+            let lists: Vec<Vec<u32>> = tracks.iter().map(|t| self.track_motion(t).map(|mo| mo.track_frames(t)).unwrap_or_default()).collect();
+            union_frames(lists.iter().map(|v| v.as_slice()))
+        }))
+    }
+
+    /// Key frames of a model that isn't selected (every layer, every track; cached).
+    fn model_frames<'c>(&self, cache: &'c mut KeyCache, mi: usize) -> &'c [u32] {
         let m = &self.scene.models[mi];
-        let mut v: Vec<u32> = Vec::new();
+        let mut shapes: Vec<(usize, u32, u32)> = Vec::new();
         for li in 0..m.layers.len() {
             let mo = m.layer_motion(li);
-            for n in mo.bones.keys() {
-                v.extend(mo.track_frames_in(&TrackId::Bone(n.clone()), from, to));
-            }
-            for n in mo.morphs.keys() {
-                v.extend(mo.track_frames_in(&TrackId::Morph(n.clone()), from, to));
-            }
+            shapes.extend(mo.bones.values().map(|v| (v.len(), v.first().map(|k| k.frame).unwrap_or(0), v.last().map(|k| k.frame).unwrap_or(0))));
+            shapes.extend(mo.morphs.values().map(|v| (v.len(), v.first().map(|k| k.frame).unwrap_or(0), v.last().map(|k| k.frame).unwrap_or(0))));
+            shapes.push((usize::MAX, 0, 0));
         }
-        v.sort_unstable();
-        v.dedup();
-        v
+        let sig = hash_of((self.edit_rev, m.active_layer, shapes));
+        cache.get(hash_of((1u8, m.id)), sig, || {
+            let mut lists: Vec<Vec<u32>> = Vec::new();
+            for li in 0..m.layers.len() {
+                let mo = m.layer_motion(li);
+                lists.extend(mo.bones.values().map(|v| v.iter().map(|k| k.frame).collect()));
+                lists.extend(mo.morphs.values().map(|v| v.iter().map(|k| k.frame).collect()));
+            }
+            union_frames(lists.iter().map(|v| v.as_slice()))
+        })
+    }
+
+    /// The other layers' key frames of these tracks of the selected model (cached).
+    fn other_layer_frames<'c>(&self, cache: &'c mut KeyCache, tracks: &[TrackId]) -> &'c [u32] {
+        let Some(m) = self.scene.selected.and_then(|mi| self.scene.models.get(mi)) else { return &[] };
+        let others = || (0..m.layers.len()).filter(|&li| li != m.active_layer);
+        let model_tracks = || tracks.iter().filter(|t| matches!(t, TrackId::Bone(_) | TrackId::Morph(_)));
+        let shapes: Vec<(usize, u32, u32)> = others().flat_map(|li| model_tracks().map(move |t| track_shape(m.layer_motion(li), t))).collect();
+        let sig = hash_of((self.edit_rev, m.id, m.active_layer, m.layers.len(), shapes));
+        cache.get(hash_of((2u8, m.id, tracks)), sig, || {
+            let lists: Vec<Vec<u32>> = others().flat_map(|li| model_tracks().map(move |t| m.layer_motion(li).track_frames(t))).collect();
+            union_frames(lists.iter().map(|v| v.as_slice()))
+        })
     }
 
     /// The Show menu: which models, camera, audio, markers and tracks the timeline shows.
@@ -714,6 +835,7 @@ impl App {
         let vis_to = xf(full.right() + 8.0).ceil() as u32 + 1;
         let sel_set: std::collections::HashSet<(TrackId, u32)> = self.sel_keys.iter().cloned().collect();
         let rows_top = ui.cursor().top();
+        let (mut cache, mut cache_others) = std::mem::take(&mut self.tl.key_cache);
         self.tl.rows_geom = [rows_top, ROW_H + sp, keys_left];
         if self.tl.curves {
             self.curves_view(ui, rows_h, full, keys_left, ppf, scroll, &grid, &marker_lines);
@@ -809,18 +931,29 @@ impl App {
                     }
                 }
                 p.line_segment([pos2(keys_left, rect.top()), pos2(keys_left, rect.bottom())], Stroke::new(1.0, theme::BG3));
-                // keys
-                let mut frames: Vec<u32> = match row {
-                    Row::Group { model: Some(mi), .. } => self.model_frames_in(*mi, vis_from, vis_to),
-                    _ => tracks.iter().flat_map(|t| self.track_frames_in(t, vis_from, vis_to)).collect(),
+                // keys: the ones in view (group and model rows from their cached lists)
+                let visible = |all: &'_ [u32]| -> std::ops::Range<usize> { all.partition_point(|&f| f < vis_from)..all.partition_point(|&f| f <= vis_to) };
+                let owned: Vec<u32>;
+                let cached: Option<&[u32]> = match row {
+                    Row::Group { model: Some(mi), .. } => Some(self.model_frames(&mut cache, *mi)),
+                    Row::Group { .. } if tracks.len() > 1 => self.group_frames(&mut cache, &tracks),
+                    _ => None,
                 };
-                if tracks.len() > 1 {
-                    frames.sort_unstable();
-                    frames.dedup();
-                }
+                let frames: &[u32] = match cached {
+                    Some(all) => &all[visible(all)],
+                    None => {
+                        let mut v: Vec<u32> = tracks.iter().flat_map(|t| self.track_frames_in(t, vis_from, vis_to)).collect();
+                        if tracks.len() > 1 {
+                            v.sort_unstable();
+                            v.dedup();
+                        }
+                        owned = v;
+                        &owned
+                    }
+                };
                 let pk = ui.painter_at(key_rect);
                 let mut last_x = f32::MIN;
-                for &f in &frames {
+                for &f in frames {
                     let is_sel = !sel_set.is_empty() && tracks.iter().any(|t| sel_set.contains(&(t.clone(), f)));
                     // While an edge of the selection is dragged, selected keys preview their new place.
                     let x = match (&scale_preview, is_sel) {
@@ -877,17 +1010,11 @@ impl App {
                 }
                 // the other layers' keys, small and dim (Layers panel → show other layers)
                 if self.tl.show_other_layers {
-                    if let Some(m) = self.scene.selected.and_then(|mi| self.scene.models.get(mi)).filter(|m| m.layered()) {
-                        let mut others: Vec<u32> = Vec::new();
-                        for li in (0..m.layers.len()).filter(|&li| li != m.active_layer) {
-                            for t in tracks.iter().filter(|t| matches!(t, TrackId::Bone(_) | TrackId::Morph(_))) {
-                                others.extend(m.layer_motion(li).track_frames_in(t, vis_from, vis_to));
-                            }
-                        }
-                        others.sort_unstable();
-                        others.dedup();
+                    if self.scene.selected.and_then(|mi| self.scene.models.get(mi)).is_some_and(|m| m.layered()) {
+                        let all = self.other_layer_frames(&mut cache_others, &tracks);
+                        let others = &all[visible(all)];
                         let mut last = f32::MIN;
-                        for f in others {
+                        for &f in others {
                             let x = fx(f as f32);
                             if x - last < 3.0 || x < keys_left - 4.0 || x > rect.right() + 4.0 {
                                 continue;
@@ -1021,6 +1148,7 @@ impl App {
             }
         });
         }
+        self.tl.key_cache = (cache, cache_others);
         // playhead on ruler
         let x = fx(self.scene.frame);
         if x >= keys_left {
