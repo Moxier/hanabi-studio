@@ -281,10 +281,10 @@ mod tests {
         let total = normal["penetration_total_last_2s_avg"].as_f64().unwrap();
         assert!((0.0..0.25).contains(&max) && total >= 0.0, "pushed back out: {max} {total}");
         // without any push back out, it stays sunk in
-        call(&mut app, "set_physics_engine", json!({"settings": {"normalized_max_corrective_velocity": 0.0, "warmstart_coefficient": 0.5}}));
+        call(&mut app, "set_physics_engine", json!({"settings": {"normalized_max_corrective_velocity": 0.0, "warmstart_coefficient": 0.25}}));
         let e = &call(&mut app, "get_physics", json!({}))["settings"]["engine"];
         assert_eq!(e["normalized_max_corrective_velocity"].as_f64(), Some(0.0));
-        assert_eq!(e["warmstart_coefficient"].as_f64(), Some(0.5));
+        assert_eq!(e["warmstart_coefficient"].as_f64(), Some(0.25));
         let sunk = call(&mut app, "physics_settle_test", json!({"frame": 0, "seconds": 3}));
         assert!(sunk["penetration_max_last_2s"].as_f64().unwrap() > 0.3, "stays in without the push-out: {sunk}");
         call(&mut app, "physics_undo", json!({}));
@@ -338,5 +338,19 @@ mod tests {
         }
         assert!((t.frequency(60.0) - 2.0).abs() < 0.3, "found {} Hz", t.frequency(60.0));
         assert!(t.drift() < 0.1);
+    }
+
+    #[test]
+    fn the_calmer_engine_settings_are_the_default_and_old_projects_get_them_too() {
+        // If this fails, the defaults chosen in research round 4 (half warm start, 2
+        // stabilization passes) were lost, or a project saved without engine settings
+        // doesn't pick them up.
+        let e = crate::physics::EngineCfg::default();
+        assert_eq!(e.warmstart_coefficient, 0.5);
+        assert_eq!(e.num_internal_stabilization_iterations, 2);
+        let old: crate::physics::EngineCfg = serde_json::from_str("{}").unwrap();
+        assert_eq!(old, e);
+        let app = crate::selftest_tlperf::headless_app(&egui::Context::default());
+        assert_eq!(app.scene.physics_cfg.engine, e);
     }
 }

@@ -80,7 +80,9 @@ impl Default for EngineCfg {
         Self {
             num_solver_iterations: p.num_solver_iterations as u32,
             num_internal_pgs_iterations: p.num_internal_pgs_iterations as u32,
-            num_internal_stabilization_iterations: p.num_internal_stabilization_iterations as u32,
+            // Research round 4 (Rapier 0.36): 2 stabilization passes and half warm start
+            // calmed the resting cape ~2x more than Rapier's own defaults, with less clipping.
+            num_internal_stabilization_iterations: 2,
             contact_natural_frequency: p.contact_softness.natural_frequency,
             contact_damping_ratio: p.contact_softness.damping_ratio,
             joint_natural_frequency: j.natural_frequency,
@@ -91,7 +93,7 @@ impl Default for EngineCfg {
             normalized_prediction_distance: p.normalized_prediction_distance,
             normalized_allowed_linear_error: p.normalized_allowed_linear_error,
             normalized_max_corrective_velocity: p.normalized_max_corrective_velocity,
-            warmstart_coefficient: p.warmstart_coefficient,
+            warmstart_coefficient: 0.5,
             ccd: false,
         }
     }
