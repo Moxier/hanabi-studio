@@ -73,6 +73,29 @@ pub struct EngineCfg {
     pub ccd: bool,
 }
 
+/// A joint's sliding range narrower than this (model units) is treated as no sliding at all.
+/// Tiny ranges (e.g. 0..0.005) became limit rows that Rapier 0.35+ only corrects gradually,
+/// and chains of them tore apart on fast moves (Amiya's ribbon); a lock holds them firmly.
+pub const LOCK_LINEAR_BELOW: f32 = 0.05;
+/// A joint's turning range narrower than this (radians) is treated as no turning at all.
+pub const LOCK_ANGLE_BELOW: f32 = 1e-5;
+
+/// Which of a joint's axes don't move at all (too narrow a range counts as none).
+fn locked_axes(j: &crate::model::Joint) -> JointAxesMask {
+    let lin_bits = [JointAxesMask::LIN_X, JointAxesMask::LIN_Y, JointAxesMask::LIN_Z];
+    let ang_bits = [JointAxesMask::ANG_X, JointAxesMask::ANG_Y, JointAxesMask::ANG_Z];
+    let mut locked = JointAxesMask::empty();
+    for k in 0..3 {
+        if (j.lin_max[k] - j.lin_min[k]).abs() < LOCK_LINEAR_BELOW {
+            locked |= lin_bits[k];
+        }
+        if (j.ang_max[k] - j.ang_min[k]).abs() < LOCK_ANGLE_BELOW {
+            locked |= ang_bits[k];
+        }
+    }
+    locked
+}
+
 impl Default for EngineCfg {
     fn default() -> Self {
         let p = IntegrationParameters::default();
@@ -366,7 +389,7 @@ impl Physics {
             let pb = rest_worlds[b as usize];
             let f1 = to_pose(&(pa.inverse() * jw));
             let f2 = to_pose(&(pb.inverse() * jw));
-            let lin_locked = (0..3).all(|k| (j.lin_max[k] - j.lin_min[k]).abs() < 1e-3);
+            let lin_locked = (0..3).all(|k| (j.lin_max[k] - j.lin_min[k]).abs() < LOCK_LINEAR_BELOW.max(1e-3));
             // Only links that mirror the bone hierarchy (child bone hangs from the parent's
             // bone) are corrected; helper links between neighbours are left to the engine.
             let ba = m.rigid_bodies[a as usize].bone;
@@ -376,19 +399,11 @@ impl Physics {
             if lin_locked && follows_bones {
                 links.push((a as usize, b as usize, (pa.inverse() * jw).w_axis.truncate(), (pb.inverse() * jw).w_axis.truncate()));
             }
-            let mut locked = JointAxesMask::empty();
+            let locked = locked_axes(j);
             let lin = [JointAxis::LinX, JointAxis::LinY, JointAxis::LinZ];
             let ang = [JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
             let lin_bits = [JointAxesMask::LIN_X, JointAxesMask::LIN_Y, JointAxesMask::LIN_Z];
             let ang_bits = [JointAxesMask::ANG_X, JointAxesMask::ANG_Y, JointAxesMask::ANG_Z];
-            for k in 0..3 {
-                if (j.lin_max[k] - j.lin_min[k]).abs() < 1e-5 {
-                    locked |= lin_bits[k];
-                }
-                if (j.ang_max[k] - j.ang_min[k]).abs() < 1e-5 {
-                    locked |= ang_bits[k];
-                }
-            }
             let mut gj = GenericJointBuilder::new(locked).local_frame1(f1).local_frame2(f2).contacts_enabled(false).build();
             for k in 0..3 {
                 if !locked.contains(lin_bits[k]) && j.lin_min[k] < j.lin_max[k] {
@@ -1086,4 +1101,36 @@ pub fn stability_test(m: &ModelData, skel: &Skeleton, cfg: &PhysicsCfg, substeps
         }
     }
     (worst, false)
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    fn joint(lin_y: f32, ang_x_deg: f32) -> crate::model::Joint {
+        crate::model::Joint {
+            name: "j".into(),
+            a: 0,
+            b: 1,
+            position: Vec3::ZERO,
+            rotation: Vec3::ZERO,
+            lin_min: Vec3::ZERO,
+            lin_max: Vec3::new(0.0, lin_y, 0.0),
+            ang_min: Vec3::ZERO,
+            ang_max: Vec3::new(ang_x_deg.to_radians(), 0.0, 0.0),
+            spring_lin: Vec3::ZERO,
+            spring_ang: Vec3::ZERO,
+        }
+    }
+
+    #[test]
+    fn a_joint_that_may_slide_only_a_hair_is_held_firmly_instead() {
+        // If this fails, tiny sliding ranges (like Amiya's ribbon, 0..0.005) are back to being
+        // soft limits, which Rapier 0.36 lets fall behind on fast moves so the ribbon tears.
+        let m = locked_axes(&joint(0.005, 45.0));
+        assert!(m.contains(JointAxesMask::LIN_X | JointAxesMask::LIN_Y | JointAxesMask::LIN_Z));
+        // a real sliding range stays free to slide, and a real turning range to turn
+        let m = locked_axes(&joint(0.2, 45.0));
+        assert!(!m.contains(JointAxesMask::LIN_Y) && !m.contains(JointAxesMask::ANG_X));
+    }
 }
