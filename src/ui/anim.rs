@@ -37,6 +37,11 @@ impl App {
         }
         let selected = self.selected_bones();
         let Some(mi) = self.scene.selected else { return };
+        // a prop: its placement, opacity and visibility
+        if self.scene.models.get(mi).is_some_and(|m| m.is_accessory()) {
+            self.key_prop(mi);
+            return;
+        }
         let curves = [self.default_curve; 4];
         self.checkpoint();
         let m = &mut self.scene.models[mi];
@@ -117,6 +122,7 @@ impl App {
         for (t, f) in &keys {
             let removed = match t {
                 TrackId::Camera | TrackId::Light => self.scene.camera_motion.delete_key(t, *f),
+                TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_key_op(t, *f, None, false),
                 _ => self.scene.selected.map(|mi| self.scene.models[mi].motion.delete_key(t, *f)).unwrap_or(false),
             };
             n += removed as usize;
@@ -137,6 +143,8 @@ impl App {
                     TrackId::Morph(n) => m.motion.morphs.get(n).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Morph),
                     TrackId::Camera => self.scene.camera_motion.camera.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Camera),
                     TrackId::Light => self.scene.camera_motion.light.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Light),
+                    // attach and prop keys move with the timeline but aren't copied
+                    TrackId::Attach(..) | TrackId::Prop(_) => None,
                 };
                 if let Some(it) = item {
                     clip.push((t.clone(), rel, it));
@@ -895,7 +903,36 @@ impl App {
             return;
         }
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+        let before = {
+            let m = &self.scene.models[mi];
+            (m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.visible)
+        };
+        let mut key_it = false;
+        let mut del_key = false;
         theme::card(ui, |ui| {
+            // keys: placement, opacity and visibility (like the camera's)
+            {
+                let m = &self.scene.models[mi];
+                let frame = self.scene.frame.round().max(0.0) as u32;
+                let here = m.prop_keys.iter().any(|k| k.frame == frame);
+                ui.horizontal(|ui| {
+                    let r = ui.add(egui::Button::new(RichText::new("◆ Key prop").color(egui::Color32::BLACK)).fill(theme::KEY)).on_hover_text("Key the prop's position, rotation, scale, opacity and visibility at the playhead · Enter");
+                    key_it = r.clicked();
+                    if here && crate::ui::icons::icon_button(ui, crate::ui::icons::TRASH, "Delete the prop key at this frame", false).clicked() {
+                        del_key = true;
+                    }
+                    let state = if m.prop_edited {
+                        ("changed · press Enter to key".to_string(), theme::KEY)
+                    } else if here {
+                        (format!("keyed at {frame}"), theme::TEXT_DIM)
+                    } else if m.prop_keys.is_empty() {
+                        ("no prop keys yet".to_string(), theme::TEXT_DIM)
+                    } else {
+                        (format!("{} keys", m.prop_keys.len()), theme::TEXT_DIM)
+                    };
+                    ui.label(RichText::new(state.0).size(11.0).color(state.1));
+                });
+            }
             self.attach_row(ui, mi);
             let m = &mut self.scene.models[mi];
             let mid = m.id;
@@ -919,8 +956,41 @@ impl App {
                 ui.add(egui::Slider::new(&mut m.acc_opacity, 0.0..=1.0));
                 vlabel!(ui, fixes, "Opacity", 0.0, m.acc_opacity, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_opacity));
             });
+            ui.checkbox(&mut m.visible, "Visible").on_hover_text("Shown or hidden (keyed with the prop)");
         });
+        {
+            // a hand edit of a keyed prop holds until it's keyed or the playhead moves
+            let m = &mut self.scene.models[mi];
+            if (m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.visible) != before && !m.prop_keys.is_empty() {
+                m.prop_edited = true;
+            }
+        }
         self.apply_value_fixes(fixes);
+        if key_it {
+            self.key_prop(mi);
+        }
+        if del_key {
+            self.checkpoint();
+            let f = self.scene.frame.round().max(0.0) as u32;
+            let id = self.scene.models[mi].id;
+            self.scene.obj_key_op(&TrackId::Prop(id), f, None, false);
+            self.set_status(format!("Deleted the prop key at frame {f}"));
+        }
+    }
+
+    /// Key a prop's placement, opacity and visibility at the playhead (Enter / "Key prop").
+    pub fn key_prop(&mut self, mi: usize) {
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        self.checkpoint();
+        let m = &mut self.scene.models[mi];
+        let k = crate::attach::PropKey { frame, pos: m.acc_pos, rot: m.acc_rot, scale: m.acc_scale, opacity: m.acc_opacity, visible: m.visible };
+        match m.prop_keys.binary_search_by_key(&frame, |k| k.frame) {
+            Ok(i) => m.prop_keys[i] = k,
+            Err(i) => m.prop_keys.insert(i, k),
+        }
+        m.prop_edited = false;
+        let name = m.name().to_string();
+        self.set_status(format!("Prop key for {name} at frame {frame}"));
     }
 
     pub fn key_camera(&mut self) {

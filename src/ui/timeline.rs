@@ -181,6 +181,7 @@ impl App {
     fn track_frames(&self, t: &TrackId) -> Vec<u32> {
         match t {
             TrackId::Camera | TrackId::Light => self.scene.camera_motion.track_frames(t),
+            TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_track_frames(t),
             _ => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).map(|m| m.motion.track_frames(t)).unwrap_or_default(),
         }
     }
@@ -189,6 +190,7 @@ impl App {
     fn track_frames_in(&self, t: &TrackId, from: u32, to: u32) -> Vec<u32> {
         match t {
             TrackId::Camera | TrackId::Light => self.scene.camera_motion.track_frames_in(t, from, to),
+            TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_track_frames(t).into_iter().filter(|f| *f >= from && *f <= to).collect(),
             _ => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).map(|m| m.motion.track_frames_in(t, from, to)).unwrap_or_default(),
         }
     }
@@ -313,8 +315,47 @@ impl App {
                     }
                 }
             }
+            // its attach keys, under it
+            self.attach_rows(&mut rows, mi);
+        }
+        // a selected prop: its placement keys and attach keys
+        if let Some(pi) = self.scene.selected.filter(|&i| i < self.scene.models.len() && self.scene.models[i].is_accessory() && !self.sel_camera && !self.sel_audio) {
+            let m = &self.scene.models[pi];
+            let key = format!("p:{}", m.name());
+            if !hidden(&key) {
+                let gid = format!("prop/{}", m.id);
+                let mut tracks = vec![TrackId::Prop(m.id)];
+                tracks.extend(m.attach_tracks.iter().map(|t| TrackId::Attach(m.id, t.bone)));
+                rows.push(Row::Group { id: gid.clone(), key, label: m.name().to_string(), tracks, model: None });
+                if !self.tl.collapsed.contains(&gid) {
+                    rows.push(Row::Track { id: TrackId::Prop(m.id), label: "Placement · opacity · visible".into() });
+                    for t in &m.attach_tracks {
+                        rows.push(Row::Track { id: TrackId::Attach(m.id, t.bone), label: "Attach".into() });
+                    }
+                }
+            }
         }
         rows
+    }
+
+    /// The "Attach" rows of model `mi` (one per attach track: the whole model, or a bone).
+    fn attach_rows(&self, rows: &mut Vec<Row>, mi: usize) {
+        let m = &self.scene.models[mi];
+        if m.attach_tracks.is_empty() {
+            return;
+        }
+        let gid = format!("{}/attach", m.id);
+        let tracks: Vec<TrackId> = m.attach_tracks.iter().map(|t| TrackId::Attach(m.id, t.bone)).collect();
+        rows.push(Row::Group { id: gid.clone(), key: format!("m:{}/Attach", m.name()), label: "Attach".into(), tracks, model: None });
+        if !self.tl.collapsed.contains(&gid) {
+            for t in &m.attach_tracks {
+                let label = match t.bone {
+                    None => "Attach · whole model".to_string(),
+                    Some(b) => format!("Attach · {}", crate::ui::bonepick::bone_label(&m.data, b)),
+                };
+                rows.push(Row::Track { id: TrackId::Attach(m.id, t.bone), label });
+            }
+        }
     }
 
     /// Key frames of a model that isn't selected (every layer, every track), in [from, to].
@@ -720,12 +761,15 @@ impl App {
                             TrackId::Bone(n) => self.scene.selected.and_then(|mi| self.scene.models[mi].data.bone_index(n).map(|b| self.is_bone_selected(mi, b))).unwrap_or(false),
                             TrackId::Camera | TrackId::Light => self.sel_camera,
                             TrackId::Morph(n) => self.sel_morph.and_then(|mo| self.scene.selected.map(|mi| self.scene.models[mi].data.morphs.get(mo).map(|m| &m.name == n).unwrap_or(false))).unwrap_or(false),
+                            TrackId::Attach(..) | TrackId::Prop(_) => false,
                         };
                         let kind = match id {
                             TrackId::Camera => crate::ui::icons::CAMERA,
                             TrackId::Light => crate::ui::icons::LIGHT,
                             TrackId::Bone(_) => crate::ui::icons::BONE,
                             TrackId::Morph(_) => crate::ui::icons::MORPH,
+                            TrackId::Attach(..) => crate::ui::icons::FOLLOW,
+                            TrackId::Prop(_) => crate::ui::icons::STAGE,
                         };
                         (label.clone(), vec![id.clone()], sel, kind, 14.0)
                     }
@@ -800,6 +844,27 @@ impl App {
                     let c = pos2(x + shift, rect.center().y);
                     let col = if is_sel { theme::ACCENT } else if is_group { theme::KEY.linear_multiply(0.6) } else { theme::KEY };
                     pk.add(egui::Shape::convex_polygon(diamond(c), col, Stroke::new(1.0, Color32::from_black_alpha(160))));
+                    // an attach key names what it follows from here (when there's room)
+                    if let (false, [TrackId::Attach(id, b)]) = (is_group, tracks.as_slice()) {
+                        let next = frames.iter().find(|&&g| g > f).map(|&g| fx(g as f32)).unwrap_or(f32::MAX);
+                        if next - x > 44.0 {
+                            let to = self.scene.model_by_id(*id).and_then(|i| self.scene.models[i].attach_tracks.iter().find(|t| t.bone == *b)).and_then(|t| t.keys.iter().find(|k| k.frame == f)).map(|k| k.to);
+                            if let Some(to) = to {
+                                let name = match to.and_then(|(pid, bi)| self.scene.model_by_id(pid).map(|i| (i, bi))) {
+                                    Some((i, bi)) => format!("{} · {}", self.scene.models[i].name(), crate::physparts::friendly_bone(&self.scene.models[i].data.bones.get(bi).map(|b| b.name.clone()).unwrap_or_default())),
+                                    None => "Ground".into(),
+                                };
+                                let room = (next - x - 14.0).min(rect.right() - c.x - 10.0);
+                                let font = egui::FontId::proportional(10.5);
+                                let mut shown = name.clone();
+                                while pk.layout_no_wrap(shown.clone(), font.clone(), Color32::WHITE).size().x > room && shown.chars().count() > 3 {
+                                    let n = shown.trim_end_matches('…').chars().count();
+                                    shown = format!("{}…", name.chars().take(n - 1).collect::<String>());
+                                }
+                                pk.text(c + vec2(s + 4.0, 0.0), egui::Align2::LEFT_CENTER, shown, font, Color32::from_gray(210));
+                            }
+                        }
+                    }
                 }
                 // the other layers' keys, small and dim (Layers panel → show other layers)
                 if self.tl.show_other_layers {
@@ -1179,6 +1244,9 @@ impl App {
                             } else {
                                 self.scene.camera_motion.move_key(&t, f, to)
                             }
+                        }
+                        TrackId::Attach(..) | TrackId::Prop(_) => {
+                            self.scene.obj_key_op(&t, f, Some(to), dup_drag);
                         }
                         _ => {
                             if let Some(mi) = self.scene.selected {

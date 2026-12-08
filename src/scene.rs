@@ -1067,6 +1067,50 @@ impl Scene {
         Ok(key_frame)
     }
 
+    /// Key frames of an object track (attach or prop keys).
+    pub fn obj_track_frames(&self, t: &TrackId) -> Vec<u32> {
+        match t {
+            TrackId::Attach(id, b) => self.model_by_id(*id).and_then(|i| self.models[i].attach_tracks.iter().find(|x| x.bone == *b)).map(|x| x.frames()).unwrap_or_default(),
+            TrackId::Prop(id) => self.model_by_id(*id).map(|i| self.models[i].prop_keys.iter().map(|k| k.frame).collect()).unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Delete / move / copy a key of an object track. Returns true when a key was there.
+    pub fn obj_key_op(&mut self, t: &TrackId, from: u32, to: Option<u32>, keep: bool) -> bool {
+        fn op<K: Clone>(v: &mut Vec<K>, frame: impl Fn(&K) -> u32, set: impl Fn(&mut K, u32), from: u32, to: Option<u32>, keep: bool) -> bool {
+            let Some(i) = v.iter().position(|k| frame(k) == from) else { return false };
+            let Some(to) = to else {
+                v.remove(i);
+                return true;
+            };
+            if to == from {
+                return true;
+            }
+            let mut k = if keep { v[i].clone() } else { v.remove(i) };
+            set(&mut k, to);
+            v.retain(|x| frame(x) != to);
+            let p = v.partition_point(|x| frame(x) < to);
+            v.insert(p, k);
+            true
+        }
+        match t {
+            TrackId::Attach(id, b) => {
+                let Some(i) = self.model_by_id(*id) else { return false };
+                let m = &mut self.models[i];
+                let Some(tr) = m.attach_tracks.iter_mut().find(|x| x.bone == *b) else { return false };
+                let r = op(&mut tr.keys, |k| k.frame, |k, f| k.frame = f, from, to, keep);
+                m.attach_tracks.retain(|x| !x.keys.is_empty());
+                r
+            }
+            TrackId::Prop(id) => {
+                let Some(i) = self.model_by_id(*id) else { return false };
+                op(&mut self.models[i].prop_keys, |k| k.frame, |k, f| k.frame = f, from, to, keep)
+            }
+            _ => false,
+        }
+    }
+
     /// Model indices in the order they're drawn (see `draw_order`).
     pub fn draw_sequence(&self) -> Vec<usize> {
         let mut seq: Vec<usize> = Vec::with_capacity(self.models.len());
@@ -1371,6 +1415,12 @@ impl Scene {
         let fps = self.fps.max(1.0);
         self.refresh_modifiers();
         let still = (frame - self.last_eval_frame).abs() < 1e-4 && !self.playing;
+        if !still {
+            // the playhead moved: hand edits of keyed props give way to their keys
+            for m in &mut self.models {
+                m.prop_edited = false;
+            }
+        }
         // Each object after what it follows now (models before the props on them, a model
         // before one holding its hand); props after models as before.
         let ids: Vec<u64> = self.models.iter().map(|m| m.id).collect();

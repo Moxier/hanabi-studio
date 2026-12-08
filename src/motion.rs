@@ -241,6 +241,8 @@ impl Motion {
             TrackId::Morph(n) => self.morphs.get(n).map(|v| slice(v, |k| k.frame, from, to)).unwrap_or_default(),
             TrackId::Camera => slice(&self.camera, |k| k.frame, from, to),
             TrackId::Light => slice(&self.light, |k| k.frame, from, to),
+            // object keys live on the object (see Scene::obj_track_frames)
+            TrackId::Attach(..) | TrackId::Prop(_) => Vec::new(),
         }
     }
 
@@ -403,6 +405,7 @@ impl Motion {
                 self.light.retain(|k| k.frame != frame);
                 return l != self.light.len();
             }
+            TrackId::Attach(..) | TrackId::Prop(_) => {}
         }
         false
     }
@@ -434,6 +437,7 @@ impl Motion {
                 k.frame = to;
                 self.set_light_key(k);
             }
+            TrackId::Attach(..) | TrackId::Prop(_) => return false,
         }
         true
     }
@@ -484,6 +488,7 @@ impl Motion {
                     self.light.insert(p, k);
                 }
             }
+            TrackId::Attach(..) | TrackId::Prop(_) => {}
         }
     }
 
@@ -493,6 +498,7 @@ impl Motion {
             TrackId::Morph(n) => self.morphs.get(n).map(|v| v.iter().map(|k| k.frame).collect()).unwrap_or_default(),
             TrackId::Camera => self.camera.iter().map(|k| k.frame).collect(),
             TrackId::Light => self.light.iter().map(|k| k.frame).collect(),
+            TrackId::Attach(..) | TrackId::Prop(_) => Vec::new(),
         }
     }
 
@@ -619,6 +625,10 @@ pub enum TrackId {
     Morph(String),
     Camera,
     Light,
+    /// An object's attach keys: (object id, its bone; None = the whole object).
+    Attach(u64, Option<usize>),
+    /// A prop's placement / opacity / visible keys (object id).
+    Prop(u64),
 }
 
 pub fn euler_deg(q: Quat) -> Vec3 {

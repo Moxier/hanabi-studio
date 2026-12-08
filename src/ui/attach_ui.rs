@@ -107,7 +107,7 @@ impl App {
         let nkeys = track.as_ref().map_or(0, |t| t.keys.len());
         let mut act = 0u8;
         ui.horizontal(|ui| {
-            if icons::icon_text_button(ui, icons::KEY_ADD, "Key attach", "Key what it follows now at the playhead (changing parent later starts from here, without a jump)").clicked() {
+            if (nkeys > 0 || cur.is_some()) && icons::icon_text_button(ui, icons::KEY_ADD, "Key attach", "Key what it follows now at the playhead (changing parent later starts from here, without a jump)").clicked() {
                 act = 1;
             }
             let snapped = track.as_ref().and_then(|t| t.at(frame)).is_some_and(|k| k.offset == Mat4::IDENTITY);

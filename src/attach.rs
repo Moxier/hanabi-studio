@@ -208,4 +208,31 @@ mod tests {
         assert_eq!(eval_prop(&keys, -3.0).unwrap().pos.x, 0.0, "before the first key: the first");
         assert!(eval_prop(&[], 4.0).is_none());
     }
+
+    #[test]
+    fn a_prop_with_three_keys_moves_fades_and_hides_on_cue_in_the_scene() {
+        // If this fails, a keyed prop doesn't follow its keys when the scene plays, or a hand
+        // edit of it is lost before it can be keyed.
+        let mut scene = crate::scene::Scene::new();
+        scene.models.clear();
+        scene.stage.physics = false;
+        let p = scene.add_model(crate::model::ModelData { name: "Mic".into(), is_accessory: true, ..Default::default() });
+        let k = |f, x: f32, o: f32, v| PropKey { frame: f, pos: Vec3::new(x, 0.0, 0.0), rot: Vec3::ZERO, scale: 10.0, opacity: o, visible: v };
+        scene.models[p].prop_keys = vec![k(0, 0.0, 1.0, true), k(30, 30.0, 0.2, true), k(60, 30.0, 0.2, false)];
+        let at = |s: &mut crate::scene::Scene, f: f32| {
+            s.frame = f;
+            s.evaluate();
+            let m = &s.models[p];
+            (m.world.w_axis.x, m.acc_opacity, m.visible)
+        };
+        let (x, o, v) = at(&mut scene, 15.0);
+        assert!((x - 15.0).abs() < 1e-4 && (o - 0.6).abs() < 1e-4 && v, "moves and fades");
+        assert!(at(&mut scene, 59.0).2, "still shown just before the hide key");
+        assert!(!at(&mut scene, 60.0).2, "hidden on cue");
+        // a hand edit holds on the same frame, then the keys win again
+        scene.models[p].acc_pos.x = 99.0;
+        scene.models[p].prop_edited = true;
+        assert_eq!(at(&mut scene, 60.0).0, 99.0);
+        assert_eq!(at(&mut scene, 10.0).0, 10.0);
+    }
 }

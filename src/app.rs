@@ -1371,6 +1371,7 @@ impl App {
             TrackId::Light => self.scene.camera_motion.light.iter().any(|c| c.frame == k.1),
             TrackId::Bone(n) => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).and_then(|m| m.motion.bones.get(n)).is_some_and(|v| v.binary_search_by_key(&k.1, |x| x.frame).is_ok()),
             TrackId::Morph(n) => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).and_then(|m| m.motion.morphs.get(n)).is_some_and(|v| v.iter().any(|x| x.frame == k.1)),
+            TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_track_frames(&k.0).contains(&k.1),
         }
     }
 

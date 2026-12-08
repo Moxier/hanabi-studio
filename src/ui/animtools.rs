@@ -568,6 +568,16 @@ impl App {
                 }
                 TrackId::Camera => remap(&mut self.scene.camera_motion.camera, |k| k.frame, |k, x| k.frame = x, &f),
                 TrackId::Light => remap(&mut self.scene.camera_motion.light, |k| k.frame, |k, x| k.frame = x, &f),
+                TrackId::Attach(id, b) => {
+                    if let Some(tr) = self.scene.model_by_id(*id).and_then(|i| self.scene.models[i].attach_tracks.iter_mut().find(|t| t.bone == *b)) {
+                        remap(&mut tr.keys, |k| k.frame, |k, x| k.frame = x, &f);
+                    }
+                }
+                TrackId::Prop(id) => {
+                    if let Some(i) = self.scene.model_by_id(*id) {
+                        remap(&mut self.scene.models[i].prop_keys, |k| k.frame, |k, x| k.frame = x, &f);
+                    }
+                }
             }
         }
         let mut seen = std::collections::HashSet::new();
