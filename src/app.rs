@@ -547,6 +547,11 @@ pub struct App {
     pub new_model_reset: bool,
     pub frame_mode: FrameMode,
     pub view_proj: Option<glam::Mat4>,
+    /// Half the render area's size in the viewport's clip space ((1, 1) unless the render area
+    /// is shown inside a wider view).
+    pub view_area: glam::Vec2,
+    /// The background picture / video files, read and kept between frames.
+    pub backdrop_rt: crate::backdrop::Runtime,
     /// Effects workspace: simple stack (true) or node graph (false).
     pub fx_simple: bool,
     pub fx_tab: FxTab,
@@ -837,6 +842,8 @@ impl App {
             new_model_reset: false,
             frame_mode: FrameMode::Guide,
             view_proj: None,
+            view_area: glam::Vec2::ONE,
+            backdrop_rt: Default::default(),
             fx_simple: true,
             pg: Default::default(),
             fx_tab: FxTab::Lights,
@@ -1864,6 +1871,7 @@ impl App {
             ghosts.push(crate::render::Ghost { model_id: g.model_id, skin: g.skin.clone(), color: g.color });
         }
         let gl = frame.gl()?.clone();
+        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, false);
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
             scene: &self.scene,
@@ -1879,6 +1887,8 @@ impl App {
             proj: self.view_proj,
             pick_tint: self.mesh_tint.as_ref().map(|t| (t.0, t.2.as_slice())),
             ghosts: if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts },
+            backdrop,
+            frame_area: self.view_area,
         };
         let tex = r.render(&gl, &fp);
         for m in &mut self.scene.models {
@@ -1901,6 +1911,7 @@ impl App {
 
     /// Render the current frame offline (separate buffers) and return RGBA pixels.
     pub fn render_offline(&mut self, gl: &Arc<glow::Context>, w: u32, h: u32, dt: f32, msaa: bool) -> Option<(u32, u32, Vec<u8>)> {
+        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, true);
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
             scene: &self.scene,
@@ -1916,6 +1927,8 @@ impl App {
             proj: None,
             ghosts: &[],
             pick_tint: None,
+            backdrop,
+            frame_area: glam::Vec2::ONE,
         };
         r.render(gl, &fp);
         for m in &mut self.scene.models {

@@ -101,10 +101,12 @@ impl App {
         let in_render_ws = self.ws == crate::app::Workspace::Render;
         let mode = if in_render_ws { crate::app::FrameMode::Only } else { self.frame_mode };
         let rect = if mode == crate::app::FrameMode::Only { frame_rect } else { full_rect };
+        self.view_area = glam::Vec2::ONE;
         self.view_proj = if mode == crate::app::FrameMode::Guide {
             // The output camera maps the frame rect to the full picture; scale it into the viewport.
             let fx = frame_rect.width() / full_rect.width().max(1.0);
             let fy = frame_rect.height() / full_rect.height().max(1.0);
+            self.view_area = glam::Vec2::new(fx, fy);
             Some(Mat4::from_scale(Vec3::new(fx, fy, 1.0)) * self.scene.camera.proj(out_aspect))
         } else {
             None

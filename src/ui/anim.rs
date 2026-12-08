@@ -1137,18 +1137,86 @@ impl App {
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
+            self.backdrop_rows(ui, &mut fixes);
             let st = &mut self.scene.stage;
             let sdef = crate::scene::StageSettings::default();
-            ui.horizontal(|ui| {
-                vlabel!(ui, fixes, "Background", theme::LABEL_COL, st.background, sdef.background, [] |a| Some(&mut a.scene.stage.background));
-                ui.color_edit_button_rgb(&mut st.background);
-            });
             ui.horizontal(|ui| {
                 ui.add(egui::Slider::new(&mut st.shadow_distance, 10.0..=300.0));
                 vlabel!(ui, fixes, "Shadow range", 0.0, st.shadow_distance, sdef.shadow_distance, [] |a| Some(&mut a.scene.stage.shadow_distance));
             });
         });
         self.apply_value_fixes(fixes);
+    }
+
+    /// Stage → Background: Colour / Picture / Video, and the chosen one's settings.
+    fn backdrop_rows(&mut self, ui: &mut egui::Ui, fixes: &mut Vec<crate::app::ValueFix>) {
+        use crate::backdrop::BgKind;
+        let d = crate::backdrop::Backdrop::default();
+        let sdef = crate::scene::StageSettings::default();
+        let kinds = BACKDROP_KINDS;
+        let mut pick: Option<std::path::PathBuf> = None;
+        {
+            let b = &mut self.scene.stage.backdrop;
+            ui.horizontal(|ui| {
+                if theme::reset_name(ui, "Background", theme::LABEL_COL, b.kind != d.kind, "Colour") {
+                    b.kind = d.kind;
+                }
+                let items: Vec<(&str, &str, bool)> = kinds
+                    .iter()
+                    .map(|k| {
+                        let tip = match k {
+                            BgKind::Colour => "A plain colour behind the stage",
+                            BgKind::Picture => "A picture (PNG / JPG) behind the stage",
+                            BgKind::Video => "A video behind the stage (or over it, as a reference)",
+                        };
+                        (k.name(), tip, b.kind == *k)
+                    })
+                    .collect();
+                if let Some(i) = theme::chips(ui, &items) {
+                    b.kind = kinds[i];
+                }
+            });
+        }
+        let st = &mut self.scene.stage;
+        ui.horizontal(|ui| {
+            vlabel!(ui, fixes, "Colour", theme::LABEL_COL, st.background, sdef.background, [] |a| Some(&mut a.scene.stage.background));
+            ui.color_edit_button_rgb(&mut st.background).on_hover_text(if st.backdrop.kind == BgKind::Colour { "Background colour" } else { "Shows where the picture doesn't reach (Fit)" });
+        });
+        let b = &mut self.scene.stage.backdrop;
+        if b.kind == BgKind::Picture {
+            let err = b.picture.as_ref().and_then(|p| self.backdrop_rt.picture(p).err());
+            ui.horizontal(|ui| {
+                if theme::reset_name(ui, "Picture", theme::LABEL_COL, b.picture.is_some(), "none") {
+                    b.picture = None;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Choose…").on_hover_text("A PNG or JPG picture").clicked() {
+                        pick = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"]).pick_file();
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        match &b.picture {
+                            Some(p) => {
+                                let name = crate::findfile::display_name(p.file_name().unwrap_or_default());
+                                let col = if err.is_some() { Color32::from_rgb(255, 130, 120) } else { Color32::WHITE };
+                                ui.add(egui::Label::new(RichText::new(name).color(col)).truncate()).on_hover_text(err.clone().unwrap_or_else(|| p.display().to_string()));
+                            }
+                            None => {
+                                ui.label(RichText::new("none").color(theme::TEXT_DIM));
+                            }
+                        }
+                    });
+                });
+            });
+            if let Some(e) = &err {
+                ui.label(RichText::new(if b.picture.as_ref().is_some_and(|p| !p.exists()) { "File not found · choose it again".to_string() } else { e.clone() }).size(11.0).color(Color32::from_rgb(255, 130, 120)));
+            }
+            fit_row(ui, &mut b.picture_fit, d.picture_fit);
+            ui.checkbox(&mut b.picture_in_render, "Show in render").on_hover_text("Off: the picture is only a guide in the view; renders show the colour");
+        }
+        if let Some(p) = pick {
+            self.backdrop_rt.forget();
+            self.scene.stage.backdrop.picture = Some(p);
+        }
     }
 
     /// Bezier interpolation editor for the key at the playhead (or the curve for new keys).
@@ -1596,4 +1664,21 @@ pub fn on_timeline_panel_line(full: bool, p: egui::Pos2, timeline: Rect, panel: 
     } else {
         p.x >= panel.left() && p.x <= panel.right() && (p.y - timeline.top()).abs() <= NEAR
     }
+}
+
+/// The background kinds offered in Stage → Background.
+const BACKDROP_KINDS: [crate::backdrop::BgKind; 2] = [crate::backdrop::BgKind::Colour, crate::backdrop::BgKind::Picture];
+
+/// "Fit: Fill / Fit / Stretch" for a background picture or video.
+fn fit_row(ui: &mut egui::Ui, fit: &mut crate::backdrop::BgFit, default: crate::backdrop::BgFit) {
+    use crate::backdrop::BgFit;
+    ui.horizontal(|ui| {
+        if theme::reset_name(ui, "Fit", theme::LABEL_COL, *fit != default, default.name()) {
+            *fit = default;
+        }
+        let items: Vec<(&str, &str, bool)> = BgFit::ALL.iter().map(|f| (f.name(), f.tip(), *fit == *f)).collect();
+        if let Some(i) = theme::chips(ui, &items) {
+            *fit = BgFit::ALL[i];
+        }
+    });
 }

@@ -290,6 +290,14 @@ pub struct Project {
     /// Where the song is from the project's folder (with "/"); see `ProjModel::rel_path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_rel: Option<String>,
+    /// The background picture / video (missing: older projects, which keep the colour).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<crate::backdrop::Backdrop>,
+    /// Where the background picture and video are from the project's folder (like `audio_rel`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_picture_rel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_video_rel: Option<String>,
 }
 
 /// The render save location as stored in a project: relative (with "/") when it's inside
@@ -456,6 +464,9 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         camera_follows_motion: Some(scene.camera_follows_motion),
         camera_modifiers: scene.camera_motion.modifiers.clone(),
         audio_rel,
+        backdrop: (scene.stage.backdrop != crate::backdrop::Backdrop::default()).then(|| scene.stage.backdrop.clone()),
+        backdrop_picture_rel: scene.stage.backdrop.picture.as_deref().and_then(|f| relative_path(project_dir?, f)),
+        backdrop_video_rel: scene.stage.backdrop.video.as_deref().and_then(|f| relative_path(project_dir?, f)),
     };
     if scene.missing_models.is_empty() {
         // nothing missing: written exactly as before
@@ -493,6 +504,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         audio: Option<(&'a std::path::Path, i32, f32, bool)>,
         render: &'a crate::export::RenderSettings,
         picture: Picture,
+        backdrop: &'a crate::backdrop::Backdrop,
         physics: (bool, u32, bool),
         fps: f32,
         range: (u32, u32),
@@ -518,6 +530,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         audio: scene.audio.as_ref().map(|a| (a.path.as_path(), a.offset_frames, a.volume, a.muted)),
         render,
         picture: Picture::of(&scene.stage),
+        backdrop: &scene.stage.backdrop,
         physics: (scene.stage.physics, scene.stage.physics_substeps, scene.camera_follows_motion),
         fps: scene.fps,
         range: (scene.play_start, scene.play_end),
@@ -693,6 +706,19 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     }
     if let Some(v) = p.camera_follows_motion {
         scene.camera_follows_motion = v;
+    }
+    // the background picture / video: found again like the song (a file not found keeps its
+    // saved path, so saving again doesn't lose it)
+    scene.stage.backdrop = p.backdrop.clone().unwrap_or_default();
+    scene.stage.backdrop.sanitize();
+    {
+        let b = &mut scene.stage.backdrop;
+        if let Some(f) = b.picture.as_ref().and_then(|f| locate_file(f, p.backdrop_picture_rel.as_deref(), dir)) {
+            b.picture = Some(f);
+        }
+        if let Some(f) = b.video.as_ref().and_then(|f| locate_file(f, p.backdrop_video_rel.as_deref(), dir)) {
+            b.video = Some(f);
+        }
     }
     scene.markers.sort_by_key(|m| m.frame);
     scene.bpm = if p.bpm.is_finite() { p.bpm.clamp(0.0, 400.0) } else { 0.0 };
@@ -1332,6 +1358,46 @@ mod tests {
         let a = scene.audio.as_ref().expect("the song was found");
         assert_eq!((a.offset_frames, a.volume, a.muted), (12, 0.7, true));
         let _ = std::fs::remove_dir_all(&moved);
+    }
+
+    // If this fails, a background picture or video isn't saved with the project, isn't found
+    // again when the project folder moves, or older projects don't open with the plain colour.
+    #[test]
+    fn background_picture_moves_with_the_project_and_old_projects_keep_the_colour() {
+        let dir = media_folder("backdrop");
+        let (mut scene, _, problems) = open_file(&media_project(&dir));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(scene.stage.backdrop, crate::backdrop::Backdrop::default(), "an old project opens with the colour background");
+        std::fs::create_dir_all(dir.join("bg")).unwrap();
+        std::fs::write(dir.join("bg/sky.png"), b"png").unwrap();
+        std::fs::write(dir.join("bg/ref.mp4"), b"mp4").unwrap();
+        let b = &mut scene.stage.backdrop;
+        b.kind = crate::backdrop::BgKind::Video;
+        b.picture = Some(dir.join("bg/sky.png"));
+        b.picture_fit = crate::backdrop::BgFit::Stretch;
+        b.video = Some(dir.join("bg/ref.mp4"));
+        b.video_offset = 15;
+        b.video_overlay = true;
+        let text = save_to(&scene, &dir.join("dance.hproj"));
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["backdrop_picture_rel"], "bg/sky.png");
+        assert_eq!(v["backdrop_video_rel"], "bg/ref.mp4");
+        std::fs::write(dir.join("dance.hproj"), &text).unwrap();
+        let moved = dir.with_file_name(format!("{}-new-place", dir.file_name().unwrap().to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&moved);
+        std::fs::rename(&dir, &moved).unwrap();
+        let (scene, _, _) = open_file(&moved.join("dance.hproj"));
+        let b = &scene.stage.backdrop;
+        assert_eq!(b.kind, crate::backdrop::BgKind::Video);
+        assert_eq!(b.picture.as_deref(), Some(moved.join("bg/sky.png").as_path()));
+        assert_eq!(b.video.as_deref(), Some(moved.join("bg/ref.mp4").as_path()));
+        assert_eq!((b.picture_fit, b.video_offset, b.video_overlay), (crate::backdrop::BgFit::Stretch, 15, true));
+        // an untouched background isn't written at all (older versions read the file as before)
+        let (plain, _, _) = open_file(&media_project(&media_folder("backdrop-plain")));
+        let text = save_to(&plain, &std::env::temp_dir().join("hanabi-backdrop-plain.hproj"));
+        assert!(serde_json::from_str::<serde_json::Value>(&text).unwrap().get("backdrop").is_none());
+        let _ = std::fs::remove_dir_all(&moved);
+        let _ = std::fs::remove_dir_all(media_folder("backdrop-plain"));
     }
 
     // If this fails, projects saved before relative paths existed stop opening, or don't

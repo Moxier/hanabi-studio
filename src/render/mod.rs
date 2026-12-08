@@ -98,6 +98,24 @@ pub struct FrameParams<'a> {
     pub ghosts: &'a [Ghost],
     /// On-mesh picking: tint this model's surface driven by the masked bones (viewport only).
     pub pick_tint: Option<(u64, &'a [u32])>,
+    /// The background picture or video frame (None: the background colour only).
+    pub backdrop: Option<BackdropFrame>,
+    /// Half the size of the render area in clip space: (1, 1), or smaller in the viewport while
+    /// it shows the render area inside a wider view (so the background sits where the render
+    /// will have it).
+    pub frame_area: Vec2,
+}
+
+/// A background picture or video frame to draw (see backdrop.rs).
+#[derive(Clone)]
+pub struct BackdropFrame {
+    /// What the pixels are (the file and the video frame), to upload them only when they change.
+    pub key: (PathBuf, i64),
+    pub image: std::sync::Arc<crate::backdrop::Image>,
+    pub fit: crate::backdrop::BgFit,
+    pub opacity: f32,
+    /// Over the finished picture (a reference to match poses against) instead of behind it.
+    pub overlay: bool,
 }
 
 /// A see-through copy of a model in another pose (onion skin).
@@ -113,6 +131,9 @@ pub struct Renderer {
     floor: Program,
     water: Program,
     sky: Program,
+    backdrop: Program,
+    /// The background picture on the GPU: what it shows (file, frame), its size and the texture.
+    bg_tex: Option<((PathBuf, i64), (u32, u32), glow::Texture)>,
     particle: Program,
     beam: Program,
     copy: Program,
@@ -238,6 +259,7 @@ impl Renderer {
         let floor = compile(gl, "floor", FLOOR_VS, FLOOR_FS)?;
         let water = compile(gl, "water", FLOOR_VS, WATER_FS)?;
         let sky = compile(gl, "sky", FS_VS, SKY_FS)?;
+        let backdrop = compile(gl, "backdrop", FS_VS, BACKDROP_FS)?;
         let particle = compile(gl, "particle", PARTICLE_VS, PARTICLE_FS)?;
         let beam = compile(gl, "beam", BEAM_VS, BEAM_FS)?;
         let copy = compile(gl, "copy", FS_VS, COPY_FS)?;
@@ -316,6 +338,8 @@ impl Renderer {
                 floor,
                 water,
                 sky,
+                backdrop,
+                bg_tex: None,
                 particle,
                 beam,
                 copy,
@@ -710,6 +734,61 @@ impl Renderer {
             self.pool.push(Target::new(gl, w, h, glow::RGBA16F, false));
         }
         i
+    }
+
+    /// Draw a background picture into the bound target (blended at its opacity), placed in the
+    /// render area by its fit; outside the picture the target shows through.
+    fn draw_backdrop(&mut self, gl: &glow::Context, b: &BackdropFrame, w: i32, h: i32, area: Vec2) {
+        let img = &b.image;
+        if img.w == 0 || img.h == 0 || img.rgba.len() < (img.w * img.h * 4) as usize {
+            return;
+        }
+        let same = self.bg_tex.as_ref().map(|t| t.0 == b.key).unwrap_or(false);
+        if !same {
+            unsafe {
+                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+                match &self.bg_tex {
+                    // same size (the next video frame): replace the pixels in place
+                    Some((_, size, t)) if *size == (img.w, img.h) => {
+                        gl.bind_texture(glow::TEXTURE_2D, Some(*t));
+                        gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, img.w as i32, img.h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&img.rgba)));
+                    }
+                    _ => {
+                        if let Some((_, _, old)) = self.bg_tex.take() {
+                            gl.delete_texture(old);
+                        }
+                        let t = gl::texture_rgba8(gl, img.w, img.h, &img.rgba, false, false);
+                        gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+                        self.bg_tex = Some((b.key.clone(), (img.w, img.h), t));
+                    }
+                }
+                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+            }
+            if let Some(t) = self.bg_tex.as_mut() {
+                t.0 = b.key.clone();
+            }
+        }
+        let Some((_, _, tex)) = &self.bg_tex else { return };
+        let area = Vec2::new(area.x.clamp(0.01, 1.0), area.y.clamp(0.01, 1.0));
+        let frame_aspect = (w as f32 * area.x) / (h as f32 * area.y).max(1.0);
+        let s = crate::backdrop::uv_scale(b.fit, frame_aspect, img.w as f32 / img.h as f32);
+        let p = &self.backdrop;
+        p.use_(gl);
+        p.tex(gl, "u_tex", 0, Some(*tex));
+        p.v2(gl, "u_area", area);
+        p.v2(gl, "u_scale", Vec2::new(s[0], s[1]));
+        p.f(gl, "u_opacity", b.opacity.clamp(0.0, 1.0));
+        unsafe {
+            gl.disable(glow::DEPTH_TEST);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+        }
+        self.draw_fullscreen(gl);
+        unsafe {
+            gl.disable(glow::BLEND);
+        }
+        self.stats.draw_calls += 1;
     }
 
     fn draw_fullscreen(&self, gl: &glow::Context) {
@@ -1360,6 +1439,10 @@ impl Renderer {
         self.sky.v3(gl, "u_bottom", sky_bot);
         self.sky.f(gl, "u_stars", stars);
         self.draw_fullscreen(gl);
+        // the background picture / video, behind everything (graded with the scene)
+        if let Some(b) = fp.backdrop.as_ref().filter(|b| !b.overlay) {
+            self.draw_backdrop(gl, b, w, h, fp.frame_area);
+        }
         unsafe {
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
@@ -1378,6 +1461,7 @@ impl Renderer {
             f.f(gl, "u_size", 400.0);
             f.f(gl, "u_height", 0.0);
             f.i(gl, "u_grid", scene.stage.show_grid as i32);
+            f.i(gl, "u_catcher", fp.backdrop.as_ref().is_some_and(|b| !b.overlay) as i32);
             let floor_col = if sky.is_some() { sky_bot * 0.9 + Vec3::splat(0.03) } else { bg * 1.35 + Vec3::splat(0.02) };
             f.v3(gl, "u_color", floor_col);
             f.v3(gl, "u_eye", eye);
@@ -1758,6 +1842,12 @@ impl Renderer {
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_3D, None);
             gl.active_texture(glow::TEXTURE0);
+        }
+
+        // a reference video over the finished picture
+        if let Some(b) = fp.backdrop.as_ref().filter(|b| b.overlay) {
+            self.output.as_ref().unwrap().bind(gl);
+            self.draw_backdrop(gl, b, w, h, fp.frame_area);
         }
 
         // restore state for egui

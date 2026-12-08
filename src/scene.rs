@@ -809,6 +809,8 @@ impl Default for LightState {
 #[derive(Clone, Debug)]
 pub struct StageSettings {
     pub background: [f32; 3],
+    /// A picture or video behind the stage (Stage → Background).
+    pub backdrop: crate::backdrop::Backdrop,
     pub show_floor: bool,
     pub show_grid: bool,
     pub ground_shadow: bool,
@@ -830,6 +832,7 @@ impl Default for StageSettings {
     fn default() -> Self {
         Self {
             background: [0.075, 0.08, 0.1],
+            backdrop: Default::default(),
             show_floor: true,
             show_grid: true,
             ground_shadow: true,

@@ -238,6 +238,46 @@ impl App {
                 self.scene.light_edited = true;
                 Ok(json!("light updated"))
             }
+            "set_background" => {
+                use crate::backdrop::{BgFit, BgKind};
+                let ob = |k: &str| a.get(k).and_then(|v| v.as_bool());
+                let bd = &mut self.scene.stage.backdrop;
+                if let Some(k) = s("kind") {
+                    bd.kind = *BgKind::ALL.iter().find(|x| x.name().eq_ignore_ascii_case(&k)).ok_or("kind is colour, picture or video")?;
+                }
+                if let Some(c) = a.get("color").and_then(v3) {
+                    self.scene.stage.background = c.to_array();
+                }
+                let bd = &mut self.scene.stage.backdrop;
+                let fit = match s("fit") {
+                    Some(f) => Some(*BgFit::ALL.iter().find(|x| x.name().eq_ignore_ascii_case(&f)).ok_or("fit is fill, fit or stretch")?),
+                    None => None,
+                };
+                if let Some(p) = s("picture") {
+                    bd.picture = Some(std::path::PathBuf::from(p));
+                }
+                if let Some(p) = s("video") {
+                    bd.video = Some(std::path::PathBuf::from(p));
+                }
+                let video = bd.kind == BgKind::Video;
+                if let Some(f) = fit {
+                    if video { bd.video_fit = f } else { bd.picture_fit = f }
+                }
+                if let Some(v) = ob("show_in_render") {
+                    if video { bd.video_in_render = v } else { bd.picture_in_render = v }
+                }
+                if let Some(v) = n("start_frame") {
+                    bd.video_offset = v.round() as i32;
+                }
+                if let Some(v) = ob("overlay") {
+                    bd.video_overlay = v;
+                }
+                if let Some(v) = n("opacity") {
+                    if bd.video_overlay { bd.overlay_opacity = v } else { bd.video_opacity = v }
+                }
+                bd.sanitize();
+                Ok(json!(format!("{:?}", self.scene.stage.backdrop)))
+            }
             "list_effect_presets" => Ok(json!(presets().iter().map(|p| json!({"name": p.name, "about": p.about})).collect::<Vec<_>>())),
             "apply_effect_preset" => {
                 let nm = s("name").ok_or("name is required")?;

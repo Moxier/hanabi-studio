@@ -483,6 +483,8 @@ uniform float u_reflect_blur;
 uniform vec3 u_reflect_tint;
 uniform float u_shadow_dark;
 uniform float u_floor_rough;
+// 1: a background picture is behind: the floor shows only its grid lines and shadows
+uniform int u_catcher;
 uniform int u_nlights;
 uniform vec4 u_lpos[8];
 uniform vec4 u_ldir[8];
@@ -511,6 +513,9 @@ float grid(vec2 p, float s, float w) {
 void main() {
     float dist = length(v_wpos.xz - u_eye.xz);
     vec3 c = u_color;
+    // see-through floor: grid line colour and strength
+    vec3 line_c = vec3(0.8);
+    float line_a = 0.0;
     if (u_grid == 1) {
         float g1 = grid(v_wpos.xz, 5.0, 1.0);
         float g2 = grid(v_wpos.xz, 25.0, 1.4);
@@ -519,7 +524,10 @@ void main() {
         float az = 1.0 - min(abs(v_wpos.z) / fwidth(v_wpos.z) / 1.5, 1.0);
         c = mix(c, vec3(0.85, 0.3, 0.35), az * 0.6);
         c = mix(c, vec3(0.3, 0.45, 0.9), ax * 0.6);
+        line_c = mix(mix(line_c, vec3(0.85, 0.3, 0.35), az), vec3(0.3, 0.45, 0.9), ax);
+        line_a = clamp(g1 * 0.35 + g2 * 0.4 + az * 0.6 + ax * 0.6, 0.0, 1.0) * 0.6;
     }
+    float shade = 0.0;
     if (u_reflect_k > 0.0) {
         vec2 suv = v_clip.xy / v_clip.w * 0.5 + 0.5;
         vec4 r = vec4(0.0);
@@ -542,7 +550,17 @@ void main() {
                 for (int y = -2; y <= 2; y++)
                     s += (p.z - 0.0015 > texture(u_shadow, p.xy + vec2(x, y) * ts * 1.5).r) ? 0.0 : 1.0;
             c *= mix(1.0 - u_shadow_dark, 1.0, s / 25.0);
+            shade = u_shadow_dark * (1.0 - s / 25.0);
         }
+    }
+    if (u_catcher == 1) {
+        // only the grid lines and the shadows, over the background picture
+        vec3 col = mix(line_c, vec3(0.0), shade / max(line_a + shade, 1e-4));
+        float a = 1.0 - (1.0 - line_a) * (1.0 - shade);
+        float fade_c = 1.0 - smoothstep(120.0, 380.0, dist);
+        o = vec4(col, a * fade_c);
+        o_gbuf = vec4(0.0, 1.0, 0.0, u_floor_rough);
+        return;
     }
     for (int i = 0; i < 8; i++) {
         if (i >= u_nlights) break;
@@ -586,6 +604,24 @@ void main() {
         if (h > 0.997) c += vec3(1.0, 0.95, 0.9) * u_stars * (h - 0.997) * 400.0 * y;
     }
     o = vec4(c, 1.0);
+}
+"#;
+
+/// The background picture: placed in the render area (`u_area`, half size in clip space) and
+/// scaled by its fit (`u_scale`, see backdrop::uv_scale); nothing is drawn outside it.
+pub const BACKDROP_FS: &str = r#"
+in vec2 v_uv;
+uniform sampler2D u_tex;
+uniform vec2 u_area;
+uniform vec2 u_scale;
+uniform float u_opacity;
+out vec4 o;
+void main() {
+    vec2 p = (v_uv * 2.0 - 1.0) / u_area * 0.5 + 0.5;
+    vec2 uv = (p - 0.5) * u_scale + 0.5;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) discard;
+    vec4 c = texture(u_tex, vec2(uv.x, 1.0 - uv.y));
+    o = vec4(c.rgb, c.a * u_opacity);
 }
 "#;
 

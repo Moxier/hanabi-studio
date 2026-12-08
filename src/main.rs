@@ -13,6 +13,7 @@
 
 mod app;
 mod audio;
+mod backdrop;
 mod commands;
 mod commands2;
 mod demo;
