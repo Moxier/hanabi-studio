@@ -496,7 +496,7 @@ impl App {
                         if let Some(v) = theme::value_label(ui, "Show timings", NAME_W, self.prefs.show_timings, d.show_timings) {
                             self.prefs.show_timings = v;
                         }
-                        ui.checkbox(&mut self.prefs.show_timings, "").on_hover_text("GPU time, draw calls and how long modifiers take, in the panels");
+                        ui.checkbox(&mut self.prefs.show_timings, "").on_hover_text("GPU time, draw calls, how long modifiers take and how long the timeline takes to draw, in the panels");
                     });
                 }
                 if show("Config folder") {

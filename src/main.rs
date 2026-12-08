@@ -50,6 +50,7 @@ mod selftest;
 mod selftest_mods;
 mod selftest_dof;
 mod selftest_edit;
+mod selftest_tlperf;
 mod selftest_layers;
 mod selftest_hands;
 mod selftest_meshpick;
@@ -121,6 +122,10 @@ fn main() -> eframe::Result<()> {
                     back
                 );
                 std::process::exit(0);
+            }
+            "--timeline-perf" => {
+                // only the timeline timing from the selftest (quick to repeat)
+                std::process::exit(selftest_tlperf::run());
             }
             "--selftest" | "--selftest-deep" => {
                 let deep = a == "--selftest-deep";

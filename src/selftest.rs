@@ -469,6 +469,8 @@ pub fn run(root: &Path, deep: bool) -> i32 {
         failures += crate::selftest_edit::run(&motions, root);
         failures += crate::selftest_edit::run_attach(&ds, &ms);
     }
+    // Timeline speed with a dense (mocap-like) motion.
+    failures += crate::selftest_tlperf::run();
     // Crowd: five dancers with physics on the biggest stage, all on one timeline.
     if dancers.len() >= 2 && !dances.is_empty() {
         let stage = models.iter().filter_map(|m| m.data.as_ref()).filter(|d| d.rigid_bodies.is_empty() || d.bone_index("センター").is_none()).max_by_key(|d| d.vertices.len());

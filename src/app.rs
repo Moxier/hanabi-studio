@@ -198,6 +198,11 @@ pub struct TimelineState {
     pub cam_handle: Option<HandleDrag>,
     /// A bone key's curve handle being dragged in the Graph Editor (bone name, drag).
     pub bone_handle: Option<(String, HandleDrag)>,
+    /// How long drawing the timeline took, smoothed (Preferences → Show timings).
+    pub draw_ms: f32,
+    /// Where the first row starts, the distance from one row to the next and where the keys
+    /// start (for tests).
+    pub rows_geom: [f32; 3],
 }
 
 impl Default for TimelineState {
@@ -240,6 +245,8 @@ impl Default for TimelineState {
             cam_drag: None,
             cam_handle: None,
             bone_handle: None,
+            draw_ms: 0.0,
+            rows_geom: [0.0; 3],
         }
     }
 }
@@ -631,11 +638,21 @@ pub fn screen_points(ctx: &egui::Context) -> Option<[f32; 2]> {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, args: Args) -> Self {
-        theme::apply(&cc.egui_ctx);
+        Self::build(&cc.egui_ctx, cc.gl.as_deref(), args)
+    }
+
+    /// An app with no window and no renderer (selftests drive its panels with a plain egui
+    /// context, e.g. to time the timeline).
+    pub fn headless(ctx: &egui::Context, args: Args) -> Self {
+        Self::build(ctx, None, args)
+    }
+
+    fn build(egui_ctx: &egui::Context, gl: Option<&eframe::glow::Context>, args: Args) -> Self {
+        theme::apply(egui_ctx);
         let first_start = !crate::prefs::path().exists();
         let (prefs, prefs_new, prefs_msg) = crate::prefs::load();
         crate::export::set_preferred_ffmpeg(prefs.ffmpeg_path.clone());
-        let (renderer, render_error) = match cc.gl.as_ref() {
+        let (renderer, render_error) = match gl {
             Some(gl) => match Renderer::new(gl) {
                 Ok(r) => (Some(r), None),
                 Err(e) => (None, Some(e)),
@@ -683,7 +700,7 @@ impl App {
             None => 0,
         };
         let mcp_started = (prefs.mcp_enabled, prefs.mcp_port);
-        let mcp = Some(Mcp::start(mcp_port, args.mcp_stdio, cc.egui_ctx.clone()));
+        let mcp = Some(Mcp::start(mcp_port, args.mcp_stdio, egui_ctx.clone()));
         let mut app = Self {
             scene,
             graph,

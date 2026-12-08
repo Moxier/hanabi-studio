@@ -414,6 +414,13 @@ impl App {
     }
 
     pub fn timeline(&mut self, ui: &mut egui::Ui) {
+        let t0 = std::time::Instant::now();
+        self.timeline_draw(ui);
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        self.tl.draw_ms = if self.tl.draw_ms <= 0.0 { ms } else { self.tl.draw_ms * 0.9 + ms * 0.1 };
+    }
+
+    fn timeline_draw(&mut self, ui: &mut egui::Ui) {
         ui.set_min_size(ui.available_size());
         self.transport(ui);
         ui.add_space(2.0);
@@ -707,6 +714,7 @@ impl App {
         let vis_to = xf(full.right() + 8.0).ceil() as u32 + 1;
         let sel_set: std::collections::HashSet<(TrackId, u32)> = self.sel_keys.iter().cloned().collect();
         let rows_top = ui.cursor().top();
+        self.tl.rows_geom = [rows_top, ROW_H + sp, keys_left];
         if self.tl.curves {
             self.curves_view(ui, rows_h, full, keys_left, ppf, scroll, &grid, &marker_lines);
         } else {
@@ -1093,7 +1101,9 @@ impl App {
             // playhead marker on the bar
             let px = track.left() + self.scene.frame / total * tw;
             p.line_segment([pos2(px, track.top()), pos2(px, track.bottom())], Stroke::new(2.0, theme::ACCENT));
-            p.text(pos2(full.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, format!("frames {:.0}–{:.0} · {}", self.tl.scroll, self.tl.scroll + visible, keys_selected(self.sel_keys.len())), egui::FontId::proportional(11.0), theme::TEXT_DIM);
+            // Preferences → Show timings: how long the timeline takes to draw
+            let timing = if self.prefs.show_timings { format!(" · timeline {:.2} ms", self.tl.draw_ms) } else { String::new() };
+            p.text(pos2(full.left() + 8.0, bar.center().y), egui::Align2::LEFT_CENTER, format!("frames {:.0}–{:.0} · {}{timing}", self.tl.scroll, self.tl.scroll + visible, keys_selected(self.sel_keys.len())), egui::FontId::proportional(11.0), theme::TEXT_DIM);
             let per_px = (total - visible).max(1.0) / (tw - thumb_w).max(1.0);
             if bresp.drag_started() {
                 if let Some(mp) = bresp.interact_pointer_pos() {

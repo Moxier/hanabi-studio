@@ -1,0 +1,328 @@
+//! Timeline speed with dense motions (mocap-like: a key on every frame of every track), and
+//! checks that clicking, dragging and selecting keys in the timeline still work. Both drive the
+//! real timeline panel with a plain egui context and no window.
+#![cfg_attr(not(test), allow(dead_code))]
+
+use crate::app::{App, Args};
+use crate::layers::{Blend, MotionLayer};
+use crate::model::{Bone, DisplayFrame, ModelData, Morph, MorphKind};
+use crate::motion::{BoneKey, Curve, Motion, MorphKey, TrackId};
+use egui::{pos2, vec2, Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
+use glam::{Quat, Vec3};
+
+/// The size the timeline panel is drawn at, in points.
+pub const PANEL: Vec2 = vec2(1600.0, 360.0);
+
+/// An app with no window and nothing in it.
+pub fn headless_app(ctx: &egui::Context) -> App {
+    let args = Args {
+        screenshot: None,
+        mcp_stdio: false,
+        mcp_port: Some(0),
+        workspace: None,
+        files: Vec::new(),
+        preset: None,
+        no_demo: true,
+        sample: true,
+        home: false,
+        frame: None,
+        show: None,
+        quit_after: None,
+        layout_width: None,
+        test_input: None,
+    };
+    let mut app = App::headless(ctx, args);
+    app.scene.models.clear();
+    app.scene.selected = None;
+    // the timeline's own defaults, whatever the saved preferences say
+    app.tl = Default::default();
+    app
+}
+
+/// Draw the timeline once (filling the panel), with these input events.
+pub struct Driver {
+    pub ctx: egui::Context,
+    pub time: f64,
+}
+
+impl Driver {
+    pub fn new() -> Self {
+        Self { ctx: egui::Context::default(), time: 0.0 }
+    }
+
+    pub fn frame(&mut self, app: &mut App, events: Vec<Event>, modifiers: Modifiers) -> egui::FullOutput {
+        self.time += 1.0 / 60.0;
+        let mut ev = vec![Event::ModifiersChanged(modifiers)];
+        ev.extend(events);
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, PANEL)), events: ev, time: Some(self.time), ..Default::default() };
+        self.ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| app.timeline(ui));
+        })
+    }
+
+    /// Draw and tessellate (what a real frame costs, short of the GPU).
+    pub fn timed_frame(&mut self, app: &mut App) -> f64 {
+        let t = std::time::Instant::now();
+        let out = self.frame(app, Vec::new(), Modifiers::NONE);
+        let _ = self.ctx.tessellate(out.shapes, out.pixels_per_point);
+        t.elapsed().as_secs_f64() * 1000.0
+    }
+
+    pub fn idle(&mut self, app: &mut App, n: usize) {
+        for _ in 0..n {
+            self.frame(app, Vec::new(), Modifiers::NONE);
+        }
+    }
+
+    pub fn move_to(&mut self, app: &mut App, p: Pos2, m: Modifiers) {
+        self.frame(app, vec![Event::PointerMoved(p)], m);
+    }
+
+    pub fn press(&mut self, app: &mut App, p: Pos2, down: bool, m: Modifiers) {
+        self.frame(app, vec![Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: down, modifiers: m }], m);
+    }
+
+    pub fn click(&mut self, app: &mut App, p: Pos2, m: Modifiers) {
+        self.move_to(app, p, m);
+        self.press(app, p, true, m);
+        self.press(app, p, false, m);
+        // far enough apart that two clicks never make a double-click
+        self.time += 1.0;
+        self.idle(app, 1);
+    }
+
+    pub fn drag(&mut self, app: &mut App, a: Pos2, b: Pos2, m: Modifiers) {
+        self.move_to(app, a, m);
+        self.press(app, a, true, m);
+        for i in 1..=6 {
+            let p = a + (b - a) * (i as f32 / 6.0);
+            self.move_to(app, p, m);
+        }
+        self.press(app, b, false, m);
+        self.time += 1.0;
+        self.idle(app, 1);
+    }
+}
+
+/// Where frame `f` of row `row` (0 = the first row) is on screen.
+pub fn key_pos(app: &App, row: usize, f: u32) -> Pos2 {
+    let [top, pitch, keys_left] = app.tl.rows_geom;
+    pos2(keys_left + (f as f32 - app.tl.scroll) * app.tl.px_per_frame, top + row as f32 * pitch + 11.0)
+}
+
+/// A model with `bones` bones in groups of 20 and `morphs` expressions in one group.
+pub fn model(bones: usize, morphs: usize) -> ModelData {
+    let mut d = ModelData { name: "Dense".into(), ..Default::default() };
+    for i in 0..bones {
+        d.bones.push(Bone::new(&format!("bone{i:03}"), Vec3::new(0.0, i as f32 * 0.01, 0.0), i as i32 - 1));
+    }
+    for i in 0..morphs {
+        d.morphs.push(Morph { name: format!("morph{i:02}"), name_en: String::new(), panel: 4, kind: MorphKind::Group(Vec::new()) });
+    }
+    for (g, c) in (0..bones).collect::<Vec<_>>().chunks(20).enumerate() {
+        d.frames.push(DisplayFrame { name: format!("Group {g}"), special: false, items: c.iter().map(|&i| (false, i as i32)).collect() });
+    }
+    if morphs > 0 {
+        d.frames.push(DisplayFrame { name: "Expressions".into(), special: false, items: (0..morphs).map(|i| (true, i as i32)).collect() });
+    }
+    d
+}
+
+/// A key on every listed frame of every bone and expression.
+pub fn motion(data: &ModelData, frames: impl Iterator<Item = u32> + Clone, seed: f32) -> Motion {
+    let mut m = Motion::default();
+    for b in &data.bones {
+        m.bones.insert(b.name.clone(), frames.clone().map(|f| BoneKey { frame: f, pos: Vec3::ZERO, rot: Quat::from_rotation_y(f as f32 * 0.01 + seed), curves: [Curve::LINEAR; 4] }).collect());
+    }
+    for mo in &data.morphs {
+        m.morphs.insert(mo.name.clone(), frames.clone().map(|f| MorphKey { frame: f, weight: ((f as f32 * 0.05 + seed).sin() * 0.5 + 0.5) }).collect());
+    }
+    m
+}
+
+/// Timings of the dense case, in ms per frame (draw + tessellate).
+pub struct Timings {
+    pub keys: usize,
+    pub default_zoom: f64,
+    pub zoomed_out: f64,
+    pub folded: f64,
+}
+
+/// 200 bone tracks + 60 expression tracks, a key on every one of 6000 frames, in 2 layers, 500
+/// keys selected; the timeline drawn for 100 frames of playback at the default zoom, fully
+/// zoomed out, and with the model folded into one row.
+pub fn measure() -> Timings {
+    let mut d = Driver::new();
+    let mut app = headless_app(&d.ctx);
+    let data = model(200, 60);
+    let base = motion(&data, 0..6000, 0.0);
+    let extra = motion(&data, 0..6000, 0.5);
+    let mi = app.scene.add_model(data);
+    app.scene.models[mi].motion = base;
+    app.scene.models[mi].with_layers(|layers, _| {
+        let mut l = MotionLayer::new("Layer 2", Blend::Additive);
+        l.motion = extra;
+        layers.push(l);
+    });
+    let keys: usize = (0..2).map(|l| app.scene.models[mi].layer_motion(l).key_count()).sum();
+    app.tl.show_other_layers = true;
+    app.tl.collapsed.clear();
+    // 500 keys: 10 bones × 50 frames, in view
+    app.sel_keys = (0..10).flat_map(|b| (100..150).map(move |f| (TrackId::Bone(format!("bone{b:03}")), f))).collect();
+    let mut run = |app: &mut App, ppf: f32, select: Option<usize>| -> f64 {
+        app.scene.selected = select;
+        app.tl.px_per_frame = ppf;
+        app.tl.scroll = 0.0;
+        app.scene.frame = 100.0;
+        app.scene.playing = true;
+        // warm up (fonts, caches)
+        for _ in 0..5 {
+            d.timed_frame(app);
+        }
+        let mut total = 0.0;
+        for _ in 0..100 {
+            app.scene.frame += 1.0;
+            total += d.timed_frame(app);
+        }
+        app.scene.playing = false;
+        total / 100.0
+    };
+    let default_zoom = run(&mut app, 6.0, Some(mi));
+    let zoomed_out = run(&mut app, 0.6, Some(mi));
+    let folded = run(&mut app, 6.0, None);
+    Timings { keys, default_zoom, zoomed_out, folded }
+}
+
+/// Target: under 2 ms per frame, so playback holds 60 fps with room to spare.
+pub const TARGET_MS: f64 = 2.0;
+
+pub fn run() -> i32 {
+    let t = measure();
+    let worst = t.default_zoom.max(t.zoomed_out).max(t.folded);
+    let ok = worst < TARGET_MS;
+    println!(
+        "{}  timeline with a dense motion ({:.1}M keys, 2 layers, 500 selected): {:.2} ms per frame at the default zoom · {:.2} ms zoomed out · {:.2} ms with the model folded (target under {TARGET_MS} ms)",
+        if ok { "ok   " } else { "SLOW " },
+        t.keys as f64 / 1e6,
+        t.default_zoom,
+        t.zoomed_out,
+        t.folded
+    );
+    i32::from(!ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small model selected in the timeline: one group row then bone000..bone002, keys at 0,
+    /// 10, 20, 30 on every bone. Returns the app and its driver, drawn once.
+    fn small() -> (Driver, App) {
+        let mut d = Driver::new();
+        let mut app = headless_app(&d.ctx);
+        let data = model(3, 0);
+        let mo = motion(&data, [0u32, 10, 20, 30].into_iter(), 0.0);
+        let mi = app.scene.add_model(data);
+        app.scene.models[mi].motion = mo;
+        app.scene.selected = Some(mi);
+        app.tl.follow = false;
+        d.idle(&mut app, 3);
+        (d, app)
+    }
+
+    fn bone(i: usize) -> TrackId {
+        TrackId::Bone(format!("bone{i:03}"))
+    }
+
+    fn sorted(mut v: Vec<(TrackId, u32)>) -> Vec<(TrackId, u32)> {
+        v.sort_by(|a, b| format!("{:?}", a).cmp(&format!("{:?}", b)));
+        v
+    }
+
+    #[test]
+    fn clicking_keys_in_the_timeline_selects_them_and_shift_click_adds() {
+        // If this fails, clicking a key no longer picks it (or Shift no longer adds to the
+        // selection, or a click on a group row no longer picks the key on all its tracks).
+        let (mut d, mut app) = small();
+        let p = key_pos(&app, 2, 10);
+        d.click(&mut app, p, Modifiers::NONE);
+        assert_eq!(app.sel_keys, vec![(bone(1), 10)], "a click picks the key under the pointer");
+        let p = key_pos(&app, 3, 20);
+        d.click(&mut app, p, Modifiers::SHIFT);
+        assert_eq!(sorted(app.sel_keys.clone()), sorted(vec![(bone(1), 10), (bone(2), 20)]), "Shift adds");
+        let p = key_pos(&app, 0, 30);
+        d.click(&mut app, p, Modifiers::NONE);
+        assert_eq!(sorted(app.sel_keys.clone()), sorted(vec![(bone(0), 30), (bone(1), 30), (bone(2), 30)]), "the group row picks all its tracks");
+        // an empty spot clears the selection and moves the playhead there
+        let p = key_pos(&app, 1, 15);
+        d.click(&mut app, p, Modifiers::NONE);
+        assert!(app.sel_keys.is_empty(), "an empty spot clears the selection");
+        assert_eq!(app.scene.frame.round() as u32, 15, "and moves the playhead there");
+    }
+
+    #[test]
+    fn dragging_keys_moves_them_and_alt_drag_copies_them() {
+        // If this fails, dragging a key in the timeline doesn't move it by the frames dragged,
+        // or Alt+drag doesn't leave the original and drop a copy.
+        let (mut d, mut app) = small();
+        app.tl.snap = false;
+        let a = key_pos(&app, 1, 10);
+        let b = key_pos(&app, 1, 15);
+        d.drag(&mut app, a, b, Modifiers::NONE);
+        let mi = app.scene.selected.unwrap();
+        let frames = app.scene.models[mi].motion.track_frames(&bone(0));
+        assert_eq!(frames, vec![0, 15, 20, 30], "moved from 10 to 15");
+        assert_eq!(app.sel_keys, vec![(bone(0), 15)], "the moved key stays selected");
+        let a = key_pos(&app, 2, 20);
+        let b = key_pos(&app, 2, 25);
+        d.drag(&mut app, a, b, Modifiers::ALT);
+        let frames = app.scene.models[mi].motion.track_frames(&bone(1));
+        assert_eq!(frames, vec![0, 10, 20, 25, 30], "Alt+drag keeps the original and adds a copy");
+    }
+
+    #[test]
+    fn dragging_on_an_empty_part_of_a_row_box_selects_its_keys() {
+        // If this fails, a box drag across a row no longer picks the keys inside it.
+        let (mut d, mut app) = small();
+        let a = key_pos(&app, 1, 5);
+        let b = key_pos(&app, 1, 25);
+        d.drag(&mut app, a, b, Modifiers::NONE);
+        assert_eq!(sorted(app.sel_keys.clone()), sorted(vec![(bone(0), 10), (bone(0), 20)]));
+    }
+
+    #[test]
+    fn keys_still_get_picked_when_the_timeline_is_zoomed_far_out() {
+        // If this fails, the zoomed-out drawing (runs of keys as bars) broke clicking a key.
+        let (mut d, mut app) = small();
+        app.tl.px_per_frame = 0.6;
+        d.idle(&mut app, 2);
+        let p = key_pos(&app, 3, 30);
+        d.click(&mut app, p, Modifiers::NONE);
+        assert_eq!(app.sel_keys, vec![(bone(2), 30)]);
+    }
+
+    #[test]
+    fn dragging_an_end_of_the_selection_bar_scales_the_selected_keys() {
+        // If this fails, the scale preview / scale drag on the ruler stopped working.
+        let (mut d, mut app) = small();
+        let mi = app.scene.selected.unwrap();
+        app.sel_keys = vec![(bone(0), 10), (bone(0), 20)];
+        app.scene.frame = 10.0;
+        d.idle(&mut app, 2);
+        // the right end handle sits just right of frame 20 on the ruler, a little above the rows
+        let y = app.tl.rows_geom[0] - 6.0;
+        let x = key_pos(&app, 0, 20).x + 3.0;
+        let to = key_pos(&app, 0, 40).x;
+        d.drag(&mut app, pos2(x, y), pos2(to, y), Modifiers::NONE);
+        let frames = app.scene.models[mi].motion.track_frames(&bone(0));
+        assert_eq!(frames, vec![0, 10, 30, 40], "20 → 40: three times as far from the playhead at 10");
+    }
+
+    #[test]
+    #[ignore]
+    fn timeline_timings_with_a_dense_motion() {
+        // Not a check: prints the timings (cargo test --release -- --ignored --nocapture).
+        let t = measure();
+        println!("default {:.2} ms · zoomed out {:.2} ms · folded {:.2} ms ({} keys)", t.default_zoom, t.zoomed_out, t.folded, t.keys);
+    }
+}
