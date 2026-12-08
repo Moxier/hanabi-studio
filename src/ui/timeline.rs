@@ -88,6 +88,62 @@ fn sel_at(row_sel: &[(&TrackId, &[(u32, usize)])], keys: &[(TrackId, u32)], f: u
     })
 }
 
+/// A row's key diamonds as two meshes: the dark outlines, then the fills over them (one shape
+/// each instead of one per key). Edges get a one-pixel soft rim, like egui's own shapes.
+struct Diamonds {
+    edge: egui::Mesh,
+    fill: egui::Mesh,
+    /// half a pixel across a 45° edge, in points
+    feather: f32,
+}
+
+impl Diamonds {
+    fn new(pixels_per_point: f32) -> Self {
+        Self { edge: egui::Mesh::default(), fill: egui::Mesh::default(), feather: std::f32::consts::FRAC_1_SQRT_2 / pixels_per_point.max(0.1) }
+    }
+
+    fn add_to(mesh: &mut egui::Mesh, c: egui::Pos2, r: f32, col: Color32, feather: f32) {
+        let base = mesh.vertices.len() as u32;
+        let dirs = [vec2(0.0, -1.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0)];
+        let ri = (r - feather).max(0.0);
+        let ro = r + feather;
+        for d in dirs {
+            mesh.colored_vertex(c + d * ri, col);
+        }
+        for d in dirs {
+            mesh.colored_vertex(c + d * ro, Color32::TRANSPARENT);
+        }
+        mesh.add_triangle(base, base + 1, base + 2);
+        mesh.add_triangle(base, base + 2, base + 3);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            mesh.add_triangle(base + i, base + j, base + 4 + i);
+            mesh.add_triangle(base + j, base + 4 + j, base + 4 + i);
+        }
+    }
+
+    /// A diamond of radius `s` filled with `col`, with a 1-point dark outline (as the shapes had).
+    fn add(&mut self, c: egui::Pos2, s: f32, col: Color32) {
+        let half = std::f32::consts::FRAC_1_SQRT_2 * 0.5;
+        Self::add_to(&mut self.edge, c, s + half, Color32::from_black_alpha(160), self.feather);
+        Self::add_to(&mut self.fill, c, s - half, col, self.feather);
+    }
+
+    /// A diamond with no outline.
+    fn add_plain(&mut self, c: egui::Pos2, s: f32, col: Color32) {
+        Self::add_to(&mut self.fill, c, s, col, self.feather);
+    }
+
+    fn paint(self, p: &egui::Painter) {
+        if !self.edge.is_empty() {
+            p.add(egui::Shape::mesh(self.edge));
+        }
+        if !self.fill.is_empty() {
+            p.add(egui::Shape::mesh(self.fill));
+        }
+    }
+}
+
 const LABEL_W: f32 = 244.0;
 const ROW_H: f32 = 22.0;
 /// Height of the marker strip at the top of the ruler.
@@ -992,6 +1048,8 @@ impl App {
                     }
                 }
                 let pk = ui.painter_at(key_rect);
+                let mut dia = Diamonds::new(ui.ctx().pixels_per_point());
+                let mut ghosts: Vec<egui::Shape> = Vec::new();
                 let mut last_x = f32::MIN;
                 for &f in frames {
                     let is_sel = !row_sel.is_empty() && sel_at(&row_sel, &self.sel_keys, f);
@@ -1015,9 +1073,10 @@ impl App {
                     if dragging && dup_drag {
                         // Alt+drag: the original stays put and a copy follows the mouse.
                         let c = pos2(x, rect.center().y);
-                        pk.add(egui::Shape::convex_polygon(diamond(c), theme::KEY, Stroke::new(1.0, Color32::from_black_alpha(160))));
+                        dia.add(c, s, theme::KEY);
                         let g = pos2(x + shift, rect.center().y);
-                        pk.add(egui::Shape::convex_polygon(diamond(g), theme::ACCENT.linear_multiply(0.55), Stroke::new(1.5, theme::ACCENT)));
+                        // (over the row's diamonds, painted after them)
+                        ghosts.push(egui::Shape::convex_polygon(diamond(g), theme::ACCENT.linear_multiply(0.55), Stroke::new(1.5, theme::ACCENT)));
                         if shift != 0.0 {
                             pk.text(g + vec2(s + 2.0, -s - 1.0), egui::Align2::LEFT_BOTTOM, "+", egui::FontId::proportional(11.0), theme::ACCENT);
                         }
@@ -1025,7 +1084,7 @@ impl App {
                     }
                     let c = pos2(x + shift, rect.center().y);
                     let col = if is_sel { theme::ACCENT } else if is_group { theme::KEY.linear_multiply(0.6) } else { theme::KEY };
-                    pk.add(egui::Shape::convex_polygon(diamond(c), col, Stroke::new(1.0, Color32::from_black_alpha(160))));
+                    dia.add(c, s, col);
                     // an attach key names what it follows from here (when there's room)
                     if let (false, [TrackId::Attach(id, b)]) = (is_group, tracks) {
                         let next = frames.iter().find(|&&g| g > f).map(|&g| fx(g as f32)).unwrap_or(f32::MAX);
@@ -1061,11 +1120,12 @@ impl App {
                             }
                             last = x;
                             let c = pos2(x, rect.center().y + 5.0);
-                            let s = 2.5;
-                            pk.add(egui::Shape::convex_polygon(vec![c + vec2(0.0, -s), c + vec2(s, 0.0), c + vec2(0.0, s), c + vec2(-s, 0.0)], theme::TEXT_DIM.linear_multiply(0.7), Stroke::NONE));
+                            dia.add_plain(c, 2.5, theme::TEXT_DIM.linear_multiply(0.7));
                         }
                     }
                 }
+                dia.paint(&pk);
+                pk.extend(ghosts);
                 // interaction
                 let mp = resp.interact_pointer_pos();
                 if resp.clicked() {
