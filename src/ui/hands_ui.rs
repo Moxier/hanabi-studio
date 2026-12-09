@@ -6,7 +6,7 @@
 use crate::app::App;
 use crate::hands::{presets, HandPose, HandRig, FINGERS};
 use crate::ui::{icons, theme};
-use egui::{vec2, RichText};
+use egui::RichText;
 
 impl App {
     /// The selected model's two hand rigs (worked out once per model).
@@ -62,20 +62,23 @@ impl App {
             return;
         }
         // which hand
-        ui.horizontal(|ui| {
-            for (left, label) in [(true, "Left hand"), (false, "Right hand")] {
-                let has = if left { l.is_some() } else { r.is_some() };
-                let on = !self.hands_both && self.hands_left == left;
-                if ui.add_enabled(has, egui::Button::selectable(on, label)).on_hover_text(if left { "Edit the model's left hand (左)" } else { "Edit the model's right hand (右)" }).clicked() {
-                    self.hands_left = left;
-                    self.hands_both = false;
-                }
-            }
-            let both_ok = l.is_some() && r.is_some();
-            if ui.add_enabled(both_ok, egui::Button::selectable(self.hands_both, "Both")).on_hover_text("Both hands at once (the same shape, mirrored)").clicked() {
-                self.hands_both = !self.hands_both;
-            }
+        let both_ok = l.is_some() && r.is_some();
+        let left_tip = if l.is_some() { "Edit the model's left hand (左)" } else { "This model has no left hand" };
+        let right_tip = if r.is_some() { "Edit the model's right hand (右)" } else { "This model has no right hand" };
+        let both_tip = if both_ok { "Both hands at once (the same shape, mirrored)" } else { "Needs both hands on the model" };
+        let picked = ui.horizontal(|ui| {
+            theme::chips(ui, &[
+                ("Left hand", left_tip, !self.hands_both && self.hands_left),
+                ("Right hand", right_tip, !self.hands_both && !self.hands_left),
+                ("Both", both_tip, self.hands_both),
+            ])
         });
+        match picked.inner {
+            Some(0) if l.is_some() => (self.hands_left, self.hands_both) = (true, false),
+            Some(1) if r.is_some() => (self.hands_left, self.hands_both) = (false, false),
+            Some(2) if both_ok => self.hands_both = !self.hands_both,
+            _ => {}
+        }
         let main = if self.hands_both || self.hands_left { l.clone().or(r.clone()) } else { r.clone().or(l.clone()) };
         let Some(main) = main else { return };
         let other = if main.left { r.clone() } else { l.clone() };
@@ -91,9 +94,9 @@ impl App {
         };
         // presets
         if self.fold(ui, "hands.presets", "Hand shapes", None, true) {
-            ui.horizontal_wrapped(|ui| {
+            theme::action_grid(ui, 3, |g| {
                 for (name, tip, p) in presets() {
-                    let resp = ui.add(egui::Button::new(RichText::new(name).size(theme::TEXT_SM)).min_size(vec2(0.0, 24.0))).on_hover_text(tip);
+                    let resp = g.button(true, icons::HAND, name, tip);
                     if resp.clicked() {
                         pose = p;
                         changed = true;
@@ -102,7 +105,8 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(other.is_some(), egui::Button::new("Mirror to other hand")).on_hover_text("Give the other hand this hand's shape").clicked() {
+                let tip = if other.is_some() { "Give the other hand this hand's shape" } else { "This model has no other hand to mirror to" };
+                if ui.add_enabled_ui(other.is_some(), |ui| theme::action_button(ui, icons::MIRROR, "Mirror to other hand", tip)).inner.clicked() {
                     if let Some(o) = &other {
                         self.checkpoint_if_auto_key();
                         let p = cur;
@@ -135,7 +139,7 @@ impl App {
                         pose = HandPose { spread: pose.spread, ..HandPose::fist(fist / 100.0) };
                     }
                 });
-                ui.separator();
+                ui.add_space(theme::SP_3);
                 for f in 0..5 {
                     if !main.has(f) {
                         continue;

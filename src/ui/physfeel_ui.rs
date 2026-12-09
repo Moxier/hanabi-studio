@@ -237,7 +237,7 @@ impl App {
                 });
             }
             if !joints.is_empty() {
-                ui.separator();
+                theme::section(ui, "Joints");
                 type JGet = fn(&Joint) -> Vec3;
                 type JSet = fn(&mut Joint, Vec3);
                 let jf: [(&str, &str, JGet, JSet, bool); 6] = [

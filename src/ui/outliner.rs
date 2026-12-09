@@ -516,13 +516,14 @@ impl App {
                     .on_hover_text("Start frame of the song · negative skips its beginning");
                 ui.label(RichText::new(format!("{:+.2} s", t.offset_frames as f32 / fps)).size(theme::TEXT_XS).color(theme::TEXT_DIM));
             });
-            ui.horizontal_wrapped(|ui| {
+            theme::action_grid(ui, 4, |g| {
                 for (label, d, tip) in [("−10", -10, "10 frames earlier"), ("−1", -1, "1 frame earlier"), ("+1", 1, "1 frame later"), ("+10", 10, "10 frames later")] {
-                    if ui.small_button(label).on_hover_text(tip).clicked() {
+                    let icon = if d < 0 { crate::ui::icons::PREV_KEY } else { crate::ui::icons::NEXT_KEY };
+                    if g.button(true, icon, label, tip).clicked() {
                         t.offset_frames += d;
                     }
                 }
-                if ui.small_button("At playhead").on_hover_text("Start the song at the current frame").clicked() {
+                if g.wide(true, crate::ui::icons::MARKER, "At playhead", "Start the song at the current frame").clicked() {
                     t.offset_frames = playhead;
                 }
             });

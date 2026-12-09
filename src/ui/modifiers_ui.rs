@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::modifiers::*;
 use crate::motion::TrackId;
 use crate::ui::{icons, theme};
-use egui::{vec2, Id, RichText};
+use egui::{Id, RichText};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum ModOwner {
@@ -179,7 +179,7 @@ impl App {
                             if icons::icon_button(ui, icons::TRASH, "Delete this modifier", false).clicked() {
                                 act = Some(CardAct::Delete(k));
                             }
-                            if k > 0 && ui.small_button("↑").on_hover_text("Move up: modifiers run from top to bottom").clicked() {
+                            if k > 0 && icons::icon_button(ui, icons::CHEVRON_UP, "Move up: modifiers run from top to bottom", false).clicked() {
                                 act = Some(CardAct::MoveUp(k));
                             }
                         });
@@ -284,12 +284,14 @@ fn smooth_params(ui: &mut egui::Ui, p: &mut SmoothParams, cam_cuts: Option<usize
     let d = SmoothParams::default();
     let mut ch = false;
     ui.horizontal(|ui| {
-        for (mode, label, tip) in [
-            (SmoothMode::Spring, "Spring", "Eases into poses and overshoots a little at the ends of moves"),
-            (SmoothMode::Gaussian, "Remove jitter", "Averages nearby frames: smooths shaky motion, no overshoot"),
-        ] {
-            if ui.add(egui::Button::selectable(p.mode == mode, label).min_size(vec2(0.0, 22.0))).on_hover_text(tip).clicked() && p.mode != mode {
-                p.mode = mode;
+        let modes = [SmoothMode::Spring, SmoothMode::Gaussian];
+        let picked = theme::chips(ui, &[
+            ("Spring", "Eases into poses and overshoots a little at the ends of moves", p.mode == modes[0]),
+            ("Remove jitter", "Averages nearby frames: smooths shaky motion, no overshoot", p.mode == modes[1]),
+        ]);
+        if let Some(i) = picked {
+            if p.mode != modes[i] {
+                p.mode = modes[i];
                 ch = true;
             }
         }
@@ -358,7 +360,7 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
             ch = true;
         }
         ch |= theme::num(ui, egui::DragValue::new(&mut p.seed).range(0..=99999)).on_hover_text("Each number gives a different wobble; the same number always gives the same one").changed();
-        if ui.small_button("New").on_hover_text("Pick another seed: a different wobble").clicked() {
+        if theme::action_button(ui, crate::ui::icons::SHAKE, "New", "Pick another seed: a different wobble").clicked() {
             p.seed = (p.seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 8) % 100_000;
             ch = true;
         }
@@ -607,8 +609,7 @@ impl App {
                     bake = Some(Some((a, b)));
                 }
             });
-            ui.separator();
-            ui.label(RichText::new("Reduce keys").strong()).on_hover_text("Fewer keys for dense motion (a key on every frame), within the tolerance");
+            theme::section_tip(ui, "Reduce keys", "Fewer keys for dense motion (a key on every frame), within the tolerance");
             let what = match owner {
                 ModOwner::Camera => "camera keys".to_string(),
                 ModOwner::Model(mi) => {
@@ -654,8 +655,7 @@ impl App {
                     smooth = true;
                 }
             });
-            ui.separator();
-            ui.label(RichText::new("Remove unchanged keys").strong()).on_hover_text("Keys where nothing changes: the same value as the keys on both sides");
+            theme::section_tip(ui, "Remove unchanged keys", "Keys where nothing changes: the same value as the keys on both sides");
             let what = if owner == ModOwner::Camera { "camera and light" } else { "bone and expression" };
             let scope = if nsel_keys > 0 { format!("the {nsel_keys} selected keys") } else { format!("every {what} key") };
             theme::hint(ui, &format!("Deletes keys that hold the same value as their neighbours on both sides, among {scope}. Exact: the motion plays the same."));
@@ -706,19 +706,19 @@ impl App {
             }
             ui.add_space(theme::SP_4);
             ui.horizontal(|ui| {
-                let yes = ui.add(egui::Button::new(RichText::new("Bake (recommended)").color(theme::TEXT_HI)).fill(theme::ACCENT));
+                let yes = theme::main_button(ui, crate::ui::icons::BAKE, "Bake (recommended)", Some("Enter"), "Bake the layers and modifiers into a few keys in the exported file · Enter");
                 if yes.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     answer = Some(Some(true));
                 }
                 if layered {
-                    if ui.button("Active layer only").on_hover_text("Write the keys of the layer you're editing, as they are").clicked() {
+                    if theme::action_button(ui, crate::ui::icons::LAYER, "Active layer only", "Write the keys of the layer you're editing, as they are").clicked() {
                         self.export_active_only = true;
                         answer = Some(Some(false));
                     }
-                } else if ui.button("Keys only").on_hover_text("Write the keys without the modifiers").clicked() {
+                } else if theme::action_button(ui, crate::ui::icons::KEY_OUTLINE, "Keys only", "Write the keys without the modifiers").clicked() {
                     answer = Some(Some(false));
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if theme::action_button(ui, crate::ui::icons::CLOSE, "Cancel", "Close without doing anything · Esc").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     answer = Some(None);
                 }
             });
@@ -761,14 +761,14 @@ impl App {
             ui.label("This model already has motion.");
             ui.add_space(theme::SP_4);
             ui.horizontal(|ui| {
-                let yes = ui.add(egui::Button::new(RichText::new("Add as new layer").color(theme::TEXT_HI)).fill(theme::ACCENT)).on_hover_text("On top of the motion, as an Override layer · Enter");
+                let yes = theme::main_button(ui, crate::ui::icons::LAYER_ADD, "Add as new layer", Some("Enter"), "On top of the motion, as an Override layer · Enter");
                 if yes.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     answer = Some(Some(true));
                 }
-                if ui.button("Replace base").on_hover_text("The Base layer's keys become this motion").clicked() {
+                if theme::action_button(ui, crate::ui::icons::IMPORT, "Replace base", "The Base layer's keys become this motion").clicked() {
                     answer = Some(Some(false));
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if theme::action_button(ui, crate::ui::icons::CLOSE, "Cancel", "Close without doing anything · Esc").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     answer = Some(None);
                 }
             });

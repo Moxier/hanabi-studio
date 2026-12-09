@@ -1099,7 +1099,7 @@ impl App {
         egui::Window::new("Undo history").open(&mut open).default_width(300.0).default_height(360.0).show(ctx, |ui| {
             theme::hint(ui, "Click a step to go back or forward to it. Animation edits only (keys, markers, beat grid); physics tweaks have their own undo in the Physics window.");
             ui.label(RichText::new(format!("{} step(s){}", nu + nr, if nr > 0 { format!(" · {nr} undone (grey)") } else { String::new() })).size(theme::TEXT_SM));
-            ui.separator();
+            ui.add_space(theme::SP_3);
             let ago = |t: std::time::Instant| {
                 let s = t.elapsed().as_secs();
                 if s < 60 { "just now".to_string() } else if s < 3600 { format!("{} min ago", s / 60) } else { format!("{} h ago", s / 3600) }

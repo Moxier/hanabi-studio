@@ -1621,13 +1621,13 @@ impl App {
                         apply = true;
                     }
                     ui.horizontal(|ui| {
-                        if ui.add(egui::Button::new(RichText::new("OK").color(theme::ON_KEY)).fill(theme::KEY)).on_hover_text("Save the name · Enter").clicked() {
+                        if theme::main_button(ui, crate::ui::icons::CHECK, "OK", Some("Enter"), "Save the name · Enter").clicked() {
                             apply = true;
                         }
-                        if ui.button("Cancel").on_hover_text("Keep the old name · Esc").clicked() {
+                        if theme::action_button(ui, crate::ui::icons::CLOSE, "Cancel", "Keep the old name · Esc").clicked() {
                             keep = false;
                         }
-                        if ui.button("Delete marker").on_hover_text("Remove this marker · Ctrl+Z brings it back").clicked() {
+                        if theme::action_button(ui, crate::ui::icons::TRASH, "Delete marker", "Remove this marker · Ctrl+Z brings it back").clicked() {
                             delete = true;
                         }
                     });
@@ -1679,15 +1679,18 @@ impl App {
                     ui.end_row();
                 });
                 ui.horizontal(|ui| {
-                    if ui.button("Beat here").on_hover_text("A beat falls on the playhead's frame").clicked() {
+                    if theme::action_button(ui, crate::ui::icons::BEATS, "Beat here", "A beat falls on the playhead's frame").clicked() {
                         self.checkpoint();
                         self.scene.beat_offset = self.scene.frame.round();
                     }
-                    if ui.add_enabled(has_song, egui::Button::new("At song start")).on_hover_text("The first beat is where the song starts").clicked() {
+                    let tip = if has_song { "The first beat is where the song starts" } else { "Add a song first" };
+                    if ui.add_enabled_ui(has_song, |ui| theme::action_button(ui, crate::ui::icons::AUDIO, "At song start", tip)).inner.clicked() {
                         self.checkpoint();
                         self.scene.beat_offset = self.scene.audio.as_ref().map(|a| a.offset_frames as f32).unwrap_or(0.0);
                     }
-                    if ui.add_enabled(self.scene.bpm > 0.0, egui::Button::new("Turn off")).on_hover_text("Hide the beat lines (BPM 0)").clicked() {
+                    let on = self.scene.bpm > 0.0;
+                    let tip = if on { "Hide the beat lines (BPM 0)" } else { "The beat lines are already off" };
+                    if ui.add_enabled_ui(on, |ui| theme::action_button(ui, crate::ui::icons::CLOSE, "Turn off", tip)).inner.clicked() {
                         self.checkpoint();
                         self.scene.bpm = 0.0;
                     }
@@ -1727,16 +1730,17 @@ impl App {
                     ui.add(egui::DragValue::new(&mut self.tl.scale_pct).range(2.0..=1000.0).speed(1.0).suffix(" %"))
                         .on_hover_text("100 % = unchanged · 200 % = twice as long (slower) · 50 % = half as long (faster).");
                     for v in [50.0, 200.0] {
-                        if ui.small_button(format!("{v:.0} %")).on_hover_text(format!("Set the amount to {v:.0} %")).clicked() {
+                        let on = (self.tl.scale_pct - v).abs() < 0.01;
+                        if theme::chip(ui, &format!("{v:.0} %"), Some(on), &format!("Set the amount to {v:.0} %")).clicked() {
                             self.tl.scale_pct = v;
                         }
                     }
                 });
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(RichText::new("Scale").color(theme::ON_KEY)).fill(theme::KEY)).on_hover_text("Apply (Enter while this box is open)").clicked() {
+                    if theme::main_button(ui, crate::ui::icons::SCALE_TIME, "Scale", Some("Enter"), "Apply (Enter while this box is open)").clicked() {
                         apply = true;
                     }
-                    if ui.button("Cancel").on_hover_text("Close without changes · Esc").clicked() {
+                    if theme::action_button(ui, crate::ui::icons::CLOSE, "Cancel", "Close without changes · Esc").clicked() {
                         self.tl.scale_open = false;
                     }
                 });

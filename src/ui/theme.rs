@@ -601,6 +601,17 @@ pub fn action_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label:
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
 
+/// The one main action of a dialog or panel, sized to its label: the yellow Key look with
+/// `icon`, and its shortcut (`hint`) on the right. At most one per panel.
+pub fn main_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str, hint: Option<&str>, tooltip: &str) -> egui::Response {
+    let g = action_galley(ui, label, 400.0, TEXT_HI);
+    let hw = hint.map(|h| action_galley(ui, h, 60.0, TEXT_HI).size().x + 10.0).unwrap_or(0.0);
+    let w = 8.0 + 14.0 + 6.0 + g.size().x + hw + 12.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click());
+    paint_action(ui, rect, &resp, icon, label, true, hint);
+    resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
+}
+
 /// Action buttons in equal-width columns, so rows line up and never wrap like text.
 pub struct ActionGrid<'u> {
     ui: &'u mut egui::Ui,
@@ -647,6 +658,10 @@ impl ActionGrid<'_> {
     /// A button over the whole row.
     pub fn wide(&mut self, enabled: bool, icon: egui::ImageSource<'static>, label: &str, tooltip: &str) -> egui::Response {
         self.add(self.cols, enabled, icon, label, tooltip, None)
+    }
+    /// The main action in the next cell: the yellow Key look with `icon` and its shortcut.
+    pub fn main(&mut self, icon: egui::ImageSource<'static>, label: &str, hint: Option<&str>, tooltip: &str) -> egui::Response {
+        self.add(1, true, icon, label, tooltip, Some(hint))
     }
     /// The yellow Key button over the whole row (the main action), with its shortcut.
     pub fn key(&mut self, label: &str, hint: Option<&str>, tooltip: &str) -> egui::Response {

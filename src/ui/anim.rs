@@ -921,7 +921,7 @@ impl App {
                 let frame = self.scene.frame.round().max(0.0) as u32;
                 let here = m.prop_keys.iter().any(|k| k.frame == frame);
                 ui.horizontal(|ui| {
-                    let r = ui.add(egui::Button::new(RichText::new("◆ Key prop").color(theme::ON_KEY)).fill(theme::KEY)).on_hover_text("Key the prop's position, rotation, scale, opacity and visibility at the playhead · Enter");
+                    let r = crate::ui::icons::key_button(ui, "Key prop", Some("Enter"), "Key the prop's position, rotation, scale, opacity and visibility at the playhead · Enter");
                     key_it = r.clicked();
                     if here && crate::ui::icons::icon_button(ui, crate::ui::icons::TRASH, "Delete the prop key at this frame", false).clicked() {
                         del_key = true;
@@ -1295,7 +1295,7 @@ impl App {
                     b.picture = None;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Choose…").on_hover_text("A PNG or JPG picture").clicked() {
+                    if theme::action_button(ui, crate::ui::icons::FOLDER_OPEN, "Choose…", "A PNG or JPG picture").clicked() {
                         pick = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"]).pick_file();
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1330,7 +1330,7 @@ impl App {
                     b.video = None;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Choose…").on_hover_text("An MP4, AVI, WebM, MOV or MKV video (read with ffmpeg)").clicked() {
+                    if theme::action_button(ui, crate::ui::icons::FOLDER_OPEN, "Choose…", "An MP4, AVI, WebM, MOV or MKV video (read with ffmpeg)").clicked() {
                         pick_video = rfd::FileDialog::new().add_filter("Video", &["mp4", "avi", "webm", "mov", "mkv", "MP4", "AVI", "WEBM", "MOV", "MKV"]).pick_file();
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| match &b.video {
@@ -1359,7 +1359,7 @@ impl App {
                     b.video_offset = d.video_offset;
                 }
                 ui.add(egui::DragValue::new(&mut b.video_offset).speed(0.25)).on_hover_text("The timeline frame where the video's first frame shows");
-                if ui.small_button("At playhead").on_hover_text("Start the video at the current frame").clicked() {
+                if theme::action_button(ui, crate::ui::icons::MARKER, "At playhead", "Start the video at the current frame").clicked() {
                     b.video_offset = playhead;
                 }
             });
@@ -1447,7 +1447,8 @@ impl App {
             }
             if let Some(f) = frame {
                 let here = self.key_frame() == f;
-                if ui.add_enabled(!here, egui::Button::new(RichText::new("Go to key").size(theme::TEXT_SM))).on_hover_text(format!("Move the playhead to frame {f}")).clicked() {
+                let tip = if here { "The playhead is already on this key".to_string() } else { format!("Move the playhead to frame {f}") };
+                if ui.add_enabled_ui(!here, |ui| theme::action_button(ui, crate::ui::icons::NEXT_KEY, "Go to key", &tip)).inner.clicked() {
                     *go = Some(f);
                 }
             }
@@ -1476,7 +1477,7 @@ impl App {
         let out = theme::card(ui, |ui| {
             ui.horizontal(|ui| self.curve_header_extras(ui, key_frame, &mut go));
             let out = curve_edit(ui, "bone_curve", &what, &mut curves, &["X move", "Y move", "Z move", "Rotation"], &mut ch, &mut link, "Same curve for move & rotate", "Also in Preferences → Animation");
-            if n_sel > 1 && ui.button(format!("Apply this curve to all {n_sel} selected keys")).on_hover_text("Give every selected key this curve (bone and camera keys only)").clicked() {
+            if n_sel > 1 && theme::action_button(ui, crate::ui::icons::CURVE_EASE, &format!("Apply this curve to all {n_sel} selected keys"), "Give every selected key this curve (bone and camera keys only)").clicked() {
                 apply_all = true;
             }
             out
@@ -1528,7 +1529,7 @@ impl App {
         let out = theme::card(ui, |ui| {
             ui.horizontal(|ui| self.curve_header_extras(ui, target, &mut go));
             let out = curve_edit(ui, "camera_curve", &what, &mut curves, &CAMERA_CHANNELS, &mut ch, &mut link, "Same curve for all", "Edit all six channels together (like MMD's link button)");
-            if n_sel > 1 && ui.button(format!("Apply this curve to all {n_sel} selected keys")).on_hover_text("Give every selected key this curve (camera and bone keys only)").clicked() {
+            if n_sel > 1 && theme::action_button(ui, crate::ui::icons::CURVE_EASE, &format!("Apply this curve to all {n_sel} selected keys"), "Give every selected key this curve (camera and bone keys only)").clicked() {
                 apply_all = true;
             }
             out

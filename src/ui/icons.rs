@@ -13,6 +13,7 @@ pub const BONE: ImageSource<'static> = egui::include_image!("../../assets/icons/
 pub const CAMERA: ImageSource<'static> = egui::include_image!("../../assets/icons/camera.svg");
 pub const CHEVRON_DOWN: ImageSource<'static> = egui::include_image!("../../assets/icons/chevron-down.svg");
 pub const CHEVRON_RIGHT: ImageSource<'static> = egui::include_image!("../../assets/icons/chevron-right.svg");
+pub const CHEVRON_UP: ImageSource<'static> = egui::include_image!("../../assets/icons/chevron-up.svg");
 pub const CLOSE: ImageSource<'static> = egui::include_image!("../../assets/icons/close.svg");
 pub const COPY: ImageSource<'static> = egui::include_image!("../../assets/icons/copy.svg");
 pub const CURVE_EASE: ImageSource<'static> = egui::include_image!("../../assets/icons/curve-ease.svg");

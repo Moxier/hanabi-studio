@@ -126,19 +126,18 @@ impl App {
         let nsel = self.selected_bones().len();
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                for (i, c) in ["All"].iter().chain(CATEGORIES.iter()).enumerate() {
-                    if ui.add(egui::Button::selectable(self.pose_cat == i, *c)).clicked() {
-                        self.pose_cat = i;
-                    }
+            ui.horizontal(|ui| {
+                let items: Vec<(&str, &str, bool)> = ["All"].iter().chain(CATEGORIES.iter()).enumerate().map(|(i, c)| (*c, "Show the poses in this group", self.pose_cat == i)).collect();
+                if let Some(i) = theme::chips(ui, &items) {
+                    self.pose_cat = i;
                 }
             });
-            ui.horizontal(|ui| {
-                if ui.button("Save pose…").on_hover_text("Save the selected bones, the whole body, a hand or the face as a pose").clicked() {
+            theme::action_grid(ui, 2, |g| {
+                if g.button(true, crate::ui::icons::POSELIB, "Save pose…", "Save the selected bones, the whole body, a hand or the face as a pose").clicked() {
                     let scope = if nsel > 0 { PoseScope::Selected } else { PoseScope::Body };
                     self.pose_save = Some(PoseSaveForm { name: format!("Pose {}", lib.len() + 1), category: self.pose_cat.saturating_sub(1), scope });
                 }
-                if ui.button("Import .vpd…").on_hover_text("Copy pose files into the library").clicked() {
+                if g.button(true, crate::ui::icons::IMPORT, "Import .vpd…", "Copy pose files into the library").clicked() {
                     if let Some(files) = rfd::FileDialog::new().add_filter("Pose (VPD)", &["vpd", "VPD"]).pick_files() {
                         let cat = CATEGORIES[self.pose_cat.saturating_sub(1).min(2)];
                         let mut n = 0;
@@ -168,7 +167,7 @@ impl App {
             let mut save: Option<PoseSaveForm> = None;
             let mut cancel = false;
             if let Some(form) = self.pose_save.as_mut() {
-                ui.separator();
+                theme::section(ui, "Save pose");
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(140.0));
                     egui::ComboBox::from_id_salt("pose_cat").selected_text(CATEGORIES[form.category.min(2)]).width(70.0).show_ui(ui, |ui| {
@@ -183,10 +182,13 @@ impl App {
                             ui.selectable_value(&mut form.scope, s, s.name(nsel));
                         }
                     });
-                    if ui.button("Save").clicked() {
+                });
+                ui.add_space(theme::SP_2);
+                theme::action_grid(ui, 2, |g| {
+                    if g.button(true, crate::ui::icons::CHECK, "Save", "Save the pose into the library").clicked() {
                         save = Some(form.clone());
                     }
-                    if ui.button("Cancel").clicked() {
+                    if g.button(true, crate::ui::icons::CLOSE, "Cancel", "Don't save").clicked() {
                         cancel = true;
                     }
                 });
@@ -223,7 +225,7 @@ impl App {
                     }
                 }
             }
-            ui.separator();
+            ui.add_space(theme::SP_3);
             // the pictures
             let shown: Vec<PoseEntry> = lib.iter().filter(|e| self.pose_cat == 0 || e.category == CATEGORIES[self.pose_cat - 1]).cloned().collect();
             if shown.is_empty() {

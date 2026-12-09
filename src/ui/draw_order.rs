@@ -67,7 +67,8 @@ impl App {
             ui.add_space(theme::SP_3);
             ui.horizontal(|ui| {
                 let custom = !self.scene.draw_order.is_empty();
-                if ui.add_enabled(custom, egui::Button::new("Scene list order")).on_hover_text("Draw in the Scene list's order again (the default)").clicked() {
+                let tip = if custom { "Draw in the Scene list's order again (the default)" } else { "Already drawing in the Scene list's order" };
+                if ui.add_enabled_ui(custom, |ui| theme::action_button(ui, crate::ui::icons::RESET, "Scene list order", tip)).inner.clicked() {
                     reset = true;
                 }
                 if !custom {

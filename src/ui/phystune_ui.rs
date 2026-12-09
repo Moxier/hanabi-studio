@@ -607,7 +607,7 @@ impl App {
             // a joint picked in the list shows in the view even when joints are hidden
         }
         theme::hint(ui, "Click a chain to pick all its parts · Shift adds, Ctrl toggles · in the view: click a part, Alt+click its chain · • changed");
-        ui.separator();
+        ui.add_space(theme::SP_3);
         // several parts: tune them together
         if self.phys_pick.model == cur_id && self.phys_pick.bodies.len() >= 2 {
             self.feel_card(ui, mi);

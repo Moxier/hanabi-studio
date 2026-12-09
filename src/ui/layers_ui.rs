@@ -203,14 +203,14 @@ impl App {
         let n = self.scene.models[mi].layers.len();
         let active = self.scene.models[mi].active_layer;
         ui.add_space(theme::SP_2);
-        ui.horizontal(|ui| {
-            if ui.button("+ Additive").on_hover_text("A layer whose keys add to the motion below").clicked() {
+        theme::action_grid(ui, 2, |g| {
+            if g.button(true, icons::LAYER_ADD, "Additive", "A layer whose keys add to the motion below").clicked() {
                 act = Some(LayerAct::Add(Blend::Additive));
             }
-            if ui.button("+ Override").on_hover_text("A layer whose keys replace the motion below").clicked() {
+            if g.button(true, icons::LAYER_ADD, "Override", "A layer whose keys replace the motion below").clicked() {
                 act = Some(LayerAct::Add(Blend::Override));
             }
-            if ui.button("Import VMD…").on_hover_text("A dance or pose file as a new layer").clicked() {
+            if g.wide(true, icons::IMPORT, "Import VMD…", "A dance or pose file as a new layer").clicked() {
                 act = Some(LayerAct::Import);
             }
         });
@@ -334,13 +334,17 @@ impl App {
                         }
                     }
                     if li > 0 {
+                        let mut b = blend;
+                        ui.horizontal(|ui| {
+                            if let Some(i) = theme::chips(ui, &[
+                                ("Override", "Replaces the motion below on the bones it keys", b == Blend::Override),
+                                ("Additive", "Adds to the motion below (offsets from the rest pose)", b == Blend::Additive),
+                            ]) {
+                                b = [Blend::Override, Blend::Additive][i];
+                            }
+                        });
                         ui.horizontal(|ui| {
                             let l = &mut self.scene.models[mi].layers[li];
-                            let mut b = blend;
-                            egui::ComboBox::from_id_salt(("layer_blend", li)).selected_text(b.name()).width(84.0).show_ui(ui, |ui| {
-                                ui.selectable_value(&mut b, Blend::Override, "Override").on_hover_text("Replaces the motion below on the bones it keys");
-                                ui.selectable_value(&mut b, Blend::Additive, "Additive").on_hover_text("Adds to the motion below (offsets from the rest pose)");
-                            });
                             if b != blend {
                                 edit_begin = true;
                                 l.blend = b;
