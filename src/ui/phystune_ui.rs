@@ -865,7 +865,8 @@ pub fn mode_segmented(ui: &mut egui::Ui, cur: Option<RigidMode>) -> Option<Rigid
     let modes = [RigidMode::Physics, RigidMode::PhysicsWithBonePosition, RigidMode::FollowBone];
     let labels = ["Physics", "+ bone pos.", "Follow bone"];
     let n = 3.0;
-    let w = ((ui.available_width() - 8.0) / n).max(40.0);
+    // the three cells and the two gaps between them fill the row exactly (never wider)
+    let w = ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).floor().max(40.0);
     let mut out = None;
     for (k, m) in modes.into_iter().enumerate() {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::ACTION_H - 2.0), egui::Sense::click());
@@ -878,7 +879,11 @@ pub fn mode_segmented(ui: &mut egui::Ui, cur: Option<RigidMode>) -> Option<Rigid
         }
         p.circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 4.0, mode_color(m));
         let col = if on { theme::TEXT_HI } else { theme::TEXT_SOFT };
-        p.text(egui::pos2(rect.left() + 19.0, rect.center().y), egui::Align2::LEFT_CENTER, labels[k], egui::FontId::proportional(theme::TEXT_SM), col);
+        // a label too long for its cell ends in "…" (the full name is in the tooltip)
+        let mut job = egui::text::LayoutJob::simple_singleline(labels[k].to_string(), egui::FontId::proportional(theme::TEXT_SM), col);
+        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 23.0).max(8.0));
+        let g = ui.fonts_mut(|f| f.layout_job(job));
+        p.galley(egui::pos2(rect.left() + 19.0, rect.center().y - g.size().y * 0.5), g, col);
         let tip = match m {
             RigidMode::Physics => "Physics: moved by the simulation",
             RigidMode::PhysicsWithBonePosition => "Physics + bone position: simulated turning, kept at the bone's position",

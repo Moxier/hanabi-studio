@@ -510,7 +510,7 @@ impl App {
                                 }
                                 let keyed = self.scene.models[mi].motion.morph_key_at(&mo.name, frame);
                                 let mark = if keyed { crate::ui::icons::img(crate::ui::icons::KEY, 11.0, theme::KEY) } else { crate::ui::icons::img(crate::ui::icons::KEY_OUTLINE, 11.0, theme::TEXT_DIM) };
-                                if ui.add(egui::Button::selectable(self.sel_morph == Some(idx) && self.sel_bone.is_none(), (mark, RichText::new(&mo.name)))).clicked() {
+                                if ui.add(egui::Button::selectable(self.sel_morph == Some(idx) && self.sel_bone.is_none(), (mark, RichText::new(&mo.name))).truncate()).on_hover_text(&mo.name).clicked() {
                                     self.sel_morph = Some(idx);
                                     self.sel_bone = None;
                                     self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Expressions);
@@ -544,7 +544,7 @@ impl App {
                                 let active = self.sel_bone == Some(idx);
                                 let label = RichText::new(format!("{}{tag}", b.name)).color(col);
                                 let label = if active { label.strong() } else { label };
-                                if ui.add(egui::Button::selectable(self.is_bone_selected(mi, idx), (mark, label))).on_hover_text("Ctrl+click: add/remove · Shift+click: add").clicked() {
+                                if ui.add(egui::Button::selectable(self.is_bone_selected(mi, idx), (mark, label)).truncate()).on_hover_text(format!("{}{tag}\nCtrl+click: add/remove · Shift+click: add", b.name)).clicked() {
                                     clicked_bone = Some(idx);
                                 }
                             }
@@ -570,6 +570,9 @@ impl App {
             .default_size(346.0)
             .size_range(296.0..=516.0)
             .show(ui, |ui| {
+                // every inspector row is one height (ACTION_H): buttons, fields, number boxes,
+                // checkboxes and drop-downs line up in mixed rows
+                ui.spacing_mut().interact_size.y = theme::ACTION_H;
                 self.inspector(ui);
             })
             .response

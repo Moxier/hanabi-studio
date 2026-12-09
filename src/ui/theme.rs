@@ -348,7 +348,7 @@ pub fn num(ui: &mut egui::Ui, dv: egui::DragValue) -> egui::Response {
         w.inactive.bg_fill = BG0;
         w.inactive.weak_bg_fill = BG0;
         w.inactive.bg_stroke = Stroke::new(1.0, BG3);
-        ui.add_sized(egui::vec2(NUM_W, 20.0), dv)
+        ui.add_sized(egui::vec2(NUM_W, ACTION_H), dv)
     })
     .inner
 }
@@ -365,14 +365,17 @@ pub fn remember_card(ui: &egui::Ui, id: egui::Id, rect: egui::Rect) {
     ui.ctx().data_mut(|d| d.insert_temp(id, rect));
 }
 
+/// A card: BG2 with a BG3 edge, SP_3 inside, and SP_3 to whatever follows it.
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new()
+    let r = egui::Frame::new()
         .fill(BG2)
         .stroke(Stroke::new(1.0, BG3))
         .corner_radius(CornerRadius::same(R_MD as u8))
         .inner_margin(egui::Margin::same(SP_3 as i8))
         .show(ui, add)
-        .inner
+        .inner;
+    ui.add_space((SP_3 - ui.spacing().item_spacing.y).max(0.0));
+    r
 }
 
 /// A value that a value label can reset, copy and paste.
@@ -524,7 +527,7 @@ fn label_button(ui: &mut egui::Ui, name: &str, width: f32, changed: bool) -> (eg
     let font = egui::FontId::proportional(TEXT_SM);
     let g = ui.painter().layout_no_wrap(name.to_string(), font.clone(), TEXT_HI);
     let w = width.max(g.size().x + 6.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click());
     let now = ui.input(|i| i.time);
     let flash_id = resp.id.with("flash");
     let flashed: Option<f64> = ui.ctx().data(|d| d.get_temp(flash_id));
@@ -701,7 +704,10 @@ pub fn labelled_row<R>(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOn
 /// one clicked.
 pub fn chips(ui: &mut egui::Ui, items: &[(&str, &str, bool)]) -> Option<usize> {
     let n = items.len().max(1) as f32;
-    let w = ((ui.available_width() - ACTION_GAP * (n - 1.0)) / n).max(30.0);
+    // the cells plus the row's real gaps fill the width exactly, so the row is never wider
+    // than the panel
+    let gap = ui.spacing().item_spacing.x;
+    let w = ((ui.available_width() - gap * (n - 1.0)) / n).floor().max(30.0);
     let mut out = None;
     for (i, (label, tip, on)) in items.iter().enumerate() {
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H - 2.0), egui::Sense::click());
