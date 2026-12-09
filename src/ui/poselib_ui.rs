@@ -229,7 +229,11 @@ impl App {
             // the pictures
             let shown: Vec<PoseEntry> = lib.iter().filter(|e| self.pose_cat == 0 || e.category == CATEGORIES[self.pose_cat - 1]).cloned().collect();
             if shown.is_empty() {
-                ui.label(RichText::new("No poses yet · Save pose… or Import .vpd…").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                let text = if lib.is_empty() { "No poses yet" } else { "No poses in this group" };
+                if theme::empty_state(ui, crate::ui::icons::POSELIB, text, Some((crate::ui::icons::POSELIB, "Save pose…", "Save the selected bones, the whole body, a hand or the face as a pose"))) {
+                    let scope = if nsel > 0 { PoseScope::Selected } else { PoseScope::Body };
+                    self.pose_save = Some(PoseSaveForm { name: format!("Pose {}", lib.len() + 1), category: self.pose_cat.saturating_sub(1), scope });
+                }
             }
             let mut apply: Option<(PoseEntry, bool)> = None;
             ui.horizontal_wrapped(|ui| {

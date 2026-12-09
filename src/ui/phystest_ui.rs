@@ -119,6 +119,10 @@ impl App {
             lp = g.button(true, icons::LOOP, if looping { "Stop loop" } else { "Loop 2 s" }, "Play the two seconds round the playhead over and over while the Physics tool is open, so changes show on the real dance").clicked();
             reset = g.button(true, icons::RESET, "Reset", "Reset physics to the animation pose · Alt+P").clicked();
         });
+        // the test runs for two seconds: the shared spinner and label while it does
+        if let Some((_, t, _, _)) = &self.phys_shake {
+            theme::busy(ui, &format!("Shake test · {:.1} s left", (SHAKE_LEN - t).max(0.0)));
+        }
         if shake {
             self.start_shake();
         }

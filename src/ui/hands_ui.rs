@@ -57,8 +57,7 @@ impl App {
     pub fn hands_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
         let (l, r) = self.hand_rigs(mi);
         if l.is_none() && r.is_none() {
-            ui.add_space(theme::SP_3);
-            ui.label(RichText::new("No finger bones found on this model").color(theme::TEXT_DIM));
+            theme::empty_state(ui, icons::HAND, "No finger bones found on this model", None);
             return;
         }
         // which hand

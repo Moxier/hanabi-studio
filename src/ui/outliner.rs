@@ -365,7 +365,9 @@ impl App {
             }
         }
         if self.scene.models.is_empty() && self.scene.groups.is_empty() && self.scene.audio.is_none() {
-            ui.label(RichText::new("No models yet · drop files or + Add").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+            if theme::empty_state(ui, icons::MODEL, "No models yet · drop files here", Some((icons::PLUS, "Add", "Add models, stages, props, dances, poses, cameras and songs · or drop files"))) {
+                self.open_dialog();
+            }
         }
 
         // ── Objects and groups

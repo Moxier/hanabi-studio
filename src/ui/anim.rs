@@ -441,7 +441,11 @@ impl App {
         }
         // Bones by display frame
         let Some(mi) = self.scene.selected.filter(|_| !self.sel_camera) else {
-            ui.label(RichText::new(if self.sel_camera { "Camera selected · pick a model to pose it" } else { "No model selected · pick one above" }).color(theme::TEXT_DIM));
+            if self.sel_camera {
+                theme::empty_state(ui, crate::ui::icons::CAMERA, "Camera selected · pick a model to pose it", None);
+            } else if theme::empty_state(ui, crate::ui::icons::MODEL, "No model selected · pick one above", Some((crate::ui::icons::PLUS, "Add", "Add models, stages, props, dances, poses, cameras and songs · or drop files"))) {
+                self.open_dialog();
+            }
             return;
         };
         if mi >= self.scene.models.len() {

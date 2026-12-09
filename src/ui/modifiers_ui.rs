@@ -130,7 +130,7 @@ impl App {
             }
         });
         if list.is_empty() {
-            ui.label(RichText::new("No modifiers · use + Add modifier").size(theme::TEXT_XS).color(theme::TEXT_DIM));
+            theme::empty_state(ui, crate::ui::icons::MODIFIERS, "No modifiers · + Add modifier above", None);
             theme::hint(ui, "Smooth and more: live changes on top of the keys. Turn one off to compare; the keys never change.");
         } else if matches!(owner, ModOwner::Model(_)) {
             theme::hint(ui, "The grey ghost shows the motion without modifiers.");

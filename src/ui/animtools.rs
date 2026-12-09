@@ -5,7 +5,7 @@
 use crate::app::App;
 use crate::motion::*;
 use crate::ui::theme;
-use egui::{vec2, RichText};
+use egui::vec2;
 use glam::{Quat, Vec3};
 use std::collections::BTreeSet;
 
@@ -621,7 +621,9 @@ impl App {
 
     pub fn tools_panel(&mut self, ui: &mut egui::Ui) {
         let Some(mi) = self.anim_model() else {
-            ui.label(RichText::new("No model selected · pick one in the Scene list").color(theme::TEXT_DIM));
+            if theme::empty_state(ui, crate::ui::icons::MODEL, "No model selected · pick one in the Scene list", Some((crate::ui::icons::PLUS, "Add", "Add models, stages, props, dances, poses, cameras and songs · or drop files"))) {
+                self.open_dialog();
+            }
             return;
         };
         use crate::ui::icons as ic;

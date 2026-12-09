@@ -6,7 +6,7 @@
 use crate::app::App;
 use crate::ui::modifiers_ui::ModOwner;
 use crate::ui::{icons, theme};
-use egui::{pos2, vec2, Color32, Rect, RichText};
+use egui::{pos2, vec2, Color32, Rect};
 
 /// Width of the tab column.
 pub const STRIP_W: f32 = 32.0;
@@ -374,8 +374,7 @@ impl App {
 
     /// Nothing selected: the stage and physics for the whole scene.
     fn scene_tab(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(theme::SP_3);
-        ui.label(RichText::new("Nothing selected · pick something in the Scene list").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+        theme::empty_state(ui, crate::ui::icons::MODEL, "Nothing selected · pick something in the Scene list", None);
         self.stage_section(ui);
         if !self.fold(ui, "scene.physics", "Physics", None, true) {
             return;

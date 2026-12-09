@@ -928,12 +928,7 @@ impl App {
         } else {
         egui::ScrollArea::vertical().id_salt("tl_rows").max_height(rows_h).auto_shrink([false, false]).show(ui, |ui| {
             if rows.is_empty() {
-                let why = "Nothing to show · pick a bone, or change what Show shows";
-                ui.add_space(theme::SP_3);
-                ui.horizontal(|ui| {
-                    ui.add_space(theme::SP_4);
-                    ui.label(RichText::new(why).color(theme::TEXT_DIM));
-                });
+                theme::empty_state(ui, crate::ui::icons::BONE, "Nothing to show · pick a bone, or change what Show shows", None);
             }
             for (ri, row) in rows.iter().enumerate() {
                 let (rect, resp) = ui.allocate_exact_size(vec2(full.width(), ROW_H), Sense::click_and_drag());

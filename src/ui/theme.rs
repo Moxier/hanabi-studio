@@ -782,5 +782,33 @@ pub fn chip(ui: &mut egui::Ui, label: &str, on: Option<bool>, tip: &str) -> egui
     resp.on_hover_text(tip).on_disabled_hover_text(tip)
 }
 
+/// An empty panel, the same everywhere: a dim icon, one line saying what is missing, and
+/// (optionally) the action that fills it — (icon, label, tooltip). Returns true when the
+/// action was clicked.
+pub fn empty_state(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, text: &str, action: Option<(egui::ImageSource<'static>, &str, &str)>) -> bool {
+    let mut clicked = false;
+    ui.vertical_centered(|ui| {
+        ui.add_space(SP_4);
+        let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+        crate::ui::icons::paint(ui, icon, r, 22.0, TEXT_DIM);
+        ui.add_space(SP_2);
+        ui.label(egui::RichText::new(text).size(TEXT_SM).color(TEXT_DIM));
+        if let Some((icon, label, tip)) = action {
+            ui.add_space(SP_3);
+            clicked = action_button(ui, icon, label, tip).clicked();
+        }
+        ui.add_space(SP_4);
+    });
+    clicked
+}
+
+/// A long job in progress, the same everywhere: egui's spinner and a dim label after it.
+pub fn busy(ui: &mut egui::Ui, text: &str) {
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().size(14.0).color(ACCENT));
+        ui.label(egui::RichText::new(text).size(TEXT_SM).color(TEXT_DIM));
+    });
+}
+
 /// The one bone picker (see `ui::bonepick`).
 pub use crate::ui::bonepick::bone_picker;
