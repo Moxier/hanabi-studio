@@ -871,14 +871,15 @@ pub fn mode_segmented(ui: &mut egui::Ui, cur: Option<RigidMode>) -> Option<Rigid
     for (k, m) in modes.into_iter().enumerate() {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::ACTION_H - 2.0), egui::Sense::click());
         let on = cur == Some(m);
-        let hot = resp.hovered();
+        let fade = if resp.enabled() { 1.0 } else { theme::DISABLED_ALPHA };
+        let hot = resp.enabled() && resp.hovered();
         let p = ui.painter();
-        p.rect_filled(rect, theme::RADIUS, if on { theme::ACCENT.linear_multiply(0.28) } else if hot { theme::BTN_HOVER } else { theme::BG3 });
+        p.rect_filled(rect, theme::RADIUS, (if on { theme::ACCENT.linear_multiply(0.28) } else if hot { theme::BTN_HOVER } else { theme::BG3 }).linear_multiply(fade));
         if on {
-            p.rect_stroke(rect, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.8)), egui::StrokeKind::Inside);
+            p.rect_stroke(rect, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.8 * fade)), egui::StrokeKind::Inside);
         }
-        p.circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 4.0, mode_color(m));
-        let col = if on { theme::TEXT_HI } else { theme::TEXT_SOFT };
+        p.circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 4.0, mode_color(m).linear_multiply(fade));
+        let col = (if on { theme::TEXT_HI } else { theme::TEXT_SOFT }).linear_multiply(fade);
         // a label too long for its cell ends in "…" (the full name is in the tooltip)
         let mut job = egui::text::LayoutJob::simple_singleline(labels[k].to_string(), egui::FontId::proportional(theme::TEXT_SM), col);
         job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 23.0).max(8.0));
@@ -889,7 +890,8 @@ pub fn mode_segmented(ui: &mut egui::Ui, cur: Option<RigidMode>) -> Option<Rigid
             RigidMode::PhysicsWithBonePosition => "Physics + bone position: simulated turning, kept at the bone's position",
             RigidMode::FollowBone => "Follow bone: moves with its bone (a collision shape for the rest)",
         };
-        if resp.on_hover_text(tip).clicked() {
+        theme::focus_ring(ui, &resp);
+        if resp.on_hover_text(tip).on_disabled_hover_text(tip).clicked() {
             out = Some(m);
         }
     }

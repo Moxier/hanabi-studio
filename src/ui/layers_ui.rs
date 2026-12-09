@@ -255,10 +255,10 @@ impl App {
                         let icons_rect = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if li > 0 {
                                 ui.menu_button(icons::img(icons::MORE, 14.0, theme::TEXT_SOFT), |ui| {
-                                    if ui.add_enabled(li + 1 < n, egui::Button::new("Move up")).clicked() {
+                                    if ui.add_enabled(li + 1 < n, egui::Button::new("Move up")).on_disabled_hover_text("Already the top layer").clicked() {
                                         act = Some(LayerAct::Move(li, li + 1));
                                     }
-                                    if ui.add_enabled(li > 1, egui::Button::new("Move down")).on_hover_text("The Base stays at the bottom").clicked() {
+                                    if ui.add_enabled(li > 1, egui::Button::new("Move down")).on_hover_text("The Base stays at the bottom").on_disabled_hover_text("The Base stays at the bottom").clicked() {
                                         act = Some(LayerAct::Move(li, li - 1));
                                     }
                                     ui.separator();
@@ -272,7 +272,7 @@ impl App {
                                     if ui.button(format!("Merge down, frames {a}–{b}")).on_hover_text("Only the play range").clicked() {
                                         act = Some(LayerAct::MergeDown(li, true));
                                     }
-                                    if ui.add_enabled(li == active, egui::Button::new("Split selected bones to a new layer")).clicked() {
+                                    if ui.add_enabled(li == active, egui::Button::new("Split selected bones to a new layer")).on_disabled_hover_text("Make this the active layer first").clicked() {
                                         act = Some(LayerAct::SplitBones);
                                     }
                                     ui.separator();
@@ -282,10 +282,10 @@ impl App {
                                 });
                             } else {
                                 ui.menu_button(icons::img(icons::MORE, 14.0, theme::TEXT_SOFT), |ui| {
-                                    if ui.add_enabled(n > 1, egui::Button::new("Flatten all")).on_hover_text("Merge every layer that isn't muted into the Base").clicked() {
+                                    if ui.add_enabled(n > 1, egui::Button::new("Flatten all")).on_hover_text("Merge every layer that isn't muted into the Base").on_disabled_hover_text("Only the Base: nothing to flatten").clicked() {
                                         act = Some(LayerAct::Flatten);
                                     }
-                                    if ui.add_enabled(li == active, egui::Button::new("Split selected bones to a new layer")).clicked() {
+                                    if ui.add_enabled(li == active, egui::Button::new("Split selected bones to a new layer")).on_disabled_hover_text("Make this the active layer first").clicked() {
                                         act = Some(LayerAct::SplitBones);
                                     }
                                     if ui.button("Duplicate").clicked() {

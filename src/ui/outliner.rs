@@ -504,7 +504,7 @@ impl App {
                 let mut pct = t.volume * 100.0;
                 ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(60.0);
                 let r = ui.add_enabled(!t.muted, egui::Slider::new(&mut pct, 0.0..=200.0).suffix("%").step_by(1.0).trailing_fill(true))
-                    .on_hover_text("Song volume for playback and video export. 100% = as recorded.");
+                    .on_hover_text("Song volume for playback and video export. 100% = as recorded.").on_disabled_hover_text("The song is muted: unmute it to change its volume");
                 if r.changed() {
                     t.volume = (pct / 100.0).clamp(0.0, 2.0);
                 }
@@ -675,12 +675,12 @@ impl App {
                 "Move to group" => {
                     ui.separator();
                     ui.menu_button(item, |ui| {
-                        if ui.add_enabled(group.is_some(), egui::Button::new("No group")).clicked() {
+                        if ui.add_enabled(group.is_some(), egui::Button::new("No group")).on_disabled_hover_text("Not in a group").clicked() {
                             ops.push(Op::MoveObject(id, None));
                             ui.close();
                         }
                         for (gid, gname) in choices {
-                            if ui.add_enabled(group != Some(*gid), egui::Button::new(gname)).clicked() {
+                            if ui.add_enabled(group != Some(*gid), egui::Button::new(gname)).on_disabled_hover_text("Already in this group").clicked() {
                                 ops.push(Op::MoveObject(id, Some(*gid)));
                                 ui.close();
                             }

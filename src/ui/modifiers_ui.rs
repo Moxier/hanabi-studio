@@ -200,7 +200,7 @@ impl App {
                                     changed = true;
                                 }
                                 let sel_label = if sel_names.is_empty() { "Selected bones (none selected)".to_string() } else { format!("Selected bones ({})", sel_names.len()) };
-                                if ui.add_enabled(!sel_names.is_empty(), egui::Button::selectable(false, sel_label)).clicked() {
+                                if ui.add_enabled(!sel_names.is_empty(), egui::Button::selectable(false, sel_label)).on_disabled_hover_text("Select bones in the list or the view first").clicked() {
                                     m.target = ModTarget::Bones(sel_names.clone());
                                     changed = true;
                                 }

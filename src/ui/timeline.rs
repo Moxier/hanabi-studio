@@ -1826,7 +1826,7 @@ impl App {
                     self.register_selected();
                 }
             }
-            if ui.add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::TRASH, "Delete selected keys · Del", false)).inner.clicked() {
+            if ui.add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::TRASH, if self.sel_keys.is_empty() { "Delete selected keys · Del\nNo keys selected: click or drag over keys first" } else { "Delete selected keys · Del" }, false)).inner.clicked() {
                 self.delete_selected_keys();
             }
             if icons::icon_button(ui, icons::COPY, "Copy keys / pose · Ctrl+C", false).clicked() {
@@ -1839,7 +1839,7 @@ impl App {
                 self.paste_keys_or_pose(true);
             }
             if ui
-                .add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::SCALE_TIME, "Scale the selected keys' timing around the playhead · Alt+S", self.tl.scale_open))
+                .add_enabled_ui(!self.sel_keys.is_empty(), |ui| icons::icon_button(ui, icons::SCALE_TIME, if self.sel_keys.is_empty() { "Scale the selected keys' timing around the playhead · Alt+S\nNo keys selected: click or drag over keys first" } else { "Scale the selected keys' timing around the playhead · Alt+S" }, self.tl.scale_open))
                 .inner
                 .clicked()
             {

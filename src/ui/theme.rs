@@ -141,6 +141,16 @@ pub const KIND_PROP: Color32 = Color32::from_rgb(200, 140, 60);
 pub const KIND_AUDIO: Color32 = Color32::from_rgb(196, 110, 200);
 pub const KIND_CAMERA: Color32 = Color32::from_rgb(90, 130, 220);
 
+/// Opacity of a disabled control (egui's own and ours).
+pub const DISABLED_ALPHA: f32 = 0.4;
+
+/// The keyboard focus outline: 1 px ACCENT around a focused control (Tab moves the focus).
+pub fn focus_ring(ui: &egui::Ui, resp: &egui::Response) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(resp.rect, RADIUS, Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+    }
+}
+
 /// Separator between groups inside a toolbar: a 1 px BG3 line, 16 px high, 6 px space each side.
 pub fn toolbar_sep(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(13.0, 16.0), egui::Sense::hover());
@@ -174,6 +184,11 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.hovered.weak_bg_fill = HOVER_WEAK;
     v.widgets.active.bg_fill = ACCENT.linear_multiply(0.7);
     v.widgets.active.weak_bg_fill = ACCENT.linear_multiply(0.5);
+    // egui draws a focused widget with the active look: its 1 px ACCENT edge is the keyboard
+    // focus outline (the same one `focus_ring` paints on our own widgets)
+    v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+    // disabled = 40 % opacity everywhere (our own widgets use DISABLED_ALPHA too)
+    v.disabled_alpha = DISABLED_ALPHA;
     let r = CornerRadius::same(RADIUS as u8);
     v.widgets.noninteractive.corner_radius = r;
     v.widgets.inactive.corner_radius = r;
@@ -327,6 +342,7 @@ pub fn fold_header(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>
     }
     let y = r.bottom() + 2.0;
     p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
+    focus_ring(ui, &resp);
     ui.add_space(if open { SP_3 } else { SP_1 });
     let how = if open { "Click: fold · Alt+click: fold all" } else { "Click: open · Alt+click: open all" };
     match tip {
@@ -551,6 +567,7 @@ fn label_button(ui: &mut egui::Ui, name: &str, width: f32, changed: bool) -> (eg
         TEXT_DIM
     };
     ui.painter().galley_with_override_text_color(egui::pos2(rect.left() + 2.0, rect.center().y - g.size().y * 0.5), g, col);
+    focus_ring(ui, &resp);
     (resp, flash_id, now)
 }
 
@@ -575,7 +592,7 @@ fn action_galley(ui: &egui::Ui, text: &str, max_w: f32, color: Color32) -> std::
 fn paint_action(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, icon: egui::ImageSource<'static>, label: &str, key: bool, hint: Option<&str>) {
     let on = resp.enabled();
     let hot = on && resp.hovered();
-    let k = if on { 1.0 } else { 0.4 };
+    let k = if on { 1.0 } else { DISABLED_ALPHA };
     let (fill, fg) = if key {
         (if hot { KEY } else { KEY.linear_multiply(0.92) }, ON_KEY)
     } else {
@@ -593,6 +610,7 @@ fn paint_action(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, icon: eg
     if let Some(h) = hint_g {
         p.galley(egui::pos2(rect.right() - 8.0 - h.size().x, rect.center().y - h.size().y * 0.5), h, ON_KEY);
     }
+    focus_ring(ui, resp);
 }
 
 /// An action button sized to its label (follows `ui.is_enabled()`).
@@ -704,25 +722,25 @@ pub fn labelled_row<R>(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOn
 /// one clicked.
 pub fn chips(ui: &mut egui::Ui, items: &[(&str, &str, bool)]) -> Option<usize> {
     let n = items.len().max(1) as f32;
-    // the cells plus the row's real gaps fill the width exactly, so the row is never wider
-    // than the panel
-    let gap = ui.spacing().item_spacing.x;
-    let w = ((ui.available_width() - gap * (n - 1.0)) / n).floor().max(30.0);
+    // the cells plus their ACTION_GAP gaps (set below) fill the width, never more
+    let w = ((ui.available_width() - ACTION_GAP * (n - 1.0)) / n).floor().max(30.0);
     let mut out = None;
     for (i, (label, tip, on)) in items.iter().enumerate() {
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H - 2.0), egui::Sense::click());
-        let hot = resp.hovered();
+        let k = if resp.enabled() { 1.0 } else { DISABLED_ALPHA };
+        let hot = resp.enabled() && resp.hovered();
         let p = ui.painter();
         if *on {
-            p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(if hot { 0.38 } else { 0.28 }));
-            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8)), egui::StrokeKind::Inside);
+            p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(if hot { 0.38 } else { 0.28 } * k));
+            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8 * k)), egui::StrokeKind::Inside);
         } else {
-            p.rect_filled(rect, RADIUS, if hot { BTN_HOVER } else { BG3 });
+            p.rect_filled(rect, RADIUS, (if hot { BTN_HOVER } else { BG3 }).linear_multiply(k));
         }
-        let col = if *on { TEXT_HI } else { TEXT_SOFT };
+        let col = (if *on { TEXT_HI } else { TEXT_SOFT }).linear_multiply(k);
         let g = action_galley(ui, label, w - 12.0, col);
         ui.painter().galley(rect.center() - g.size() * 0.5, g, col);
-        if resp.on_hover_text(*tip).clicked() {
+        focus_ring(ui, &resp);
+        if resp.on_hover_text(*tip).on_disabled_hover_text(*tip).clicked() {
             out = Some(i);
         }
         if i + 1 < items.len() {
@@ -743,23 +761,25 @@ pub fn chip(ui: &mut egui::Ui, label: &str, on: Option<bool>, tip: &str) -> egui
     let text = format!("{mark}{label}");
     let g = action_galley(ui, &text, 300.0, TEXT_HI);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, ACTION_H - 4.0), egui::Sense::click());
-    let hot = resp.hovered();
+    let k = if resp.enabled() { 1.0 } else { DISABLED_ALPHA };
+    let hot = resp.enabled() && resp.hovered();
     let p = ui.painter();
     match on {
         Some(true) => {
-            p.rect_filled(rect, RADIUS, ACCENT2.linear_multiply(if hot { 0.5 } else { 0.38 }));
+            p.rect_filled(rect, RADIUS, ACCENT2.linear_multiply(if hot { 0.5 } else { 0.38 } * k));
         }
         None => {
-            p.rect_filled(rect, RADIUS, ACCENT2.linear_multiply(0.16));
-            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT2.linear_multiply(0.5)), egui::StrokeKind::Inside);
+            p.rect_filled(rect, RADIUS, ACCENT2.linear_multiply(0.16 * k));
+            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT2.linear_multiply(0.5 * k)), egui::StrokeKind::Inside);
         }
         Some(false) => {
-            p.rect_filled(rect, RADIUS, if hot { BTN_HOVER } else { BG3 });
+            p.rect_filled(rect, RADIUS, (if hot { BTN_HOVER } else { BG3 }).linear_multiply(k));
         }
     }
-    let col = if on == Some(false) { TEXT_DIM } else { TEXT_HI };
+    let col = (if on == Some(false) { TEXT_DIM } else { TEXT_HI }).linear_multiply(k);
     ui.painter().galley(rect.center() - g.size() * 0.5, action_galley(ui, &text, 300.0, col), col);
-    resp.on_hover_text(tip)
+    focus_ring(ui, &resp);
+    resp.on_hover_text(tip).on_disabled_hover_text(tip)
 }
 
 /// The one bone picker (see `ui::bonepick`).

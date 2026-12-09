@@ -1741,14 +1741,14 @@ pub fn curve_edit(ui: &mut egui::Ui, id: &str, what: &str, curves: &mut [Curve],
         }
         let clip: Option<[u8; 4]> = ui.ctx().data(|d| d.get_temp(clip_id));
         let target = if *link { "all channels (they're linked)".to_string() } else { format!("the {} curve", names[*sel]) };
-        if ui.add_enabled(clip.is_some(), egui::Button::new("Paste curve")).on_hover_text(format!("Into {target}")).clicked() {
+        if ui.add_enabled(clip.is_some(), egui::Button::new("Paste curve")).on_hover_text(format!("Into {target}")).on_disabled_hover_text("Copy a curve first").clicked() {
             if let Some([x1, y1, x2, y2]) = clip {
                 set(curves, *sel, *link, Curve { x1, y1, x2, y2 });
                 begin = true;
             }
             ui.close();
         }
-        if ui.add_enabled(clip.is_some() && curves.len() > 1, egui::Button::new("Paste to all channels")).on_hover_text("Every channel of this key gets the copied curve").clicked() {
+        if ui.add_enabled(clip.is_some() && curves.len() > 1, egui::Button::new("Paste to all channels")).on_hover_text("Every channel of this key gets the copied curve").on_disabled_hover_text(if clip.is_some() { "This key has only one channel" } else { "Copy a curve first" }).clicked() {
             if let Some([x1, y1, x2, y2]) = clip {
                 curves.iter_mut().for_each(|c| *c = Curve { x1, y1, x2, y2 });
                 begin = true;

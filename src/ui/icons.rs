@@ -122,7 +122,7 @@ pub fn paint(ui: &egui::Ui, src: ImageSource<'static>, rect: Rect, size: f32, co
 
 fn icon_color(ui: &egui::Ui, selected: bool, hovered: bool) -> Color32 {
     if !ui.is_enabled() {
-        theme::TEXT_DIM.linear_multiply(0.55)
+        theme::TEXT.linear_multiply(theme::DISABLED_ALPHA)
     } else if selected {
         theme::ACCENT
     } else if hovered {
@@ -149,7 +149,8 @@ pub fn icon_button(ui: &mut egui::Ui, src: ImageSource<'static>, tooltip: &str, 
     let hovered = resp.hovered();
     paint_bg(ui, rect, selected, hovered);
     paint(ui, src, rect, ICON, icon_color(ui, selected, hovered));
-    resp.on_hover_text(tooltip)
+    theme::focus_ring(ui, &resp);
+    resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
 
 /// `icon_button` with a fixed id: for a button that opens a menu, whose open state is kept
@@ -160,7 +161,8 @@ pub fn icon_button_id(ui: &mut egui::Ui, id: egui::Id, src: ImageSource<'static>
     let hovered = resp.hovered();
     paint_bg(ui, rect, selected, hovered);
     paint(ui, src, rect, ICON, icon_color(ui, selected, hovered));
-    resp.on_hover_text(tooltip)
+    theme::focus_ring(ui, &resp);
+    resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
 
 /// An icon button that switches `on` when clicked.
@@ -194,7 +196,8 @@ pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: 
     paint(ui, src, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(ICON, BUTTON)), ICON, col);
     let tc = if selected { theme::ACCENT_TEXT } else { col };
     ui.painter().galley_with_override_text_color(pos2(rect.left() + 8.0 + ICON + 6.0, rect.center().y - g.size().y * 0.5), g, tc);
-    resp.on_hover_text(tooltip)
+    theme::focus_ring(ui, &resp);
+    resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
 
 /// A search box with the zoom icon in front.
@@ -221,16 +224,19 @@ pub fn key_button(ui: &mut egui::Ui, text: &str, hint: Option<&str>, tooltip: &s
     let hg = hint.map(|h| ui.painter().layout_no_wrap(h.to_string(), egui::FontId::proportional(theme::TEXT_SM), theme::ON_KEY));
     let w = 8.0 + 14.0 + 6.0 + g.size().x + hg.as_ref().map(|h| 10.0 + h.size().x).unwrap_or(0.0) + 10.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, BUTTON), Sense::click());
-    let fill = if resp.hovered() { theme::KEY } else { theme::KEY.linear_multiply(0.92) };
-    ui.painter().rect_filled(rect, theme::RADIUS, fill);
-    paint(ui, KEY, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(14.0, BUTTON)), 13.0, theme::ON_KEY);
+    // disabled: 40 % opacity, like every other control
+    let k = if resp.enabled() { 1.0 } else { theme::DISABLED_ALPHA };
+    let fill = if resp.enabled() && resp.hovered() { theme::KEY } else { theme::KEY.linear_multiply(0.92) };
+    ui.painter().rect_filled(rect, theme::RADIUS, fill.linear_multiply(k));
+    paint(ui, KEY, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(14.0, BUTTON)), 13.0, theme::ON_KEY.linear_multiply(k));
     let tx = rect.left() + 8.0 + 14.0 + 6.0;
-    ui.painter().galley_with_override_text_color(pos2(tx, rect.center().y - g.size().y * 0.5), g, theme::ON_KEY);
+    ui.painter().galley_with_override_text_color(pos2(tx, rect.center().y - g.size().y * 0.5), g, theme::ON_KEY.linear_multiply(k));
     if let Some(h) = hg {
         let hx = rect.right() - 10.0 - h.size().x;
-        ui.painter().galley_with_override_text_color(pos2(hx, rect.center().y - h.size().y * 0.5), h, theme::ON_KEY_HINT);
+        ui.painter().galley_with_override_text_color(pos2(hx, rect.center().y - h.size().y * 0.5), h, theme::ON_KEY_HINT.linear_multiply(k));
     }
-    resp.on_hover_text(tooltip)
+    theme::focus_ring(ui, &resp);
+    resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
 
 /// Segmented control: icons side by side in one rounded frame; returns the index clicked.
@@ -245,6 +251,7 @@ pub fn segmented(ui: &mut egui::Ui, items: &[(ImageSource<'static>, &str)], sele
         let sel = i == selected;
         paint_bg(ui, r, sel, resp.hovered());
         paint(ui, src.clone(), r, ICON, icon_color(ui, sel, resp.hovered()));
+        theme::focus_ring(ui, &resp);
         if resp.clicked() {
             picked = Some(i);
         }
