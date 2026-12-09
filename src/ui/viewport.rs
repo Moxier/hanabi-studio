@@ -343,6 +343,9 @@ impl App {
         let phys_tool = tools && !picking && self.physics_tool_open();
         if phys_tool {
             self.phys_view(ui, &resp, &proj, &painter);
+            if self.scene.stage.show_physics_bones {
+                self.phys_bones_overlay(&proj, &painter);
+            }
         }
         if tools && !phys_tool {
             if !picking {
@@ -510,6 +513,37 @@ impl App {
         }
     }
 
+    /// The Physics tool's bone overlay (Physics bones chip on): the bones physics moves and
+    /// the bones the rigid bodies follow, as thin dim lines and dots, for the tool's model.
+    /// View only: no gizmo, no hover, no picking (clicks keep picking physics parts). The bone
+    /// of a hovered or picked part lights up in ACCENT.
+    fn phys_bones_overlay(&self, proj: &Projector, painter: &egui::Painter) {
+        let Some(mi) = self.phys_model() else { return };
+        let model = &self.scene.models[mi];
+        if !model.shown() {
+            return;
+        }
+        let nb = model.data.bones.len();
+        let pick = &self.phys_pick;
+        let mine = pick.model == model.id;
+        let followed: Vec<i32> = model.data.rigid_bodies.iter().map(|r| r.bone).collect();
+        let (show, lit) = phys_overlay_bones(nb, &model.physics_bones, &followed, |k| mine && (pick.bodies.contains(&k) || pick.hover == Some((false, k))));
+        let screen = bone_screen(model, proj);
+        bone_links(painter, model, &screen, |i| show[i], |i| if lit[i] { Stroke::new(2.0, theme::ACCENT) } else { Stroke::new(1.0, theme::TEXT_DIM) });
+        for i in 0..nb {
+            if !show[i] {
+                continue;
+            }
+            if let Some(sp) = screen[i] {
+                if lit[i] {
+                    painter.circle_filled(sp, 4.0, theme::ACCENT);
+                } else {
+                    painter.circle_filled(sp, 2.5, theme::TEXT_DIM);
+                }
+            }
+        }
+    }
+
     fn gizmo_and_bones(&mut self, ui: &mut egui::Ui, resp: &egui::Response, proj: &Projector, painter: &egui::Painter, rect: Rect, mesh: Option<usize>, old_tint: Option<(u64, usize, Vec<u32>)>) {
         // Working on the camera: the model's bones stay out of the way.
         if self.sel_camera {
@@ -524,11 +558,7 @@ impl App {
         let nb = model.data.bones.len();
         let show_phys = self.scene.stage.show_physics_bones;
         let hidden = |i: usize| !show_phys && model.physics_bones.get(i).copied().unwrap_or(false);
-        let mut screen: Vec<Option<Pos2>> = vec![None; nb];
-        for i in 0..nb {
-            let p = model.bone_world(i).w_axis.truncate();
-            screen[i] = proj.project(p).map(|x| x.0);
-        }
+        let screen = bone_screen(model, proj);
         // Bones
         let mut hover_bone = None;
         if self.scene.stage.show_bones {
@@ -547,20 +577,7 @@ impl App {
                     }
                 }
             }
-            for (i, b) in model.data.bones.iter().enumerate() {
-                if !b.visible || hidden(i) {
-                    continue;
-                }
-                let Some(sp) = screen[i] else { continue };
-                if b.parent >= 0 {
-                    let pi = b.parent as usize;
-                    if pi < nb && model.data.bones[pi].visible {
-                        if let Some(pp) = screen[pi] {
-                            painter.line_segment([pp, sp], Stroke::new(1.6, theme::MOTION_PATH));
-                        }
-                    }
-                }
-            }
+            bone_links(painter, model, &screen, |i| !hidden(i), |_| Stroke::new(1.6, theme::MOTION_PATH));
             for (i, b) in model.data.bones.iter().enumerate() {
                 if !b.visible || !b.operable || hidden(i) {
                     continue;
@@ -777,6 +794,43 @@ impl App {
     }
 }
 
+/// Where every bone of a model is on screen (None: behind the camera).
+fn bone_screen(model: &crate::scene::ModelInstance, proj: &Projector) -> Vec<Option<Pos2>> {
+    (0..model.data.bones.len()).map(|i| proj.project(model.bone_world(i).w_axis.truncate()).map(|x| x.0)).collect()
+}
+
+/// The line from each shown, visible bone to its (visible) parent, with its stroke.
+fn bone_links(painter: &egui::Painter, model: &crate::scene::ModelInstance, screen: &[Option<Pos2>], show: impl Fn(usize) -> bool, stroke: impl Fn(usize) -> Stroke) {
+    let nb = model.data.bones.len();
+    for (i, b) in model.data.bones.iter().enumerate() {
+        if !b.visible || !show(i) || b.parent < 0 {
+            continue;
+        }
+        let pi = b.parent as usize;
+        if pi >= nb || !model.data.bones[pi].visible {
+            continue;
+        }
+        if let (Some(sp), Some(pp)) = (screen[i], screen[pi]) {
+            painter.line_segment([pp, sp], stroke(i));
+        }
+    }
+}
+
+/// Which bones the Physics tool's bone overlay draws (the physics bones and every bone a rigid
+/// body follows) and which of them light up (the bones of the hovered or picked parts).
+fn phys_overlay_bones(nb: usize, physics_bones: &[bool], followed: &[i32], hot: impl Fn(usize) -> bool) -> (Vec<bool>, Vec<bool>) {
+    let mut show: Vec<bool> = (0..nb).map(|i| physics_bones.get(i).copied().unwrap_or(false)).collect();
+    let mut lit = vec![false; nb];
+    for (k, &b) in followed.iter().enumerate() {
+        let Ok(b) = usize::try_from(b) else { continue };
+        if b < nb {
+            show[b] = true;
+            lit[b] |= hot(k);
+        }
+    }
+    (show, lit)
+}
+
 /// Is a physics shape or joint drawn? On the model the Physics tool is open on, the tool's own
 /// chip (`tool_on`) decides; elsewhere the display setting (`stage_on`). The hovered, picked
 /// and selected part (`is_sel`) always shows, so picking still works with everything hidden.
@@ -787,6 +841,19 @@ fn phys_part_shown(mine: bool, tool_on: bool, stage_on: bool, is_sel: bool) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_physics_bones_overlay_shows_the_followed_bones_and_lights_the_picked_parts_bone() {
+        // If this fails, the Physics bones chip in the Physics tab shows the wrong bones, or a
+        // picked hair part no longer lights up its bone in the view (phys_overlay_bones).
+        // bones 0..4: bone 2 is a physics bone; bodies follow bone 1, bone 3 and none (-1)
+        let (show, lit) = phys_overlay_bones(4, &[false, false, true, false], &[1, 3, -1], |k| k == 1);
+        assert_eq!(show, vec![false, true, true, true]);
+        assert_eq!(lit, vec![false, false, false, true], "only the picked body's bone lights up");
+        // a body pointing past the bone list is ignored, not a crash
+        let (show, _) = phys_overlay_bones(2, &[], &[7], |_| true);
+        assert_eq!(show, vec![false, false]);
+    }
 
     #[test]
     fn the_physics_tools_shapes_chip_hides_the_shapes_but_never_the_hovered_or_picked_part() {

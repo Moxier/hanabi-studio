@@ -266,7 +266,7 @@ impl App {
             for (on, label, tip) in [
                 (&mut self.phys_tool_shapes, "Shapes", "Show or hide every rigid body's shape (the part under the cursor and the picked parts always show)"),
                 (&mut self.phys_tool_joints, "Joints", "Show or hide the joints (shown joints are picked first in the view; the picked ones always show)"),
-                (&mut self.scene.stage.show_physics_bones, "Physics bones", "Show the bones physics moves in the bone list and view"),
+                (&mut self.scene.stage.show_physics_bones, "Physics bones", "Show the bones physics moves (view only while this tab is open)"),
             ] {
                 if theme::chip(ui, label, Some(*on), tip).clicked() {
                     *on = !*on;
