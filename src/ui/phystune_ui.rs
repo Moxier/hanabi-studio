@@ -263,11 +263,10 @@ impl App {
         self.phys_test_buttons(ui);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(theme::SP_2, theme::SP_2);
-            let st = &mut self.scene.stage;
             for (on, label, tip) in [
-                (&mut st.show_rigid, "Shapes", "Show every rigid body's shape in the view (they always show while this tool is open)"),
-                (&mut st.show_joints, "Joints", "Show the joints (they're picked first in the view)"),
-                (&mut st.show_physics_bones, "Physics bones", "Show the bones physics moves in the bone list and view"),
+                (&mut self.phys_tool_shapes, "Shapes", "Show or hide every rigid body's shape (the part under the cursor and the picked parts always show)"),
+                (&mut self.phys_tool_joints, "Joints", "Show or hide the joints (shown joints are picked first in the view; the picked ones always show)"),
+                (&mut self.scene.stage.show_physics_bones, "Physics bones", "Show the bones physics moves in the bone list and view"),
             ] {
                 if theme::chip(ui, label, Some(*on), tip).clicked() {
                     *on = !*on;

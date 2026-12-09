@@ -385,7 +385,9 @@ impl App {
                     let hov = mine && pick.hover == Some((false, i));
                     let is_pick = mine && pick.bodies.contains(&i);
                     let is_sel = (picked.map(|s| !s.1 && s.2 == i).unwrap_or(false) && !tool) || is_pick || hov;
-                    if !self.scene.stage.show_rigid && !is_sel && !mine {
+                    // in the Physics tool its own Shapes chip decides; elsewhere the display
+                    // setting. The hovered, picked and selected parts always show.
+                    if !phys_part_shown(mine, self.phys_tool_shapes, self.scene.stage.show_rigid, is_sel) {
                         continue;
                     }
                     let col = if hov {
@@ -451,7 +453,7 @@ impl App {
                     let hov = mine && pick.hover == Some((true, ji));
                     let is_pick = mine && pick.joints.contains(&ji);
                     let is_sel = (picked.map(|s| s.1 && s.2 == ji).unwrap_or(false) && !tool) || is_pick || hov;
-                    if !self.scene.stage.show_joints && !is_sel {
+                    if !phys_part_shown(mine, self.phys_tool_joints, self.scene.stage.show_joints, is_sel) {
                         continue;
                     }
                     let col = if hov {
@@ -772,5 +774,28 @@ impl App {
             self.mesh_hover_feedback(painter, mesh, pointer, old_tint);
         }
         let _ = RichText::new("");
+    }
+}
+
+/// Is a physics shape or joint drawn? On the model the Physics tool is open on, the tool's own
+/// chip (`tool_on`) decides; elsewhere the display setting (`stage_on`). The hovered, picked
+/// and selected part (`is_sel`) always shows, so picking still works with everything hidden.
+fn phys_part_shown(mine: bool, tool_on: bool, stage_on: bool, is_sel: bool) -> bool {
+    is_sel || if mine { tool_on } else { stage_on }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_physics_tools_shapes_chip_hides_the_shapes_but_never_the_hovered_or_picked_part() {
+        // If this fails, the Shapes / Joints chips in the Physics tab do nothing again (or hide
+        // the part under the cursor, so picking in the view can't be seen): see phys_part_shown.
+        assert!(phys_part_shown(true, true, false, false), "tool open, Shapes on: shown even with the display setting off");
+        assert!(!phys_part_shown(true, false, true, false), "tool open, Shapes off: hidden even with the display setting on");
+        assert!(phys_part_shown(true, false, false, true), "the hovered / picked part always shows");
+        assert!(!phys_part_shown(false, true, false, false), "other models follow the display setting, not the tool's chip");
+        assert!(phys_part_shown(false, false, true, false));
     }
 }

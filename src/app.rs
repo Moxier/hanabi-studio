@@ -503,6 +503,11 @@ pub struct App {
     pub phys_pick: crate::physparts::PhysPick,
     /// Tint physics shapes by collision group in the view.
     pub phys_tint_groups: bool,
+    /// While the Physics tool is open on a model: show all its shapes / joints (the Shapes and
+    /// Joints chips). Outside the tool, stage.show_rigid / show_joints decide. Hovered and
+    /// picked parts always show.
+    pub phys_tool_shapes: bool,
+    pub phys_tool_joints: bool,
     /// The last section header drawn (for icons on it).
     pub last_fold_rect: egui::Rect,
     /// The message to show once a physics change has been applied (instead of the general one).
@@ -798,6 +803,8 @@ impl App {
             phys_sel: None,
             phys_pick: Default::default(),
             phys_tint_groups: false,
+            phys_tool_shapes: true,
+            phys_tool_joints: false,
             last_fold_rect: egui::Rect::NOTHING,
             phys_note: None,
             track: false,
@@ -967,6 +974,8 @@ impl App {
                 app.phys_tab = 1;
                 app.scene.stage.show_rigid = true;
                 app.scene.stage.show_joints = true;
+                app.phys_tool_shapes = true;
+                app.phys_tool_joints = true;
                 if let Some(m) = app.scene.selected.and_then(|i| app.scene.models.get(i)) {
                     let i = m.data.rigid_bodies.iter().position(|b| b.mode != crate::model::RigidMode::FollowBone).unwrap_or(0);
                     app.phys_sel = Some((m.id, false, i));
@@ -1212,6 +1221,8 @@ impl App {
             maximized: self.window_now.map(|w| w.2).unwrap_or(self.ui_state_saved.maximized),
             monitor_size: self.monitor_now.or(self.ui_state_saved.monitor_size),
             inspector_full: self.inspector_full,
+            phys_tool_shapes: self.phys_tool_shapes,
+            phys_tool_joints: self.phys_tool_joints,
             outliner_split: self.outliner_split,
             outliner_split_set: self.outliner_split_set,
             insp_tabs: self.insp_tabs.clone(),
@@ -1268,6 +1279,8 @@ impl App {
     /// Put the remembered window state back (at start).
     pub fn apply_ui_state(&mut self, u: &crate::uistate::UiState) {
         self.inspector_full = u.inspector_full;
+        self.phys_tool_shapes = u.phys_tool_shapes;
+        self.phys_tool_joints = u.phys_tool_joints;
         self.outliner_split = u.outliner_split;
         self.outliner_split_set = u.outliner_split_set;
         self.insp_tabs = u.insp_tabs.clone();

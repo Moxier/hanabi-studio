@@ -765,12 +765,15 @@ pub fn chip(ui: &mut egui::Ui, label: &str, on: Option<bool>, tip: &str) -> egui
     let hot = resp.enabled() && resp.hovered();
     let p = ui.painter();
     match on {
+        // on: the accent look of every selected option (fill and edge), so on/off reads at a
+        // glance; mixed: a faint accent with the edge
         Some(true) => {
-            p.rect_filled(rect, RADIUS, ACCENT2.linear_multiply(if hot { 0.5 } else { 0.38 } * k));
+            p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(if hot { 0.38 } else { 0.28 } * k));
+            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8 * k)), egui::StrokeKind::Inside);
         }
         None => {
-            p.rect_filled(rect, RADIUS, ACCENT2.linear_multiply(0.16 * k));
-            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT2.linear_multiply(0.5 * k)), egui::StrokeKind::Inside);
+            p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(0.12 * k));
+            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.5 * k)), egui::StrokeKind::Inside);
         }
         Some(false) => {
             p.rect_filled(rect, RADIUS, (if hot { BTN_HOVER } else { BG3 }).linear_multiply(k));

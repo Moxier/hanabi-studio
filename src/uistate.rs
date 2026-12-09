@@ -39,6 +39,10 @@ pub struct UiState {
     pub show_rigid: bool,
     pub show_joints: bool,
     pub show_physics_bones: bool,
+    /// The Physics tool's own Shapes / Joints chips (missing in older files: shapes on,
+    /// joints off, as before).
+    pub phys_tool_shapes: bool,
+    pub phys_tool_joints: bool,
     pub show_floor: bool,
     pub show_grid: bool,
     // Timeline
@@ -94,6 +98,8 @@ impl Default for UiState {
             show_rigid: false,
             show_joints: false,
             show_physics_bones: false,
+            phys_tool_shapes: true,
+            phys_tool_joints: false,
             show_floor: true,
             show_grid: true,
             tl_zoom: 6.0,
@@ -169,4 +175,23 @@ pub fn save(s: &UiState) -> Result<(), String> {
         let _ = std::fs::remove_file(old);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_ui_state_file_opens_the_physics_tool_with_shapes_on_and_joints_off() {
+        // If this fails, people upgrading find the Physics tool's shapes hidden (or joints
+        // shown) the first time, because the new phys_tool_* fields lost their defaults.
+        let u: UiState = serde_json::from_str(r#"{"version":1,"show_rigid":false}"#).unwrap();
+        assert!(u.phys_tool_shapes);
+        assert!(!u.phys_tool_joints);
+        // and the choice is kept through a save and load
+        let mut v = UiState::default();
+        v.phys_tool_shapes = false;
+        let back: UiState = serde_json::from_str(&serde_json::to_string(&v).unwrap()).unwrap();
+        assert!(!back.phys_tool_shapes);
+    }
 }

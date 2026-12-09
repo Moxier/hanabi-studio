@@ -66,7 +66,7 @@ impl App {
         if d == Vec3::ZERO {
             return None;
         }
-        if self.scene.stage.show_joints {
+        if self.phys_tool_joints {
             let best = ph
                 .debug_joints()
                 .into_iter()
