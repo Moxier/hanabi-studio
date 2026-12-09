@@ -2233,6 +2233,7 @@ impl App {
                 }
                 Key::P if !cmd && m.alt => self.reset_physics_now(),
                 Key::C if !cmd && !m.alt => self.toggle_track(),
+                Key::P if !cmd && !m.alt && m.shift && self.ws == Workspace::Animation => self.toggle_phys_overlay(),
                 Key::P if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.motion_path = !self.motion_path;
                     self.set_status(if self.motion_path { "Motion path on: the selected bone's path over the play range" } else { "Motion path off" });
@@ -2887,6 +2888,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Double-click a value's name", "Reset it to its default (Ctrl+Z undoes it; right-click: copy / paste)"),
     ("K", "Toggle auto-key"),
     ("P", "Motion path of the selected bone (dots = keys)"),
+    ("Shift+P", "Physics overlay: rigid-body shapes and joints in the view"),
     ("O", "Onion skin: see-through poses at the previous (blue) and next (orange) keys"),
     ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
     ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),

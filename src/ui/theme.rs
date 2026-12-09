@@ -151,6 +151,14 @@ pub fn focus_ring(ui: &egui::Ui, resp: &egui::Response) {
     }
 }
 
+/// The focus outline for a fold header made of a toggle (the chevron) and its title row:
+/// drawn round the whole row while the toggle has keyboard focus.
+pub fn fold_focus(ui: &egui::Ui, toggle: &egui::Response, row: egui::Rect) {
+    if toggle.has_focus() {
+        ui.painter().rect_stroke(row.union(toggle.rect).expand2(egui::vec2(SP_2, SP_1)), RADIUS, Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+    }
+}
+
 /// Separator between groups inside a toolbar: a 1 px BG3 line, 16 px high, 6 px space each side.
 pub fn toolbar_sep(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(13.0, 16.0), egui::Sense::hover());
@@ -619,6 +627,26 @@ pub fn action_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label:
     let w = 8.0 + 14.0 + 6.0 + g.size().x + 12.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click());
     paint_action(ui, rect, &resp, icon, label, false, None);
+    resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
+}
+
+/// A press-and-hold action button (e.g. Compare): the action look, lit in the accent while
+/// held. The caller reads `is_pointer_button_down_on()` on the response.
+pub fn hold_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str, tooltip: &str) -> egui::Response {
+    let g = action_galley(ui, label, 400.0, TEXT_HI);
+    let w = 8.0 + 14.0 + 6.0 + g.size().x + 12.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click_and_drag());
+    if resp.is_pointer_button_down_on() {
+        let p = ui.painter();
+        p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(0.25));
+        p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8)), egui::StrokeKind::Inside);
+        crate::ui::icons::paint(ui, icon, egui::Rect::from_min_size(rect.min + egui::vec2(7.0, 0.0), egui::vec2(14.0, rect.height())), 14.0, ACCENT_TEXT);
+        let g = action_galley(ui, label, rect.right() - 6.0 - (rect.left() + 26.0), ACCENT_TEXT);
+        p.galley(egui::pos2(rect.left() + 26.0, rect.center().y - g.size().y * 0.5), g, ACCENT_TEXT);
+        focus_ring(ui, &resp);
+    } else {
+        paint_action(ui, rect, &resp, icon, label, false, None);
+    }
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
 

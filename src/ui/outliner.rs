@@ -204,6 +204,8 @@ pub(crate) fn scene_row(ui: &mut egui::Ui, strip: Option<Color32>, selected: boo
         row.painter().rect_filled(r, theme::R_SM, c);
     }
     content(&mut row);
+    // keyboard focus (Tab): the same 1 px accent outline as every other control
+    theme::focus_ring(ui, &bg);
     bg
 }
 
@@ -339,6 +341,7 @@ impl App {
                 let n = self.scene.models.len() + usize::from(self.scene.audio.is_some());
                 let title = if open { "SCENE".to_string() } else { format!("SCENE  ({n})") };
                 ui.painter().text(egui::pos2(r.left() + 20.0, r.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(theme::TEXT_MD), col);
+                theme::focus_ring(ui, &resp);
                 toggle = resp.on_hover_text(if open { "Click to fold the Scene list (more room for the bones)" } else { "Click to show the Scene list" }).clicked();
             });
         });

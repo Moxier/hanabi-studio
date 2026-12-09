@@ -263,17 +263,18 @@ impl App {
         self.phys_test_buttons(ui);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(theme::SP_2, theme::SP_2);
+            // view toggles: an eye (open when on) and the label, lit in the accent while on
+            use crate::ui::icons as ic;
             for (on, label, tip) in [
-                (&mut self.phys_tool_shapes, "Shapes", "Show or hide every rigid body's shape (the part under the cursor and the picked parts always show)"),
-                (&mut self.phys_tool_joints, "Joints", "Show or hide the joints (shown joints are picked first in the view; the picked ones always show)"),
-                (&mut self.scene.stage.show_physics_bones, "Physics bones", "Show the bones physics moves (view only while this tab is open)"),
+                (&mut self.phys_tool_shapes, "Shapes", "Show/hide rigid-body shapes in the view (the part under the cursor and the picked parts always show) · Shift+P: shapes and joints"),
+                (&mut self.phys_tool_joints, "Joints", "Show/hide joints in the view (shown joints are picked first; the picked ones always show) · Shift+P: shapes and joints"),
+                (&mut self.scene.stage.show_physics_bones, "Physics bones", "Show/hide the bones physics moves (view only while this tab is open)"),
+                (&mut self.phys_tint_groups, "Colour by group", "Tint every shape by its collision group"),
             ] {
-                if theme::chip(ui, label, Some(*on), tip).clicked() {
+                let icon = if label == "Colour by group" { ic::WS_COLOR } else if *on { ic::SHOW } else { ic::EYE_OFF };
+                if ic::icon_text_button_sel(ui, icon, label, tip, *on).clicked() {
                     *on = !*on;
                 }
-            }
-            if theme::chip(ui, "Colour by group", Some(self.phys_tint_groups), "Tint every shape by its collision group").clicked() {
-                self.phys_tint_groups = !self.phys_tint_groups;
             }
         });
         ui.add_space(theme::SP_2);
@@ -408,9 +409,9 @@ impl App {
                 });
                 theme::labelled_row(ui, "Big move", "What hair and cloth do after a sudden big move of the body (a cut or a teleport in the dance)", |ui| {
                     if let Some(i) = theme::chips(ui, &[
-                        ("Snap back", "Put hair and cloth straight back on their bones", c.big_move == BigMove::Snap),
-                        ("Carry", "Move them with the character, keeping a little swing", c.big_move == BigMove::Soften),
-                        ("Nothing", "Let them be", c.big_move == BigMove::Off),
+                        ("Snap", "Snap back: put hair and cloth straight back on their bones", c.big_move == BigMove::Snap),
+                        ("Carry", "Carry: move them with the character, keeping a little swing", c.big_move == BigMove::Soften),
+                        ("None", "None: let them be (no special handling)", c.big_move == BigMove::Off),
                     ]) {
                         c.big_move = [BigMove::Snap, BigMove::Soften, BigMove::Off][i];
                     }
@@ -557,7 +558,7 @@ impl App {
             if let Some(i) = r.inner {
                 self.phys_list_joints = i == 1;
             }
-            crate::ui::icons::search_field(ui, &mut self.phys_search, "Find (hair, スカート…)", f32::INFINITY);
+            crate::ui::icons::search_field(ui, &mut self.phys_search, "Find part", f32::INFINITY).on_hover_text("Find parts by name: hair, スカート, 髪…");
         });
         let q = self.phys_search.trim().to_lowercase();
         let joints = self.phys_list_joints;
@@ -862,12 +863,18 @@ impl App {
 /// None = the picked parts differ.
 pub fn mode_segmented(ui: &mut egui::Ui, cur: Option<RigidMode>) -> Option<RigidMode> {
     let modes = [RigidMode::Physics, RigidMode::PhysicsWithBonePosition, RigidMode::FollowBone];
-    let labels = ["Physics", "+ bone pos.", "Follow bone"];
+    // short labels that fit the cells; the full meaning is in each tooltip
+    let labels = ["Physics", "Phys + bone", "Bone"];
     let n = 3.0;
-    // the three cells and the two gaps between them fill the row exactly (never wider)
-    let w = ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).floor().max(40.0);
+    // each cell is as wide as its dot + label, and the room left over is shared equally, so a
+    // long label gets the room it needs; the cells and gaps fill the row exactly (never wider)
+    let font = egui::FontId::proportional(theme::TEXT_SM);
+    let need: Vec<f32> = labels.iter().map(|l| ui.painter().layout_no_wrap(l.to_string(), font.clone(), theme::TEXT).size().x + 25.0).collect();
+    let room = ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0);
+    let spare = ((room - need.iter().sum::<f32>()) / n).max(0.0);
     let mut out = None;
     for (k, m) in modes.into_iter().enumerate() {
+        let w = if spare > 0.0 { (need[k] + spare).floor() } else { (room / n).floor().max(40.0) };
         let (rect, resp) = ui.allocate_exact_size(vec2(w, theme::ACTION_H - 2.0), egui::Sense::click());
         let on = cur == Some(m);
         let fade = if resp.enabled() { 1.0 } else { theme::DISABLED_ALPHA };
@@ -943,15 +950,17 @@ fn phys_tree(
             if (scroll && active_part.is_some_and(|a| list.contains(&a))) || !q.is_empty() {
                 st.set_open(true);
             }
-            st.show_header(ui, |ui| {
-                ui.label(RichText::new(format!("Body · {} shapes", list.len())).strong()).on_hover_text("Collision shapes that follow the bones (the body the hair and skirt bump into)");
-            })
-            .body(|ui| {
-                for i in list {
-                    let n = &d.rigid_bodies[i].name;
-                    part_row(ui, i, format!("{} ({n})", friendly(&stem(n))), &mut out);
-                }
-            });
+            let (toggle, header, _) = st
+                .show_header(ui, |ui| {
+                    ui.label(RichText::new(format!("Body · {} shapes", list.len())).strong()).on_hover_text("Collision shapes that follow the bones (the body the hair and skirt bump into)");
+                })
+                .body(|ui| {
+                    for i in list {
+                        let n = &d.rigid_bodies[i].name;
+                        part_row(ui, i, format!("{} ({n})", friendly(&stem(n))), &mut out);
+                    }
+                });
+            theme::fold_focus(ui, &toggle, header.response.rect);
             continue;
         }
         let list: Vec<usize> = (0..chains.chains.len())
@@ -969,7 +978,7 @@ fn phys_tree(
         if !q.is_empty() || (scroll && active_part.is_some_and(|a| chains.place[a].is_some_and(|p| list.contains(&p.0)))) {
             st.set_open(true);
         }
-        st.show_header(ui, |ui| {
+        let (toggle, header, _) = st.show_header(ui, |ui| {
             ui.label(RichText::new(cat.label()).strong());
         })
         .body(|ui| {
@@ -983,7 +992,7 @@ fn phys_tree(
                 if scroll && active_part.is_some_and(|a| chains.place[a].is_some_and(|p| p.0 == c)) && !all {
                     cs.set_open(true);
                 }
-                cs.show_header(ui, |ui| {
+                let (ctoggle, cheader, _) = cs.show_header(ui, |ui| {
                     let tw = if parts.iter().any(|i| tweaks.bodies.contains_key(i)) { "  •" } else { "" };
                     let text = RichText::new(format!("{}{tw}", ch.name)).color(if some && !all { theme::KEY } else { theme::TEXT });
                     let r = ui.selectable_label(all, text).on_hover_text(format!("{} · {} parts · click: pick them all", ch.original, parts.len()));
@@ -1010,8 +1019,35 @@ fn phys_tree(
                         });
                     }
                 });
+                theme::fold_focus(ui, &ctoggle, cheader.response.rect);
             }
         });
+        theme::fold_focus(ui, &toggle, header.response.rect);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_physics_part_type_and_big_move_labels_are_short_enough_not_to_be_cut() {
+        // If this fails, the Type row ("+ bone…", "Follow…") or Big move ("Snap b…") is cut
+        // off in the inspector at 1920 again: keep the labels short, the meaning in tooltips.
+        let me = include_str!("phystune_ui.rs");
+        assert!(me.contains(r#"["Physics", "Phys + bone", "Bone"]"#));
+        for l in ["(\"Snap\", ", "(\"Carry\", ", "(\"None\", "] {
+            assert!(me.contains(l), "Big move label {l}");
+        }
+    }
+
+    #[test]
+    fn the_physics_overlay_has_a_toolbar_toggle_and_the_shift_p_shortcut() {
+        // If this fails, the "Physics overlay" toggle next to Physics… or its Shift+P shortcut
+        // (shapes and joints together) is gone, or missing from the shortcuts list.
+        let anim = include_str!("anim.rs");
+        assert!(anim.contains("icons::PHYS_OVERLAY") && anim.contains("self.toggle_phys_overlay()"));
+        let app = include_str!("../app.rs");
+        assert!(app.contains("Key::P if !cmd && !m.alt && m.shift && self.ws == Workspace::Animation => self.toggle_phys_overlay()"));
+        assert!(crate::app::SHORTCUTS.iter().any(|(k, _)| *k == "Shift+P"));
+    }
 }

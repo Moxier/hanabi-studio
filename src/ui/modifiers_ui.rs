@@ -78,8 +78,16 @@ impl App {
             ModOwner::Camera => (Vec::new(), Vec::new()),
         };
         let mut add: Option<Modifier> = None;
+        let mut add_menu = None;
         ui.horizontal(|ui| {
-            let r = ui.menu_button(RichText::new("+ Add modifier"), |ui| {
+            // the action-button look, with the menu under it (the empty state opens it too)
+            let add_tip = match owner {
+                ModOwner::Camera => "Add a live change to the camera motion; the keys stay as they are",
+                ModOwner::Model(_) => "Add a live change to the selected bones (or all); the keys stay as they are",
+            };
+            let add_btn = theme::action_button(ui, crate::ui::icons::PLUS, "Add modifier", add_tip);
+            add_menu = Some(egui::Popup::default_response_id(&add_btn));
+            egui::Popup::menu(&add_btn).show(|ui| {
                 let target = || match owner {
                     ModOwner::Camera => ModTarget::Camera,
                     ModOwner::Model(_) if sel_names.is_empty() => ModTarget::AllBones,
@@ -118,19 +126,17 @@ impl App {
                     }
                 });
             });
-            r.response.on_hover_text(match owner {
-                ModOwner::Camera => "Add a live change to the camera motion; the keys stay as they are",
-                ModOwner::Model(_) => "Add a live change to the selected bones (or all); the keys stay as they are",
-            });
             if !list.is_empty() {
-                let r = ui.add(egui::Button::new("Compare").sense(egui::Sense::click_and_drag()));
-                let held = r.is_pointer_button_down_on();
-                r.on_hover_text("Hold to see the motion without its modifiers");
-                self.scene.mods_bypass = held;
+                let r = theme::hold_button(ui, crate::ui::icons::SHOW, "Compare", "Hold to see the motion without its modifiers");
+                self.scene.mods_bypass = r.is_pointer_button_down_on();
             }
         });
         if list.is_empty() {
-            theme::empty_state(ui, crate::ui::icons::MODIFIERS, "No modifiers · + Add modifier above", None);
+            if theme::empty_state(ui, crate::ui::icons::MODIFIERS, "No modifiers", Some((crate::ui::icons::PLUS, "Add modifier", "Smooth, noise and more: live changes on top of the keys"))) {
+                if let Some(id) = add_menu {
+                    egui::Popup::open_id(ui.ctx(), id);
+                }
+            }
             theme::hint(ui, "Smooth and more: live changes on top of the keys. Turn one off to compare; the keys never change.");
         } else if matches!(owner, ModOwner::Model(_)) {
             theme::hint(ui, "The grey ghost shows the motion without modifiers.");

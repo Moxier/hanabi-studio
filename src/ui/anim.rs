@@ -390,6 +390,9 @@ impl App {
                         self.open_physics_tab();
                     }
                 }
+                if icons::icon_button(ui, icons::PHYS_OVERLAY, "Physics overlay: show/hide rigid-body shapes and joints in the view · Shift+P", self.phys_overlay_on()).clicked() {
+                    self.toggle_phys_overlay();
+                }
                 if icons::icon_button(ui, icons::PHYSICS_RESET, "Reset physics to the animation pose · Alt+P", false).clicked() {
                     self.reset_physics_now();
                 }
@@ -497,7 +500,7 @@ impl App {
                 if !q.is_empty() {
                     state.set_open(true);
                 }
-                state
+                let (toggle, header, _) = state
                     .show_header(ui, |ui| {
                         ui.label(RichText::new(&fr.name).strong());
                     })
@@ -554,6 +557,7 @@ impl App {
                             }
                         }
                     });
+                theme::fold_focus(ui, &toggle, header.response.rect);
             }
         });
         if let Some(b) = clicked_bone {
@@ -664,22 +668,30 @@ impl App {
         if load_anim {
             self.load_dialog("animation");
         }
-        // models follow other models too (a mic in a hand, a rider, holding hands)
-        if !self.scene.models[mi].is_accessory() {
-            let n = self.scene.models[mi].attach_tracks.iter().filter(|t| !t.keys.is_empty()).count();
-            let title = if n > 0 { format!("Attach ({n})") } else { "Attach".to_string() };
-            if self.fold(ui, "model.attach", &title, None, n > 0) {
-                theme::card(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    self.attach_row(ui, mi);
-                });
-            }
+    }
+
+    /// Attach (models follow other models too: a mic in a hand, a rider, holding hands): at
+    /// the end of the Pose tab, after the bone's values and Interpolation.
+    fn attach_section(&mut self, ui: &mut egui::Ui, mi: usize) {
+        if self.scene.models[mi].is_accessory() {
+            return;
+        }
+        let n = self.scene.models[mi].attach_tracks.iter().filter(|t| !t.keys.is_empty()).count();
+        let title = if n > 0 { format!("Attach ({n})") } else { "Attach".to_string() };
+        if self.fold(ui, "model.attach", &title, None, n > 0) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.attach_row(ui, mi);
+            });
         }
     }
 
     pub fn pose_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
         let frame = self.key_frame(); // key state: frozen while playing
         let selected = self.selected_bones();
+        // the actions have their own header, always first, so they never read as part of
+        // the section above them
+        theme::section(ui, "Pose");
         self.pose_actions(ui, mi, &selected, frame);
         let Some(bi) = self.sel_bone.filter(|&b| b < self.scene.models[mi].data.bones.len()) else {
             theme::card(ui, |ui| {
@@ -687,6 +699,7 @@ impl App {
                 ui.label(RichText::new("No bone selected").strong()).on_hover_text("Click a bone in the view or list · Ctrl/Shift+click: several · A: all");
                 theme::hint(ui, "Click a bone in the view or in the list. Ctrl+click or Shift+click to pick several; A selects all.");
             });
+            self.attach_section(ui, mi);
             return;
         };
         let mut changed = None;
@@ -774,6 +787,7 @@ impl App {
             self.edit_bone(mi, bi, p, r);
         }
         self.curve_editor(ui, mi, bi);
+        self.attach_section(ui, mi);
     }
 
     /// The pose actions (once, at the top of the Pose tab): Key selected, then the others two
@@ -1860,4 +1874,19 @@ fn fit_row(ui: &mut egui::Ui, fit: &mut crate::backdrop::BgFit, default: crate::
             *fit = BgFit::ALL[i];
         }
     });
+}
+
+#[cfg(test)]
+mod pose_tab_tests {
+    #[test]
+    fn the_pose_tab_starts_with_its_own_header_and_attach_comes_after_the_values() {
+        // If this fails, the Key / Reset / Copy grid sits under the ATTACH header again (it
+        // looked like part of Attach): Pose header first, Attach after values + Interpolation.
+        let me = include_str!("anim.rs");
+        let header = &me[me.find("pub fn model_header").unwrap()..me.find("fn attach_section").unwrap()];
+        assert!(!header.contains("model.attach"), "Attach is back in the header above every tab");
+        let pose = &me[me.find("pub fn pose_tab").unwrap()..me.find("fn pose_actions").unwrap()];
+        let (h, a, c, at) = (pose.find("theme::section(ui, \"Pose\")").unwrap(), pose.find("self.pose_actions(").unwrap(), pose.find("self.curve_editor(").unwrap(), pose.rfind("self.attach_section(").unwrap());
+        assert!(h < a && a < c && c < at);
+    }
 }

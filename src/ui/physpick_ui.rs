@@ -45,6 +45,29 @@ impl App {
         }
     }
 
+    /// The physics overlay (shapes and joints in the view, the toolbar toggle and Shift+P):
+    /// the Physics tool's own Shapes / Joints toggles while it is open, the Display settings
+    /// otherwise, so it always changes what the view shows.
+    pub fn phys_overlay_on(&self) -> bool {
+        if self.physics_tool_open() {
+            self.phys_tool_shapes || self.phys_tool_joints
+        } else {
+            self.scene.stage.show_rigid || self.scene.stage.show_joints
+        }
+    }
+
+    pub fn toggle_phys_overlay(&mut self) {
+        let on = !self.phys_overlay_on();
+        if self.physics_tool_open() {
+            self.phys_tool_shapes = on;
+            self.phys_tool_joints = on;
+        } else {
+            self.scene.stage.show_rigid = on;
+            self.scene.stage.show_joints = on;
+        }
+        self.set_status(if on { "Physics overlay on: rigid-body shapes and joints in the view · Shift+P" } else { "Physics overlay off · Shift+P" });
+    }
+
     /// The part under a point of the view: (is joint, index).
     fn phys_hit(&self, mi: usize, proj: &Projector, p: Pos2) -> Option<(bool, usize)> {
         let m = &self.scene.models[mi];
