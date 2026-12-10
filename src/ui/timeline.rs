@@ -2009,7 +2009,16 @@ impl App {
                 ui.spacing_mut().item_spacing.x = theme::SP_2;
                 if compact {
                     let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping, zoom and animation fps", false);
-                    egui::Popup::menu(&more).show(|ui| {
+                    // Settings, not commands: clicks inside keep it open. egui keeps one open popup
+                    // at a time, so the menu's own open state is kept apart from it; otherwise
+                    // opening the speed or fps dropdown closes the menu (and the dropdown with it).
+                    if more.clicked() {
+                        self.tl.more_open = !self.tl.more_open;
+                    }
+                    // a click in an open dropdown's list is not a click outside the menu
+                    let list_open = egui::Popup::is_any_open(ui.ctx());
+                    let mut open = self.tl.more_open;
+                    let shown = egui::Popup::menu(&more).open_bool(&mut open).close_behavior(egui::PopupCloseBehavior::IgnoreClicks).show(|ui| {
                         ui.set_min_width(230.0);
                         ui.label(RichText::new("Playback").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                         ui.horizontal(|ui| self.play_options(ui));
@@ -2021,7 +2030,12 @@ impl App {
                         });
                         self.fps_combo(ui);
                     });
+                    if shown.is_some_and(|r| r.response.clicked_elsewhere()) && !list_open && !more.clicked() {
+                        open = false;
+                    }
+                    self.tl.more_open = open;
                 } else {
+                    self.tl.more_open = false;
                     self.fps_combo(ui);
                     let w = (ui.available_width() - 40.0).clamp(30.0, 110.0);
                     self.zoom_slider(ui, w);
