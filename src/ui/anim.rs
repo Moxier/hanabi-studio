@@ -319,6 +319,8 @@ impl App {
             self.view_bar(ui);
         });
         let left = inner.with_max_x(right.left() - 8.0);
+        // a narrow bar (a 1280 px window): Physics… keeps only its icon, so every toggle fits
+        let compact = left.width() < 640.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
             egui::ScrollArea::horizontal().id_salt("viewport_toolbar").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
@@ -380,22 +382,16 @@ impl App {
                         self.toggle_effects_preview();
                     }
                 }
-                // Settings (menus keep their labels)
-                let disp = icons::icon_text_button(ui, icons::DISPLAY, "Display…", "What the view shows: bones, physics shapes, shadows, outlines, floor…");
-                egui::Popup::menu(&disp).show(|ui| {
-                    ui.checkbox(&mut self.scene.stage.show_physics_bones, "Physics bones (hair, skirt…)");
-                    ui.checkbox(&mut self.scene.stage.show_bones, "Bones");
-                    ui.checkbox(&mut self.scene.stage.show_rigid, "Physics shapes");
-                    ui.checkbox(&mut self.scene.stage.physics, "Physics simulation");
-                    ui.checkbox(&mut self.scene.stage.self_shadow, "Self shadow");
-                    ui.checkbox(&mut self.scene.stage.ground_shadow, "Ground shadow");
-                    ui.checkbox(&mut self.scene.stage.edges, "Outlines");
-                    ui.checkbox(&mut self.scene.stage.show_floor, "Floor");
-                    ui.checkbox(&mut self.scene.stage.show_grid, "Grid");
-                    ui.checkbox(&mut self.scene.stage.msaa, "Anti-aliasing");
-                });
+                // the most-used view toggles (everything else is in the View menu)
+                icons::icon_toggle(ui, &mut self.scene.stage.show_bones, icons::BONE, "Bones: show/hide the bone dots in the view · H");
+                if icons::icon_button(ui, icons::FLOOR_GRID, "Floor & grid: show/hide the floor and its grid · Shift+G", self.floor_grid_on()).clicked() {
+                    self.toggle_floor_grid();
+                }
+                theme::toolbar_sep(ui);
                 let phys_open = self.physics_tool_open();
-                if icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", "Physics tool (a tab in the right panel): pick hair and skirt parts in the view, tune them, gravity, wind", phys_open).clicked() {
+                let phys_tip = "Physics tool (a tab in the right panel): pick hair and skirt parts in the view, tune them, gravity, wind";
+                let phys_btn = if compact { icons::icon_button(ui, icons::PHYSICS, phys_tip, phys_open) } else { icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", phys_tip, phys_open) };
+                if phys_btn.clicked() {
                     if self.show_physics {
                         self.show_physics = false;
                     } else if phys_open {
@@ -1893,6 +1889,39 @@ fn fit_row(ui: &mut egui::Ui, fit: &mut crate::backdrop::BgFit, default: crate::
 
 #[cfg(test)]
 mod pose_tab_tests {
+    #[test]
+    fn every_former_display_item_is_in_the_view_menu_and_the_toolbar_keeps_three_toggles() {
+        // If this fails, something the old Display… menu showed can't be reached any more
+        // (it moved to View), the Display… button came back, or a toolbar toggle and its View
+        // item / shortcut went out of step.
+        let app = include_str!("../app.rs");
+        let view = &app[app.find("ui.menu_button(\"View\"").unwrap()..app.find("ui.menu_button(\"Help\"").unwrap()];
+        for (field, what) in [
+            ("show_physics_bones", "physics bones"),
+            ("show_bones", "bones"),
+            ("show_rigid", "physics shapes"),
+            ("physics,", "physics simulation"),
+            ("self_shadow", "self shadow"),
+            ("ground_shadow", "ground shadow"),
+            ("edges", "outlines"),
+            ("show_floor", "floor"),
+            ("show_grid", "grid"),
+            ("msaa", "anti-aliasing"),
+        ] {
+            assert!(view.contains(&format!("st.{field}")), "View menu lacks {what}");
+        }
+        for item in ["Bones  (H)", "Floor & grid  (Shift+G)", "(Shift+P)", "Effects in viewport  (E)"] {
+            assert!(view.contains(item), "View menu item {item}");
+        }
+        let me = include_str!("anim.rs");
+        assert!(!me.contains("\"Display…\""), "the Display… button is back");
+        assert!(me.contains("icons::BONE, \"Bones: show/hide the bone dots in the view · H\""));
+        assert!(me.contains("Shift+G\", self.floor_grid_on())") && me.contains("Shift+P\", self.phys_overlay_on())"));
+        for k in ["H", "Shift+G", "Shift+P", "E"] {
+            assert!(crate::app::SHORTCUTS.iter().any(|(s, _)| *s == k), "shortcut {k} not listed");
+        }
+    }
+
     #[test]
     fn the_pose_tab_starts_with_its_own_header_and_attach_comes_after_the_values() {
         // If this fails, the Key / Reset / Copy grid sits under the ATTACH header again (it

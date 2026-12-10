@@ -55,6 +55,7 @@ pub const CHECK: ImageSource<'static> = egui::include_image!("../../assets/icons
 pub const REVERSE: ImageSource<'static> = egui::include_image!("../../assets/icons/reverse.svg");
 pub const CAMERA_FOLLOW: ImageSource<'static> = egui::include_image!("../../assets/icons/camera-follow.svg");
 pub const FX: ImageSource<'static> = egui::include_image!("../../assets/icons/fx.svg");
+pub const FLOOR_GRID: ImageSource<'static> = egui::include_image!("../../assets/icons/floor-grid.svg");
 pub const PHYS_OVERLAY: ImageSource<'static> = egui::include_image!("../../assets/icons/phys-overlay.svg");
 pub const PHYSICS_RESET: ImageSource<'static> = egui::include_image!("../../assets/icons/physics-reset.svg");
 pub const PICK_BONES: ImageSource<'static> = egui::include_image!("../../assets/icons/pick-bones.svg");

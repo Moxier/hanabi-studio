@@ -1946,6 +1946,17 @@ impl App {
         self.set_status(if self.effects_preview { "Effects on in the view · E" } else { "Effects off in the view: basic lighting and shadows only (renders still use the effects) · E" });
     }
 
+    /// Floor and grid together (the toolbar toggle and Shift+G): on while either shows.
+    pub fn floor_grid_on(&self) -> bool {
+        self.scene.stage.show_floor || self.scene.stage.show_grid
+    }
+
+    pub fn toggle_floor_grid(&mut self) {
+        let on = !self.floor_grid_on();
+        self.scene.stage.show_floor = on;
+        self.scene.stage.show_grid = on;
+    }
+
     /// Render the stage into the viewport texture at the given pixel size.
     pub fn render_viewport(&mut self, frame: &mut eframe::Frame, w: i32, h: i32) -> Option<egui::TextureId> {
         self.update_onion();
@@ -2227,6 +2238,7 @@ impl App {
                 Key::A if !cmd && m.alt && self.ws == Workspace::Animation => self.select_op(crate::ui::animtools::SelOp::None),
                 Key::A if !cmd && !m.alt && self.ws == Workspace::Animation => self.select_op(crate::ui::animtools::SelOp::All),
                 Key::I if cmd && self.ws == Workspace::Animation => self.select_op(crate::ui::animtools::SelOp::Invert),
+                Key::G if !cmd && !m.alt && m.shift && self.ws == Workspace::Animation => self.toggle_floor_grid(),
                 Key::R if m.alt => self.reset_selected(false, true),
                 Key::G if m.alt => self.reset_selected(true, false),
                 Key::R => self.gizmo = GizmoMode::Rotate,
@@ -2259,6 +2271,7 @@ impl App {
                 Key::C if !cmd && !m.alt => self.toggle_track(),
                 Key::P if !cmd && !m.alt && m.shift && self.ws == Workspace::Animation => self.toggle_phys_overlay(),
                 Key::E if !cmd && !m.alt && !m.shift && self.ws == Workspace::Animation => self.toggle_effects_preview(),
+                Key::H if !cmd && !m.alt && !m.shift && self.ws == Workspace::Animation => self.scene.stage.show_bones = !self.scene.stage.show_bones,
                 Key::P if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.motion_path = !self.motion_path;
                     self.set_status(if self.motion_path { "Motion path on: the selected bone's path over the play range" } else { "Motion path off" });
@@ -2496,9 +2509,21 @@ impl App {
                 self.toggle_effects_preview();
             }
             ui.separator();
+            // everything the view shows (the old Display… menu lives here); the three with a
+            // toolbar toggle show their shortcut
+            let mut fg = self.floor_grid_on();
+            if ui.checkbox(&mut fg, "Floor & grid  (Shift+G)").changed() {
+                self.toggle_floor_grid();
+            }
+            let mut po = self.phys_overlay_on();
+            if ui.checkbox(&mut po, "Physics overlay: shapes + joints  (Shift+P)").changed() {
+                self.toggle_phys_overlay();
+            }
             let st = &mut self.scene.stage;
-            ui.checkbox(&mut st.show_bones, "Bones");
+            ui.checkbox(&mut st.show_bones, "Bones  (H)");
+            ui.checkbox(&mut st.show_physics_bones, "Physics bones (hair, skirt…)");
             ui.checkbox(&mut st.show_rigid, "Physics shapes");
+            ui.checkbox(&mut st.physics, "Physics simulation");
             ui.checkbox(&mut st.show_floor, "Floor");
             ui.checkbox(&mut st.show_grid, "Grid");
             ui.checkbox(&mut st.edges, "Outlines (edges)");
@@ -2925,6 +2950,8 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("P", "Motion path of the selected bone (dots = keys)"),
     ("Shift+P", "Physics overlay: rigid-body shapes and joints in the view"),
     ("E", "Effects in the view on / off (off: basic lighting and shadows only; renders keep the effects)"),
+    ("H", "Show / hide the bone dots in the view"),
+    ("Shift+G", "Floor and grid on / off"),
     ("O", "Onion skin: see-through poses at the previous (blue) and next (orange) keys"),
     ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
     ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),
