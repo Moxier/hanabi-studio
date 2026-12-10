@@ -114,6 +114,8 @@ impl App {
         use crate::ui::{icons, theme};
         let (mut shake, mut lp, mut reset) = (false, false, false);
         let looping = self.phys_loop.is_some();
+        // "Test": actions that do something once (the view on/off toggles are under "Show")
+        ui.horizontal(|ui| theme::section(ui, "Test"));
         theme::action_grid(ui, 3, |g| {
             shake = g.button(self.phys_shake.is_none(), icons::SHAKE, "Shake test", "Two seconds of sway and a small hop on センター / 上半身, then back to the pose: see how the hair and skirt react (the same every time)").clicked();
             lp = g.button(true, icons::LOOP, if looping { "Stop loop" } else { "Loop 2 s" }, "Play the two seconds round the playhead over and over while the Physics tool is open, so changes show on the real dance").clicked();

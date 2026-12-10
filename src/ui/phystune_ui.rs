@@ -261,19 +261,23 @@ impl App {
             });
         });
         self.phys_test_buttons(ui);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(theme::SP_2, theme::SP_2);
-            // view toggles: an eye (open when on) and the label, lit in the accent while on
-            use crate::ui::icons as ic;
-            for (on, label, tip) in [
+        // "Show": what the view draws (nothing in the scene changes), as on/off checkboxes,
+        // apart from the Test buttons above
+        ui.add_space(theme::SP_3);
+        ui.horizontal(|ui| theme::section(ui, "Show"));
+        egui::Grid::new("phys_show").num_columns(2).spacing(vec2(theme::SP_4, theme::SP_1)).show(ui, |ui| {
+            for (k, (on, label, tip)) in [
                 (&mut self.phys_tool_shapes, "Shapes", "Show/hide rigid-body shapes in the view (the part under the cursor and the picked parts always show) · Shift+P: shapes and joints"),
                 (&mut self.phys_tool_joints, "Joints", "Show/hide joints in the view (shown joints are picked first; the picked ones always show) · Shift+P: shapes and joints"),
                 (&mut self.scene.stage.show_physics_bones, "Physics bones", "Show/hide the bones physics moves (view only while this tab is open)"),
                 (&mut self.phys_tint_groups, "Colour by group", "Tint every shape by its collision group"),
-            ] {
-                let icon = if label == "Colour by group" { ic::WS_COLOR } else if *on { ic::SHOW } else { ic::EYE_OFF };
-                if ic::icon_text_button_sel(ui, icon, label, tip, *on).clicked() {
-                    *on = !*on;
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ui.checkbox(on, label).on_hover_text(tip);
+                if k % 2 == 1 {
+                    ui.end_row();
                 }
             }
         });
@@ -1037,6 +1041,22 @@ mod tests {
         assert!(me.contains(r#"["Physics", "Phys + bone", "Bone"]"#));
         for l in ["(\"Snap\", ", "(\"Carry\", ", "(\"None\", "] {
             assert!(me.contains(l), "Big move label {l}");
+        }
+    }
+
+    #[test]
+    fn the_physics_panel_keeps_test_actions_and_show_toggles_apart() {
+        // If this fails, Shake test / Loop / Reset and the view toggles (Shapes, Joints,
+        // Physics bones, Colour by group) look like one kind of button again: actions under
+        // "Test" as buttons, view toggles under "Show" as checkboxes.
+        let test = include_str!("phystest_ui.rs");
+        assert!(test.contains("theme::section(ui, \"Test\")") && test.contains("theme::action_grid(ui, 3"));
+        let me = include_str!("phystune_ui.rs");
+        let show = &me[me.find("theme::section(ui, \"Show\")").unwrap()..];
+        let show = &show[..show.find("let tab = self.phys_tab").unwrap()];
+        assert!(show.contains("ui.checkbox(on, label).on_hover_text(tip)"));
+        for t in ["\"Shapes\"", "\"Joints\"", "\"Physics bones\"", "\"Colour by group\""] {
+            assert!(show.contains(t), "{t} left the Show group");
         }
     }
 
