@@ -475,6 +475,9 @@ in vec4 v_clip;
 uniform sampler2D u_shadow;
 uniform int u_use_shadow;
 uniform int u_grid;
+// grid line strength (0-2, 1 = the usual look) and the background picture's average brightness
+uniform float u_grid_k;
+uniform float u_bg_luma;
 uniform vec3 u_color;
 uniform vec3 u_eye;
 uniform sampler2D u_reflect;
@@ -513,19 +516,32 @@ float grid(vec2 p, float s, float w) {
 void main() {
     float dist = length(v_wpos.xz - u_eye.xz);
     vec3 c = u_color;
-    // see-through floor: grid line colour and strength
-    vec3 line_c = vec3(0.8);
+    // grid lines take the side that contrasts with what is behind them: lighter on a dark
+    // floor (the usual look), darker on a bright one, changing smoothly around the middle.
+    // Over a background picture: light or dark from the picture's average brightness.
+    float floor_l = dot(u_color, vec3(0.2126, 0.7152, 0.0722));
+    float dark_lines = smoothstep(0.44, 0.52, floor_l);
+    float pic_dark = smoothstep(0.42, 0.62, u_bg_luma);
+    vec3 line_c = mix(vec3(0.8), vec3(0.12), pic_dark);
     float line_a = 0.0;
     if (u_grid == 1) {
         float g1 = grid(v_wpos.xz, 5.0, 1.0);
         float g2 = grid(v_wpos.xz, 25.0, 1.4);
-        c = mix(c, c * 1.9 + 0.03, g1 * 0.35 + g2 * 0.4);
+        // a bright floor can be brighter than the screen shows: darken from what is seen
+        vec3 seen = mix(c, min(c, vec3(1.0)), dark_lines);
+        vec3 lines = mix(c * 1.9 + 0.03, seen * 0.55, dark_lines);
+        c = mix(seen, lines,clamp((g1 * 0.35 + g2 * 0.4) * u_grid_k, 0.0, 1.0));
         float ax = 1.0 - min(abs(v_wpos.x) / fwidth(v_wpos.x) / 1.5, 1.0);
         float az = 1.0 - min(abs(v_wpos.z) / fwidth(v_wpos.z) / 1.5, 1.0);
-        c = mix(c, vec3(0.85, 0.3, 0.35), az * 0.6);
-        c = mix(c, vec3(0.3, 0.45, 0.9), ax * 0.6);
-        line_c = mix(mix(line_c, vec3(0.85, 0.3, 0.35), az), vec3(0.3, 0.45, 0.9), ax);
-        line_a = clamp(g1 * 0.35 + g2 * 0.4 + az * 0.6 + ax * 0.6, 0.0, 1.0) * 0.6;
+        // the centre axes keep their red / blue, a little deeper on bright floors and pictures
+        float deep = max(dark_lines, pic_dark);
+        vec3 red = mix(vec3(0.85, 0.3, 0.35), vec3(0.78, 0.12, 0.18), deep);
+        vec3 blue = mix(vec3(0.3, 0.45, 0.9), vec3(0.12, 0.28, 0.8), deep);
+        float axk = clamp(u_grid_k, 0.0, 1.0 / 0.6);
+        c = mix(c, red, clamp(az * 0.6 * axk, 0.0, 1.0));
+        c = mix(c, blue, clamp(ax * 0.6 * axk, 0.0, 1.0));
+        line_c = mix(mix(line_c, red, az), blue, ax);
+        line_a = clamp((g1 * 0.35 + g2 * 0.4 + az * 0.6 + ax * 0.6) * u_grid_k, 0.0, 1.0) * 0.6;
     }
     float shade = 0.0;
     if (u_reflect_k > 0.0) {

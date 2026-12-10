@@ -15,8 +15,8 @@ const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
     &["UI scale", "Show hints"],
     &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead", "Key rings while playing"],
-    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Gizmo size", "Default selection method", "Feet pick IK"],
-    &["ffmpeg location", "Render folder for new projects"],
+    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Gizmo size", "Default selection method", "Feet pick IK", "Grid strength"],
+    &["ffmpeg location", "Render folder for new projects", "Grid in renders"],
     &["AI connection (MCP)", "MCP port", "Show timings", "Config folder", "Export / import"],
     &[],
 ];
@@ -137,10 +137,12 @@ impl App {
                 p.limit_vertical_orbit = d.limit_vertical_orbit;
                 p.select_method_default = d.select_method_default;
                 p.feet_pick_ik = d.feet_pick_ik;
+                p.grid_strength = d.grid_strength;
             }
             4 => {
                 p.ffmpeg_path = d.ffmpeg_path;
                 p.render_folder = d.render_folder;
+                p.grid_in_renders = d.grid_in_renders;
                 crate::export::recheck_ffmpeg();
             }
             5 => {
@@ -413,6 +415,15 @@ impl App {
                         ui.checkbox(&mut self.prefs.feet_pick_ik, "lower leg and foot select the leg IK").on_hover_text("Clicking the shin or the foot on the model selects 足ＩＫ when IK drives the leg");
                     });
                 }
+                if show("Grid strength") {
+                    ui.horizontal(|ui| {
+                        if let Some(x) = theme::value_label(ui, "Grid strength", NAME_W, self.prefs.grid_strength, d.grid_strength) {
+                            self.prefs.grid_strength = x;
+                        }
+                        ui.add(egui::Slider::new(&mut self.prefs.grid_strength, 0.0..=2.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
+                            .on_hover_text("How strong the floor grid lines are in the view (they turn darker on a bright floor and lighter on a dark one by themselves)");
+                    });
+                }
             }
             // ── Rendering
             4 => {
@@ -447,6 +458,14 @@ impl App {
                         if ui.button("Help…").on_hover_text("How to install ffmpeg").clicked() {
                             self.show_video_help = true;
                         }
+                    });
+                }
+                if show("Grid in renders") {
+                    ui.horizontal(|ui| {
+                        if let Some(v) = theme::value_label(ui, "Grid in renders", NAME_W, self.prefs.grid_in_renders, d.grid_in_renders) {
+                            self.prefs.grid_in_renders = v;
+                        }
+                        ui.checkbox(&mut self.prefs.grid_in_renders, "show the floor grid in pictures and videos").on_hover_text("Off: the grid is only a guide in the view. Also on the Render page");
                     });
                 }
                 if show("Render folder for new projects") {

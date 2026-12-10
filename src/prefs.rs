@@ -119,7 +119,11 @@ pub struct Preferences {
     pub nav_gizmo: NavGizmo,
     /// The navigation gizmo's size: 0.6 to 1.5 (60–150%), drawing, labels and click area together.
     pub nav_gizmo_size: f32,
+    /// How strong the floor grid lines are in the view: 0 to 2 (0–200 %), 1 = the usual look.
+    pub grid_strength: f32,
     // ── Rendering
+    /// The floor grid in rendered pictures and videos (off: only in the view).
+    pub grid_in_renders: bool,
     /// ffmpeg picked by hand (None = look for it automatically).
     pub ffmpeg_path: Option<PathBuf>,
     /// Where NEW projects save their video (None = the home folder).
@@ -156,6 +160,8 @@ impl Default for Preferences {
             feet_pick_ik: true,
             nav_gizmo: NavGizmo::ViewNames,
             nav_gizmo_size: 1.0,
+            grid_strength: 1.0,
+            grid_in_renders: false,
             ffmpeg_path: None,
             render_folder: None,
             mcp_enabled: true,
@@ -184,6 +190,7 @@ impl Preferences {
         for s in [&mut self.orbit_speed, &mut self.pan_speed, &mut self.zoom_speed] {
             *s = fin(*s, 1.0).clamp(0.1, 5.0);
         }
+        self.grid_strength = fin(self.grid_strength, 1.0).clamp(0.0, 2.0);
         if self.mcp_port == 0 {
             self.mcp_port = 7860;
         }
@@ -320,7 +327,20 @@ pub fn save(p: &Preferences) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::auto_ui_scale;
+    use super::{auto_ui_scale, Preferences};
+
+    #[test]
+    fn an_old_preferences_file_keeps_the_usual_grid_and_leaves_it_out_of_renders() {
+        // If this fails, people upgrading see a different floor grid, or the grid shows up in
+        // their videos without asking.
+        let mut p: Preferences = serde_json::from_str(r#"{"ui_scale": 1.0}"#).unwrap();
+        p.sanitize();
+        assert_eq!(p.grid_strength, 1.0);
+        assert!(!p.grid_in_renders);
+        let mut wild: Preferences = serde_json::from_str(r#"{"grid_strength": 9.0}"#).unwrap();
+        wild.sanitize();
+        assert_eq!(wild.grid_strength, 2.0, "Grid strength stays on the 0-200 % slider");
+    }
 
     #[test]
     fn a_full_hd_screen_keeps_the_ui_at_100_percent() {

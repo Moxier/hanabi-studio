@@ -90,6 +90,10 @@ pub struct FrameParams<'a> {
     pub time: f32,
     pub msaa: bool,
     pub show_floor: bool,
+    /// The floor grid (the view's Grid setting; in renders only with "Grid in renders").
+    pub show_grid: bool,
+    /// Grid line strength, 0–2 (Preferences → Grid strength; 1 = the usual look).
+    pub grid_strength: f32,
     /// 0 = interactive viewport, 1 = offline render (separate buffers).
     pub slot: usize,
     /// Projection to use instead of the camera's own (render-area guide in the viewport).
@@ -1461,7 +1465,10 @@ impl Renderer {
             f.m4(gl, "u_light_vp", &light_vp);
             f.f(gl, "u_size", 400.0);
             f.f(gl, "u_height", 0.0);
-            f.i(gl, "u_grid", scene.stage.show_grid as i32);
+            f.i(gl, "u_grid", fp.show_grid as i32);
+            f.f(gl, "u_grid_k", fp.grid_strength.clamp(0.0, 2.0));
+            // over a background picture: its average brightness picks light or dark lines
+            f.f(gl, "u_bg_luma", fp.backdrop.as_ref().map(|b| b.image.luma).unwrap_or(0.0));
             f.i(gl, "u_catcher", fp.backdrop.as_ref().is_some_and(|b| !b.overlay) as i32);
             let floor_col = if sky.is_some() { sky_bot * 0.9 + Vec3::splat(0.03) } else { bg * 1.35 + Vec3::splat(0.02) };
             f.v3(gl, "u_color", floor_col);

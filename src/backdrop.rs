@@ -130,6 +130,32 @@ pub struct Image {
     pub w: u32,
     pub h: u32,
     pub rgba: Vec<u8>,
+    /// Average brightness 0–1, worked out once when the picture (or video frame) is read: the
+    /// floor grid over it picks light or dark lines from it.
+    pub luma: f32,
+}
+
+impl Image {
+    pub fn new(w: u32, h: u32, rgba: Vec<u8>) -> Self {
+        let luma = average_luma(&rgba);
+        Self { w, h, rgba, luma }
+    }
+}
+
+/// Average brightness (0–1) of RGBA pixels, from about 4000 of them spread over the picture.
+pub fn average_luma(rgba: &[u8]) -> f32 {
+    let n = rgba.len() / 4;
+    if n == 0 {
+        return 0.0;
+    }
+    let step = (n / 4096).max(1);
+    let (mut sum, mut count) = (0.0f64, 0usize);
+    for i in (0..n).step_by(step) {
+        let p = &rgba[i * 4..i * 4 + 3];
+        sum += (0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64) / 255.0;
+        count += 1;
+    }
+    (sum / count as f64) as f32
 }
 
 /// Largest side of a background picture kept in memory (bigger ones are scaled down).
@@ -139,13 +165,13 @@ const MAX_SIDE: u32 = 4096;
 pub fn load_picture(path: &Path) -> Result<Image, String> {
     let (w, h, rgba) = crate::render::decode_image(path).ok_or_else(|| format!("{} isn't a picture this app can read (PNG or JPG)", path.display()))?;
     if w.max(h) <= MAX_SIDE {
-        return Ok(Image { w, h, rgba });
+        return Ok(Image::new(w, h, rgba));
     }
     let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("the picture's size doesn't match its data")?;
     let k = MAX_SIDE as f32 / w.max(h) as f32;
     let (nw, nh) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
     let small = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
-    Ok(Image { w: nw, h: nh, rgba: small.into_raw() })
+    Ok(Image::new(nw, nh, small.into_raw()))
 }
 
 // ------------------------------------------------------------------ video
@@ -422,7 +448,7 @@ fn decode_loop(ffmpeg: PathBuf, path: PathBuf, info: VideoInfo, shared: Arc<(std
             d.next += 1;
             let mut s = m.lock().unwrap_or_else(|e| e.into_inner());
             if !s.cache.iter().any(|c| c.0 == f) {
-                s.cache.push_back((f, Arc::new(Image { w, h, rgba: buf })));
+                s.cache.push_back((f, Arc::new(Image::new(w, h, buf))));
             }
             // keep the frames nearest the wanted one
             while s.cache.len() > CACHE {
@@ -518,6 +544,19 @@ pub fn frame_for(b: &Backdrop, rt: &mut Runtime, render: bool, frame: f32, anim_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bright_picture_measures_bright_and_a_dark_one_dark() {
+        // If this fails, the floor grid over a background picture picks the wrong line colour
+        // (light lines on a bright sky, dark ones on a night picture).
+        let white = Image::new(64, 64, vec![255; 64 * 64 * 4]);
+        let black = Image::new(64, 64, [0, 0, 0, 255].repeat(64 * 64));
+        let big_sky = Image::new(400, 300, [230, 235, 245, 255].repeat(400 * 300));
+        assert!(white.luma > 0.99, "{}", white.luma);
+        assert!(black.luma < 0.01, "{}", black.luma);
+        assert!(big_sky.luma > 0.62, "a bright sky counts as bright: {}", big_sky.luma);
+        assert_eq!(average_luma(&[]), 0.0);
+    }
 
     #[test]
     fn fill_covers_the_frame_and_fit_shows_the_whole_picture() {

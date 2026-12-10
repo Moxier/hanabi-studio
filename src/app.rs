@@ -1981,6 +1981,8 @@ impl App {
             time: self.scene.frame / self.scene.fps + self.wall_extra,
             msaa: self.scene.stage.msaa,
             show_floor: self.scene.stage.show_floor,
+            show_grid: self.scene.stage.show_grid,
+            grid_strength: self.prefs.grid_strength,
             slot: 0,
             proj: self.view_proj,
             pick_tint: self.mesh_tint.as_ref().map(|t| (t.0, t.2.as_slice())),
@@ -2021,6 +2023,9 @@ impl App {
             time: self.scene.frame / self.scene.fps,
             msaa,
             show_floor: self.scene.stage.show_floor,
+            // the grid is a guide in the view; renders show it only when asked
+            show_grid: self.scene.stage.show_grid && self.prefs.grid_in_renders,
+            grid_strength: self.prefs.grid_strength,
             slot: 1,
             proj: None,
             ghosts: &[],

@@ -179,6 +179,8 @@ impl App {
             });
             ui.checkbox(&mut s.msaa, "Smooth edges (4× anti-aliasing)");
         });
+        // kept in the preferences, not the project (the same switch as Preferences → Rendering)
+        ui.checkbox(&mut self.prefs.grid_in_renders, "Floor grid in the render").on_hover_text("Off: the grid is only a guide in the view. The view's Grid setting must be on too · also in Preferences → Rendering");
 
         // ── Length
         theme::section(ui, "Length");
