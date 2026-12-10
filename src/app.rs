@@ -2180,16 +2180,16 @@ impl App {
                 Key::Tab if cmd && self.ws == Workspace::Animation && !self.home => self.cycle_insp_tab(m.shift),
                 Key::ArrowRight if !cmd => {
                     let f = (self.scene.frame.floor() + 1.0).max(0.0);
-                    self.scene.set_frame(f);
+                    self.scene.user_set_frame(f);
                 }
                 Key::ArrowLeft if !cmd => {
                     let f = (self.scene.frame.ceil() - 1.0).max(0.0);
-                    self.scene.set_frame(f);
+                    self.scene.user_set_frame(f);
                 }
                 Key::ArrowUp => self.jump_key(true),
                 Key::ArrowDown => self.jump_key(false),
-                Key::Home => self.scene.set_frame(self.scene.play_start as f32),
-                Key::End => self.scene.set_frame(self.scene.end_frame() as f32),
+                Key::Home => self.scene.user_set_frame(self.scene.play_start as f32),
+                Key::End => self.scene.user_set_frame(self.scene.end_frame() as f32),
                 Key::Enter if self.tl.scale_open => {
                     if !self.sel_keys.is_empty() {
                         let cur = self.scene.frame.round() as u32;
@@ -2761,14 +2761,17 @@ impl eframe::App for App {
                 if self.scene.playing {
                     self.audio.stop();
                     self.audio_seek_at = Some(Instant::now());
-                } else if self.scene.audio_scrub && self.screenshot.is_none() {
-                    // Play WAV with frame: hear the slice of song under the frame you moved to.
-                    if let Some(a) = self.scene.audio.as_ref().filter(|a| a.gain() > 0.0) {
-                        let fps = self.scene.fps.max(1.0);
-                        let t = (self.scene.frame.round() - a.offset_frames as f32) / fps;
-                        let p = a.path.clone();
-                        self.audio.play_snippet(&p, t, (1.0 / fps).max(0.09));
-                    }
+                }
+            }
+            // Play WAV with frame: hear the slice of song under the frame the user moved to
+            // (only a move the user made: opening a project, undo or a new song start stay silent)
+            let user_moved = std::mem::take(&mut self.scene.scrub_pending);
+            if crate::scene::scrub_snippet_due(user_moved, self.scene.playing, self.scene.audio_scrub) && self.screenshot.is_none() {
+                if let Some(a) = self.scene.audio.as_ref().filter(|a| a.gain() > 0.0) {
+                    let fps = self.scene.fps.max(1.0);
+                    let t = (self.scene.frame.round() - a.offset_frames as f32) / fps;
+                    let p = a.path.clone();
+                    self.audio.play_snippet(&p, t, (1.0 / fps).max(0.09));
                 }
             }
             if let Some(t) = self.audio_seek_at {

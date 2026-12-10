@@ -922,6 +922,11 @@ pub struct Scene {
     pub seek_rev: u64,
     /// "Play WAV with frame": while stopped, moving to a frame plays that frame's slice of the song.
     pub audio_scrub: bool,
+    /// The user moved the playhead (timeline ruler, frame keys and buttons, the frame box, the
+    /// curve editor): with "Play WAV with frame" on, that frame's slice of the song plays.
+    /// Opening a project, undo, the song's start frame, loading and AI commands never set it,
+    /// so they stay silent. Taken (reset) every frame by the app.
+    pub scrub_pending: bool,
     last_eval_frame: f32,
     pub log: Vec<String>,
     /// Motion, pose and song files used in this scene (for the credits list).
@@ -990,6 +995,7 @@ impl Scene {
             groups: Vec::new(),
             seek_rev: 0,
             audio_scrub: false,
+            scrub_pending: false,
             last_eval_frame: -1.0,
             log: Vec::new(),
             sources: Vec::new(),
@@ -1313,6 +1319,15 @@ impl Scene {
             e = e.max((a.info.duration * self.fps) as u32);
         }
         e
+    }
+
+    /// `set_frame` for a playhead move the user made (see `scrub_pending`).
+    pub fn user_set_frame(&mut self, f: f32) {
+        let before = self.seek_rev;
+        self.set_frame(f);
+        if self.seek_rev != before {
+            self.scrub_pending = true;
+        }
     }
 
     pub fn set_frame(&mut self, f: f32) {
@@ -1674,4 +1689,10 @@ pub fn physics_bone_flags(data: &ModelData) -> Vec<bool> {
         }
     }
     v
+}
+
+/// Does "Play WAV with frame" play a slice of the song now? Only for a playhead move the user
+/// made (`Scene::scrub_pending`), while stopped, with the option on.
+pub fn scrub_snippet_due(user_moved: bool, playing: bool, scrub_on: bool) -> bool {
+    user_moved && !playing && scrub_on
 }

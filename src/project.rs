@@ -1788,4 +1788,28 @@ mod tests {
         let back = load(&save(&scene, &fx, &grade, &render, None).unwrap()).unwrap();
         assert_eq!(back.grade.lut, Some(PathBuf::from("/nowhere/look.cube")));
     }
+
+    #[test]
+    fn opening_a_project_plays_no_song_slice_but_a_frame_step_does() {
+        // If this fails, "Play WAV with frame" blips the song when a project opens (or after
+        // undo / an AI command), or stays silent when the user steps a frame: only
+        // Scene::user_set_frame may queue the slice (scrub_pending).
+        let dir = media_folder("scrub");
+        let (mut scene, _, _) = open_file(&media_project(&dir));
+        scene.audio_scrub = true;
+        assert_eq!(scene.audio.as_ref().map(|a| a.offset_frames), Some(12), "the song starts later than frame 0");
+        let due = |s: &mut Scene| crate::scene::scrub_snippet_due(std::mem::take(&mut s.scrub_pending), s.playing, s.audio_scrub);
+        assert!(!due(&mut scene), "opening the project queued a slice");
+        // moves that aren't the user's: AI / scripted frame changes, undo restoring a frame
+        scene.set_frame(scene.frame + 5.0);
+        assert!(!due(&mut scene), "a non-user frame change queued a slice");
+        // a frame step by the user
+        scene.user_set_frame(scene.frame + 1.0);
+        assert!(due(&mut scene), "a frame step didn't queue the slice");
+        assert!(!due(&mut scene), "the slice plays once per move");
+        // while playing the song follows by itself, no slice
+        scene.user_set_frame(scene.frame + 1.0);
+        assert!(!crate::scene::scrub_snippet_due(std::mem::take(&mut scene.scrub_pending), true, true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

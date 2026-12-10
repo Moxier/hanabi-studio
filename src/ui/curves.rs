@@ -328,7 +328,7 @@ impl App {
                 }
                 None => {
                     if let Some(mp) = resp.interact_pointer_pos() {
-                        self.scene.set_frame(xf(mp.x).round());
+                        self.scene.user_set_frame(xf(mp.x).round());
                     }
                     if !(mods.shift || mods.command) {
                         self.sel_keys.clear();
@@ -362,7 +362,7 @@ impl App {
                 (None, Some(mp)) => {
                     // dragging empty space scrubs the playhead
                     self.tl.curve_scrub = true;
-                    self.scene.set_frame(xf(mp.x).round());
+                    self.scene.user_set_frame(xf(mp.x).round());
                 }
                 _ => {}
             }
@@ -370,7 +370,7 @@ impl App {
         if resp.dragged() {
             if let Some(mp) = ui.input(|i| i.pointer.hover_pos()) {
                 if self.tl.curve_scrub {
-                    self.scene.set_frame(xf(mp.x).round());
+                    self.scene.user_set_frame(xf(mp.x).round());
                 }
                 let snap = self.tl.snap && !mods.shift;
                 let mut snapped = None;
@@ -707,7 +707,7 @@ impl App {
                 }
                 None if hover_handle.is_none() => {
                     if let Some(mp) = resp.interact_pointer_pos() {
-                        self.scene.set_frame(xf(mp.x).round());
+                        self.scene.user_set_frame(xf(mp.x).round());
                     }
                     if !(mods.shift || mods.command) {
                         self.sel_keys.clear();
@@ -736,14 +736,14 @@ impl App {
                     }
                 } else {
                     self.tl.curve_scrub = true;
-                    self.scene.set_frame(xf(mp.x).round());
+                    self.scene.user_set_frame(xf(mp.x).round());
                 }
             }
         }
         if resp.dragged() {
             if let Some(mp) = ui.input(|i| i.pointer.hover_pos()) {
                 if self.tl.curve_scrub {
-                    self.scene.set_frame(xf(mp.x).round());
+                    self.scene.user_set_frame(xf(mp.x).round());
                 }
                 if let Some(d) = self.tl.cam_drag.as_mut() {
                     d.df = ((mp.x - d.start.x) / ppf).round() as i32;

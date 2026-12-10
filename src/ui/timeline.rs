@@ -759,7 +759,7 @@ impl App {
                 });
             }
             if let Some(f) = jump {
-                self.scene.set_frame(f as f32);
+                self.scene.user_set_frame(f as f32);
             }
             if let Some(i) = delete {
                 self.checkpoint();
@@ -824,7 +824,7 @@ impl App {
         }
         if (rresp.clicked() || rresp.dragged()) && rresp.interact_pointer_pos().map(|p| ruler_keys.contains(p)).unwrap_or(false) {
             if let Some(mp) = rresp.interact_pointer_pos() {
-                self.scene.set_frame(xf(mp.x).round());
+                self.scene.user_set_frame(xf(mp.x).round());
             }
         }
 
@@ -1459,7 +1459,7 @@ impl App {
             }
         }
         if let Some(f) = click_frame {
-            self.scene.set_frame(f);
+            self.scene.user_set_frame(f);
         }
         match menu_act {
             Some(MenuAct::Copy) => self.copy_keys_or_pose(),
@@ -1761,7 +1761,7 @@ impl App {
             ui.set_min_height(30.0);
             // 1. Playback
             if icons::icon_button(ui, icons::SKIP_START, "Go to start · Home", false).clicked() {
-                self.scene.set_frame(self.scene.play_start as f32);
+                self.scene.user_set_frame(self.scene.play_start as f32);
                 self.scene.force_reset_physics();
             }
             if icons::icon_button(ui, icons::PREV_KEY, "Previous key · ↓", false).clicked() {
@@ -1785,13 +1785,13 @@ impl App {
                 self.jump_key(true);
             }
             if icons::icon_button(ui, icons::SKIP_END, "Go to end · End", false).clicked() {
-                self.scene.set_frame(self.scene.end_frame() as f32);
+                self.scene.user_set_frame(self.scene.end_frame() as f32);
             }
             theme::toolbar_sep(ui);
             // 2. Time
             let mut f = self.scene.frame.round() as i32;
             if ui.add(egui::DragValue::new(&mut f).range(0..=1_000_000)).on_hover_text("Current frame (← / → step one frame)").changed() {
-                self.scene.set_frame(f as f32);
+                self.scene.user_set_frame(f as f32);
             }
             ui.label(RichText::new(format!("{:.2}s", self.scene.frame / self.scene.fps)).monospace().color(theme::TEXT_DIM));
             theme::toolbar_sep(ui);

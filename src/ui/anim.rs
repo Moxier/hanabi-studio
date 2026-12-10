@@ -113,7 +113,7 @@ impl App {
         let cur = self.scene.frame.round() as u32;
         let f = if next { frames.iter().find(|&&f| f > cur).copied() } else { frames.iter().rev().find(|&&f| f < cur).copied() };
         if let Some(f) = f {
-            self.scene.set_frame(f as f32);
+            self.scene.user_set_frame(f as f32);
         }
     }
 
@@ -1534,7 +1534,7 @@ impl App {
             self.apply_curves_to_selected([curves[0], curves[1], curves[2], curves[3]], [curves[0], curves[1], curves[2], curves[3], curves[3], curves[3]]);
         }
         if let Some(f) = go {
-            self.scene.set_frame(f as f32);
+            self.scene.user_set_frame(f as f32);
         }
     }
 
@@ -1585,7 +1585,7 @@ impl App {
             self.apply_curves_to_selected([curves[0], curves[1], curves[2], curves[3]], curves);
         }
         if let Some(f) = go {
-            self.scene.set_frame(f as f32);
+            self.scene.user_set_frame(f as f32);
         }
     }
 
