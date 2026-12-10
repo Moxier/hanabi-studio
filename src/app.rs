@@ -155,6 +155,8 @@ pub struct TimelineState {
     pub drag_delta: i32,
     /// A box drag over the keys: where it began (scrolling doesn't move it).
     pub box_start: Option<crate::ui::timeline::BoxAnchor>,
+    /// Esc dropped the box: no new one starts until the mouse button is let go.
+    pub box_cancelled: bool,
     /// Keep the playhead in view (on by default).
     pub follow: bool,
     pub last_frame: f32,
@@ -222,6 +224,7 @@ impl Default for TimelineState {
             drag_from: None,
             drag_delta: 0,
             box_start: None,
+            box_cancelled: false,
             follow: true,
             last_frame: -1.0,
             bar_drag: None,

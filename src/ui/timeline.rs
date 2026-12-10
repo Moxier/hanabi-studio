@@ -143,6 +143,43 @@ fn keys_in_box(rows: &[&[TrackId]], a: f32, b: f32, mut frames_in: impl FnMut(&T
     out
 }
 
+/// What a box drag does with the keys it covers: no key held replaces the selection, Shift
+/// adds them, Ctrl (Cmd on a Mac) takes them out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BoxMode {
+    Replace,
+    Add,
+    Remove,
+}
+
+impl BoxMode {
+    fn of(m: egui::Modifiers) -> Self {
+        if m.command {
+            BoxMode::Remove
+        } else if m.shift {
+            BoxMode::Add
+        } else {
+            BoxMode::Replace
+        }
+    }
+}
+
+/// The selection after a box drag over the keys `picked`.
+fn box_selection(sel: &[(TrackId, u32)], picked: Vec<(TrackId, u32)>, mode: BoxMode) -> Vec<(TrackId, u32)> {
+    match mode {
+        BoxMode::Replace => picked,
+        BoxMode::Add => {
+            let had: std::collections::HashSet<_> = sel.iter().collect();
+            let new: Vec<_> = picked.into_iter().filter(|k| !had.contains(k)).collect();
+            sel.iter().cloned().chain(new).collect()
+        }
+        BoxMode::Remove => {
+            let out: std::collections::HashSet<_> = picked.into_iter().collect();
+            sel.iter().filter(|k| !out.contains(*k)).cloned().collect()
+        }
+    }
+}
+
 /// A row's key diamonds as two meshes: the dark outlines, then the fills over them (one shape
 /// each instead of one per key). Edges get a one-pixel soft rim, like egui's own shapes.
 struct Diamonds {
@@ -963,6 +1000,8 @@ impl App {
         let mut toggle_group: Option<String> = None;
         let mut pick_model: Option<usize> = None;
         let mut select: Option<(Vec<(TrackId, u32)>, bool)> = None;
+        // a box drag let go: the keys it covered and what to do with them
+        let mut boxed: Option<(Vec<(TrackId, u32)>, BoxMode)> = None;
         let mut drag_end: Option<i32> = None;
         let mut select_track: Option<TrackId> = None;
         let mut menu_act: Option<MenuAct> = None;
@@ -986,6 +1025,17 @@ impl App {
         let (mut cache, mut cache_others) = std::mem::take(&mut self.tl.key_cache);
         let mut buf = std::mem::take(&mut self.tl.frame_buf);
         self.tl.rows_geom = [rows_top, ROW_H + sp, keys_left];
+        // Esc drops a box drag and keeps the selection as it was (before the rows: egui ends the
+        // drag on Esc, and a row seeing its drag end would apply the box); no new box until the
+        // mouse button is let go
+        if self.tl.box_start.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.tl.box_start = None;
+            self.tl.box_cancelled = true;
+            self.set_status("Box select cancelled");
+        }
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.tl.box_cancelled = false;
+        }
         if self.tl.curves {
             self.curves_view(ui, rows_h, full, keys_left, ppf, scroll, &grid, &marker_lines);
         } else {
@@ -1299,7 +1349,8 @@ impl App {
                                     self.tl.drag_from = Some((mp.x, f));
                                     self.tl.drag_delta = 0;
                                 }
-                                None => self.tl.box_start = Some(view.anchor(mp)),
+                                None if !self.tl.box_cancelled => self.tl.box_start = Some(view.anchor(mp)),
+                                None => {}
                             }
                         }
                     }
@@ -1329,7 +1380,7 @@ impl App {
                         let b1 = view.anchor(mp);
                         let touched: Vec<&[TrackId]> = rows[rows_in_box(b0.depth, b1.depth, ROW_H + sp, ROW_H, rows.len())].iter().map(row_tracks).collect();
                         let picked = keys_in_box(&touched, b0.frame, b1.frame, |t, a, b| self.track_frames_in(t, a, b));
-                        select = Some((picked, ui.input(|i| i.modifiers.shift)));
+                        boxed = Some((picked, BoxMode::of(ui.input(|i| i.modifiers))));
                     }
                 }
             }
@@ -1528,6 +1579,13 @@ impl App {
                 self.sel_keys = keys;
             }
             if let Some(k) = clicked.filter(|k| self.sel_keys.contains(k)) {
+                self.active_key = Some(k);
+            }
+        }
+        if let Some((picked, mode)) = boxed {
+            let first = picked.first().cloned();
+            self.sel_keys = box_selection(&self.sel_keys, picked, mode);
+            if let Some(k) = first.filter(|_| mode != BoxMode::Remove) {
                 self.active_key = Some(k);
             }
         }
@@ -2096,6 +2154,21 @@ mod tests {
         assert_eq!(folded, kids.iter().map(|t| (t.clone(), 20)).collect::<Vec<_>>());
         let open = keys_in_box(&[&kids[..], std::slice::from_ref(&kids[0]), std::slice::from_ref(&kids[1])], 20.0, 30.0, every_ten);
         assert_eq!(open.len(), 6, "3 bones × 2 frames, no repeats: {open:?}");
+    }
+
+    #[test]
+    fn shift_adds_a_box_to_the_selection_and_ctrl_takes_it_out() {
+        // If this fails, Shift+box drops the keys already selected, Ctrl+box doesn't remove the
+        // keys it covers, or a plain box keeps the old selection.
+        let k = |f: u32| (bone(0), f);
+        let sel = vec![k(0), k(10)];
+        assert_eq!(box_selection(&sel, vec![k(20)], BoxMode::Replace), vec![k(20)]);
+        assert_eq!(box_selection(&sel, vec![k(10), k(20)], BoxMode::Add), vec![k(0), k(10), k(20)], "no repeats");
+        assert_eq!(box_selection(&sel, vec![k(10), k(20)], BoxMode::Remove), vec![k(0)]);
+        let ctrl_shift = egui::Modifiers { shift: true, ..egui::Modifiers::COMMAND };
+        assert_eq!(BoxMode::of(ctrl_shift), BoxMode::Remove, "Ctrl wins over Shift");
+        assert_eq!(BoxMode::of(egui::Modifiers::SHIFT), BoxMode::Add);
+        assert_eq!(BoxMode::of(egui::Modifiers::NONE), BoxMode::Replace);
     }
 
     #[test]

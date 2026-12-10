@@ -322,6 +322,34 @@ mod tests {
     }
 
     #[test]
+    fn shift_box_adds_keys_ctrl_box_removes_them_and_esc_cancels() {
+        // If this fails, a box drag with Shift / Ctrl replaces the selection instead of adding
+        // to it / taking keys out, or Esc mid-drag still changes the selection.
+        let (mut d, mut app) = small();
+        app.sel_keys = vec![(bone(0), 0)];
+        let (a, b) = (key_pos(&app, 1, 15), key_pos(&app, 2, 25));
+        d.drag(&mut app, a, b, Modifiers::SHIFT);
+        assert_eq!(sorted(app.sel_keys.clone()), sorted(vec![(bone(0), 0), (bone(0), 20), (bone(1), 20)]), "Shift adds");
+        let (a, b) = (key_pos(&app, 1, 15), key_pos(&app, 1, 25));
+        d.drag(&mut app, a, b, Modifiers::COMMAND);
+        assert_eq!(sorted(app.sel_keys.clone()), sorted(vec![(bone(0), 0), (bone(1), 20)]), "Ctrl takes out");
+        // Esc while dragging: the box goes and the selection stays
+        let before = app.sel_keys.clone();
+        let (a, b) = (key_pos(&app, 1, 5), key_pos(&app, 3, 35));
+        d.move_to(&mut app, a, Modifiers::NONE);
+        d.press(&mut app, a, true, Modifiers::NONE);
+        d.move_to(&mut app, b, Modifiers::NONE);
+        d.move_to(&mut app, b + vec2(2.0, 0.0), Modifiers::NONE);
+        assert!(app.tl.box_start.is_some(), "the box is being dragged");
+        let esc = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        d.frame(&mut app, vec![esc], Modifiers::NONE);
+        assert!(app.tl.box_start.is_none(), "Esc drops the box");
+        d.press(&mut app, b, false, Modifiers::NONE);
+        d.idle(&mut app, 1);
+        assert_eq!(app.sel_keys, before, "and the selection is as it was");
+    }
+
+    #[test]
     fn a_box_leaves_out_the_tracks_show_hides() {
         // If this fails, a box over a group also picks keys of bones Show → Tracks hides.
         let (mut d, mut app) = small();
