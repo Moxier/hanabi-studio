@@ -24,6 +24,30 @@ fn aspect(w: u32, h: u32) -> String {
     }
 }
 
+/// The output picture size: size chips, width / height, swap and the aspect. The one place these
+/// controls are built: the Render page's Picture card and the viewport's Output button use it.
+/// True when the size changed.
+pub fn size_controls(ui: &mut egui::Ui, s: &mut RenderSettings) -> bool {
+    let before = (s.width, s.height);
+    ui.horizontal_wrapped(|ui| {
+        for (n, w, h) in [("720p", 1280, 720), ("1080p", 1920, 1080), ("1440p", 2560, 1440), ("4K", 3840, 2160), ("Vertical", 1080, 1920), ("Square", 1080, 1080)] {
+            if ui.selectable_label(s.width == w && s.height == h, n).clicked() {
+                s.width = w;
+                s.height = h;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add(egui::DragValue::new(&mut s.width).range(64..=7680).suffix(" px"));
+        if ui.small_button("⇄").on_hover_text("Swap width and height (landscape ↔ portrait)").clicked() {
+            std::mem::swap(&mut s.width, &mut s.height);
+        }
+        ui.add(egui::DragValue::new(&mut s.height).range(64..=7680).suffix(" px"));
+        ui.label(RichText::new(aspect(s.width, s.height)).size(11.0).color(theme::TEXT_DIM));
+    });
+    (s.width, s.height) != before
+}
+
 struct Preset {
     name: &'static str,
     sub: &'static str,
@@ -161,22 +185,7 @@ impl App {
         theme::section(ui, "Picture");
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                for (n, w, h) in [("720p", 1280, 720), ("1080p", 1920, 1080), ("1440p", 2560, 1440), ("4K", 3840, 2160), ("Vertical", 1080, 1920), ("Square", 1080, 1080)] {
-                    if ui.selectable_label(s.width == w && s.height == h, n).clicked() {
-                        s.width = w;
-                        s.height = h;
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut s.width).range(64..=7680).suffix(" px"));
-                if ui.small_button("⇄").on_hover_text("Swap width and height (landscape ↔ portrait)").clicked() {
-                    std::mem::swap(&mut s.width, &mut s.height);
-                }
-                ui.add(egui::DragValue::new(&mut s.height).range(64..=7680).suffix(" px"));
-                ui.label(RichText::new(aspect(s.width, s.height)).size(11.0).color(theme::TEXT_DIM));
-            });
+            size_controls(ui, s);
             ui.checkbox(&mut s.msaa, "Smooth edges (4× anti-aliasing)");
         });
         // kept in the preferences, not the project (the same switch as Preferences → Rendering)
@@ -336,5 +345,50 @@ impl App {
                 self.render_still_dialog(frame);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, PointerButton, Pos2};
+
+    /// Draw the shared size controls once with these events; returns the clickable widgets'
+    /// rectangles in drawing order.
+    fn draw(ctx: &egui::Context, s: &mut RenderSettings, events: Vec<Event>, t: f64) -> Vec<Rect> {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))), events, time: Some(t), ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                size_controls(ui, s);
+            });
+        });
+        ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click() && w.rect.width() < 200.0).map(|w| w.rect).collect())
+    }
+
+    #[test]
+    fn picking_a_size_in_the_shared_controls_changes_the_output_and_marks_the_project_changed() {
+        // If this fails, the size chips (on the Render page and in the viewport's Output popup)
+        // no longer set the output size, or the change doesn't show the unsaved-changes dot.
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        app.mark_saved();
+        let mut s = app.render_settings.clone();
+        assert_eq!((s.width, s.height), (1920, 1080));
+        let widgets = draw(&ctx, &mut s, vec![], 0.0);
+        // the chips come first: 720p, 1080p, 1440p, 4K, Vertical, Square
+        let vertical = widgets[4].center();
+        draw(&ctx, &mut s, vec![Event::PointerMoved(vertical)], 0.1);
+        draw(&ctx, &mut s, vec![Event::PointerButton { pos: vertical, button: PointerButton::Primary, pressed: true, modifiers: Default::default() }], 0.2);
+        let mut changed = false;
+        let raw_up = Event::PointerButton { pos: vertical, button: PointerButton::Primary, pressed: false, modifiers: Default::default() };
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))), events: vec![raw_up], time: Some(0.3), ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| changed = size_controls(ui, &mut s));
+        });
+        assert!(changed, "the controls say the size changed");
+        assert_eq!((s.width, s.height), (1080, 1920), "Vertical is 1080×1920");
+        app.render_settings = s;
+        app.refresh_dirty(true);
+        assert!(app.dirty, "the project shows unsaved changes");
     }
 }
