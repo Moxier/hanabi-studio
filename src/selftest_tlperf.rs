@@ -305,6 +305,37 @@ mod tests {
     }
 
     #[test]
+    fn a_box_dragged_down_across_rows_selects_the_keys_of_every_row_it_covers() {
+        // If this fails, a box drag only picks the keys of the row it began on again (or picks
+        // rows above or below the box).
+        let (mut d, mut app) = small();
+        let a = key_pos(&app, 2, 5);
+        let b = key_pos(&app, 3, 25);
+        d.drag(&mut app, a, b, Modifiers::NONE);
+        let want: Vec<_> = [1, 2].iter().flat_map(|&i| [(bone(i), 10), (bone(i), 20)]).collect();
+        assert_eq!(sorted(app.sel_keys.clone()), sorted(want), "rows 2 and 3 (bone001, bone002), frames 10 and 20");
+        // upwards from the last bone into the group row: the group picks all its bones
+        let a = key_pos(&app, 3, 35);
+        let b = key_pos(&app, 0, 25);
+        d.drag(&mut app, a, b, Modifiers::NONE);
+        assert_eq!(sorted(app.sel_keys.clone()), sorted((0..3).map(|i| (bone(i), 30)).collect()));
+    }
+
+    #[test]
+    fn a_box_leaves_out_the_tracks_show_hides() {
+        // If this fails, a box over a group also picks keys of bones Show → Tracks hides.
+        let (mut d, mut app) = small();
+        app.sel_bone = Some(1);
+        app.tl.tracks = crate::app::TrackFilter::Selected;
+        d.idle(&mut app, 2);
+        // rows now: the group, then bone001 only
+        let a = key_pos(&app, 0, 5);
+        let b = key_pos(&app, 1, 25);
+        d.drag(&mut app, a, b, Modifiers::NONE);
+        assert_eq!(sorted(app.sel_keys.clone()), sorted(vec![(bone(1), 10), (bone(1), 20)]));
+    }
+
+    #[test]
     fn keys_still_get_picked_when_the_timeline_is_zoomed_far_out() {
         // If this fails, the zoomed-out drawing (runs of keys as bars) broke clicking a key.
         let (mut d, mut app) = small();

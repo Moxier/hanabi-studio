@@ -88,6 +88,61 @@ fn sel_at(row_sel: &[(&TrackId, &[(u32, usize)])], keys: &[(TrackId, u32)], f: u
     })
 }
 
+/// Where a box drag over the keys began, in timeline terms (a frame, and how far down the list
+/// of rows), so the start stays put while the rows or the frames scroll under the mouse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxAnchor {
+    pub frame: f32,
+    pub depth: f32,
+}
+
+/// The rows area's screen position: x = `keys_left` + (frame − `scroll`) × `ppf`, and the first
+/// row's top edge at `top` (above the visible area once the rows are scrolled down).
+#[derive(Clone, Copy, Debug)]
+struct RowsView {
+    keys_left: f32,
+    scroll: f32,
+    ppf: f32,
+    top: f32,
+}
+
+impl RowsView {
+    fn anchor(&self, p: egui::Pos2) -> BoxAnchor {
+        BoxAnchor { frame: self.scroll + (p.x - self.keys_left) / self.ppf, depth: p.y - self.top }
+    }
+    fn screen(&self, a: BoxAnchor) -> egui::Pos2 {
+        pos2(self.keys_left + (a.frame - self.scroll) * self.ppf, self.top + a.depth)
+    }
+}
+
+/// The rows a box from depth `d0` to `d1` touches, when row `i` covers `i × pitch` to
+/// `i × pitch + row_h` (a box only grazing the gap between two rows touches neither).
+fn rows_in_box(d0: f32, d1: f32, pitch: f32, row_h: f32, n: usize) -> std::ops::Range<usize> {
+    let (lo, hi) = (d0.min(d1), d0.max(d1));
+    let first = (((lo - row_h) / pitch).floor() + 1.0).max(0.0) as usize;
+    let end = ((hi / pitch).ceil().max(0.0) as usize).min(n);
+    first.min(end)..end
+}
+
+/// The keys of the rows `rows` (each row's tracks: a group row lists its children's) from frame
+/// `a` to `b`, each once. `frames_in(track, from, to)` gives a track's key frames in [from, to].
+fn keys_in_box(rows: &[&[TrackId]], a: f32, b: f32, mut frames_in: impl FnMut(&TrackId, u32, u32) -> Vec<u32>) -> Vec<(TrackId, u32)> {
+    let (lo, hi) = (a.min(b), a.max(b));
+    if hi < 0.0 {
+        return Vec::new();
+    }
+    let (from, to) = (lo.max(0.0).ceil() as u32, hi.floor() as u32);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for t in rows.iter().flat_map(|r| r.iter()) {
+        if from > to || !seen.insert(t) {
+            continue;
+        }
+        out.extend(frames_in(t, from, to).into_iter().map(|f| (t.clone(), f)));
+    }
+    out
+}
+
 /// A row's key diamonds as two meshes: the dark outlines, then the fills over them (one shape
 /// each instead of one per key). Edges get a one-pixel soft rim, like egui's own shapes.
 struct Diamonds {
@@ -154,6 +209,14 @@ enum Row {
     /// summary of a model that isn't selected (its keys all in one row; click to select it).
     Group { id: String, key: String, label: String, tracks: Vec<TrackId>, model: Option<usize> },
     Track { id: TrackId, label: String },
+}
+
+/// A row's tracks (a group row: all its children's, folded or not).
+fn row_tracks(row: &Row) -> &[TrackId] {
+    match row {
+        Row::Group { tracks, .. } => tracks,
+        Row::Track { id, .. } => std::slice::from_ref(id),
+    }
 }
 
 /// "1 key selected" / "2 keys selected".
@@ -930,8 +993,11 @@ impl App {
             if rows.is_empty() {
                 theme::empty_state(ui, crate::ui::icons::BONE, "Nothing to show · pick a bone, or change what Show shows", None);
             }
+            // the first row's place: turns the box drag's start into timeline terms and back
+            let mut view: Option<RowsView> = None;
             for (ri, row) in rows.iter().enumerate() {
                 let (rect, resp) = ui.allocate_exact_size(vec2(full.width(), ROW_H), Sense::click_and_drag());
+                let view = *view.get_or_insert(RowsView { keys_left, scroll, ppf, top: rect.top() });
                 // a bone just picked in the view: bring its row into sight once
                 if let (Some((id, b, true)), Row::Track { id: TrackId::Bone(n), .. }) = (self.tl.reveal, row) {
                     if self.scene.models.iter().any(|m| m.id == id && m.data.bones.get(b).is_some_and(|x| &x.name == n)) {
@@ -1233,7 +1299,7 @@ impl App {
                                     self.tl.drag_from = Some((mp.x, f));
                                     self.tl.drag_delta = 0;
                                 }
-                                None => self.tl.box_start = Some(mp),
+                                None => self.tl.box_start = Some(view.anchor(mp)),
                             }
                         }
                     }
@@ -1251,29 +1317,36 @@ impl App {
                             }
                         }
                     }
-                    if let (Some(b0), Some(mp)) = (self.tl.box_start, ui.input(|i| i.pointer.hover_pos())) {
-                        let r = Rect::from_two_pos(pos2(b0.x, rect.top()), pos2(mp.x, rect.bottom()));
-                        ui.painter().rect_filled(r, 0.0, theme::ACCENT2.linear_multiply(0.15));
-                    }
                 }
                 if resp.drag_stopped() {
                     if self.tl.drag_from.is_some() {
                         drag_end = Some(self.tl.drag_delta);
                     }
                     self.tl.snap_line = None;
-                    if let (Some(b0), Some(mp)) = (self.tl.box_start.take(), ui.input(|i| i.pointer.hover_pos())) {
-                        let (a, b) = (xf(b0.x.min(mp.x)), xf(b0.x.max(mp.x)));
-                        let picked: Vec<(TrackId, u32)> = tracks
-                            .iter()
-                            .flat_map(|t| self.track_frames(t).into_iter().filter(|&f| f as f32 >= a && f as f32 <= b).map(move |f| (t.clone(), f)))
-                            .collect();
+                    // the box: every shown row it touches (the rows list leaves out what Show hides),
+                    // keys collected once, here
+                    if let (Some(b0), Some(mp)) = (self.tl.box_start.take(), ui.input(|i| i.pointer.latest_pos())) {
+                        let b1 = view.anchor(mp);
+                        let touched: Vec<&[TrackId]> = rows[rows_in_box(b0.depth, b1.depth, ROW_H + sp, ROW_H, rows.len())].iter().map(row_tracks).collect();
+                        let picked = keys_in_box(&touched, b0.frame, b1.frame, |t, a, b| self.track_frames_in(t, a, b));
                         select = Some((picked, ui.input(|i| i.modifiers.shift)));
                     }
                 }
             }
+            // the box drag: one rectangle from where it began to the mouse, over the keys of every row
+            let clip = ui.clip_rect();
+            if let Some(b0) = self.tl.box_start {
+                match (view, ui.input(|i| i.pointer.latest_pos())) {
+                    (Some(v), Some(mp)) if ui.input(|i| i.pointer.primary_down()) => {
+                        let keys_clip = Rect::from_min_max(pos2(keys_left, clip.top()), clip.max);
+                        ui.painter_at(keys_clip).rect_filled(Rect::from_two_pos(v.screen(b0), mp), 0.0, theme::ACCENT2.linear_multiply(0.15));
+                    }
+                    // the row the drag began on is gone: drop the box
+                    _ => self.tl.box_start = None,
+                }
+            }
             // playhead over rows
             let x = fx(self.scene.frame);
-            let clip = ui.clip_rect();
             if x >= keys_left {
                 ui.painter_at(clip).line_segment([pos2(x, clip.top()), pos2(x, clip.bottom())], Stroke::new(1.5, theme::ACCENT));
             }
@@ -1975,4 +2048,67 @@ fn group_label(key: &str) -> String {
         return "Camera & light".into();
     }
     key.trim_start_matches("m:").replacen('/', " › ", 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bone(i: usize) -> TrackId {
+        TrackId::Bone(format!("b{i}"))
+    }
+
+    /// Every track has a key on frames 0, 10, 20 … 100.
+    fn every_ten(_: &TrackId, from: u32, to: u32) -> Vec<u32> {
+        (0..=100).step_by(10).filter(|f| *f >= from && *f <= to).collect()
+    }
+
+    #[test]
+    fn a_box_touches_the_rows_its_top_and_bottom_reach_into() {
+        // If this fails, a box over the timeline picks rows it doesn't cover, or misses the
+        // first or last row it only partly covers.
+        let (pitch, h) = (24.0, 22.0);
+        assert_eq!(rows_in_box(30.0, 40.0, pitch, h, 10), 1..2, "inside one row");
+        assert_eq!(rows_in_box(40.0, 30.0, pitch, h, 10), 1..2, "dragged upwards: the same");
+        assert_eq!(rows_in_box(35.0, 80.0, pitch, h, 10), 1..4, "from the middle of row 1 to the middle of row 3");
+        assert_eq!(rows_in_box(22.5, 23.5, pitch, h, 10), 1..1, "only the gap between two rows: none");
+        assert_eq!(rows_in_box(-50.0, 500.0, pitch, h, 10), 0..10, "past both ends: every row, nothing more");
+    }
+
+    #[test]
+    fn a_box_picks_the_keys_of_each_row_between_its_left_and_right_edges() {
+        // If this fails, a box drag selects keys outside its frames, or only the first row's.
+        let (b0, b1) = (bone(0), bone(1));
+        let one = keys_in_box(&[std::slice::from_ref(&b0)], 15.0, 42.0, every_ten);
+        assert_eq!(one, vec![(b0.clone(), 20), (b0.clone(), 30), (b0.clone(), 40)]);
+        let two = keys_in_box(&[std::slice::from_ref(&b0), std::slice::from_ref(&b1)], 42.0, 15.0, every_ten);
+        assert_eq!(two.len(), 6, "both rows, dragged right to left: {two:?}");
+        assert!(keys_in_box(&[std::slice::from_ref(&b0)], 11.0, 19.0, every_ten).is_empty(), "no key between 11 and 19");
+        assert_eq!(keys_in_box(&[std::slice::from_ref(&b0)], -30.0, 0.0, every_ten), vec![(b0.clone(), 0)], "left of frame 0");
+    }
+
+    #[test]
+    fn a_folded_group_row_in_a_box_picks_its_childrens_keys_once() {
+        // If this fails, a box over a folded group misses its bones' keys, or an open group and
+        // its own child rows pick the same key twice.
+        let kids = [bone(0), bone(1), bone(2)];
+        let folded = keys_in_box(&[&kids[..]], 20.0, 20.0, every_ten);
+        assert_eq!(folded, kids.iter().map(|t| (t.clone(), 20)).collect::<Vec<_>>());
+        let open = keys_in_box(&[&kids[..], std::slice::from_ref(&kids[0]), std::slice::from_ref(&kids[1])], 20.0, 30.0, every_ten);
+        assert_eq!(open.len(), 6, "3 bones × 2 frames, no repeats: {open:?}");
+    }
+
+    #[test]
+    fn scrolling_mid_drag_keeps_the_box_start_on_its_frame_and_row() {
+        // If this fails, the box's start corner slides with the rows or frames scrolled under
+        // the mouse, so it selects from the wrong place.
+        let before = RowsView { keys_left: 244.0, scroll: 0.0, ppf: 6.0, top: 100.0 };
+        let start = before.anchor(pos2(304.0, 160.0));
+        assert_eq!(start, BoxAnchor { frame: 10.0, depth: 60.0 });
+        // 50 frames to the right and 5 rows (120 points) down
+        let after = RowsView { scroll: 50.0, top: -20.0, ..before };
+        let p = after.screen(start);
+        assert_eq!(p, pos2(304.0 - 50.0 * 6.0, 160.0 - 120.0), "the corner moves with the content");
+        assert_eq!(after.anchor(p), start, "and still means frame 10, the same row");
+    }
 }

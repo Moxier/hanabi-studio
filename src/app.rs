@@ -153,7 +153,8 @@ pub struct TimelineState {
     pub collapsed: std::collections::HashSet<String>,
     pub drag_from: Option<(f32, u32)>,
     pub drag_delta: i32,
-    pub box_start: Option<egui::Pos2>,
+    /// A box drag over the keys: where it began (scrolling doesn't move it).
+    pub box_start: Option<crate::ui::timeline::BoxAnchor>,
     /// Keep the playhead in view (on by default).
     pub follow: bool,
     pub last_frame: f32,
