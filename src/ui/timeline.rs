@@ -143,6 +143,24 @@ fn keys_in_box(rows: &[&[TrackId]], a: f32, b: f32, mut frames_in: impl FnMut(&T
     out
 }
 
+/// How far from an edge of the keys area a box drag starts scrolling, in points.
+const EDGE: f32 = 24.0;
+
+/// How much a box drag at `mp` scrolls the keys area `area` this frame (`dt` seconds), in
+/// points: right / down positive. Nothing in the middle; from `EDGE` inside an edge it speeds up
+/// to 20 points a frame at 60 fps when `EDGE` or more past it.
+fn edge_scroll(area: Rect, mp: egui::Pos2, dt: f32) -> (f32, f32) {
+    let speed = |inside_lo: f32, inside_hi: f32| -> f32 {
+        let lo = (inside_lo / EDGE).clamp(0.0, 2.0);
+        let hi = (inside_hi / EDGE).clamp(0.0, 2.0);
+        (hi - lo) * 600.0 * dt
+    };
+    // how far into the edge band (or past the edge) the mouse is on each side
+    let dx = speed(area.left() + EDGE - mp.x, mp.x - (area.right() - EDGE));
+    let dy = speed(area.top() + EDGE - mp.y, mp.y - (area.bottom() - EDGE));
+    (dx, dy)
+}
+
 /// What a box drag does with the keys it covers: no key held replaces the selection, Shift
 /// adds them, Ctrl (Cmd on a Mac) takes them out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1391,6 +1409,18 @@ impl App {
                     (Some(v), Some(mp)) if ui.input(|i| i.pointer.primary_down()) => {
                         let keys_clip = Rect::from_min_max(pos2(keys_left, clip.top()), clip.max);
                         ui.painter_at(keys_clip).rect_filled(Rect::from_two_pos(v.screen(b0), mp), 0.0, theme::ACCENT2.linear_multiply(0.15));
+                        // near or past an edge of the keys: scroll that way, faster the further out
+                        let dt = ui.input(|i| i.stable_dt).min(0.1);
+                        let (dx, dy) = edge_scroll(keys_clip, mp, dt);
+                        if dy != 0.0 {
+                            ui.scroll_with_delta_animation(vec2(0.0, -dy), egui::style::ScrollAnimation::none());
+                        }
+                        if dx != 0.0 {
+                            self.tl.scroll = (self.tl.scroll + dx / ppf).max(0.0);
+                        }
+                        if dx != 0.0 || dy != 0.0 {
+                            ui.ctx().request_repaint();
+                        }
                     }
                     // the row the drag began on is gone: drop the box
                     _ => self.tl.box_start = None,
@@ -2169,6 +2199,22 @@ mod tests {
         assert_eq!(BoxMode::of(ctrl_shift), BoxMode::Remove, "Ctrl wins over Shift");
         assert_eq!(BoxMode::of(egui::Modifiers::SHIFT), BoxMode::Add);
         assert_eq!(BoxMode::of(egui::Modifiers::NONE), BoxMode::Replace);
+    }
+
+    #[test]
+    fn a_box_dragged_to_an_edge_scrolls_that_way_and_faster_further_out() {
+        // If this fails, a box drag can't reach keys outside the view (or the view drifts while
+        // the mouse is in the middle).
+        let area = Rect::from_min_max(pos2(244.0, 100.0), pos2(1600.0, 400.0));
+        let dt = 1.0 / 60.0;
+        assert_eq!(edge_scroll(area, pos2(900.0, 250.0), dt), (0.0, 0.0), "the middle: still");
+        let (_, down) = edge_scroll(area, pos2(900.0, 390.0), dt);
+        let (_, down_far) = edge_scroll(area, pos2(900.0, 460.0), dt);
+        assert!(down > 0.0 && down_far > down, "{down} {down_far}");
+        assert!(edge_scroll(area, pos2(900.0, 105.0), dt).1 < 0.0, "near the top: up");
+        assert!(edge_scroll(area, pos2(250.0, 250.0), dt).0 < 0.0, "near the names: earlier frames");
+        assert!(edge_scroll(area, pos2(1595.0, 250.0), dt).0 > 0.0, "near the right: later frames");
+        assert!((edge_scroll(area, pos2(900.0, 2000.0), dt).1 - 20.0).abs() < 1e-3, "capped at 20 points a frame");
     }
 
     #[test]

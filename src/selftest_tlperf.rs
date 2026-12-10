@@ -350,6 +350,41 @@ mod tests {
     }
 
     #[test]
+    fn a_box_held_past_the_edges_scrolls_and_keeps_its_start_on_the_first_frame_and_row() {
+        // If this fails, a box drag can't grow past the visible rows or frames, or its start
+        // slides with the scrolling and picks the wrong keys.
+        let mut d = Driver::new();
+        let mut app = headless_app(&d.ctx);
+        let data = model(60, 0);
+        let mo = motion(&data, (0..2000).step_by(10), 0.0);
+        let mi = app.scene.add_model(data);
+        app.scene.models[mi].motion = mo;
+        app.scene.selected = Some(mi);
+        app.tl.follow = false;
+        d.idle(&mut app, 3);
+        // start on bone000 (row 1) at frame 5, then hold past the bottom-right corner
+        let a = key_pos(&app, 1, 5);
+        d.move_to(&mut app, a, Modifiers::NONE);
+        d.press(&mut app, a, true, Modifiers::NONE);
+        let corner = pos2(PANEL.x + 40.0, PANEL.y + 40.0);
+        for _ in 0..90 {
+            d.move_to(&mut app, corner, Modifiers::NONE);
+        }
+        assert!(app.tl.scroll > 100.0, "the frames scrolled: {}", app.tl.scroll);
+        d.press(&mut app, corner, false, Modifiers::NONE);
+        d.idle(&mut app, 1);
+        let first = app.sel_keys.iter().map(|k| k.1).min();
+        assert_eq!(first, Some(10), "the box still starts at frame 5 (first key 10)");
+        assert!(app.sel_keys.iter().any(|k| k.0 == bone(0)), "and on bone000's row, scrolled out of sight");
+        let last_bone = app.sel_keys.iter().filter_map(|k| match &k.0 {
+            TrackId::Bone(n) => n[4..].parse::<usize>().ok(),
+            _ => None,
+        });
+        assert!(last_bone.max().unwrap_or(0) > 20, "rows below the first view are picked too");
+        assert!(app.sel_keys.iter().map(|k| k.1).max().unwrap_or(0) > 300, "and frames right of it");
+    }
+
+    #[test]
     fn a_box_leaves_out_the_tracks_show_hides() {
         // If this fails, a box over a group also picks keys of bones Show → Tracks hides.
         let (mut d, mut app) = small();
