@@ -129,6 +129,9 @@ impl App {
         let song_muted = self.scene.audio.as_ref().map(|a| a.gain() <= 0.0).unwrap_or(false);
         let (pstart, pend, last) = (self.scene.play_start, self.scene.play_end, self.scene.end_frame().max(1));
         let cur = self.scene.frame.round() as u32;
+        if !self.effects_preview {
+            ui.label(RichText::new("Effects are off in the viewport · the render still uses them").size(theme::TEXT_SM).color(theme::ACCENT_TEXT));
+        }
         self.render_settings.anim_fps = anim_fps;
 
         // ── Quick setup

@@ -43,6 +43,8 @@ pub struct UiState {
     /// joints off, as before).
     pub phys_tool_shapes: bool,
     pub phys_tool_joints: bool,
+    /// Effects in the Animation page's view (missing in older files: on).
+    pub effects_preview: bool,
     pub show_floor: bool,
     pub show_grid: bool,
     // Timeline
@@ -100,6 +102,7 @@ impl Default for UiState {
             show_physics_bones: false,
             phys_tool_shapes: true,
             phys_tool_joints: false,
+            effects_preview: true,
             show_floor: true,
             show_grid: true,
             tl_zoom: 6.0,
@@ -193,5 +196,29 @@ mod tests {
         v.phys_tool_shapes = false;
         let back: UiState = serde_json::from_str(&serde_json::to_string(&v).unwrap()).unwrap();
         assert!(!back.phys_tool_shapes);
+    }
+
+    #[test]
+    fn effects_in_the_view_start_on_and_the_choice_is_remembered() {
+        // If this fails, upgrading people see a flat view the first time (the effects toggle
+        // lost its "on" default), or turning effects off is forgotten at the next start.
+        let u: UiState = serde_json::from_str(r#"{"version":1}"#).unwrap();
+        assert!(u.effects_preview);
+        let v = UiState { effects_preview: false, ..UiState::default() };
+        let back: UiState = serde_json::from_str(&serde_json::to_string(&v).unwrap()).unwrap();
+        assert!(!back.effects_preview);
+    }
+
+    #[test]
+    fn renders_always_use_the_effects_even_when_the_view_has_them_off() {
+        // If this fails, a video or picture rendered while the view's effects are off (E) comes
+        // out flat: only the viewport may use the plain graph.
+        let app = include_str!("app.rs");
+        let off = &app[app.find("pub fn render_offline").unwrap()..];
+        let off = &off[..off.find("r.render(gl, &fp)").unwrap()];
+        assert!(off.contains("graph: &self.graph") && off.contains("grade: &self.grade"));
+        assert!(!off.contains("plain_graph") && !off.contains("plain_grade"));
+        let view = &app[app.find("pub fn render_viewport").unwrap()..app.find("pub fn render_offline").unwrap()];
+        assert!(view.contains("self.effects_plain()"));
     }
 }

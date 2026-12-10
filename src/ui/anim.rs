@@ -365,6 +365,21 @@ impl App {
                     self.path_cache = None;
                 }
                 theme::toolbar_sep(ui);
+                // Effects in the view: lit while on; while off it keeps a dim accent (and the
+                // status bar says "effects off"), so a flat picture never looks like a fault
+                {
+                    let on = self.effects_preview;
+                    let tip = if on { "Effects in the view: on · E\nOff draws only the basic lighting and shadows (faster, a clear look at the pose); renders always use the effects" } else { "Effects in the view: OFF · E\nThe view shows only the basic lighting and shadows; renders still use the effects" };
+                    let r = icons::icon_button(ui, icons::FX, tip, on);
+                    if !on {
+                        ui.painter().rect_filled(r.rect, theme::RADIUS, theme::ACCENT.linear_multiply(0.12));
+                        ui.painter().rect_stroke(r.rect, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.45)), egui::StrokeKind::Inside);
+                        icons::paint(ui, icons::FX, r.rect, icons::ICON, theme::ACCENT.linear_multiply(0.6));
+                    }
+                    if r.clicked() {
+                        self.toggle_effects_preview();
+                    }
+                }
                 // Settings (menus keep their labels)
                 let disp = icons::icon_text_button(ui, icons::DISPLAY, "Display…", "What the view shows: bones, physics shapes, shadows, outlines, floor…");
                 egui::Popup::menu(&disp).show(|ui| {

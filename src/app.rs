@@ -321,6 +321,13 @@ pub struct App {
     pub scene: Scene,
     pub graph: EffectGraph,
     pub grade: ColorGrade,
+    /// Effects in the Animation page's view (E): off draws it with only the basic lighting and
+    /// shadows (no screen or stage effects, no colour grade), for speed and a clear look at the
+    /// pose. View only: renders, and the Effects / Color / Render pages, always use the effects.
+    pub effects_preview: bool,
+    /// What the view draws with while effects are off: the bare scene render, grade off.
+    pub plain_graph: EffectGraph,
+    pub plain_grade: ColorGrade,
     pub renderer: Option<Renderer>,
     pub render_error: Option<String>,
     pub viewport_tex: Option<(glow::Texture, egui::TextureId)>,
@@ -716,6 +723,9 @@ impl App {
             scene,
             graph,
             grade: ColorGrade::default(),
+            effects_preview: true,
+            plain_graph: EffectGraph::empty(),
+            plain_grade: ColorGrade { enabled: false, ..ColorGrade::default() },
             renderer,
             render_error,
             viewport_tex: None,
@@ -1222,6 +1232,7 @@ impl App {
             monitor_size: self.monitor_now.or(self.ui_state_saved.monitor_size),
             inspector_full: self.inspector_full,
             phys_tool_shapes: self.phys_tool_shapes,
+            effects_preview: self.effects_preview,
             phys_tool_joints: self.phys_tool_joints,
             outliner_split: self.outliner_split,
             outliner_split_set: self.outliner_split_set,
@@ -1280,6 +1291,7 @@ impl App {
     pub fn apply_ui_state(&mut self, u: &crate::uistate::UiState) {
         self.inspector_full = u.inspector_full;
         self.phys_tool_shapes = u.phys_tool_shapes;
+        self.effects_preview = u.effects_preview;
         self.phys_tool_joints = u.phys_tool_joints;
         self.outliner_split = u.outliner_split;
         self.outliner_split_set = u.outliner_split_set;
@@ -1923,6 +1935,17 @@ impl App {
         self.mod_ghost = Some((key, g));
     }
 
+    /// Is the view drawn without effects right now? Only on the Animation page, while the
+    /// effects toggle (E) is off: the other pages are about the picture, so they keep them.
+    pub fn effects_plain(&self) -> bool {
+        !self.effects_preview && self.ws == Workspace::Animation
+    }
+
+    pub fn toggle_effects_preview(&mut self) {
+        self.effects_preview = !self.effects_preview;
+        self.set_status(if self.effects_preview { "Effects on in the view · E" } else { "Effects off in the view: basic lighting and shadows only (renders still use the effects) · E" });
+    }
+
     /// Render the stage into the viewport texture at the given pixel size.
     pub fn render_viewport(&mut self, frame: &mut eframe::Frame, w: i32, h: i32) -> Option<egui::TextureId> {
         self.update_onion();
@@ -1935,11 +1958,12 @@ impl App {
         }
         let gl = frame.gl()?.clone();
         let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, false, self.scene.frame, self.scene.fps);
+        let plain = self.effects_plain();
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
             scene: &self.scene,
-            graph: &self.graph,
-            grade: &self.grade,
+            graph: if plain { &self.plain_graph } else { &self.graph },
+            grade: if plain { &self.plain_grade } else { &self.grade },
             width: w,
             height: h,
             dt: self.last_render_dt,
@@ -2234,6 +2258,7 @@ impl App {
                 Key::P if !cmd && m.alt => self.reset_physics_now(),
                 Key::C if !cmd && !m.alt => self.toggle_track(),
                 Key::P if !cmd && !m.alt && m.shift && self.ws == Workspace::Animation => self.toggle_phys_overlay(),
+                Key::E if !cmd && !m.alt && !m.shift && self.ws == Workspace::Animation => self.toggle_effects_preview(),
                 Key::P if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.motion_path = !self.motion_path;
                     self.set_status(if self.motion_path { "Motion path on: the selected bone's path over the play range" } else { "Motion path off" });
@@ -2466,6 +2491,11 @@ impl App {
             }
         });
         ui.menu_button("View", |ui| {
+            let mut fx = self.effects_preview;
+            if ui.checkbox(&mut fx, "Effects in viewport  (E)").on_hover_text("Off: the Animation page's view shows only the basic lighting and shadows (faster); renders always use the effects").changed() {
+                self.toggle_effects_preview();
+            }
+            ui.separator();
             let st = &mut self.scene.stage;
             ui.checkbox(&mut st.show_bones, "Bones");
             ui.checkbox(&mut st.show_rigid, "Physics shapes");
@@ -2514,6 +2544,11 @@ impl App {
                     // status and error messages can be selected and copied
                     ui.add(egui::Label::new(RichText::new(&self.status).size(theme::TEXT_SM).color(c)).selectable(true));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // why the picture looks flat
+                        if !self.effects_preview {
+                            ui.label(RichText::new("effects off").size(theme::TEXT_SM).color(theme::ACCENT_TEXT)).on_hover_text("Effects are off in the Animation page's view (E or the ✦ toggle) · renders still use them");
+                            ui.label(RichText::new("·").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                        }
                         let n: usize = self.scene.models.iter().map(|m| m.physics.as_ref().map(|p| p.body_count()).unwrap_or(0)).sum();
                         let parts = self.renderer.as_ref().map(|r| r.stats.particles).unwrap_or(0);
                         ui.label(RichText::new(format!(
@@ -2889,6 +2924,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("K", "Toggle auto-key"),
     ("P", "Motion path of the selected bone (dots = keys)"),
     ("Shift+P", "Physics overlay: rigid-body shapes and joints in the view"),
+    ("E", "Effects in the view on / off (off: basic lighting and shadows only; renders keep the effects)"),
     ("O", "Onion skin: see-through poses at the previous (blue) and next (orange) keys"),
     ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
     ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),
