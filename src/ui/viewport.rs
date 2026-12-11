@@ -297,15 +297,8 @@ impl App {
             painter.rect_stroke(frame_rect.shrink2(frame_rect.size() * 0.05), 0.0, Stroke::new(1.0, theme::VIEW_SAFE), egui::StrokeKind::Inside);
         }
         let corners = crate::ui::navgizmo::corners(full_rect, self.prefs.nav_gizmo, crate::ui::navgizmo::scale(self.prefs.nav_gizmo_size));
-        if mode != crate::app::FrameMode::Full {
-            // bottom right, beside the frame-mode buttons (the gizmo has the bottom left)
-            ui.painter_at(full_rect).text(
-                corners.output_at,
-                egui::Align2::RIGHT_CENTER,
-                format!("Output {}×{}", self.render_settings.width, self.render_settings.height),
-                egui::FontId::proportional(theme::TEXT_SM),
-                theme::HUD_TEXT_DIM,
-            );
+        if !in_render_ws {
+            self.output_size_button(ui, corners.output_at, corners.frame_mode, full_rect);
         }
         if !in_render_ws {
             // one segmented control of three icons, bottom right
@@ -836,6 +829,46 @@ fn phys_overlay_bones(nb: usize, physics_bones: &[bool], followed: &[i32], hot: 
 /// and selected part (`is_sel`) always shows, so picking still works with everything hidden.
 fn phys_part_shown(mine: bool, tool_on: bool, stage_on: bool, is_sel: bool) -> bool {
     is_sel || if mine { tool_on } else { stage_on }
+}
+
+impl App {
+    /// "Output W×H" at the bottom right of the view, beside the frame-mode buttons and in their
+    /// HUD style (`end` is where it ends on their line). A click opens the same size controls as
+    /// the Render page's Picture card, upward and right-aligned so it stays inside the view.
+    fn output_size_button(&mut self, ui: &mut egui::Ui, end: egui::Pos2, line: egui::Rect, view: egui::Rect) {
+        let text = format!("Output {}×{}", self.render_settings.width, self.render_settings.height);
+        let font = egui::FontId::proportional(theme::TEXT_SM);
+        let galley = ui.painter().layout_no_wrap(text, font, theme::HUD_TEXT_DIM);
+        let r = egui::Rect::from_min_max(egui::pos2(end.x - galley.size().x - 16.0, line.top()), egui::pos2(end.x, line.bottom()));
+        let resp = ui.interact(r, ui.id().with("output_size"), egui::Sense::click()).on_hover_text("Output picture size · click to change");
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+        let p = ui.painter_at(view);
+        p.rect_filled(r, theme::RADIUS, if resp.hovered() || open { theme::OVERLAY_BG.gamma_multiply(1.25) } else { theme::OVERLAY_BG });
+        let col = if resp.hovered() || open { theme::HUD_TEXT } else { theme::HUD_TEXT_DIM };
+        p.galley_with_override_text_color(egui::pos2(r.left() + 8.0, r.center().y - galley.size().y / 2.0), galley, col);
+        let width = (view.width() - 16.0).clamp(160.0, 300.0);
+        let mut changed = false;
+        egui::Popup::menu(&resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .align(egui::RectAlign::TOP_END)
+            .align_alternatives(&[])
+            .gap(4.0)
+            .width(width)
+            .show(|ui| {
+                ui.label(RichText::new("Output size").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                changed = crate::ui::render_ws::size_controls(ui, &mut self.render_settings);
+                ui.separator();
+                if ui.button("More output settings…").on_hover_text("Frame rate, length, file type: the Render page").clicked() {
+                    self.ws = crate::app::Workspace::Render;
+                    ui.close();
+                }
+            });
+        if changed {
+            // the unsaved-changes dot at once (it is otherwise checked about once a second)
+            self.refresh_dirty(true);
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 #[cfg(test)]
