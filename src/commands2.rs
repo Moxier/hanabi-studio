@@ -89,6 +89,8 @@ pub fn tools_more() -> Vec<Value> {
             json!({"settings": json!({"type": "object"})}), &["settings"]),
         tool("physics_contacts", "Pairs of a model's physics parts touching right now in the live simulation: body A, body B, deepest penetration (model units) and the normal impulse of the last step, strongest first. Shows which pair keeps pushing.",
             json!({"model": s("model name (or index as a number); default the selected model"), "filter": s("only pairs where a body name contains this"), "limit": n("pairs listed (default 50)")}), &[]),
+        tool("physics_dance_test", "How does physics behave while the dance plays? Plays a model's motion privately (the live simulation, pose, playhead and undo history are untouched): physics is reset at `from - preroll`, then fixed steps at step_hz (default: the scene's fixed step, else 60) advance the animation frame with time, as in live playback (same motion, IK, morphs and modifiers), up to the end of frame `to` (at most 1800 frames per call). Only `from`..`to` is measured; the preroll lets hair and cloth get moving first. No real-time clock: the same input gives the same numbers (apart from step_ms_* and run_seconds). Returns: summary (deepest penetration and its frame, all overlaps summed per step on average, kinetic energy average and peak with its frame, widest turn of a part and flips, step time); parts_worst_jitter — per simulated part, jitter = RMS of its place (relative to its nearest bone moved by the motion, e.g. the skirt to the lower body, hair to the head, so the dance itself doesn't count) minus its ~0.1 s centred moving average, i.e. fast shaking on top of the smooth swing; jitter_hz = how often that shake turns per second; max_speed; peak_frame; pairs_worst — touching pairs by strongest push (normal impulse) with its frame, deepest penetration with its frame and how many frames they touched (who keeps pushing whom); per_frame (unless per_frame=false) — a columns header and one row per animation frame.",
+            json!({"model": s("model name (or index as a number); default the selected model"), "from": n("first animation frame measured"), "to": n("last animation frame measured (inclusive; to - from at most 1800)"), "preroll": n("animation frames played before `from`, not measured (default 60; never before frame 0)"), "step_hz": n("physics steps per second (20..960)"), "bodies": s("only list parts whose name contains this text"), "limit": n("rows in each worst list (default 30)"), "per_frame": b("include one row per animation frame (default true)")}), &["from", "to"]),
         tool("physics_trace", "Position and velocity of chosen physics parts at every step, with each part's RMS movement, drift (slow creep) and main swing frequency (Hz). Without `frame` the live simulation continues at the current frame for `steps` fixed steps; with `frame` a private, repeatable run starts from a physics reset there (after `warmup` seconds).",
             json!({"model": s("model name (or index as a number); default the selected model"), "bodies": json!({"type": "array", "items": {}, "description": "rigid body names or indices"}), "steps": n("steps to record (default 120, up to 2400)"), "step_hz": n("steps per second (20..960)"), "frame": n("start a private run at this frame"), "warmup": n("seconds simulated before recording (private run)")}), &["bodies"]),
         // ── View
@@ -879,6 +881,25 @@ impl App {
                 self.scene.force_reset_physics();
                 Ok(json!("physics reset to the animation pose"))
             }
+            "physics_dance_test" => (|| {
+                let mi = self.lab_model(a)?;
+                let from = n("from").ok_or("from is required")?;
+                let to = n("to").ok_or("to is required")?;
+                let args = crate::physlab::DanceArgs {
+                    from,
+                    to,
+                    preroll: n("preroll").unwrap_or(60.0).max(0.0),
+                    hz: self.phys_hz(a),
+                    fps: self.scene.fps,
+                    filter: s("bodies").filter(|t| !t.is_empty()),
+                    limit: n("limit").map(|v| v.max(1.0) as usize).unwrap_or(30),
+                    per_frame: a.get("per_frame").and_then(|v| v.as_bool()).unwrap_or(true),
+                };
+                // the modifier results the motion uses, as playback has them
+                self.scene.refresh_modifiers();
+                let cfg = self.scene.physics_cfg.clone();
+                crate::physlab::dance_test(&mut self.scene.models[mi], &cfg, &args)
+            })(),
             "physics_settle_test" => (|| {
                 let mi = self.lab_model(a)?;
                 let frame = n("frame").ok_or("frame is required")?.max(0.0);
@@ -979,7 +1000,7 @@ impl App {
                 let mut cfg = self.scene.physics_cfg.clone();
                 if let Some(frame) = n("frame") {
                     let warm = (n("warmup").unwrap_or(0.0).clamp(0.0, 120.0) * hz).round() as usize;
-                    crate::physlab::run_private(&mut self.scene.models[mi], &cfg, frame.max(0.0), hz, warm + steps, |k, st, _| {
+                    crate::physlab::run_private(&mut self.scene.models[mi], &cfg, |_| frame.max(0.0), hz, warm + steps, |k, st, _, _| {
                         if k >= warm {
                             record(st);
                         }

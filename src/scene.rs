@@ -10,6 +10,20 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// A model's pose, morphs and skin at one moment (see `ModelInstance::pose_snapshot`).
+pub struct PoseSnapshot {
+    skel: Skeleton,
+    morph_weights: Vec<f32>,
+    last_weights: Vec<f32>,
+    morph_offsets: Vec<Vec3>,
+    uv_offsets: Vec<glam::Vec2>,
+    morph_dirty: bool,
+    materials: Vec<MaterialState>,
+    skin: Vec<Mat4>,
+    visible: bool,
+    mod_frame: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct MaterialState {
     pub diffuse: Vec4,
@@ -403,6 +417,37 @@ impl ModelInstance {
         }
         self.skel.update(&d, true);
         self.skel.skin_matrices(&d, &mut self.skin);
+    }
+
+    /// Everything `evaluate` changes on this model apart from the physics: the pose, the morphs
+    /// and the skin. Private research runs take it before and put it back after.
+    pub fn pose_snapshot(&self) -> PoseSnapshot {
+        PoseSnapshot {
+            skel: self.skel.clone(),
+            morph_weights: self.morph_weights.clone(),
+            last_weights: self.last_weights.clone(),
+            morph_offsets: self.morph_offsets.clone(),
+            uv_offsets: self.uv_offsets.clone(),
+            morph_dirty: self.morph_dirty,
+            materials: self.materials.clone(),
+            skin: self.skin.clone(),
+            visible: self.visible,
+            mod_frame: self.mod_frame,
+        }
+    }
+
+    /// Put back a pose taken with `pose_snapshot`.
+    pub fn restore_pose(&mut self, p: PoseSnapshot) {
+        self.skel = p.skel;
+        self.morph_weights = p.morph_weights;
+        self.last_weights = p.last_weights;
+        self.morph_offsets = p.morph_offsets;
+        self.uv_offsets = p.uv_offsets;
+        self.morph_dirty = p.morph_dirty;
+        self.materials = p.materials;
+        self.skin = p.skin;
+        self.visible = p.visible;
+        self.mod_frame = p.mod_frame;
     }
 
     /// Pose `skel` (a copy of this model's skeleton) by the keys at `frame` alone: no physics, no

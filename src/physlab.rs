@@ -6,11 +6,19 @@ use crate::physics::{BodyMotion, PhysicsCfg};
 use crate::scene::ModelInstance;
 use glam::Vec3;
 
-/// Run model `m`'s physics privately at `frame`: rebuilt, put on the bones and settled as after
-/// "reset physics", then `steps` fixed steps of 1/`hz` s with the frame held (as while paused).
-/// `each(step, body states, simulation)` sees every step; states are indexed like the model's
-/// rigid bodies (None for parts that follow bones).
-pub fn run_private(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, hz: f32, steps: usize, mut each: impl FnMut(usize, &[Option<BodyMotion>], &crate::physics::Physics)) -> Result<(), String> {
+/// Run model `m`'s physics privately: rebuilt, put on the bones at `frame_at(0)` and settled as
+/// after "reset physics", then `steps` fixed steps of 1/`hz` s, step k (0-based) posed at
+/// `frame_at(k + 1)`: a constant frame holds the pose (as while paused), a growing one plays
+/// the motion. `each(step, body states, simulation, skeleton)` sees every step; states are
+/// indexed like the model's rigid bodies (None for parts that follow bones).
+pub fn run_private(
+    m: &mut ModelInstance,
+    cfg: &PhysicsCfg,
+    frame_at: impl Fn(usize) -> f32,
+    hz: f32,
+    steps: usize,
+    mut each: impl FnMut(usize, &[Option<BodyMotion>], &crate::physics::Physics, &crate::skeleton::Skeleton),
+) -> Result<(), String> {
     if m.physics.is_none() {
         return Err(format!("“{}” has no physics", m.name()));
     }
@@ -31,12 +39,12 @@ pub fn run_private(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, hz: f32,
     m.physics_frozen = false;
     m.physics_paused = false;
     // the first evaluation without a step puts the parts on their bones and settles them
-    m.evaluate(frame, None, true, &c, 0.0);
+    m.evaluate(frame_at(0), None, true, &c, 0.0);
     let n = m.data.rigid_bodies.len();
     let mut states: Vec<Option<BodyMotion>> = vec![None; n];
     let mut result = Ok(());
     for k in 0..steps {
-        m.evaluate(frame, Some(dt), true, &c, (k + 1) as f32 * dt);
+        m.evaluate(frame_at(k + 1), Some(dt), true, &c, (k + 1) as f32 * dt);
         let Some(p) = m.physics.as_ref() else { break };
         if p.failed {
             result = Err("the physics engine failed on this model".into());
@@ -45,7 +53,7 @@ pub fn run_private(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, hz: f32,
         for (i, s) in states.iter_mut().enumerate() {
             *s = p.body_motion(i);
         }
-        each(k, &states, p);
+        each(k, &states, p, &m.skel);
     }
     (m.physics, m.physics_paused, m.physics_frozen, m.physics_enabled) = saved;
     result
@@ -154,7 +162,7 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
     // the time between two calls is one step (pose update + engine step + reading the parts)
     let (mut t_last, mut ms_sum, mut ms_max) = (std::time::Instant::now(), 0.0f64, 0.0f32);
     let (mut flip_max, mut flips) = (0.0f32, 0u32);
-    run_private(m, cfg, frame, hz, steps, |k, st, ph| {
+    run_private(m, cfg, |_| frame, hz, steps, |k, st, ph, _| {
         let ms = t_last.elapsed().as_secs_f32() * 1000.0;
         if k > 0 {
             ms_sum += ms as f64;
@@ -194,9 +202,323 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
     })
 }
 
+/// Longest stretch one dance test may measure (60 s at 30 fps).
+pub const DANCE_MAX_FRAMES: f32 = 1800.0;
+
+/// What a dance test measures (see `dance_test`).
+#[derive(Clone, Debug)]
+pub struct DanceArgs {
+    pub from: f32,
+    pub to: f32,
+    /// Animation frames played before `from` and not measured.
+    pub preroll: f32,
+    pub hz: f32,
+    /// The scene's animation rate (frames per second).
+    pub fps: f32,
+    /// Only list parts whose name contains this.
+    pub filter: Option<String>,
+    pub limit: usize,
+    pub per_frame: bool,
+}
+
+/// Half the centred moving-average window used for jitter: the window is 2·half+1 steps,
+/// about 0.1 s (7 steps at 60 Hz, 13 at 120 Hz).
+pub fn jitter_half_window(hz: f32) -> usize {
+    (0.05 * hz).round().max(1.0) as usize
+}
+
+/// The nearest bone at or above `bone` that the motion moves (not physics); -1 when there is
+/// none (the part is then measured in model space).
+pub fn reference_bone(m: &ModelInstance, bone: i32) -> i32 {
+    let mut b = bone;
+    while b >= 0 && (b as usize) < m.data.bones.len() && m.physics_bones.get(b as usize).copied().unwrap_or(false) {
+        b = m.data.bones[b as usize].parent;
+    }
+    if b >= 0 && (b as usize) < m.data.bones.len() { b } else { -1 }
+}
+
+/// One part's shaking: its place relative to its reference bone minus the centred moving
+/// average of that place (`half` steps each side). Returns the residual size at every step
+/// (None where the window doesn't fit or the step isn't measured), the RMS jitter, and how
+/// often the residual changes sign per second (with a small dead band, as `Track::frequency`).
+pub fn jitter_of(rel: &[Vec3], measured: &[bool], half: usize, hz: f32) -> (Vec<Option<f32>>, f32, f32) {
+    let n = rel.len();
+    let mut res: Vec<Option<Vec3>> = vec![None; n];
+    if n > 2 * half {
+        let w = (2 * half + 1) as f32;
+        let mut sum: Vec3 = rel[..2 * half + 1].iter().copied().sum();
+        for k in half..n - half {
+            if k > half {
+                sum += rel[k + half] - rel[k - half - 1];
+            }
+            if measured[k] {
+                res[k] = Some(rel[k] - sum / w);
+            }
+        }
+    }
+    let got: Vec<Vec3> = res.iter().flatten().copied().collect();
+    if got.is_empty() {
+        return (vec![None; n], 0.0, 0.0);
+    }
+    let rms = (got.iter().map(|r| r.length_squared()).sum::<f32>() / got.len() as f32).sqrt();
+    let var = got.iter().fold(Vec3::ZERO, |a, r| a + *r * *r);
+    let axis = if var.x >= var.y && var.x >= var.z { 0 } else if var.y >= var.z { 1 } else { 2 };
+    let amp = (var[axis] / got.len() as f32).sqrt();
+    let mut hz_out = 0.0;
+    if amp > 1e-6 {
+        let band = amp * 0.1;
+        let (mut last, mut changes) = (0i8, 0u32);
+        for r in &got {
+            let sgn = if r[axis] > band { 1 } else if r[axis] < -band { -1 } else { 0 };
+            if sgn != 0 {
+                if last != 0 && sgn != last {
+                    changes += 1;
+                }
+                last = sgn;
+            }
+        }
+        hz_out = changes as f32 / 2.0 / (got.len() as f32 / hz);
+    }
+    (res.iter().map(|r| r.map(|v| v.length())).collect(), rms, hz_out)
+}
+
+/// One touching pair over the measured range.
+#[derive(Clone, Copy, Default)]
+struct PairStat {
+    impulse: f32,
+    impulse_frame: u32,
+    depth: f32,
+    depth_frame: u32,
+    frames: u32,
+    last_frame: Option<u32>,
+}
+
+/// Play the dance privately and measure the physics while it moves: the model is rebuilt and
+/// reset at `from - preroll`, then steps of 1/`hz` s advance the animation frame with time
+/// (frame = start + k·dt·fps, as in live playback) up to the end of frame `to`. The live
+/// simulation, pose, playhead and undo history are untouched; the same input always gives the
+/// same numbers apart from the timings.
+pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+    if !(a.from.is_finite() && a.to.is_finite()) {
+        return Err("from and to must be numbers".into());
+    }
+    let from = a.from.max(0.0).floor();
+    let to = a.to.floor();
+    if to < from {
+        return Err(format!("to ({to}) is before from ({from})"));
+    }
+    if to - from > DANCE_MAX_FRAMES {
+        return Err(format!("the range is {} frames; one call measures at most {} frames (60 s at 30 fps) — split it into several calls", to - from, DANCE_MAX_FRAMES));
+    }
+    let t0 = std::time::Instant::now();
+    let hz = a.hz.clamp(20.0, 960.0);
+    let dt = 1.0 / hz;
+    let fps = a.fps.max(1.0);
+    let start = (from - a.preroll.max(0.0)).max(0.0);
+    let end = to + 1.0;
+    let steps = (((end - start) / fps) * hz - 1e-3).ceil().max(1.0) as usize;
+    let frame_at = move |k: usize| start + k as f32 * dt * fps;
+    let names: Vec<String> = m.data.rigid_bodies.iter().map(|b| b.name.clone()).collect();
+    let n = names.len();
+    let refs: Vec<i32> = m.data.rigid_bodies.iter().map(|b| reference_bone(m, b.bone)).collect();
+    let note = (!m.attach_tracks.is_empty()).then(|| "this model follows another object; that object is held still in this test".to_string());
+
+    // per step
+    let mut rel: Vec<Vec<Vec3>> = vec![Vec::with_capacity(steps); n];
+    let mut simulated = vec![false; n];
+    let mut measured: Vec<bool> = Vec::with_capacity(steps);
+    let mut step_frame: Vec<u32> = Vec::with_capacity(steps);
+    let mut step_pen_max: Vec<f32> = Vec::with_capacity(steps);
+    let mut step_pen_total: Vec<f32> = Vec::with_capacity(steps);
+    let mut step_ke: Vec<f32> = Vec::with_capacity(steps);
+    let mut step_pair: Vec<Option<(usize, usize, f32)>> = Vec::with_capacity(steps);
+    let mut max_speed = vec![0.0f32; n];
+    let mut pairs: std::collections::BTreeMap<(usize, usize), PairStat> = Default::default();
+    let (mut flip_max, mut flips_before, mut flips_end) = (0.0f32, None::<u32>, 0u32);
+    let (mut t_last, mut ms_sum, mut ms_max, mut ms_n) = (std::time::Instant::now(), 0.0f64, 0.0f32, 0usize);
+
+    let pose = m.pose_snapshot();
+    let ran = run_private(m, cfg, frame_at, hz, steps, |k, st, ph, skel| {
+        let ms = t_last.elapsed().as_secs_f32() * 1000.0;
+        let f = frame_at(k + 1);
+        let meas = f >= from && f < end;
+        if meas && k > 0 {
+            ms_sum += ms as f64;
+            ms_max = ms_max.max(ms);
+            ms_n += 1;
+        }
+        let fi = f.floor() as u32;
+        measured.push(meas);
+        step_frame.push(fi);
+        let mut ke = 0.0f32;
+        for i in 0..n {
+            let p = match &st[i] {
+                Some(s) => {
+                    simulated[i] = true;
+                    ke += s.energy;
+                    if meas {
+                        max_speed[i] = max_speed[i].max(s.vel.length());
+                    }
+                    let r = refs[i];
+                    if r >= 0 { skel.states[r as usize].global.inverse().transform_point3(s.pos) } else { s.pos }
+                }
+                None => Vec3::ZERO,
+            };
+            rel[i].push(p);
+        }
+        let (mut pmax, mut ptot, mut strongest) = (0.0f32, 0.0f32, None::<(usize, usize, f32)>);
+        if meas {
+            for c in ph.contacts() {
+                pmax = pmax.max(c.depth);
+                ptot += c.depth;
+                let key = (c.a.min(c.b), c.a.max(c.b));
+                if strongest.is_none_or(|s| c.impulse > s.2) {
+                    strongest = Some((key.0, key.1, c.impulse));
+                }
+                let e = pairs.entry(key).or_default();
+                let first = e.last_frame.is_none();
+                if first || c.impulse > e.impulse {
+                    (e.impulse, e.impulse_frame) = (c.impulse, fi);
+                }
+                if first || c.depth > e.depth {
+                    (e.depth, e.depth_frame) = (c.depth, fi);
+                }
+                if e.last_frame != Some(fi) {
+                    e.frames += 1;
+                    e.last_frame = Some(fi);
+                }
+            }
+            flip_max = flip_max.max(ph.max_flip_deg);
+            if flips_before.is_none() {
+                flips_before = Some(ph.flip_events);
+            }
+            flips_end = ph.flip_events;
+        } else if flips_before.is_none() {
+            flips_end = ph.flip_events;
+        }
+        step_pen_max.push(pmax);
+        step_pen_total.push(ptot);
+        step_ke.push(ke);
+        step_pair.push(strongest);
+        t_last = std::time::Instant::now();
+    });
+    m.restore_pose(pose);
+    ran?;
+
+    // summary over the measured steps
+    let idx: Vec<usize> = (0..measured.len()).filter(|&k| measured[k]).collect();
+    let cnt = idx.len().max(1) as f32;
+    let (mut pen_max, mut pen_max_frame, mut ke_max, mut ke_max_frame) = (0.0f32, from as u32, 0.0f32, from as u32);
+    let (mut pen_sum, mut ke_sum) = (0.0f64, 0.0f64);
+    for &k in &idx {
+        if step_pen_max[k] > pen_max {
+            pen_max = step_pen_max[k];
+            pen_max_frame = step_frame[k];
+        }
+        if step_ke[k] > ke_max {
+            ke_max = step_ke[k];
+            ke_max_frame = step_frame[k];
+        }
+        pen_sum += step_pen_total[k] as f64;
+        ke_sum += step_ke[k] as f64;
+    }
+    let flip_events = flips_end.saturating_sub(flips_before.unwrap_or(flips_end));
+
+    // jitter per part
+    let half = jitter_half_window(hz);
+    let wanted = |i: usize| a.filter.as_ref().is_none_or(|f| names[i].contains(f.as_str()));
+    let mut residuals: Vec<Option<Vec<Option<f32>>>> = vec![None; n];
+    let mut rows: Vec<(usize, f32, f32, u32)> = Vec::new();
+    for i in (0..n).filter(|&i| simulated[i]) {
+        let (res, rms, jhz) = jitter_of(&rel[i], &measured, half, hz);
+        let peak = res.iter().enumerate().filter_map(|(k, r)| r.map(|r| (k, r))).fold(None::<(usize, f32)>, |b, (k, r)| if b.is_none_or(|b| r > b.1) { Some((k, r)) } else { b });
+        if wanted(i) {
+            rows.push((i, rms, jhz, peak.map_or(from as u32, |p| step_frame[p.0])));
+        }
+        residuals[i] = Some(res);
+    }
+    rows.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(&y.0)));
+    let bone_name = |b: i32| if b >= 0 { m.data.bones[b as usize].name.clone() } else { "(model)".into() };
+    let parts: Vec<serde_json::Value> = rows
+        .iter()
+        .take(a.limit)
+        .map(|&(i, rms, jhz, pf)| json!({"name": names[i], "index": i, "reference_bone": bone_name(refs[i]), "jitter": rms, "jitter_hz": jhz, "max_speed": max_speed[i], "peak_frame": pf}))
+        .collect();
+
+    // pairs
+    let mut pv: Vec<((usize, usize), PairStat)> = pairs.into_iter().collect();
+    pv.sort_by(|x, y| y.1.impulse.total_cmp(&x.1.impulse).then(y.1.depth.total_cmp(&x.1.depth)).then(x.0.cmp(&y.0)));
+    let pair_rows: Vec<serde_json::Value> = pv
+        .iter()
+        .take(a.limit)
+        .map(|((pa, pb), s)| json!({"a": names[*pa], "b": names[*pb], "a_index": pa, "b_index": pb, "impulse_max": s.impulse, "impulse_frame": s.impulse_frame, "penetration_max": s.depth, "penetration_frame": s.depth_frame, "frames_touching": s.frames}))
+        .collect();
+
+    let mut out = json!({
+        "model": m.name(), "from": from, "to": to, "preroll": from - start, "step_hz": hz, "fps": fps,
+        "frames_measured": (to - from) as u32 + 1, "steps_measured": idx.len(),
+        "jitter_window_steps": 2 * half + 1,
+        "summary": {
+            "penetration_max": pen_max, "penetration_max_frame": pen_max_frame,
+            "penetration_total_avg": pen_sum / cnt as f64,
+            "kinetic_energy_avg": ke_sum / cnt as f64, "kinetic_energy_max": ke_max, "kinetic_energy_max_frame": ke_max_frame,
+            "max_flip_degrees": flip_max, "flip_events": flip_events,
+            "step_ms_avg": if ms_n > 0 { ms_sum / ms_n as f64 } else { 0.0 }, "step_ms_max": ms_max,
+            "run_seconds": t0.elapsed().as_secs_f64(),
+        },
+        "parts_worst_jitter": parts,
+        "pairs_worst": pair_rows,
+    });
+    if let Some(nt) = note {
+        out["note"] = json!(nt);
+    }
+    if a.per_frame {
+        let r5 = |x: f32| (x as f64 * 1e5).round() / 1e5;
+        let mut frames_out = Vec::new();
+        let mut k0 = 0;
+        for f in from as u32..=to as u32 {
+            let ks: Vec<usize> = idx[k0..].iter().copied().take_while(|&k| step_frame[k] == f).collect();
+            k0 += ks.len();
+            if ks.is_empty() {
+                continue;
+            }
+            let c = ks.len() as f32;
+            let pmax = ks.iter().map(|&k| step_pen_max[k]).fold(0.0, f32::max);
+            let ptot = ks.iter().map(|&k| step_pen_total[k]).sum::<f32>() / c;
+            let ke = ks.iter().map(|&k| step_ke[k]).sum::<f32>() / c;
+            let mut worst: Option<(usize, f32)> = None;
+            for i in (0..n).filter(|&i| wanted(i)) {
+                if let Some(res) = &residuals[i] {
+                    for &k in &ks {
+                        if let Some(r) = res[k] {
+                            if worst.is_none_or(|w| r > w.1) {
+                                worst = Some((i, r));
+                            }
+                        }
+                    }
+                }
+            }
+            let strong = ks.iter().filter_map(|&k| step_pair[k]).fold(None::<(usize, usize, f32)>, |b, p| if b.is_none_or(|b| p.2 > b.2) { Some(p) } else { b });
+            frames_out.push(json!([
+                f, r5(pmax), r5(ptot), r5(ke),
+                worst.map(|w| w.0 as i64).unwrap_or(-1), r5(worst.map_or(0.0, |w| w.1)),
+                strong.map_or(String::new(), |p| format!("{}|{}", names[p.0], names[p.1])), r5(strong.map_or(0.0, |p| p.2)),
+            ]));
+        }
+        out["per_frame"] = json!({
+            "columns": ["frame", "penetration_max", "penetration_total", "kinetic_energy", "worst_jitter_part_index", "its_residual", "strongest_pair", "its_impulse"],
+            "rows": frames_out,
+        });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{jitter_half_window, jitter_of, run_private};
     use crate::model::{Bone, ModelData, RigidBody, RigidMode, Shape};
+    use glam::Vec3;
     use serde_json::{json, Value};
 
     /// An app with the demo mannequin (hair on physics) selected.
@@ -264,6 +586,147 @@ mod tests {
         assert_eq!(app.scene.physics_cfg.engine, crate::physics::EngineCfg::default(), "undo puts the engine back");
         let back = call(&mut app, "physics_settle_test", json!({"frame": 30, "seconds": 2}));
         assert_eq!(untimed(base), untimed(back), "and the simulation is as before");
+    }
+
+    /// A dance test's numbers without its timings.
+    fn untimed_dance(mut v: Value) -> Value {
+        if let Some(o) = v["summary"].as_object_mut() {
+            o.remove("step_ms_avg");
+            o.remove("step_ms_max");
+            o.remove("run_seconds");
+        }
+        v
+    }
+
+    fn hair_row(r: &Value, name: &str) -> Value {
+        r["parts_worst_jitter"].as_array().unwrap().iter().find(|p| p["name"] == name).cloned().unwrap_or_else(|| panic!("{name} missing: {r}"))
+    }
+
+    #[test]
+    fn the_dance_test_gives_the_same_numbers_every_time() {
+        // If this fails, physics_dance_test depends on the clock or on the live simulation, so
+        // a difference between two engine settings can't be trusted.
+        let mut app = app_with_mannequin();
+        let args = json!({"from": 40, "to": 100, "preroll": 30});
+        let a = call(&mut app, "physics_dance_test", args.clone());
+        let b = call(&mut app, "physics_dance_test", args);
+        assert_eq!(untimed_dance(a.clone()), untimed_dance(b), "same input, same numbers");
+        assert_eq!(a["frames_measured"], json!(61));
+        assert_eq!(a["jitter_window_steps"], json!(7), "about 0.1 s at 60 Hz");
+        assert_eq!(a["per_frame"]["rows"].as_array().unwrap().len(), 61, "one row per frame");
+        assert!(a["summary"]["run_seconds"].as_f64().is_some());
+        assert_eq!(hair_row(&a, "rb 1")["reference_bone"], json!("head"), "hair is measured against the head");
+    }
+
+    #[test]
+    fn the_dance_test_really_plays_the_motion() {
+        // If this fails, the private run holds one frame instead of advancing with time (the
+        // frame silently stays fixed), so dance tests would measure a still pose.
+        let mut app = app_with_mannequin();
+        let mi = app.scene.selected.unwrap();
+        let cfg = app.scene.physics_cfg.clone();
+        let center = app.scene.models[mi].data.bone_index("center").unwrap();
+        let m = &mut app.scene.models[mi];
+        run_private(m, &cfg, |_| 30.0, 60.0, 120, |_, _, _, _| {}).unwrap();
+        let held = m.skel.global_pos(center);
+        run_private(m, &cfg, |k| 30.0 + k as f32 * 0.5, 60.0, 90, |_, _, _, _| {}).unwrap();
+        let played = m.skel.global_pos(center);
+        assert!((played - held).length() > 0.1, "the motion moved the body: {held:?} → {played:?}");
+        let dance = call(&mut app, "physics_dance_test", json!({"from": 30, "to": 150}));
+        let settle = call(&mut app, "physics_settle_test", json!({"frame": 30, "seconds": 4}));
+        let still = settle["parts"].as_array().unwrap().iter().find(|p| p["name"] == "rb 3").unwrap()["max_speed"].as_f64().unwrap();
+        let moving = hair_row(&dance, "rb 3")["max_speed"].as_f64().unwrap();
+        assert!(moving > still * 2.0 + 0.5, "dancing hair moves faster ({moving}) than hair held still ({still})");
+    }
+
+    #[test]
+    fn the_dance_test_leaves_the_live_scene_untouched() {
+        // If this fails, a dance test moved the playhead, changed the live simulation or pose,
+        // or added undo steps — measuring must never change the user's scene.
+        let mut app = app_with_mannequin();
+        let mi = app.scene.selected.unwrap();
+        app.scene.frame = 12.0;
+        for _ in 0..5 {
+            app.scene.evaluate();
+        }
+        let m = &app.scene.models[mi];
+        let parts = |m: &crate::scene::ModelInstance| (0..m.data.rigid_bodies.len()).map(|i| m.physics.as_ref().unwrap().body_motion(i).map(|s| s.pos)).collect::<Vec<_>>();
+        let before = (app.scene.frame, parts(m), m.skel.global_pos(5), m.skin.clone(), app.undo.len(), app.redo.len());
+        call(&mut app, "physics_dance_test", json!({"from": 60, "to": 120}));
+        let m = &app.scene.models[mi];
+        let after = (app.scene.frame, parts(m), m.skel.global_pos(5), m.skin.clone(), app.undo.len(), app.redo.len());
+        assert!(before == after, "playhead, live parts, pose and undo stacks are as before");
+    }
+
+    #[test]
+    fn jitter_tells_calm_swinging_from_buzzing() {
+        // If this fails, the jitter number no longer separates smooth swinging (which the dance
+        // causes) from fast shaking (10–30 Hz buzz), so it can't be used to tune the engine.
+        let hz = 60.0;
+        let n = 240;
+        let measured = vec![true; n];
+        let calm: Vec<Vec3> = (0..n).map(|k| Vec3::new((k as f32 / hz * std::f32::consts::TAU * 0.7).sin() * 0.8, -2.0, 0.0)).collect();
+        let buzz: Vec<Vec3> = calm.iter().enumerate().map(|(k, p)| *p + Vec3::new(0.0, 0.0, if k % 4 < 2 { 0.05 } else { -0.05 })).collect();
+        let half = jitter_half_window(hz);
+        let (_, j_calm, _) = jitter_of(&calm, &measured, half, hz);
+        let (res, j_buzz, f_buzz) = jitter_of(&buzz, &measured, half, hz);
+        assert!(j_calm < 0.01, "a 0.7 Hz swing of 0.8 units is calm: {j_calm}");
+        assert!(j_buzz > 5.0 * j_calm && j_buzz > 0.03, "a 15 Hz buzz scores clearly higher: {j_buzz} vs {j_calm}");
+        assert!((f_buzz - 15.0).abs() < 2.0, "and is reported near 15 Hz: {f_buzz}");
+        assert!(res[..half].iter().all(|r| r.is_none()) && res[n - half..].iter().all(|r| r.is_none()), "the ends without a full window are left out");
+        assert_eq!(jitter_half_window(120.0) * 2 + 1, 13);
+    }
+
+    #[test]
+    fn a_calm_part_stays_low_when_the_body_makes_a_sharp_fast_move() {
+        // If this fails, jitter is measured in the world again (or against the wrong bone): a
+        // fast move of the whole body would then count as shaking.
+        let mut app = app_with_mannequin();
+        // the first hair link is held firmly to the head: it moves exactly with the body
+        let mut d = crate::demo::mannequin();
+        d.joints[0].ang_min = Vec3::ZERO;
+        d.joints[0].ang_max = Vec3::ZERO;
+        d.name = "Stiff".into();
+        let mi = app.scene.add_model(d);
+        app.scene.selected = Some(mi);
+        // one sharp sideways jump of the whole body: 2 units out and back in 4 frames
+        let mut mo = crate::motion::Motion::default();
+        for (f, x) in [(0u32, 0.0f32), (80, 0.0), (82, 2.0), (84, 0.0), (240, 0.0)] {
+            mo.set_bone_key("center", crate::motion::BoneKey { frame: f, pos: Vec3::new(x, 0.0, 0.0), rot: glam::Quat::IDENTITY, curves: [crate::motion::Curve::LINEAR; 4] });
+        }
+        app.scene.models[mi].motion = mo;
+        let r = call(&mut app, "physics_dance_test", json!({"model": mi, "from": 60, "to": 110, "per_frame": false}));
+        let row = hair_row(&r, "rb 1");
+        let rel = row["jitter"].as_f64().unwrap() as f32;
+        // the same run measured in the world
+        let cfg = app.scene.physics_cfg.clone();
+        let mut world: Vec<Vec3> = Vec::new();
+        run_private(&mut app.scene.models[mi], &cfg, |k| k as f32 * 0.5, 60.0, 240, |_, st, _, _| world.push(st[1].unwrap().pos)).unwrap();
+        let measured: Vec<bool> = (0..world.len()).map(|k| k >= 120).collect();
+        let (_, w, _) = jitter_of(&world, &measured, 3, 60.0);
+        assert!(w > 0.08, "in the world the jump looks like a shake: {w}");
+        assert!(rel < 0.02 && rel < 0.1 * w, "relative to the head the part is calm: {rel} (world {w})");
+        assert!(row["max_speed"].as_f64().unwrap() > 10.0, "it did move fast: {row}");
+    }
+
+    #[test]
+    fn the_dance_test_explains_bad_requests() {
+        // If this fails, a wrong call gives a vague or no error instead of saying what to fix.
+        let mut app = app_with_mannequin();
+        let err = |app: &mut crate::app::App, a: Value| app.tool_more("physics_dance_test", &a).unwrap().unwrap_err();
+        assert!(err(&mut app, json!({"from": 100, "to": 50})).contains("before"));
+        assert!(err(&mut app, json!({"from": 0, "to": 2000})).contains("at most 1800"));
+        assert!(err(&mut app, json!({"to": 20})).contains("from is required"));
+        let mi = app.scene.selected.unwrap();
+        app.scene.models[mi].visible = false;
+        assert!(err(&mut app, json!({"from": 0, "to": 20})).contains("hidden"));
+        app.scene.models[mi].visible = true;
+        let mut plain = crate::demo::mannequin();
+        plain.rigid_bodies.clear();
+        plain.joints.clear();
+        plain.name = "Plain".into();
+        let pi = app.scene.add_model(plain);
+        assert!(err(&mut app, json!({"model": pi, "from": 0, "to": 20})).contains("no physics"));
     }
 
     #[test]
