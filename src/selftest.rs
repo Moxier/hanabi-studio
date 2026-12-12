@@ -262,6 +262,7 @@ pub fn run(root: &Path, deep: bool) -> i32 {
             let (mp, motion) = dances[k % dances.len()];
             let d = model.data.as_ref().unwrap();
             let mut scene = Scene::new();
+            crate::physics::research_env(&mut scene.physics_cfg);
             scene.models.clear();
             let i = scene.add_model((**d).clone());
             let mut motion = motion.clone();

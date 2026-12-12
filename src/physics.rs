@@ -147,6 +147,29 @@ pub fn bullet_spring_motor(k: f32, delta: f32, dt: f32) -> (f32, f32) {
     (-force / (dt.max(1e-6) * BULLET_SOLVER_ITERATIONS), force.abs())
 }
 
+/// Research runs of the selftest only: `HST_BULLET` lists experiments to turn on
+/// (`damping`, `friction`, `springs`, `d=<spring motor damping>`) and `HST_STEP` sets a fixed
+/// step rate in Hz (e.g. 120). Nothing is read when they are unset.
+pub fn research_env(cfg: &mut PhysicsCfg) {
+    if let Ok(list) = std::env::var("HST_BULLET") {
+        for w in list.split(',').map(str::trim) {
+            match w {
+                "damping" => cfg.engine.bullet.additional_damping = true,
+                "friction" => cfg.engine.bullet.friction_combine = true,
+                "springs" => cfg.engine.bullet.springs = true,
+                _ => {
+                    if let Some(v) = w.strip_prefix("d=").and_then(|v| v.parse::<f32>().ok()) {
+                        cfg.engine.bullet.spring_motor_damping = v.clamp(1e-3, 1e9);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(hz) = std::env::var("HST_STEP").ok().and_then(|v| v.parse::<f32>().ok()) {
+        cfg.fixed_step = 1.0 / hz.clamp(20.0, 960.0);
+    }
+}
+
 /// The six joint axes in the order springs are stored (sliding x y z, turning x y z).
 const SPRING_AXES: [JointAxis; 6] = [JointAxis::LinX, JointAxis::LinY, JointAxis::LinZ, JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
 

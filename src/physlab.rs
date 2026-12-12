@@ -133,6 +133,9 @@ pub struct SettleReport {
     pub penetration_max: f32,
     /// All touching pairs' overlaps added up, averaged over the steps of the last 2 s.
     pub penetration_total: f32,
+    /// Time of one engine step (with the pose update) in milliseconds: average and worst.
+    pub step_ms_avg: f32,
+    pub step_ms_max: f32,
 }
 
 pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds: f32, hz: f32) -> Result<SettleReport, String> {
@@ -144,7 +147,14 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
     let mut energy_sum = 0.0f64;
     let mut energy_end = 0.0f32;
     let (mut pen_max, mut pen_sum) = (0.0f32, 0.0f64);
+    // the time between two calls is one step (pose update + engine step + reading the parts)
+    let (mut t_last, mut ms_sum, mut ms_max) = (std::time::Instant::now(), 0.0f64, 0.0f32);
     run_private(m, cfg, frame, hz, steps, |k, st, ph| {
+        let ms = t_last.elapsed().as_secs_f32() * 1000.0;
+        if k > 0 {
+            ms_sum += ms as f64;
+            ms_max = ms_max.max(ms);
+        }
         let e: f32 = st.iter().flatten().map(|s| s.energy).sum();
         energy_end = e;
         if k + window >= steps {
@@ -159,6 +169,7 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
                 }
             }
         }
+        t_last = std::time::Instant::now();
     })?;
     let mut bodies: Vec<(usize, f32, f32)> = tracks.iter().enumerate().filter(|(_, t)| !t.pos.is_empty()).map(|(i, t)| (i, t.rms(), t.max_speed())).collect();
     bodies.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal)));
@@ -169,6 +180,8 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
         window_steps: window,
         penetration_max: pen_max,
         penetration_total: (pen_sum / window.max(1) as f64) as f32,
+        step_ms_avg: (ms_sum / steps.saturating_sub(1).max(1) as f64) as f32,
+        step_ms_max: ms_max,
     })
 }
 
@@ -187,6 +200,15 @@ mod tests {
         app
     }
 
+    /// A settle test's numbers without its timings (which differ from run to run).
+    fn untimed(mut v: Value) -> Value {
+        if let Some(o) = v.as_object_mut() {
+            o.remove("step_ms_avg");
+            o.remove("step_ms_max");
+        }
+        v
+    }
+
     fn call(app: &mut crate::app::App, name: &str, a: Value) -> Value {
         app.tool_more(name, &a).expect("the tool exists").unwrap_or_else(|e| panic!("{name} failed: {e}"))
     }
@@ -203,7 +225,7 @@ mod tests {
             app.scene.evaluate();
         }
         let b = call(&mut app, "physics_settle_test", args);
-        assert_eq!(a, b, "same input, same numbers");
+        assert_eq!(untimed(a.clone()), untimed(b), "same input, same numbers");
         let parts = a["parts"].as_array().unwrap();
         assert!(!parts.is_empty(), "the hair parts are listed");
         assert!(parts[0]["name"].as_str().is_some_and(|n| n.starts_with("rb ")));
@@ -232,7 +254,7 @@ mod tests {
         call(&mut app, "physics_undo", json!({}));
         assert_eq!(app.scene.physics_cfg.engine, crate::physics::EngineCfg::default(), "undo puts the engine back");
         let back = call(&mut app, "physics_settle_test", json!({"frame": 30, "seconds": 2}));
-        assert_eq!(base, back, "and the simulation is as before");
+        assert_eq!(untimed(base), untimed(back), "and the simulation is as before");
     }
 
     #[test]
