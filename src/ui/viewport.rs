@@ -597,7 +597,7 @@ impl App {
             bm.mesh.reserve_triangles(order.len() * 170);
             // links first (under the symbols), like MMD: each bone one wedge from itself to its
             // tail, in the bone's own colour (faded for physics bones)
-            for &(_, i, sp, shape, state, _, _) in &order {
+            for &(_, i, sp, shape, state, r, _) in &order {
                 let b = &model.data.bones[i];
                 let tail = match bone_tail(b, model.data.bones.len()) {
                     Tail::Bone(t) => screen[t],
@@ -610,7 +610,7 @@ impl App {
                 if let Some(tp) = tail {
                     let col = bone_colour(state);
                     let k = if shape == BoneShape::Physics { 0.45 } else { 1.0 };
-                    bm.wedge(sp, tp, BONE_LINK_W * size, col.gamma_multiply(0.12 * k), col.gamma_multiply(0.8 * k));
+                    bm.wedge(sp, symbol_outline(shape, r), tp, col.gamma_multiply(0.12 * k), col.gamma_multiply(0.8 * k));
                 }
             }
             // thin orange lines from each IK bone to the bones its chain turns
@@ -902,6 +902,72 @@ pub(crate) fn keyed_marks_shown(mark_keyed: bool, playing: bool, while_playing: 
     mark_keyed && (!playing || while_playing)
 }
 
+/// The outline of a bone's symbol (its outer edge), where its link starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Outline {
+    /// A ring of this radius.
+    Ring(f32),
+    /// A square of this half-size.
+    Square(f32),
+}
+
+/// The outer edge of the symbol `paint_bone` draws for `shape` at radius `r` (its line is about
+/// 1.6 points wide: half of it lies outside).
+pub(crate) fn symbol_outline(shape: BoneShape, r: f32) -> Outline {
+    match shape {
+        BoneShape::Physics => Outline::Ring(r * 0.6 + 0.6),
+        BoneShape::Move | BoneShape::Ik => Outline::Square(r * 0.85 + 0.8),
+        BoneShape::Twist => Outline::Ring(r * 0.85 + 0.8),
+        BoneShape::Rotate => Outline::Ring(r + 0.8),
+    }
+}
+
+/// Where a link's base runs along the symbol's outline, from one side of the wedge to the
+/// other, as seen from the tail `t`: for a ring, the arc between the two tangent points (the
+/// sides touch the circle, like a cone); for a square, its corners facing the tail. None when
+/// the tail is inside or right at the symbol.
+pub(crate) fn wedge_base(c: Pos2, o: Outline, t: Pos2) -> Option<Vec<Pos2>> {
+    let d = t - c;
+    let len = d.length();
+    match o {
+        Outline::Ring(r) => {
+            if len <= r * 1.05 {
+                return None;
+            }
+            let u = d / len;
+            let n = u.rot90();
+            let a = (r / len).acos();
+            let steps = 8;
+            Some((0..=steps).map(|k| a - 2.0 * a * k as f32 / steps as f32).map(|th| c + (u * th.cos() + n * th.sin()) * r).collect())
+        }
+        Outline::Square(h) => {
+            if d.x.abs() <= h * 1.05 && d.y.abs() <= h * 1.05 {
+                return None;
+            }
+            let corners = [c + vec2(-h, -h), c + vec2(h, -h), c + vec2(h, h), c + vec2(-h, h)];
+            // each corner's angle as seen from the tail, against the direction to the centre
+            let to_c = c - t;
+            let ang = |p: Pos2| {
+                let v = p - t;
+                (to_c.x * v.y - to_c.y * v.x).atan2(to_c.dot(v))
+            };
+            let mut order: Vec<Pos2> = corners.to_vec();
+            order.sort_by(|a, b| ang(*a).total_cmp(&ang(*b)));
+            let (lo, hi) = (order[0], order[3]);
+            // the corners between them that face the tail (on its side of the line lo → hi)
+            let side = |p: Pos2| {
+                let e = hi - lo;
+                e.x * (p.y - lo.y) - e.y * (p.x - lo.x)
+            };
+            let st = side(t);
+            let mut base = vec![lo];
+            base.extend(order[1..3].iter().copied().filter(|p| side(*p) * st > 1e-4));
+            base.push(hi);
+            Some(base)
+        }
+    }
+}
+
 /// Where a bone's link points (its tail), as MMD draws it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Tail {
@@ -930,8 +996,6 @@ pub(crate) fn bone_pick_radius(size: f32) -> f32 {
     (BONE_R + 5.0) * size
 }
 
-/// How far a link's wedge reaches each side at the parent, at 100 % Bone size, in points.
-pub(crate) const BONE_LINK_W: f32 = 2.0;
 
 /// How much each symbol shrinks where bones crowd (fingers, hair): from full size when the
 /// nearest other drawn bone is a symbol's width away or more, down to 60 % when they touch.
@@ -1048,23 +1112,20 @@ impl BoneMesh {
         }
     }
 
-    /// A bone's link to its tail: a wedge `w` wide each side at the bone, pointed at the tail
-    /// (never wider than 15 % of its length each side), filled with `fill` and edged with `edge`.
-    pub fn wedge(&mut self, parent: Pos2, child: Pos2, w: f32, fill: egui::Color32, edge: egui::Color32) {
-        let d = child - parent;
-        let len = d.length();
-        if len < 2.0 {
-            return;
+    /// A bone's link to its tail: from the outline `o` of its symbol round `c` to a point at
+    /// `t` (nothing inside the symbol), filled with `fill` and edged with `edge`.
+    pub fn wedge(&mut self, c: Pos2, o: Outline, t: Pos2, fill: egui::Color32, edge: egui::Color32) {
+        let Some(base) = wedge_base(c, o, t) else { return };
+        let tip = self.mesh.vertices.len() as u32;
+        self.mesh.colored_vertex(t, fill);
+        for p in &base {
+            self.mesh.colored_vertex(*p, fill);
         }
-        let n = (d / len).rot90() * w.min(len * 0.15);
-        let (a, b) = (parent + n, parent - n);
-        let i = self.mesh.vertices.len() as u32;
-        for p in [a, b, child] {
-            self.mesh.colored_vertex(p, fill);
+        for k in 0..base.len() as u32 - 1 {
+            self.mesh.add_triangle(tip, tip + 1 + k, tip + 2 + k);
         }
-        self.mesh.add_triangle(i, i + 1, i + 2);
-        self.line(a, child, 1.0, edge);
-        self.line(b, child, 1.0, edge);
+        self.line(base[0], t, 1.0, edge);
+        self.line(base[base.len() - 1], t, 1.0, edge);
     }
 
     /// The outline of a square of half-size `h` round `c`.
@@ -1251,20 +1312,45 @@ mod tests {
     }
 
     #[test]
-    fn a_link_is_a_wedge_wide_at_the_bone_and_pointed_at_its_tail() {
-        // If this fails, bone links point the wrong way (MMD: wide at the bone), are too wide
-        // on short bones, or a link between two bones on the same spot draws a speck.
-        let mut m = BoneMesh::new(1.0);
-        m.wedge(pos2(0.0, 0.0), pos2(100.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
-        let v: Vec<Pos2> = m.mesh.vertices.iter().take(3).map(|v| v.pos).collect();
-        assert_eq!(v[2], pos2(100.0, 0.0), "pointed at the child");
-        assert!((v[0].y.abs() - BONE_LINK_W).abs() < 1e-4 && v[0].x == 0.0 && v[1].y == -v[0].y, "{v:?}");
-        let mut short = BoneMesh::new(1.0);
-        short.wedge(pos2(0.0, 0.0), pos2(5.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
-        assert!((short.mesh.vertices[0].pos.y.abs() - 0.75).abs() < 1e-4, "at most 15 % of a short link");
-        let mut none = BoneMesh::new(1.0);
-        none.wedge(pos2(0.0, 0.0), pos2(1.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
-        assert!(none.mesh.vertices.is_empty());
+    fn a_rings_link_starts_tangent_to_the_ring_like_a_cone() {
+        // If this fails, a link starts at the bone's centre (MMD starts it at the ring's edge),
+        // its sides don't touch the circle, or it draws inside the symbol.
+        let (c, r, t) = (pos2(0.0, 0.0), 10.0, pos2(100.0, 0.0));
+        let base = wedge_base(c, Outline::Ring(r), t).unwrap();
+        for p in &base {
+            assert!(((*p - c).length() - r).abs() < 1e-3, "on the ring, never inside: {p:?}");
+        }
+        for p in [base[0], base[base.len() - 1]] {
+            assert!((p - c).dot(t - p).abs() < 1e-2, "the side is tangent at {p:?}");
+        }
+        assert!((base[0].y + base[base.len() - 1].y).abs() < 1e-3, "symmetric");
+        assert!(base.iter().all(|p| p.x > 0.0), "only the half facing the tail");
+        assert!(wedge_base(c, Outline::Ring(r), pos2(9.0, 0.0)).is_none(), "tail inside the ring: no link");
+    }
+
+    #[test]
+    fn a_squares_link_starts_at_its_sides_facing_the_tail() {
+        // If this fails, a movable bone's link starts at its centre or cuts through its square.
+        let (c, h) = (pos2(0.0, 0.0), 10.0);
+        let straight = wedge_base(c, Outline::Square(h), pos2(0.0, 100.0)).unwrap();
+        let mut s = straight.clone();
+        s.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(s, vec![pos2(-h, h), pos2(h, h)], "straight out from a side: that side's corners");
+        let diag = wedge_base(c, Outline::Square(h), pos2(100.0, 80.0)).unwrap();
+        assert_eq!(diag.len(), 3, "from a corner's direction: two sides, three corners: {diag:?}");
+        assert!(diag.contains(&pos2(h, h)), "through the near corner");
+        assert!(!diag.contains(&pos2(-h, -h)), "never the far corner");
+        assert!(wedge_base(c, Outline::Square(h), pos2(5.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn a_links_base_is_as_wide_as_the_symbol_at_any_size() {
+        // If this fails, the link's base doesn't follow the symbol's size (Bone size, crowding).
+        for r in [3.5, 7.0, 14.0] {
+            let base = wedge_base(pos2(0.0, 0.0), symbol_outline(BoneShape::Rotate, r), pos2(0.0, 300.0)).unwrap();
+            let w = (base[0] - base[base.len() - 1]).length();
+            assert!(w > 2.0 * r * 0.95 && w < 2.0 * (r + 0.8) + 1e-3, "r {r}: base {w}");
+        }
     }
 
     #[test]
