@@ -235,6 +235,26 @@ mod tests {
         assert_eq!(base, back, "and the simulation is as before");
     }
 
+    #[test]
+    fn the_bullet_experiments_switch_live_over_mcp_as_preferences_not_project_settings() {
+        // If this fails, the bullet_* switches of set_physics_engine don't reach the engine or
+        // Preferences, get saved in the project, or `defaults` doesn't turn them off again.
+        let mut app = app_with_mannequin();
+        let r = call(&mut app, "set_physics_engine", json!({"settings": {"bullet_additional_damping": true, "bullet_friction_combine": true, "bullet_springs": true}}));
+        let on = crate::physics::BulletToggles { additional_damping: true, friction_combine: true, springs: true };
+        assert_eq!(r["bullet_experiments"]["springs"], json!(true));
+        assert_eq!(app.prefs.physics_bullet, on, "kept in Preferences");
+        assert_eq!(app.scene.physics_cfg.engine.bullet, on, "and live in the engine");
+        assert_eq!(call(&mut app, "get_physics", json!({}))["bullet_experiments"]["friction_combine"], json!(true));
+        let saved = serde_json::to_string(&app.scene.physics_cfg).unwrap();
+        assert!(!saved.contains("bullet") && !saved.contains("springs\":true"), "not in the project: {saved}");
+        call(&mut app, "physics_undo", json!({}));
+        assert_eq!(app.scene.physics_cfg.engine.bullet, on, "undo leaves preferences alone");
+        call(&mut app, "set_physics_engine", json!({"settings": {"defaults": true}}));
+        assert_eq!(app.prefs.physics_bullet, Default::default(), "defaults turns them all off");
+        assert_eq!(app.scene.physics_cfg.engine, crate::physics::EngineCfg::default());
+    }
+
     /// A floor that follows its bone and a ball on it (its centre at `y`; 1.0 = just touching).
     fn ball_at(y: f32) -> ModelData {
         let mut d = ModelData { name: "Ball".into(), ..Default::default() };

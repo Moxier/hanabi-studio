@@ -70,7 +70,10 @@ impl App {
     /// Put a saved physics state back: settings, per-model on/off and part tweaks (models whose
     /// tweaks changed are rebuilt and their presets saved), then reset to the animation pose.
     fn phys_restore(&mut self, st: &PhysState) {
+        // the Bullet-like experiments are preferences, not part of the undo history
+        let bullet = self.scene.physics_cfg.engine.bullet;
         self.scene.physics_cfg = st.cfg.clone();
+        self.scene.physics_cfg.engine.bullet = bullet;
         self.scene.stage.physics_substeps = st.substeps;
         self.scene.stage.physics = st.physics_on;
         for (id, on, tw) in &st.models {
@@ -431,6 +434,22 @@ impl App {
             });
         }
         self.apply_value_fixes(fixes);
+        // ── Engine experiments (app preferences, not saved in the project)
+        let bdef = crate::physics::BulletToggles::default();
+        let (open, reset) = self.fold_reset(ui, "phys.bullet", "Engine experiments", "Turn every experiment off", self.prefs.physics_bullet != bdef);
+        if reset {
+            self.prefs.physics_bullet = bdef;
+        }
+        if open {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let b = &mut self.prefs.physics_bullet;
+                ui.checkbox(&mut b.additional_damping, "Bullet extra damping").on_hover_text("Nearly-still parts stop and slow parts lose a little speed each step, like MMD's engine (Bullet)");
+                ui.checkbox(&mut b.friction_combine, "Bullet friction mixing").on_hover_text("Two touching parts multiply their friction and bounce, like Bullet (normally they are averaged)");
+                ui.checkbox(&mut b.springs, "Bullet joint springs").on_hover_text("Joint springs pull back the way Bullet's do: a capped push set from the offset every step");
+                ui.label(RichText::new("Experiments · kept in Preferences, not in the project").size(theme::TEXT_XS).color(theme::TEXT_DIM));
+            });
+        }
         // ── Per model
         if self.fold(ui, "phys.models", "Per model", None, true) {
             theme::card(ui, |ui| {

@@ -71,6 +71,24 @@ pub struct EngineCfg {
     pub warmstart_coefficient: f32,
     /// Continuous collision detection on simulated parts.
     pub ccd: bool,
+    /// Bullet-like experiments. They are app preferences, never saved in the project: the app
+    /// copies them in from Preferences every frame.
+    #[serde(skip)]
+    pub bullet: BulletToggles,
+}
+
+/// Experiments that make the engine behave more like Bullet (MMD's engine). All off by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BulletToggles {
+    /// Bullet's "additional damping" (btRigidBody::applyDamping): nearly-still parts are
+    /// stopped, and slow parts lose a little speed every step.
+    pub additional_damping: bool,
+    /// Friction and bounce of two touching parts multiplied together, as Bullet does
+    /// (Rapier's own rule averages them).
+    pub friction_combine: bool,
+    /// Joint springs as Bullet's 6DOF spring: a capped motor set from the offset every step.
+    pub springs: bool,
 }
 
 /// A joint's sliding range narrower than this (model units) is treated as no sliding at all.
@@ -151,6 +169,7 @@ impl Default for EngineCfg {
             normalized_max_corrective_velocity: p.normalized_max_corrective_velocity,
             warmstart_coefficient: 0.5,
             ccd: false,
+            bullet: BulletToggles::default(),
         }
     }
 }
@@ -247,6 +266,8 @@ pub struct Physics {
     bones: Vec<i32>,
     base_damping: Vec<f32>,
     base_ang_damping: Vec<f32>,
+    /// Each part's damping as written in the model (linear, angular), for the Bullet-like extra damping.
+    model_damping: Vec<(f32, f32)>,
     /// Each simulated joint: engine handle, model joint index, the two bodies, the joint point
     /// in body A's space, and its springs (lin xyz, ang xyz) as read from the model.
     joint_info: Vec<(ImpulseJointHandle, usize, usize, usize, Vec3, [f32; 6])>,
@@ -354,6 +375,28 @@ fn damping(d: f32) -> f32 {
     -(1.0 - d.clamp(0.0, 0.999)).ln() * 1.0
 }
 
+/// Bullet's "additional damping", read from btRigidBody::applyDamping (Bullet 2.82 and 3.x run it
+/// at the start of every step, before gravity is added). saba and babylon-mmd turn it on for MMD
+/// parts. `lin_d` / `ang_d` are the part's damping as written in the model (0..1).
+/// A part that is almost still (speed² and turn speed² both under 0.01) keeps only 0.5 % of its
+/// motion; then a part slower than its own damping number loses 0.005 of speed (or stops if
+/// slower than that), and the same for turning.
+pub fn bullet_extra_damping(v: Vec3, w: Vec3, lin_d: f32, ang_d: f32) -> (Vec3, Vec3) {
+    const STILL_SQ: f32 = 0.01;
+    const STILL_KEEP: f32 = 0.005;
+    const SHAVE: f32 = 0.005;
+    let (mut v, mut w) = (v, w);
+    if w.length_squared() < STILL_SQ && v.length_squared() < STILL_SQ {
+        v *= STILL_KEEP;
+        w *= STILL_KEEP;
+    }
+    let shave = |x: Vec3, d: f32| {
+        let s = x.length();
+        if s >= d { x } else if s > SHAVE { x - x / s * SHAVE } else { Vec3::ZERO }
+    };
+    (shave(v, lin_d.clamp(0.0, 1.0)), shave(w, ang_d.clamp(0.0, 1.0)))
+}
+
 impl Physics {
     pub fn new(m: &ModelData, skel: &Skeleton) -> Option<Self> {
         if m.rigid_bodies.is_empty() {
@@ -368,6 +411,7 @@ impl Physics {
         let mut bone_ids = Vec::new();
         let mut base_damping = Vec::new();
         let mut base_ang_damping = Vec::new();
+        let mut model_damping = Vec::new();
         let mut collider_of = Vec::new();
         let mut shape_src = Vec::new();
         // Each body's rest-pose transform (from the model file). Joint anchors must be worked out
@@ -427,6 +471,7 @@ impl Physics {
             bone_ids.push(bone);
             base_damping.push(damping(rb.linear_damping));
             base_ang_damping.push(damping(rb.angular_damping));
+            model_damping.push((rb.linear_damping, rb.angular_damping));
         }
         let mut joint_info = Vec::new();
         let mut joints = ImpulseJointSet::new();
@@ -558,6 +603,7 @@ impl Physics {
             bones: bone_ids.clone(),
             base_damping,
             base_ang_damping,
+            model_damping,
             joint_info,
             applied_spring_mul: 1.0,
             accum: 0.0,
@@ -816,6 +862,9 @@ impl Physics {
         };
         let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             for k in 0..n {
+                if cfg.engine.bullet.additional_damping {
+                    self.bullet_damp_step(cfg.damping_mul);
+                }
                 if fixed {
                     let t = (k + 1) as f32 / n as f32;
                     for ((hd, target), start) in targets.iter().zip(&starts) {
@@ -984,6 +1033,26 @@ impl Physics {
                 if let (Some(h), false) = (self.handles[i], self.modes[i] == RigidMode::FollowBone) {
                     self.bodies[h].enable_ccd(e.ccd);
                 }
+            }
+        }
+    }
+
+    /// Bullet's additional damping on every simulated engine body, before one engine step.
+    /// The model's damping numbers follow the Damping × multiplier, like the regular damping.
+    fn bullet_damp_step(&mut self, damping_mul: f32) {
+        for i in 0..self.handles.len() {
+            let Some(h) = self.handles[i] else { continue };
+            if self.modes[i] == RigidMode::FollowBone || self.weld_root[i] != i {
+                continue;
+            }
+            let (ld, ad) = self.model_damping[i];
+            let b = &mut self.bodies[h];
+            let (v, w) = bullet_extra_damping(gv(b.linvel()), gv(b.angvel()), ld * damping_mul.max(0.0), ad * damping_mul.max(0.0));
+            if v != gv(b.linvel()) {
+                b.set_linvel(rv(v), false);
+            }
+            if w != gv(b.angvel()) {
+                b.set_angvel(rv(w), false);
             }
         }
     }
@@ -1294,5 +1363,69 @@ mod lock_tests {
         assert!(skel.global_pos(2).y < 8.0, "the arm swung down: {:?}", skel.global_pos(2));
         let e: Vec<f32> = (1..3).map(|i| ph.body_motion(i).unwrap().energy).collect();
         assert!((e[0] - e[1]).abs() < 1e-3 * e[0].max(1.0), "energy split by mass: {e:?}");
+    }
+}
+
+#[cfg(test)]
+mod bullet_tests {
+    use super::*;
+
+    /// One free ball (no joints) that simulates, floating with gravity off.
+    fn lone_ball() -> ModelData {
+        use crate::model::{Bone, RigidBody};
+        let mut d = ModelData { name: "Ball".into(), ..Default::default() };
+        d.bones.push(Bone::new("ball", Vec3::new(0.0, 10.0, 0.0), -1));
+        d.rigid_bodies.push(RigidBody {
+            name: "ball".into(),
+            bone: 0,
+            group: 0,
+            mask: 0,
+            shape: Shape::Sphere,
+            size: Vec3::new(0.5, 0.0, 0.0),
+            position: Vec3::new(0.0, 10.0, 0.0),
+            rotation: Vec3::ZERO,
+            mass: 1.0,
+            linear_damping: 0.5,
+            angular_damping: 0.5,
+            restitution: 0.0,
+            friction: 0.5,
+            mode: RigidMode::Physics,
+        });
+        d
+    }
+
+    #[test]
+    fn bullet_extra_damping_stops_still_parts_and_shaves_slow_ones_like_bullet() {
+        // If this fails, the Bullet-like extra damping no longer matches btRigidBody::applyDamping
+        // (threshold 0.01 on squared speeds, keep 0.005, shave 0.005 below the part's damping).
+        let (v, w) = bullet_extra_damping(Vec3::new(0.05, 0.0, 0.0), Vec3::new(0.0, 0.05, 0.0), 0.5, 0.5);
+        assert!(v.length() < 1e-6 && w.length() < 1e-6, "an almost still part stops: {v:?} {w:?}");
+        let (v, w) = bullet_extra_damping(Vec3::new(0.3, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.2), 0.5, 0.1);
+        assert!((v.x - 0.295).abs() < 1e-6, "slower than its damping (0.5): loses 0.005, got {v:?}");
+        assert!((w.z - 0.2).abs() < 1e-6, "turning faster than its damping (0.1): untouched, got {w:?}");
+        let (v, _) = bullet_extra_damping(Vec3::new(3.0, 0.0, 0.0), Vec3::ZERO, 0.99, 0.99);
+        assert_eq!(v, Vec3::new(3.0, 0.0, 0.0), "fast parts are left alone");
+        let (v, _) = bullet_extra_damping(Vec3::new(0.004, 0.0, 0.0), Vec3::new(0.0, 0.5, 0.0), 0.5, 0.0);
+        assert_eq!(v, Vec3::ZERO, "slower than one shave: stops");
+    }
+
+    #[test]
+    fn the_bullet_extra_damping_switch_only_acts_when_on() {
+        // If this fails, the "Bullet extra damping" experiment changes physics while switched off
+        // (it must be off by default), or does nothing when switched on.
+        let d = lone_ball();
+        let drift = |on: bool| {
+            let mut skel = Skeleton::new(&d);
+            let mut ph = Physics::new(&d, &skel).unwrap();
+            let mut cfg = PhysicsCfg { gravity: 0.0, ..Default::default() };
+            cfg.engine.bullet.additional_damping = on;
+            let h = ph.handles[0].unwrap();
+            ph.bodies[h].set_linvel(rv(Vec3::new(0.08, 0.0, 0.0)), true);
+            ph.step(&mut skel, 1.0 / 60.0, &cfg, 0.0);
+            ph.body_motion(0).unwrap().vel.length()
+        };
+        assert!(!PhysicsCfg::default().engine.bullet.additional_damping, "off by default");
+        assert!(drift(false) > 0.05, "off: the slow drift goes on ({})", drift(false));
+        assert!(drift(true) < 1e-3, "on: the almost still ball stops ({})", drift(true));
     }
 }

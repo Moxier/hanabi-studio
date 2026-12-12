@@ -85,7 +85,7 @@ pub fn tools_more() -> Vec<Value> {
         // ── Physics research (deterministic tests, engine internals, contacts, traces)
         tool("physics_settle_test", "Does cloth come to rest? Runs a model's physics privately (the live simulation is untouched): posed at `frame`, put back on its bones and settled as after reset_physics, then `seconds` of fixed steps at step_hz (default: the scene's fixed step, else 60) with the frame held, as while paused. No real-time clock: the same input always gives the same numbers. Returns the total kinetic energy of the simulated parts (at the end, and averaged over the last 2 s), contact penetration over the last 2 s (deepest overlap of any touching pair at any step, and the sum over all pairs averaged per step: \"calm\" and \"not clipping\" in one test) and, per part (rigid body name), its RMS movement and max speed over the last 2 s, worst first.",
             json!({"model": s("model name (or index as a number); default the selected model"), "frame": n("frame to hold"), "seconds": n("simulated seconds (default 10)"), "step_hz": n("steps per second (20..960)"), "limit": n("parts listed (default 30)")}), &["frame"]),
-        tool("set_physics_engine", "Change physics engine (Rapier) internals live; undoable with physics_undo, shown by get_physics under settings.engine, saved with the project. settings fields: num_solver_iterations, num_internal_pgs_iterations, num_internal_stabilization_iterations, contact_softness {natural_frequency, damping_ratio}, joint_softness {natural_frequency, damping_ratio}, length_unit, contact_skin, min_box_thickness, normalized_prediction_distance, normalized_allowed_linear_error, normalized_max_corrective_velocity, warmstart_coefficient (0..1), ccd (true/false); defaults=true puts them all back.",
+        tool("set_physics_engine", "Change physics engine (Rapier) internals live; undoable with physics_undo, shown by get_physics under settings.engine, saved with the project. settings fields: num_solver_iterations, num_internal_pgs_iterations, num_internal_stabilization_iterations, contact_softness {natural_frequency, damping_ratio}, joint_softness {natural_frequency, damping_ratio}, length_unit, contact_skin, min_box_thickness, normalized_prediction_distance, normalized_allowed_linear_error, normalized_max_corrective_velocity, warmstart_coefficient (0..1), ccd (true/false); Bullet-like experiments (app preferences, not saved in the project, off by default): bullet_additional_damping, bullet_friction_combine, bullet_springs (true/false); defaults=true puts them all back.",
             json!({"settings": json!({"type": "object"})}), &["settings"]),
         tool("physics_contacts", "Pairs of a model's physics parts touching right now in the live simulation: body A, body B, deepest penetration (model units) and the normal impulse of the last step, strongest first. Shows which pair keeps pushing.",
             json!({"model": s("model name (or index as a number); default the selected model"), "filter": s("only pairs where a body name contains this"), "limit": n("pairs listed (default 50)")}), &[]),
@@ -658,6 +658,7 @@ impl App {
             "get_physics" => Ok(json!({
                 "enabled": self.scene.stage.physics,
                 "settings": self.scene.physics_cfg,
+                "bullet_experiments": self.prefs.physics_bullet,
                 "substeps": self.scene.stage.physics_substeps,
                 "models": self.scene.models.iter().filter(|m| m.physics.is_some()).map(|m| {
                     // Widest gap between a physics bone and its parent compared with the rest
@@ -924,7 +925,16 @@ impl App {
                 if let Some(v) = f(st, "normalized_max_corrective_velocity") { e.normalized_max_corrective_velocity = v.clamp(0.0, 1.0e6); }
                 if let Some(v) = f(st, "warmstart_coefficient") { e.warmstart_coefficient = v.clamp(0.0, 1.0); }
                 if let Some(v) = st.get("ccd").and_then(|v| v.as_bool()) { e.ccd = v; }
-                Ok(json!({"engine": self.scene.physics_cfg.engine, "default": self.scene.physics_cfg.engine == crate::physics::EngineCfg::default()}))
+                // Bullet-like experiments: app preferences (not the project), switched live
+                let b = st.get("defaults").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut t = if b { Default::default() } else { self.prefs.physics_bullet };
+                let flag = |k: &str| st.get(k).and_then(|v| v.as_bool());
+                if let Some(v) = flag("bullet_additional_damping") { t.additional_damping = v; }
+                if let Some(v) = flag("bullet_friction_combine") { t.friction_combine = v; }
+                if let Some(v) = flag("bullet_springs") { t.springs = v; }
+                self.prefs.physics_bullet = t;
+                self.scene.physics_cfg.engine.bullet = t;
+                Ok(json!({"engine": self.scene.physics_cfg.engine, "bullet_experiments": t, "default": self.scene.physics_cfg.engine == crate::physics::EngineCfg::default()}))
             })(),
             "physics_contacts" => (|| {
                 let mi = self.lab_model(a)?;

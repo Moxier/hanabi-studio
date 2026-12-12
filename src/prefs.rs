@@ -137,6 +137,9 @@ pub struct Preferences {
     pub mcp_port: u16,
     /// Show build times and GPU numbers in panels (debug info; off by default).
     pub show_timings: bool,
+    // ── Physics
+    /// Bullet-like physics experiments (all off by default; kept here, not in projects).
+    pub physics_bullet: crate::physics::BulletToggles,
 }
 
 impl Default for Preferences {
@@ -173,6 +176,7 @@ impl Default for Preferences {
             mcp_enabled: true,
             mcp_port: 7860,
             show_timings: false,
+            physics_bullet: Default::default(),
         }
     }
 }

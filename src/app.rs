@@ -1206,6 +1206,9 @@ impl App {
             }
             self.zoom_applied = self.prefs.ui_scale;
         }
+        // the Bullet-like physics experiments live in Preferences; the engine reads them from
+        // its settings
+        self.scene.physics_cfg.engine.bullet = self.prefs.physics_bullet;
         if self.prefs != self.prefs_prev {
             self.prefs.sanitize();
             // the curve for new keys follows the preference only when that preference itself
