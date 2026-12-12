@@ -110,6 +110,14 @@ pub const BONE_IK: Color32 = Color32::from_rgb(255, 160, 60);
 pub const BONE_MOVE: Color32 = Color32::from_rgb(110, 220, 140);
 pub const BONE_ROT: Color32 = Color32::from_rgb(150, 200, 255);
 pub const BONE_DOT_SEL: Color32 = Color32::from_rgb(255, 150, 190);
+/// Bone symbols in the view (MMD-style): every bone the same blue, red when selected, green when
+/// moved but not keyed, orange for IK; a dark rim under each so they read on pale skin and hair.
+pub const BONE_NORMAL: Color32 = Color32::from_rgb(116, 116, 255);
+pub const BONE_SELECTED: Color32 = Color32::from_rgb(255, 72, 72);
+pub const BONE_MOVED: Color32 = Color32::from_rgb(70, 225, 110);
+pub const BONE_RIM: Color32 = Color32::from_black_alpha(170);
+/// The ring round the bone under the pointer.
+pub const BONE_HOVER: Color32 = Color32::WHITE;
 /// Points that can be clicked on a mesh (pick a vertex).
 pub const MESH_PICK_DOT: Color32 = Color32::from_rgb(255, 200, 90);
 /// The path a bone travels over time.

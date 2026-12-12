@@ -52,6 +52,7 @@ mod selftest_mods;
 mod selftest_dof;
 mod selftest_edit;
 mod selftest_tlperf;
+mod selftest_bones;
 mod selftest_settle;
 mod selftest_layers;
 mod selftest_hands;

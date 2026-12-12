@@ -537,7 +537,7 @@ impl App {
         }
     }
 
-    fn gizmo_and_bones(&mut self, ui: &mut egui::Ui, resp: &egui::Response, proj: &Projector, painter: &egui::Painter, rect: Rect, mesh: Option<usize>, old_tint: Option<(u64, usize, Vec<u32>)>) {
+    pub(crate) fn gizmo_and_bones(&mut self, ui: &mut egui::Ui, resp: &egui::Response, proj: &Projector, painter: &egui::Painter, rect: Rect, mesh: Option<usize>, old_tint: Option<(u64, usize, Vec<u32>)>) {
         // Working on the camera: the model's bones stay out of the way.
         if self.sel_camera {
             return;
@@ -571,32 +571,46 @@ impl App {
                 }
             }
             bone_links(painter, model, &screen, |i| !hidden(i), |_| Stroke::new(1.6, theme::MOTION_PATH));
-            for (i, b) in model.data.bones.iter().enumerate() {
-                if !b.visible || !b.operable || hidden(i) {
-                    continue;
-                }
-                let Some(sp) = screen[i] else { continue };
-                let sel = self.is_bone_selected(mi, i);
+            // the symbols to draw, then each one's size where they crowd
+            let marks: Vec<(usize, Pos2)> = model.data.bones.iter().enumerate().filter(|(i, b)| b.visible && b.operable && !hidden(*i)).filter_map(|(i, _)| Some((i, screen[i]?))).collect();
+            let pts: Vec<Pos2> = marks.iter().map(|m| m.1).collect();
+            let crowd = crowd_scale(&pts, BONE_R);
+            // drawn by rank so the ones that matter sit on top: plain, moved, selected, hovered
+            let mut order: Vec<(u8, usize, Pos2, BoneShape, BoneState, f32, bool)> = Vec::with_capacity(marks.len());
+            for (k, &(i, sp)) in marks.iter().enumerate() {
+                let b = &model.data.bones[i];
+                let shape = bone_shape(b, model.physics_bones.get(i).copied().unwrap_or(false));
+                let state = bone_state(shape, self.is_bone_selected(mi, i), self.sel_bone == Some(i), model.pose_edit.contains_key(&i));
                 let hov = hover_bone == Some(i);
-                let keyed = rings && model.motion.bone_key_at(&b.name, self.scene.frame.round() as u32);
-                let base = if b.ik.is_some() {
-                    theme::BONE_IK
-                } else if b.movable {
-                    theme::BONE_MOVE
-                } else {
-                    theme::BONE_ROT
-                };
-                let active = self.sel_bone == Some(i);
-                let col = if active { theme::ACCENT } else if sel { theme::BONE_DOT_SEL } else if hov { theme::TEXT_HI } else { base };
-                let r = if active { 6.0 } else if sel { 5.5 } else { 4.5 };
-                if b.ik.is_some() {
-                    painter.rect_filled(Rect::from_center_size(sp, vec2(r * 2.0, r * 2.0)), 1.0, col);
-                } else {
-                    painter.circle_filled(sp, r, col.linear_multiply(0.85));
+                // selected and hovered bones always at full size
+                let r = if hov || matches!(state, BoneState::Selected | BoneState::Active) { BONE_R } else { BONE_R * crowd[k] };
+                let rank = if hov { 3 } else { match state { BoneState::Selected | BoneState::Active => 2, BoneState::Moved => 1, _ => 0 } };
+                order.push((rank, i, sp, shape, state, r, hov));
+            }
+            order.sort_by_key(|o| o.0);
+            let frame = self.scene.frame.round() as u32;
+            let mut bm = BoneMesh::new(ui.ctx().pixels_per_point());
+            bm.mesh.reserve_vertices(order.len() * 110);
+            bm.mesh.reserve_triangles(order.len() * 150);
+            let mut label = None;
+            for &(_, i, sp, shape, state, r, hov) in &order {
+                paint_bone(&mut bm, sp, r, shape, state);
+                if rings && model.motion.bone_key_at(&model.data.bones[i].name, frame) {
+                    bm.ring(sp, r + 2.5, 1.2, theme::KEY);
                 }
-                if keyed {
-                    painter.circle_stroke(sp, r + 2.5, Stroke::new(1.2, theme::KEY));
+                if hov {
+                    bm.ring(sp, r + 3.0, 1.6, theme::BONE_HOVER);
+                    label = Some((i, sp, r));
                 }
+            }
+            painter.add(egui::Shape::mesh(bm.mesh));
+            // the hovered bone's name beside it
+            if let Some((i, sp, r)) = label {
+                let name = &model.data.bones[i].name;
+                let g = painter.layout_no_wrap(name.clone(), egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
+                let at = sp + vec2(r + 7.0, -r - 4.0 - g.size().y);
+                painter.rect_filled(Rect::from_min_size(at - vec2(4.0, 2.0), g.size() + vec2(8.0, 4.0)), theme::R_SM, theme::OVERLAY_BG);
+                painter.galley(at, g, theme::TEXT_HI);
             }
         }
 
@@ -787,6 +801,250 @@ impl App {
     }
 }
 
+/// What a bone's symbol in the view looks like (MMD-style).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BoneShape {
+    /// Rotate only: a ring with a dot.
+    Rotate,
+    /// Can be moved too: a square with a dot.
+    Move,
+    /// Turns about one fixed axis (a twist bone): a ring with ⊗, a little smaller.
+    Twist,
+    /// An IK bone: an orange square with a dot.
+    Ik,
+    /// A bone physics moves (only when Physics bones are shown): a small faded ring.
+    Physics,
+}
+
+pub(crate) fn bone_shape(b: &crate::model::Bone, physics: bool) -> BoneShape {
+    if physics {
+        BoneShape::Physics
+    } else if b.ik.is_some() {
+        BoneShape::Ik
+    } else if b.fixed_axis.is_some() {
+        BoneShape::Twist
+    } else if b.movable {
+        BoneShape::Move
+    } else {
+        BoneShape::Rotate
+    }
+}
+
+/// A bone symbol's colour: selected (red, the active one filled) wins over moved but not keyed
+/// (green), which wins over IK (orange) or the usual blue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BoneState {
+    Normal,
+    Ik,
+    Moved,
+    Selected,
+    Active,
+}
+
+pub(crate) fn bone_state(shape: BoneShape, selected: bool, active: bool, moved: bool) -> BoneState {
+    if active {
+        BoneState::Active
+    } else if selected {
+        BoneState::Selected
+    } else if moved {
+        BoneState::Moved
+    } else if shape == BoneShape::Ik {
+        BoneState::Ik
+    } else {
+        BoneState::Normal
+    }
+}
+
+pub(crate) fn bone_colour(state: BoneState) -> egui::Color32 {
+    match state {
+        BoneState::Normal => theme::BONE_NORMAL,
+        BoneState::Ik => theme::BONE_IK,
+        BoneState::Moved => theme::BONE_MOVED,
+        BoneState::Selected | BoneState::Active => theme::BONE_SELECTED,
+    }
+}
+
+/// A bone symbol's radius at 100 % Bone size, in points.
+pub(crate) const BONE_R: f32 = 8.0;
+
+/// How much each symbol shrinks where bones crowd (fingers, hair): from full size when the
+/// nearest other drawn bone is a symbol's width away or more, down to 60 % when they touch.
+/// `pts` are the drawn bones' screen places; `r` the full radius.
+pub(crate) fn crowd_scale(pts: &[Pos2], r: f32) -> Vec<f32> {
+    let room = 2.0 * r + 2.0;
+    let mut order: Vec<usize> = (0..pts.len()).collect();
+    order.sort_unstable_by(|&a, &b| pts[a].x.total_cmp(&pts[b].x));
+    let mut nearest = vec![f32::INFINITY; pts.len()];
+    for (k, &a) in order.iter().enumerate() {
+        for &b in &order[k + 1..] {
+            if pts[b].x - pts[a].x >= room {
+                break;
+            }
+            let d = (pts[b] - pts[a]).length();
+            nearest[a] = nearest[a].min(d);
+            nearest[b] = nearest[b].min(d);
+        }
+    }
+    nearest.iter().map(|d| (d / room).clamp(0.6, 1.0)).collect()
+}
+
+/// All the bone symbols of a frame as one triangle mesh (one shape instead of several per bone:
+/// a 600-bone model stays cheap to draw). Edges get a one-pixel soft rim, like egui's own.
+pub(crate) struct BoneMesh {
+    pub mesh: egui::Mesh,
+    /// one pixel, in points
+    feather: f32,
+    /// unit circles of 8, 12 and 16 points (small circles need fewer)
+    circles: [Vec<egui::Vec2>; 3],
+}
+
+impl BoneMesh {
+    pub fn new(pixels_per_point: f32) -> Self {
+        let unit = |n: usize| (0..n).map(|i| egui::Vec2::angled(i as f32 / n as f32 * std::f32::consts::TAU)).collect();
+        Self { mesh: egui::Mesh::default(), feather: 1.0 / pixels_per_point.max(0.1), circles: [unit(8), unit(12), unit(16)] }
+    }
+
+    /// The unit circle with enough points for radius `r`.
+    fn circle(&self, r: f32) -> &[egui::Vec2] {
+        &self.circles[if r < 4.0 { 0 } else if r < 10.0 { 1 } else { 2 }]
+    }
+
+    /// Rows of points round `c` at these radii and colours, joined into one band each between
+    /// neighbouring rows.
+    fn bands(&mut self, c: Pos2, rows: &[(f32, egui::Color32)], r: f32) {
+        let k = if r < 4.0 { 0 } else if r < 10.0 { 1 } else { 2 };
+        let n = self.circles[k].len() as u32;
+        let start = self.mesh.vertices.len() as u32;
+        for &(rr, col) in rows {
+            for j in 0..n as usize {
+                let p = c + self.circles[k][j] * rr.max(0.0);
+                self.mesh.colored_vertex(p, col);
+            }
+        }
+        for row in 0..rows.len() as u32 - 1 {
+            let (a, b) = (start + row * n, start + (row + 1) * n);
+            for j in 0..n {
+                let j1 = (j + 1) % n;
+                self.mesh.add_triangle(a + j, a + j1, b + j);
+                self.mesh.add_triangle(a + j1, b + j1, b + j);
+            }
+        }
+    }
+
+    /// A ring of width `w` round `c`, soft on its outer edge.
+    pub fn ring(&mut self, c: Pos2, r: f32, w: f32, col: egui::Color32) {
+        let f = self.feather;
+        self.bands(c, &[(r - w * 0.5, col), (r + w * 0.5, col), (r + w * 0.5 + f, egui::Color32::TRANSPARENT)], r);
+    }
+
+    /// A ring with hard edges (drawn over a wider soft-edged one).
+    pub fn ring_hard(&mut self, c: Pos2, r: f32, w: f32, col: egui::Color32) {
+        self.bands(c, &[(r - w * 0.5, col), (r + w * 0.5, col)], r);
+    }
+
+    /// A filled disc, soft-edged.
+    pub fn disc(&mut self, c: Pos2, r: f32, col: egui::Color32) {
+        let f = self.feather;
+        self.disc_hard(c, r, col);
+        self.bands(c, &[(r, col), (r + f, egui::Color32::TRANSPARENT)], r);
+    }
+
+    /// A disc with a hard edge (drawn over a soft-edged one).
+    pub fn disc_hard(&mut self, c: Pos2, r: f32, col: egui::Color32) {
+        let n = self.circle(r).len() as u32;
+        let mid = self.mesh.vertices.len() as u32;
+        self.mesh.colored_vertex(c, col);
+        for j in 0..n as usize {
+            let p = c + self.circle(r)[j] * r;
+            self.mesh.colored_vertex(p, col);
+        }
+        for k in 0..n {
+            self.mesh.add_triangle(mid, mid + 1 + k, mid + 1 + (k + 1) % n);
+        }
+    }
+
+    /// A line of width `w` from `a` to `b` (square ends, soft sides).
+    pub fn line(&mut self, a: Pos2, b: Pos2, w: f32, col: egui::Color32) {
+        let d = b - a;
+        let len = d.length();
+        if len < 1e-3 {
+            return;
+        }
+        let t = d / len;
+        let nrm = t.rot90();
+        let f = self.feather;
+        let (a, b) = (a - t * (w * 0.5), b + t * (w * 0.5));
+        let start = self.mesh.vertices.len() as u32;
+        for (o, cc) in [(-w * 0.5 - f, egui::Color32::TRANSPARENT), (-w * 0.5, col), (w * 0.5, col), (w * 0.5 + f, egui::Color32::TRANSPARENT)] {
+            self.mesh.colored_vertex(a + nrm * o, cc);
+            self.mesh.colored_vertex(b + nrm * o, cc);
+        }
+        for k in 0..3 {
+            let (p, q) = (start + k * 2, start + (k + 1) * 2);
+            self.mesh.add_triangle(p, p + 1, q);
+            self.mesh.add_triangle(p + 1, q + 1, q);
+        }
+    }
+
+    /// The outline of a square of half-size `h` round `c`.
+    pub fn square(&mut self, c: Pos2, h: f32, w: f32, col: egui::Color32) {
+        let p = [c + vec2(-h, -h), c + vec2(h, -h), c + vec2(h, h), c + vec2(-h, h)];
+        for k in 0..4 {
+            // shortened so the corners don't overlap (they would show darker where see-through)
+            let (a, b) = (p[k], p[(k + 1) % 4]);
+            let t = (b - a).normalized() * (w * 0.5);
+            self.line(a + t, b - t, w, col);
+        }
+    }
+
+    /// A filled square of half-size `h`.
+    pub fn square_fill(&mut self, c: Pos2, h: f32, col: egui::Color32) {
+        let r = Rect::from_center_size(c, vec2(h * 2.0, h * 2.0));
+        self.mesh.add_colored_rect(r, col);
+    }
+}
+
+/// Add one bone symbol at `c` with radius `r` to the mesh.
+fn paint_bone(m: &mut BoneMesh, c: Pos2, r: f32, shape: BoneShape, state: BoneState) {
+    let col = bone_colour(state);
+    let dot = r * 0.3;
+    match shape {
+        BoneShape::Physics => {
+            m.ring(c, r * 0.6, 1.4, col.gamma_multiply(0.55));
+            return;
+        }
+        BoneShape::Move | BoneShape::Ik => {
+            let h = r * 0.85;
+            m.square(c, h, 3.6, theme::BONE_RIM);
+            if state == BoneState::Active {
+                m.square_fill(c, h, col.gamma_multiply(0.35));
+            }
+            m.square(c, h, 1.8, col);
+        }
+        BoneShape::Rotate | BoneShape::Twist => {
+            let r = if shape == BoneShape::Twist { r * 0.85 } else { r };
+            m.ring(c, r, 3.6, theme::BONE_RIM);
+            if state == BoneState::Active {
+                m.disc_hard(c, r, col.gamma_multiply(0.35));
+            }
+            m.ring_hard(c, r, 1.8, col);
+            if shape == BoneShape::Twist {
+                // ⊗: a cross inside the ring instead of the dot
+                let k = r * 0.55;
+                for (a, b) in [(vec2(-k, -k), vec2(k, k)), (vec2(-k, k), vec2(k, -k))] {
+                    m.line(c + a, c + b, 3.2, theme::BONE_RIM);
+                }
+                for (a, b) in [(vec2(-k, -k), vec2(k, k)), (vec2(-k, k), vec2(k, -k))] {
+                    m.line(c + a, c + b, 1.6, col);
+                }
+                return;
+            }
+        }
+    }
+    m.disc(c, dot + 1.2, theme::BONE_RIM);
+    m.disc_hard(c, dot, col);
+}
+
 /// Where every bone of a model is on screen (None: behind the camera).
 fn bone_screen(model: &crate::scene::ModelInstance, proj: &Projector) -> Vec<Option<Pos2>> {
     (0..model.data.bones.len()).map(|i| proj.project(model.bone_world(i).w_axis.truncate()).map(|x| x.0)).collect()
@@ -874,6 +1132,55 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_bone_gets_the_symbol_of_what_it_can_do() {
+        // If this fails, a bone shows the wrong symbol (ring = rotate, square = move, ⊗ = twist,
+        // orange square = IK, small faded ring = physics).
+        use crate::model::{Bone, Ik};
+        let rot = Bone::new("r", Vec3::ZERO, -1);
+        assert_eq!(bone_shape(&rot, false), BoneShape::Rotate);
+        let mv = Bone { movable: true, ..rot.clone() };
+        assert_eq!(bone_shape(&mv, false), BoneShape::Move);
+        let twist = Bone { fixed_axis: Some(Vec3::X), ..mv.clone() };
+        assert_eq!(bone_shape(&twist, false), BoneShape::Twist, "a twist bone shows ⊗ even when it can move");
+        let ik = Bone { ik: Some(Ik { target: 1, iterations: 40, limit_angle: 1.0, links: Vec::new() }), ..twist.clone() };
+        assert_eq!(bone_shape(&ik, false), BoneShape::Ik);
+        assert_eq!(bone_shape(&ik, true), BoneShape::Physics, "a bone physics moves is drawn as one");
+    }
+
+    #[test]
+    fn selected_beats_moved_beats_ik_and_plain_in_a_bones_colour() {
+        // If this fails, a selected bone isn't red, a moved but not keyed one isn't green, or
+        // IK bones lose their orange.
+        use BoneShape::*;
+        assert_eq!(bone_state(Rotate, false, false, false), BoneState::Normal);
+        assert_eq!(bone_state(Ik, false, false, false), BoneState::Ik);
+        assert_eq!(bone_state(Ik, false, false, true), BoneState::Moved, "moved wins over IK");
+        assert_eq!(bone_state(Move, true, false, true), BoneState::Selected, "selected wins over moved");
+        assert_eq!(bone_state(Move, true, true, true), BoneState::Active);
+        assert_eq!(bone_colour(BoneState::Normal), theme::BONE_NORMAL);
+        assert_eq!(bone_colour(BoneState::Selected), theme::BONE_SELECTED);
+        assert_eq!(bone_colour(BoneState::Active), theme::BONE_SELECTED);
+        assert_eq!(bone_colour(BoneState::Moved), theme::BONE_MOVED);
+        assert_eq!(bone_colour(BoneState::Ik), theme::BONE_IK);
+        assert_ne!(theme::BONE_NORMAL, theme::KEY, "the keyed mark mustn't look like a bone");
+    }
+
+    #[test]
+    fn crowded_bones_shrink_by_their_nearest_neighbour_not_their_parent() {
+        // If this fails, finger roots side by side (whose parent, the wrist, is far away) draw
+        // over each other at full size, or lone bones shrink.
+        let r = BONE_R;
+        let pts = [pos2(0.0, 0.0), pos2(5.0, 0.0), pos2(200.0, 0.0), pos2(200.0, 100.0)];
+        let k = crowd_scale(&pts, r);
+        assert_eq!(k[0], 0.6, "touching: down to 60 %");
+        assert_eq!(k[1], 0.6);
+        assert_eq!(k[2], 1.0, "far from the rest: full size");
+        assert_eq!(k[3], 1.0);
+        let half = crowd_scale(&[pos2(0.0, 0.0), pos2(0.0, 0.8 * (2.0 * r + 2.0))], r);
+        assert!((half[0] - 0.8).abs() < 1e-4, "in between: in proportion ({})", half[0]);
+    }
 
     #[test]
     fn the_physics_bones_overlay_shows_the_followed_bones_and_lights_the_picked_parts_bone() {
