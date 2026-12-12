@@ -570,7 +570,6 @@ impl App {
                     }
                 }
             }
-            bone_links(painter, model, &screen, |i| !hidden(i), |_| Stroke::new(1.6, theme::MOTION_PATH));
             // the symbols to draw, then each one's size where they crowd
             let marks: Vec<(usize, Pos2)> = model.data.bones.iter().enumerate().filter(|(i, b)| b.visible && b.operable && !hidden(*i)).filter_map(|(i, _)| Some((i, screen[i]?))).collect();
             let pts: Vec<Pos2> = marks.iter().map(|m| m.1).collect();
@@ -590,8 +589,24 @@ impl App {
             order.sort_by_key(|o| o.0);
             let frame = self.scene.frame.round() as u32;
             let mut bm = BoneMesh::new(ui.ctx().pixels_per_point());
-            bm.mesh.reserve_vertices(order.len() * 110);
-            bm.mesh.reserve_triangles(order.len() * 150);
+            bm.mesh.reserve_vertices(order.len() * 130);
+            bm.mesh.reserve_triangles(order.len() * 170);
+            // links first (under the symbols): blue wedges from parent to child, faded for physics
+            let phys = |i: usize| model.physics_bones.get(i).copied().unwrap_or(false);
+            for (i, sp, pp) in link_pairs(model, &screen, |i| !hidden(i)) {
+                let k = if phys(i) { 0.45 } else { 1.0 };
+                bm.wedge(pp, sp, BONE_LINK_W, theme::BONE_NORMAL.gamma_multiply(0.28 * k), theme::BONE_NORMAL.gamma_multiply(0.85 * k));
+            }
+            // thin orange lines from each IK bone to the bones its chain turns
+            for &(i, sp) in &marks {
+                if let Some(ik) = model.data.bones[i].ik.as_ref() {
+                    for l in &ik.links {
+                        if let Some(lp) = usize::try_from(l.bone).ok().and_then(|b| screen.get(b).copied().flatten()) {
+                            bm.line(sp, lp, 1.0, theme::BONE_IK.gamma_multiply(0.7));
+                        }
+                    }
+                }
+            }
             let mut label = None;
             for &(_, i, sp, shape, state, r, hov) in &order {
                 paint_bone(&mut bm, sp, r, shape, state);
@@ -866,6 +881,8 @@ pub(crate) fn bone_colour(state: BoneState) -> egui::Color32 {
 
 /// A bone symbol's radius at 100 % Bone size, in points.
 pub(crate) const BONE_R: f32 = 8.0;
+/// How far a link's wedge reaches each side at the parent, at 100 % Bone size, in points.
+pub(crate) const BONE_LINK_W: f32 = 5.0;
 
 /// How much each symbol shrinks where bones crowd (fingers, hair): from full size when the
 /// nearest other drawn bone is a symbol's width away or more, down to 60 % when they touch.
@@ -986,6 +1003,25 @@ impl BoneMesh {
         }
     }
 
+    /// A link from a parent bone to its child: a wedge `w` wide each side at the parent, pointed
+    /// at the child (narrower on short links), filled with `fill` and edged with `edge`.
+    pub fn wedge(&mut self, parent: Pos2, child: Pos2, w: f32, fill: egui::Color32, edge: egui::Color32) {
+        let d = child - parent;
+        let len = d.length();
+        if len < 2.0 {
+            return;
+        }
+        let n = (d / len).rot90() * w.min(len * 0.22);
+        let (a, b) = (parent + n, parent - n);
+        let i = self.mesh.vertices.len() as u32;
+        for p in [a, b, child] {
+            self.mesh.colored_vertex(p, fill);
+        }
+        self.mesh.add_triangle(i, i + 1, i + 2);
+        self.line(a, child, 1.0, edge);
+        self.line(b, child, 1.0, edge);
+    }
+
     /// The outline of a square of half-size `h` round `c`.
     pub fn square(&mut self, c: Pos2, h: f32, w: f32, col: egui::Color32) {
         let p = [c + vec2(-h, -h), c + vec2(h, -h), c + vec2(h, h), c + vec2(-h, h)];
@@ -1050,20 +1086,25 @@ fn bone_screen(model: &crate::scene::ModelInstance, proj: &Projector) -> Vec<Opt
     (0..model.data.bones.len()).map(|i| proj.project(model.bone_world(i).w_axis.truncate()).map(|x| x.0)).collect()
 }
 
-/// The line from each shown, visible bone to its (visible) parent, with its stroke.
-fn bone_links(painter: &egui::Painter, model: &crate::scene::ModelInstance, screen: &[Option<Pos2>], show: impl Fn(usize) -> bool, stroke: impl Fn(usize) -> Stroke) {
+/// Each shown, visible bone with a (visible) parent: (bone, its place, its parent's place).
+fn link_pairs<'a>(model: &'a crate::scene::ModelInstance, screen: &'a [Option<Pos2>], show: impl Fn(usize) -> bool + 'a) -> impl Iterator<Item = (usize, Pos2, Pos2)> + 'a {
     let nb = model.data.bones.len();
-    for (i, b) in model.data.bones.iter().enumerate() {
+    model.data.bones.iter().enumerate().filter_map(move |(i, b)| {
         if !b.visible || !show(i) || b.parent < 0 {
-            continue;
+            return None;
         }
         let pi = b.parent as usize;
         if pi >= nb || !model.data.bones[pi].visible {
-            continue;
+            return None;
         }
-        if let (Some(sp), Some(pp)) = (screen[i], screen[pi]) {
-            painter.line_segment([pp, sp], stroke(i));
-        }
+        Some((i, screen[i]?, screen[pi]?))
+    })
+}
+
+/// The line from each shown, visible bone to its (visible) parent, with its stroke.
+fn bone_links(painter: &egui::Painter, model: &crate::scene::ModelInstance, screen: &[Option<Pos2>], show: impl Fn(usize) -> bool, stroke: impl Fn(usize) -> Stroke) {
+    for (i, sp, pp) in link_pairs(model, screen, show) {
+        painter.line_segment([pp, sp], stroke(i));
     }
 }
 
@@ -1165,6 +1206,23 @@ mod tests {
         assert_eq!(bone_colour(BoneState::Moved), theme::BONE_MOVED);
         assert_eq!(bone_colour(BoneState::Ik), theme::BONE_IK);
         assert_ne!(theme::BONE_NORMAL, theme::KEY, "the keyed mark mustn't look like a bone");
+    }
+
+    #[test]
+    fn a_link_is_a_wedge_wide_at_the_parent_and_pointed_at_the_child() {
+        // If this fails, bone links point the wrong way (MMD: wide at the parent), are too wide
+        // on short bones, or a link between two bones on the same spot draws a speck.
+        let mut m = BoneMesh::new(1.0);
+        m.wedge(pos2(0.0, 0.0), pos2(100.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
+        let v: Vec<Pos2> = m.mesh.vertices.iter().take(3).map(|v| v.pos).collect();
+        assert_eq!(v[2], pos2(100.0, 0.0), "pointed at the child");
+        assert!((v[0].y.abs() - BONE_LINK_W).abs() < 1e-4 && v[0].x == 0.0 && v[1].y == -v[0].y, "{v:?}");
+        let mut short = BoneMesh::new(1.0);
+        short.wedge(pos2(0.0, 0.0), pos2(10.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
+        assert!((short.mesh.vertices[0].pos.y.abs() - 2.2).abs() < 1e-4, "narrower on a short link");
+        let mut none = BoneMesh::new(1.0);
+        none.wedge(pos2(0.0, 0.0), pos2(1.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
+        assert!(none.mesh.vertices.is_empty());
     }
 
     #[test]
