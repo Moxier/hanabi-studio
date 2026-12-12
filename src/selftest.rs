@@ -265,6 +265,18 @@ pub fn run(root: &Path, deep: bool) -> i32 {
             crate::physics::research_env(&mut scene.physics_cfg);
             scene.models.clear();
             let i = scene.add_model((**d).clone());
+            if std::env::var_os("HST_MASSES").is_some() {
+                // research: the lightest sprung parts (mass, smallest turning inertia)
+                if let Some(p) = scene.models[i].physics.as_ref() {
+                    let mut v = p.sprung_parts();
+                    let n = v.len();
+                    v.sort_by(|x, y| x.1.total_cmp(&y.1));
+                    let light: Vec<String> = v.iter().take(3).map(|(b, m, ii)| format!("{} m={m:.4} I={ii:.5}", d.rigid_bodies[*b].name)).collect();
+                    v.sort_by(|x, y| x.2.total_cmp(&y.2));
+                    let thin: Vec<String> = v.iter().take(3).map(|(b, m, ii)| format!("{} m={m:.4} I={ii:.5}", d.rigid_bodies[*b].name)).collect();
+                    println!("MASSES {} | {n} sprung parts | lightest: {} | smallest inertia: {}", model.path.display(), light.join("; "), thin.join("; "));
+                }
+            }
             let mut motion = motion.clone();
             let renamed = motion.fit_to_model(d);
             let motion = &motion;

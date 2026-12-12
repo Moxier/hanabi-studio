@@ -894,7 +894,7 @@ impl App {
                     "kinetic_energy_end": r.energy_end, "kinetic_energy_last_2s_avg": r.energy_last,
                     "penetration_max_last_2s": r.penetration_max, "penetration_total_last_2s_avg": r.penetration_total,
                     "window_steps": r.window_steps, "simulated_parts": r.bodies.len(),
-                    "step_ms_avg": r.step_ms_avg, "step_ms_max": r.step_ms_max,
+                    "step_ms_avg": r.step_ms_avg, "step_ms_max": r.step_ms_max, "max_flip_degrees": r.max_flip_deg, "flip_events": r.flip_events,
                     "parts": r.bodies.iter().take(limit).map(|&(i, rms, sp)| json!({"name": names[i].name, "index": i, "rms_movement": rms, "max_speed": sp})).collect::<Vec<_>>(),
                 }))
             })(),

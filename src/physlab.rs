@@ -136,6 +136,10 @@ pub struct SettleReport {
     /// Time of one engine step (with the pose update) in milliseconds: average and worst.
     pub step_ms_avg: f32,
     pub step_ms_max: f32,
+    /// Widest turn of any part from its rest direction during the run (degrees), and the
+    /// number of flips counted (a part turned over or a skirt hem lifted, see physics.rs).
+    pub max_flip_deg: f32,
+    pub flip_events: u32,
 }
 
 pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds: f32, hz: f32) -> Result<SettleReport, String> {
@@ -149,6 +153,7 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
     let (mut pen_max, mut pen_sum) = (0.0f32, 0.0f64);
     // the time between two calls is one step (pose update + engine step + reading the parts)
     let (mut t_last, mut ms_sum, mut ms_max) = (std::time::Instant::now(), 0.0f64, 0.0f32);
+    let (mut flip_max, mut flips) = (0.0f32, 0u32);
     run_private(m, cfg, frame, hz, steps, |k, st, ph| {
         let ms = t_last.elapsed().as_secs_f32() * 1000.0;
         if k > 0 {
@@ -157,6 +162,8 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
         }
         let e: f32 = st.iter().flatten().map(|s| s.energy).sum();
         energy_end = e;
+        flip_max = flip_max.max(ph.max_flip_deg);
+        flips = ph.flip_events;
         if k + window >= steps {
             energy_sum += e as f64;
             for c in ph.contacts() {
@@ -182,6 +189,8 @@ pub fn settle_test(m: &mut ModelInstance, cfg: &PhysicsCfg, frame: f32, seconds:
         penetration_total: (pen_sum / window.max(1) as f64) as f32,
         step_ms_avg: (ms_sum / steps.saturating_sub(1).max(1) as f64) as f32,
         step_ms_max: ms_max,
+        max_flip_deg: flip_max,
+        flip_events: flips,
     })
 }
 

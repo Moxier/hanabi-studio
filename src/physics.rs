@@ -814,6 +814,28 @@ impl Physics {
         self.handles.len()
     }
 
+    /// Simulated parts held by a joint with a spring: (part, engine mass, smallest turning
+    /// inertia) of the engine body each moves with (research: does Bullet's capped spring push
+    /// always reach its cap on these parts?).
+    pub fn sprung_parts(&self) -> Vec<(usize, f32, f32)> {
+        let mut out: Vec<(usize, f32, f32)> = Vec::new();
+        for (_, _, a, b, _, springs) in &self.joint_info {
+            if springs.iter().all(|&s| s <= 0.0) {
+                continue;
+            }
+            for &i in [a, b] {
+                if self.modes[i] == RigidMode::FollowBone || out.iter().any(|o| o.0 == i) {
+                    continue;
+                }
+                let Some(h) = self.handles[i] else { continue };
+                let mp = self.bodies[h].mass_properties().local_mprops;
+                let inertia = mp.principal_inertia();
+                out.push((i, mp.mass(), inertia.x.min(inertia.y).min(inertia.z)));
+            }
+        }
+        out
+    }
+
     /// Snap every body to its bone (after a jump in time).
     pub fn reset(&mut self, skel: &Skeleton) {
         self.accum = 0.0;
