@@ -595,11 +595,23 @@ impl App {
             let mut bm = BoneMesh::new(ui.ctx().pixels_per_point());
             bm.mesh.reserve_vertices(order.len() * 130);
             bm.mesh.reserve_triangles(order.len() * 170);
-            // links first (under the symbols): blue wedges from parent to child, faded for physics
-            let phys = |i: usize| model.physics_bones.get(i).copied().unwrap_or(false);
-            for (i, sp, pp) in link_pairs(model, &screen, |i| !hidden(i)) {
-                let k = if phys(i) { 0.45 } else { 1.0 };
-                bm.wedge(pp, sp, BONE_LINK_W * size, theme::BONE_NORMAL.gamma_multiply(0.12 * k), theme::BONE_NORMAL.gamma_multiply(0.8 * k));
+            // links first (under the symbols), like MMD: each bone one wedge from itself to its
+            // tail, in the bone's own colour (faded for physics bones)
+            for &(_, i, sp, shape, state, _, _) in &order {
+                let b = &model.data.bones[i];
+                let tail = match bone_tail(b, model.data.bones.len()) {
+                    Tail::Bone(t) => screen[t],
+                    Tail::Offset(o) => {
+                        let w = model.bone_world(i);
+                        proj.project(w.w_axis.truncate() + w.transform_vector3(o)).map(|x| x.0)
+                    }
+                    Tail::None => None,
+                };
+                if let Some(tp) = tail {
+                    let col = bone_colour(state);
+                    let k = if shape == BoneShape::Physics { 0.45 } else { 1.0 };
+                    bm.wedge(sp, tp, BONE_LINK_W * size, col.gamma_multiply(0.12 * k), col.gamma_multiply(0.8 * k));
+                }
             }
             // thin orange lines from each IK bone to the bones its chain turns
             for &(i, sp) in &marks {
@@ -890,6 +902,26 @@ pub(crate) fn keyed_marks_shown(mark_keyed: bool, playing: bool, while_playing: 
     mark_keyed && (!playing || while_playing)
 }
 
+/// Where a bone's link points (its tail), as MMD draws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Tail {
+    /// At another bone (wherever it is now, even when that bone isn't drawn).
+    Bone(usize),
+    /// At this offset from the bone, turned with the bone.
+    Offset(Vec3),
+    /// No tail: no link.
+    None,
+}
+
+pub(crate) fn bone_tail(b: &crate::model::Bone, bones: usize) -> Tail {
+    match usize::try_from(b.tail_bone) {
+        Ok(t) if t < bones => Tail::Bone(t),
+        Ok(_) => Tail::None,
+        Err(_) if b.tail_offset.length_squared() > 1e-10 => Tail::Offset(b.tail_offset),
+        Err(_) => Tail::None,
+    }
+}
+
 /// A bone symbol's radius at 100 % Bone size, in points.
 pub(crate) const BONE_R: f32 = 7.0;
 /// How far from a bone's centre a click still picks it, in points, at `size` (Bone size, 1 =
@@ -1016,15 +1048,15 @@ impl BoneMesh {
         }
     }
 
-    /// A link from a parent bone to its child: a wedge `w` wide each side at the parent, pointed
-    /// at the child (narrower on short links), filled with `fill` and edged with `edge`.
+    /// A bone's link to its tail: a wedge `w` wide each side at the bone, pointed at the tail
+    /// (never wider than 15 % of its length each side), filled with `fill` and edged with `edge`.
     pub fn wedge(&mut self, parent: Pos2, child: Pos2, w: f32, fill: egui::Color32, edge: egui::Color32) {
         let d = child - parent;
         let len = d.length();
         if len < 2.0 {
             return;
         }
-        let n = (d / len).rot90() * w.min(len * 0.22);
+        let n = (d / len).rot90() * w.min(len * 0.15);
         let (a, b) = (parent + n, parent - n);
         let i = self.mesh.vertices.len() as u32;
         for p in [a, b, child] {
@@ -1208,8 +1240,19 @@ mod tests {
     }
 
     #[test]
-    fn a_link_is_a_wedge_wide_at_the_parent_and_pointed_at_the_child() {
-        // If this fails, bone links point the wrong way (MMD: wide at the parent), are too wide
+    fn a_bones_link_points_at_its_tail_bone_or_offset_or_nowhere() {
+        // If this fails, bone links go back to parent → child, or a bone with no tail draws one.
+        use crate::model::Bone;
+        let b = Bone::new("b", Vec3::ZERO, -1);
+        assert_eq!(bone_tail(&Bone { tail_bone: 3, ..b.clone() }, 10), Tail::Bone(3), "at a tail bone");
+        assert_eq!(bone_tail(&Bone { tail_bone: 30, ..b.clone() }, 10), Tail::None, "a broken tail index: none");
+        assert_eq!(bone_tail(&Bone { tail_offset: Vec3::Y, ..b.clone() }, 10), Tail::Offset(Vec3::Y), "an offset");
+        assert_eq!(bone_tail(&b, 10), Tail::None, "no tail bone, zero offset: no link");
+    }
+
+    #[test]
+    fn a_link_is_a_wedge_wide_at_the_bone_and_pointed_at_its_tail() {
+        // If this fails, bone links point the wrong way (MMD: wide at the bone), are too wide
         // on short bones, or a link between two bones on the same spot draws a speck.
         let mut m = BoneMesh::new(1.0);
         m.wedge(pos2(0.0, 0.0), pos2(100.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
@@ -1218,7 +1261,7 @@ mod tests {
         assert!((v[0].y.abs() - BONE_LINK_W).abs() < 1e-4 && v[0].x == 0.0 && v[1].y == -v[0].y, "{v:?}");
         let mut short = BoneMesh::new(1.0);
         short.wedge(pos2(0.0, 0.0), pos2(5.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
-        assert!((short.mesh.vertices[0].pos.y.abs() - 1.1).abs() < 1e-4, "narrower on a short link");
+        assert!((short.mesh.vertices[0].pos.y.abs() - 0.75).abs() < 1e-4, "at most 15 % of a short link");
         let mut none = BoneMesh::new(1.0);
         none.wedge(pos2(0.0, 0.0), pos2(1.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
         assert!(none.mesh.vertices.is_empty());
