@@ -14,7 +14,7 @@ const SECTIONS: [&str; 7] = ["General", "Interface", "Animation", "Viewport", "R
 const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
     &["UI scale", "Show hints"],
-    &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead", "Key rings while playing"],
+    &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead", "Mark bones keyed on this frame", "Key rings while playing"],
     &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Gizmo size", "Default selection method", "Feet pick IK", "Grid strength"],
     &["ffmpeg location", "Render folder for new projects", "Grid in renders"],
     &["AI connection (MCP)", "MCP port", "Show timings", "Config folder", "Export / import"],
@@ -127,6 +127,7 @@ impl App {
                 p.new_project_fps = d.new_project_fps;
                 p.snap_default = d.snap_default;
                 p.follow_default = d.follow_default;
+                p.mark_keyed_bones = d.mark_keyed_bones;
                 p.key_rings_while_playing = d.key_rings_while_playing;
             }
             3 => {
@@ -318,14 +319,22 @@ impl App {
                         ui.checkbox(&mut self.prefs.follow_default, "on when the app starts").on_hover_text("The timeline keeps the playhead in view");
                     });
                 }
+                if show("Mark bones keyed on this frame") {
+                    ui.horizontal(|ui| {
+                        if let Some(v) = theme::value_label(ui, "Mark bones keyed on this frame", NAME_W, self.prefs.mark_keyed_bones, d.mark_keyed_bones) {
+                            self.prefs.mark_keyed_bones = v;
+                        }
+                        ui.checkbox(&mut self.prefs.mark_keyed_bones, "yellow dot").on_hover_text("A small yellow dot in the middle of each bone that has a key on the current frame");
+                    });
+                }
                 if show("Key rings while playing") {
                     ui.horizontal(|ui| {
                         if theme::reset_name(ui, "Key rings while playing", NAME_W, self.prefs.key_rings_while_playing != d.key_rings_while_playing, "Hide") {
                             self.prefs.key_rings_while_playing = d.key_rings_while_playing;
                         }
                         for (v, label, tip) in [
-                            (false, "Hide", "The yellow ring on bones keyed at this frame shows only when the playhead is still, so dense motions don't flicker"),
-                            (true, "Show", "Draw the yellow key rings on bones while playing too"),
+                            (false, "Hide", "The yellow mark on bones keyed at this frame shows only when the playhead is still, so dense motions don't flicker"),
+                            (true, "Show", "Draw the yellow key marks on bones while playing too"),
                         ] {
                             ui.selectable_value(&mut self.prefs.key_rings_while_playing, v, label).on_hover_text(tip);
                         }

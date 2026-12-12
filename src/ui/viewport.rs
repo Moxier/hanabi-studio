@@ -556,8 +556,9 @@ impl App {
         let mut hover_bone = None;
         if self.scene.stage.show_bones {
             let mut best = 10.0f32;
-            // the "keyed here" rings only when the playhead is still (no flicker while playing)
-            let rings = !self.scene.playing || self.prefs.key_rings_while_playing;
+            // the "keyed here" marks (if wanted) only when the playhead is still, unless asked
+            // for while playing too (no flicker)
+            let rings = keyed_marks_shown(self.prefs.mark_keyed_bones, self.scene.playing, self.prefs.key_rings_while_playing);
             for (i, b) in model.data.bones.iter().enumerate() {
                 if !b.visible || !b.operable || hidden(i) {
                     continue;
@@ -611,7 +612,10 @@ impl App {
             for &(_, i, sp, shape, state, r, hov) in &order {
                 paint_bone(&mut bm, sp, r, shape, state);
                 if rings && model.motion.bone_key_at(&model.data.bones[i].name, frame) {
-                    bm.ring(sp, r + 2.5, 1.2, theme::KEY);
+                    // keyed here: a yellow dot in the middle (not a ring: that looked like IK)
+                    let d = r * 0.3 + 0.6;
+                    bm.disc(sp, d + 1.2, theme::BONE_RIM);
+                    bm.disc_hard(sp, d, theme::KEY);
                 }
                 if hov {
                     bm.ring(sp, r + 3.0, 1.6, theme::BONE_HOVER);
@@ -877,6 +881,12 @@ pub(crate) fn bone_colour(state: BoneState) -> egui::Color32 {
         BoneState::Moved => theme::BONE_MOVED,
         BoneState::Selected | BoneState::Active => theme::BONE_SELECTED,
     }
+}
+
+/// Are the yellow "keyed on this frame" marks drawn? Only with the preference on, and while
+/// playing only if asked for.
+pub(crate) fn keyed_marks_shown(mark_keyed: bool, playing: bool, while_playing: bool) -> bool {
+    mark_keyed && (!playing || while_playing)
 }
 
 /// A bone symbol's radius at 100 % Bone size, in points.
@@ -1223,6 +1233,17 @@ mod tests {
         let mut none = BoneMesh::new(1.0);
         none.wedge(pos2(0.0, 0.0), pos2(1.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
         assert!(none.mesh.vertices.is_empty());
+    }
+
+    #[test]
+    fn keyed_marks_follow_their_preference_and_the_playing_rule() {
+        // If this fails, the yellow "keyed on this frame" dots show with the preference off, or
+        // flicker during playback though "Key rings while playing" is off.
+        assert!(keyed_marks_shown(true, false, false), "on, still: shown");
+        assert!(!keyed_marks_shown(true, true, false), "playing: hidden by default");
+        assert!(keyed_marks_shown(true, true, true), "playing, asked for: shown");
+        assert!(!keyed_marks_shown(false, false, true), "the preference off: never");
+        assert!(crate::prefs::Preferences::default().mark_keyed_bones, "on by default");
     }
 
     #[test]
