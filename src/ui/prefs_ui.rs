@@ -15,7 +15,7 @@ const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
     &["UI scale", "Show hints"],
     &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead", "Mark bones keyed on this frame", "Key rings while playing"],
-    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Gizmo size", "Default selection method", "Feet pick IK", "Grid strength"],
+    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Gizmo size", "Default selection method", "Feet pick IK", "Grid strength", "Bone size"],
     &["ffmpeg location", "Render folder for new projects", "Grid in renders"],
     &["AI connection (MCP)", "MCP port", "Show timings", "Config folder", "Export / import"],
     &[],
@@ -139,6 +139,7 @@ impl App {
                 p.select_method_default = d.select_method_default;
                 p.feet_pick_ik = d.feet_pick_ik;
                 p.grid_strength = d.grid_strength;
+                p.bone_size = d.bone_size;
             }
             4 => {
                 p.ffmpeg_path = d.ffmpeg_path;
@@ -431,6 +432,15 @@ impl App {
                         }
                         ui.add(egui::Slider::new(&mut self.prefs.grid_strength, 0.0..=2.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
                             .on_hover_text("How strong the floor grid lines are in the view (they turn darker on a bright floor and lighter on a dark one by themselves)");
+                    });
+                }
+                if show("Bone size") {
+                    ui.horizontal(|ui| {
+                        if let Some(x) = theme::value_label(ui, "Bone size", NAME_W, self.prefs.bone_size, d.bone_size) {
+                            self.prefs.bone_size = x;
+                        }
+                        ui.add(egui::Slider::new(&mut self.prefs.bone_size, 0.5..=2.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
+                            .on_hover_text("How big bones are drawn in the view: their symbols, the links between them and how close a click must be");
                     });
                 }
             }

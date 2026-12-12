@@ -123,6 +123,8 @@ pub struct Preferences {
     pub nav_gizmo_size: f32,
     /// How strong the floor grid lines are in the view: 0 to 2 (0–200 %), 1 = the usual look.
     pub grid_strength: f32,
+    /// How big bones are drawn in the view: 0.5 to 2 (50–200 %): symbols, links and click area.
+    pub bone_size: f32,
     // ── Rendering
     /// The floor grid in rendered pictures and videos (off: only in the view).
     pub grid_in_renders: bool,
@@ -164,6 +166,7 @@ impl Default for Preferences {
             nav_gizmo: NavGizmo::ViewNames,
             nav_gizmo_size: 1.0,
             grid_strength: 1.0,
+            bone_size: 1.0,
             grid_in_renders: false,
             ffmpeg_path: None,
             render_folder: None,
@@ -194,6 +197,7 @@ impl Preferences {
             *s = fin(*s, 1.0).clamp(0.1, 5.0);
         }
         self.grid_strength = fin(self.grid_strength, 1.0).clamp(0.0, 2.0);
+        self.bone_size = fin(self.bone_size, 1.0).clamp(0.5, 2.0);
         if self.mcp_port == 0 {
             self.mcp_port = 7860;
         }

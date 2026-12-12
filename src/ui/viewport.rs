@@ -556,7 +556,9 @@ impl App {
         let mut hover_bone = None;
         if self.scene.stage.show_bones {
             // the symbol plus a few points round it; the nearest bone wins where they overlap
-            let mut best = bone_pick_radius(1.0);
+            let size = self.prefs.bone_size.clamp(0.5, 2.0);
+            let full_r = BONE_R * size;
+            let mut best = bone_pick_radius(size);
             // the "keyed here" marks (if wanted) only when the playhead is still, unless asked
             // for while playing too (no flicker)
             let rings = keyed_marks_shown(self.prefs.mark_keyed_bones, self.scene.playing, self.prefs.key_rings_while_playing);
@@ -575,7 +577,7 @@ impl App {
             // the symbols to draw, then each one's size where they crowd
             let marks: Vec<(usize, Pos2)> = model.data.bones.iter().enumerate().filter(|(i, b)| b.visible && b.operable && !hidden(*i)).filter_map(|(i, _)| Some((i, screen[i]?))).collect();
             let pts: Vec<Pos2> = marks.iter().map(|m| m.1).collect();
-            let crowd = crowd_scale(&pts, BONE_R);
+            let crowd = crowd_scale(&pts, full_r);
             // drawn by rank so the ones that matter sit on top: plain, moved, selected, hovered
             let mut order: Vec<(u8, usize, Pos2, BoneShape, BoneState, f32, bool)> = Vec::with_capacity(marks.len());
             for (k, &(i, sp)) in marks.iter().enumerate() {
@@ -584,7 +586,7 @@ impl App {
                 let state = bone_state(shape, self.is_bone_selected(mi, i), self.sel_bone == Some(i), model.pose_edit.contains_key(&i));
                 let hov = hover_bone == Some(i);
                 // selected and hovered bones always at full size
-                let r = if hov || matches!(state, BoneState::Selected | BoneState::Active) { BONE_R } else { BONE_R * crowd[k] };
+                let r = if hov || matches!(state, BoneState::Selected | BoneState::Active) { full_r } else { full_r * crowd[k] };
                 let rank = if hov { 3 } else { match state { BoneState::Selected | BoneState::Active => 2, BoneState::Moved => 1, _ => 0 } };
                 order.push((rank, i, sp, shape, state, r, hov));
             }
@@ -597,7 +599,7 @@ impl App {
             let phys = |i: usize| model.physics_bones.get(i).copied().unwrap_or(false);
             for (i, sp, pp) in link_pairs(model, &screen, |i| !hidden(i)) {
                 let k = if phys(i) { 0.45 } else { 1.0 };
-                bm.wedge(pp, sp, BONE_LINK_W, theme::BONE_NORMAL.gamma_multiply(0.28 * k), theme::BONE_NORMAL.gamma_multiply(0.85 * k));
+                bm.wedge(pp, sp, BONE_LINK_W * size, theme::BONE_NORMAL.gamma_multiply(0.28 * k), theme::BONE_NORMAL.gamma_multiply(0.85 * k));
             }
             // thin orange lines from each IK bone to the bones its chain turns
             for &(i, sp) in &marks {
@@ -1258,6 +1260,22 @@ mod tests {
         // If this fails, the bigger bone symbols can't be clicked near their edge.
         assert_eq!(bone_pick_radius(1.0), 12.0);
         assert!(bone_pick_radius(1.0) > BONE_R + 2.0);
+    }
+
+    #[test]
+    fn bone_size_scales_the_click_area_with_the_symbols() {
+        // If this fails, a bigger or smaller Bone size leaves the click area at the old size, or
+        // the preference can be set outside 50-200 %.
+        assert_eq!(bone_pick_radius(2.0), 2.0 * bone_pick_radius(1.0));
+        assert_eq!(bone_pick_radius(0.5), 0.5 * bone_pick_radius(1.0));
+        let mut p: crate::prefs::Preferences = serde_json::from_str(r#"{"bone_size": 7.0}"#).unwrap();
+        p.sanitize();
+        assert_eq!(p.bone_size, 2.0);
+        assert_eq!(crate::prefs::Preferences::default().bone_size, 1.0);
+        // crowding works from the scaled size: two bones 20 points apart fit at 50 %, not at 200 %
+        let pts = [pos2(0.0, 0.0), pos2(20.0, 0.0)];
+        assert_eq!(crowd_scale(&pts, BONE_R * 0.5)[0], 1.0);
+        assert!(crowd_scale(&pts, BONE_R * 2.0)[0] < 1.0);
     }
 
     #[test]
