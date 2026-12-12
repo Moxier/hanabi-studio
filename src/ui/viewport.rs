@@ -599,7 +599,7 @@ impl App {
             let phys = |i: usize| model.physics_bones.get(i).copied().unwrap_or(false);
             for (i, sp, pp) in link_pairs(model, &screen, |i| !hidden(i)) {
                 let k = if phys(i) { 0.45 } else { 1.0 };
-                bm.wedge(pp, sp, BONE_LINK_W * size, theme::BONE_NORMAL.gamma_multiply(0.28 * k), theme::BONE_NORMAL.gamma_multiply(0.85 * k));
+                bm.wedge(pp, sp, BONE_LINK_W * size, theme::BONE_NORMAL.gamma_multiply(0.12 * k), theme::BONE_NORMAL.gamma_multiply(0.8 * k));
             }
             // thin orange lines from each IK bone to the bones its chain turns
             for &(i, sp) in &marks {
@@ -616,9 +616,7 @@ impl App {
                 paint_bone(&mut bm, sp, r, shape, state);
                 if rings && model.motion.bone_key_at(&model.data.bones[i].name, frame) {
                     // keyed here: a yellow dot in the middle (not a ring: that looked like IK)
-                    let d = r * 0.3 + 0.6;
-                    bm.disc(sp, d + 1.2, theme::BONE_RIM);
-                    bm.disc_hard(sp, d, theme::KEY);
+                    bm.disc(sp, r * 0.28 + 0.8, theme::KEY);
                 }
                 if hov {
                     bm.ring(sp, r + 3.0, 1.6, theme::BONE_HOVER);
@@ -893,15 +891,15 @@ pub(crate) fn keyed_marks_shown(mark_keyed: bool, playing: bool, while_playing: 
 }
 
 /// A bone symbol's radius at 100 % Bone size, in points.
-pub(crate) const BONE_R: f32 = 8.0;
+pub(crate) const BONE_R: f32 = 7.0;
 /// How far from a bone's centre a click still picks it, in points, at `size` (Bone size, 1 =
 /// 100 %): the symbol and a few points round it.
 pub(crate) fn bone_pick_radius(size: f32) -> f32 {
-    (BONE_R + 4.0) * size
+    (BONE_R + 5.0) * size
 }
 
 /// How far a link's wedge reaches each side at the parent, at 100 % Bone size, in points.
-pub(crate) const BONE_LINK_W: f32 = 5.0;
+pub(crate) const BONE_LINK_W: f32 = 2.0;
 
 /// How much each symbol shrinks where bones crowd (fingers, hair): from full size when the
 /// nearest other drawn bone is a symbol's width away or more, down to 60 % when they touch.
@@ -970,12 +968,8 @@ impl BoneMesh {
     /// A ring of width `w` round `c`, soft on its outer edge.
     pub fn ring(&mut self, c: Pos2, r: f32, w: f32, col: egui::Color32) {
         let f = self.feather;
-        self.bands(c, &[(r - w * 0.5, col), (r + w * 0.5, col), (r + w * 0.5 + f, egui::Color32::TRANSPARENT)], r);
-    }
-
-    /// A ring with hard edges (drawn over a wider soft-edged one).
-    pub fn ring_hard(&mut self, c: Pos2, r: f32, w: f32, col: egui::Color32) {
-        self.bands(c, &[(r - w * 0.5, col), (r + w * 0.5, col)], r);
+        let t = egui::Color32::TRANSPARENT;
+        self.bands(c, &[(r - w * 0.5 - f, t), (r - w * 0.5, col), (r + w * 0.5, col), (r + w * 0.5 + f, t)], r);
     }
 
     /// A filled disc, soft-edged.
@@ -1061,43 +1055,29 @@ impl BoneMesh {
 
 /// Add one bone symbol at `c` with radius `r` to the mesh.
 fn paint_bone(m: &mut BoneMesh, c: Pos2, r: f32, shape: BoneShape, state: BoneState) {
+    // flat, like MMD: a thin coloured ring (or square) and a small dot, nothing under them; the
+    // bone the gizmo works on gets a slightly thicker line
     let col = bone_colour(state);
-    let dot = r * 0.3;
+    let w = if state == BoneState::Active { 2.4 } else { 1.6 };
     match shape {
         BoneShape::Physics => {
-            m.ring(c, r * 0.6, 1.4, col.gamma_multiply(0.55));
+            m.ring(c, r * 0.6, 1.2, col.gamma_multiply(0.55));
             return;
         }
-        BoneShape::Move | BoneShape::Ik => {
-            let h = r * 0.85;
-            m.square(c, h, 3.6, theme::BONE_RIM);
-            if state == BoneState::Active {
-                m.square_fill(c, h, col.gamma_multiply(0.35));
+        BoneShape::Move | BoneShape::Ik => m.square(c, r * 0.85, w, col),
+        BoneShape::Rotate => m.ring(c, r, w, col),
+        BoneShape::Twist => {
+            // ⊗: a cross inside the ring instead of the dot
+            let r = r * 0.85;
+            m.ring(c, r, w, col);
+            let k = r * 0.55;
+            for (a, b) in [(vec2(-k, -k), vec2(k, k)), (vec2(-k, k), vec2(k, -k))] {
+                m.line(c + a, c + b, 1.4, col);
             }
-            m.square(c, h, 1.8, col);
-        }
-        BoneShape::Rotate | BoneShape::Twist => {
-            let r = if shape == BoneShape::Twist { r * 0.85 } else { r };
-            m.ring(c, r, 3.6, theme::BONE_RIM);
-            if state == BoneState::Active {
-                m.disc_hard(c, r, col.gamma_multiply(0.35));
-            }
-            m.ring_hard(c, r, 1.8, col);
-            if shape == BoneShape::Twist {
-                // ⊗: a cross inside the ring instead of the dot
-                let k = r * 0.55;
-                for (a, b) in [(vec2(-k, -k), vec2(k, k)), (vec2(-k, k), vec2(k, -k))] {
-                    m.line(c + a, c + b, 3.2, theme::BONE_RIM);
-                }
-                for (a, b) in [(vec2(-k, -k), vec2(k, k)), (vec2(-k, k), vec2(k, -k))] {
-                    m.line(c + a, c + b, 1.6, col);
-                }
-                return;
-            }
+            return;
         }
     }
-    m.disc(c, dot + 1.2, theme::BONE_RIM);
-    m.disc_hard(c, dot, col);
+    m.disc(c, r * 0.28, col);
 }
 
 /// Where every bone of a model is on screen (None: behind the camera).
@@ -1237,8 +1217,8 @@ mod tests {
         assert_eq!(v[2], pos2(100.0, 0.0), "pointed at the child");
         assert!((v[0].y.abs() - BONE_LINK_W).abs() < 1e-4 && v[0].x == 0.0 && v[1].y == -v[0].y, "{v:?}");
         let mut short = BoneMesh::new(1.0);
-        short.wedge(pos2(0.0, 0.0), pos2(10.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
-        assert!((short.mesh.vertices[0].pos.y.abs() - 2.2).abs() < 1e-4, "narrower on a short link");
+        short.wedge(pos2(0.0, 0.0), pos2(5.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
+        assert!((short.mesh.vertices[0].pos.y.abs() - 1.1).abs() < 1e-4, "narrower on a short link");
         let mut none = BoneMesh::new(1.0);
         none.wedge(pos2(0.0, 0.0), pos2(1.0, 0.0), BONE_LINK_W, theme::BONE_NORMAL, theme::BONE_NORMAL);
         assert!(none.mesh.vertices.is_empty());
@@ -1258,7 +1238,7 @@ mod tests {
     #[test]
     fn a_click_picks_a_bone_from_a_little_outside_its_symbol() {
         // If this fails, the bigger bone symbols can't be clicked near their edge.
-        assert_eq!(bone_pick_radius(1.0), 12.0);
+        assert_eq!(bone_pick_radius(1.0), 12.0, "about 12 points at 100 %");
         assert!(bone_pick_radius(1.0) > BONE_R + 2.0);
     }
 
