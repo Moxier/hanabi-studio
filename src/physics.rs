@@ -1028,6 +1028,17 @@ impl Physics {
                 }
             }
         }
+        if was.bullet.friction_combine != e.bullet.friction_combine {
+            // Bullet (btManifoldResult) multiplies the two parts' friction and bounce; Rapier
+            // averages them unless a collider asks for another rule.
+            let rule = if e.bullet.friction_combine { CoefficientCombineRule::Multiply } else { CoefficientCombineRule::Average };
+            for &ch in &self.collider_of {
+                if let Some(c) = self.colliders.get_mut(ch) {
+                    c.set_friction_combine_rule(rule);
+                    c.set_restitution_combine_rule(rule);
+                }
+            }
+        }
         if was.ccd != e.ccd {
             for i in 0..self.handles.len() {
                 if let (Some(h), false) = (self.handles[i], self.modes[i] == RigidMode::FollowBone) {
@@ -1427,5 +1438,77 @@ mod bullet_tests {
         assert!(!PhysicsCfg::default().engine.bullet.additional_damping, "off by default");
         assert!(drift(false) > 0.05, "off: the slow drift goes on ({})", drift(false));
         assert!(drift(true) < 1e-3, "on: the almost still ball stops ({})", drift(true));
+    }
+}
+
+#[cfg(test)]
+mod bullet_friction_tests {
+    use super::*;
+
+    #[test]
+    fn bullet_friction_mixing_multiplies_friction_and_bounce_only_when_on() {
+        // If this fails, the "Bullet friction mixing" experiment doesn't switch every part's
+        // combine rule to multiply (Bullet's btManifoldResult rule), or doesn't switch back to
+        // Rapier's average when turned off again.
+        let d = crate::physics::bullet_tests_support::two_balls();
+        let mut skel = Skeleton::new(&d);
+        let mut ph = Physics::new(&d, &skel).unwrap();
+        let rules = |ph: &Physics| ph.collider_of.iter().map(|&c| (ph.colliders[c].friction_combine_rule(), ph.colliders[c].restitution_combine_rule())).collect::<Vec<_>>();
+        let mut cfg = PhysicsCfg::default();
+        ph.step(&mut skel, 1.0 / 60.0, &cfg, 0.0);
+        assert!(rules(&ph).iter().all(|r| *r == (CoefficientCombineRule::Average, CoefficientCombineRule::Average)), "off: Rapier's average");
+        cfg.engine.bullet.friction_combine = true;
+        ph.step(&mut skel, 1.0 / 60.0, &cfg, 1.0 / 60.0);
+        assert!(rules(&ph).iter().all(|r| *r == (CoefficientCombineRule::Multiply, CoefficientCombineRule::Multiply)), "on: multiplied, live");
+        let f = CoefficientCombineRule::combine(0.5, 0.4, CoefficientCombineRule::Multiply, CoefficientCombineRule::Multiply);
+        assert!((f - 0.2).abs() < 1e-6, "0.5 × 0.4 = 0.2, got {f}");
+        cfg.engine.bullet.friction_combine = false;
+        ph.step(&mut skel, 1.0 / 60.0, &cfg, 2.0 / 60.0);
+        assert!(rules(&ph).iter().all(|r| *r == (CoefficientCombineRule::Average, CoefficientCombineRule::Average)), "off again: back to average");
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod bullet_tests_support {
+    use super::*;
+
+    /// A ball that follows its bone and a simulated ball hanging from it on a free joint.
+    pub fn two_balls() -> ModelData {
+        use crate::model::{Bone, Joint, RigidBody};
+        let mut d = ModelData { name: "Balls".into(), ..Default::default() };
+        d.bones.push(Bone::new("top", Vec3::new(0.0, 10.0, 0.0), -1));
+        d.bones.push(Bone::new("hang", Vec3::new(0.0, 8.0, 0.0), 0));
+        let body = |name: &str, bone: i32, y: f32, mode| RigidBody {
+            name: name.into(),
+            bone,
+            group: 0,
+            mask: 0,
+            shape: Shape::Sphere,
+            size: Vec3::new(0.5, 0.0, 0.0),
+            position: Vec3::new(0.0, y, 0.0),
+            rotation: Vec3::ZERO,
+            mass: 1.0,
+            linear_damping: 0.5,
+            angular_damping: 0.5,
+            restitution: 0.0,
+            friction: 0.5,
+            mode,
+        };
+        d.rigid_bodies.push(body("top", 0, 10.0, RigidMode::FollowBone));
+        d.rigid_bodies.push(body("hang", 1, 8.0, RigidMode::Physics));
+        d.joints.push(Joint {
+            name: "j".into(),
+            a: 0,
+            b: 1,
+            position: Vec3::new(0.0, 9.0, 0.0),
+            rotation: Vec3::ZERO,
+            lin_min: Vec3::ZERO,
+            lin_max: Vec3::ZERO,
+            ang_min: Vec3::splat(-1.0),
+            ang_max: Vec3::splat(1.0),
+            spring_lin: Vec3::ZERO,
+            spring_ang: Vec3::ZERO,
+        });
+        d
     }
 }
