@@ -555,7 +555,8 @@ impl App {
         // Bones
         let mut hover_bone = None;
         if self.scene.stage.show_bones {
-            let mut best = 10.0f32;
+            // the symbol plus a few points round it; the nearest bone wins where they overlap
+            let mut best = bone_pick_radius(1.0);
             // the "keyed here" marks (if wanted) only when the playhead is still, unless asked
             // for while playing too (no flicker)
             let rings = keyed_marks_shown(self.prefs.mark_keyed_bones, self.scene.playing, self.prefs.key_rings_while_playing);
@@ -891,6 +892,12 @@ pub(crate) fn keyed_marks_shown(mark_keyed: bool, playing: bool, while_playing: 
 
 /// A bone symbol's radius at 100 % Bone size, in points.
 pub(crate) const BONE_R: f32 = 8.0;
+/// How far from a bone's centre a click still picks it, in points, at `size` (Bone size, 1 =
+/// 100 %): the symbol and a few points round it.
+pub(crate) fn bone_pick_radius(size: f32) -> f32 {
+    (BONE_R + 4.0) * size
+}
+
 /// How far a link's wedge reaches each side at the parent, at 100 % Bone size, in points.
 pub(crate) const BONE_LINK_W: f32 = 5.0;
 
@@ -1244,6 +1251,13 @@ mod tests {
         assert!(keyed_marks_shown(true, true, true), "playing, asked for: shown");
         assert!(!keyed_marks_shown(false, false, true), "the preference off: never");
         assert!(crate::prefs::Preferences::default().mark_keyed_bones, "on by default");
+    }
+
+    #[test]
+    fn a_click_picks_a_bone_from_a_little_outside_its_symbol() {
+        // If this fails, the bigger bone symbols can't be clicked near their edge.
+        assert_eq!(bone_pick_radius(1.0), 12.0);
+        assert!(bone_pick_radius(1.0) > BONE_R + 2.0);
     }
 
     #[test]
