@@ -241,7 +241,7 @@ mod tests {
         // Preferences, get saved in the project, or `defaults` doesn't turn them off again.
         let mut app = app_with_mannequin();
         let r = call(&mut app, "set_physics_engine", json!({"settings": {"bullet_additional_damping": true, "bullet_friction_combine": true, "bullet_springs": true}}));
-        let on = crate::physics::BulletToggles { additional_damping: true, friction_combine: true, springs: true };
+        let on = crate::physics::BulletToggles { additional_damping: true, friction_combine: true, springs: true, ..Default::default() };
         assert_eq!(r["bullet_experiments"]["springs"], json!(true));
         assert_eq!(app.prefs.physics_bullet, on, "kept in Preferences");
         assert_eq!(app.scene.physics_cfg.engine.bullet, on, "and live in the engine");

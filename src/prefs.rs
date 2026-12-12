@@ -202,6 +202,8 @@ impl Preferences {
         }
         self.grid_strength = fin(self.grid_strength, 1.0).clamp(0.0, 2.0);
         self.bone_size = fin(self.bone_size, 1.0).clamp(0.5, 2.0);
+        let d = &mut self.physics_bullet.spring_motor_damping;
+        *d = fin(*d, crate::physics::BULLET_SPRING_MOTOR_DAMPING).clamp(1e-3, 1e9);
         if self.mcp_port == 0 {
             self.mcp_port = 7860;
         }

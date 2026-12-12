@@ -78,7 +78,7 @@ pub struct EngineCfg {
 }
 
 /// Experiments that make the engine behave more like Bullet (MMD's engine). All off by default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BulletToggles {
     /// Bullet's "additional damping" (btRigidBody::applyDamping): nearly-still parts are
@@ -89,7 +89,66 @@ pub struct BulletToggles {
     pub friction_combine: bool,
     /// Joint springs as Bullet's 6DOF spring: a capped motor set from the offset every step.
     pub springs: bool,
+    /// Damping of the engine motor that plays Bullet's spring (research; MCP only). High =
+    /// a hard speed target like Bullet's motor; see `BULLET_SPRING_MOTOR_DAMPING`.
+    pub spring_motor_damping: f32,
 }
+
+/// Rapier's motor softens its row by 1/(dt·damping). At 1e6 that is 6e-5 at 60 Hz, far below
+/// any MMD part's 1/(effective mass), so the motor is as hard as Bullet's (whose CFM is 0).
+pub const BULLET_SPRING_MOTOR_DAMPING: f32 = 1.0e6;
+/// Bullet's spring divides its speed target by the solver's iteration count (10 by default;
+/// MMD runtimes keep it).
+const BULLET_SOLVER_ITERATIONS: f32 = 10.0;
+
+impl Default for BulletToggles {
+    fn default() -> Self {
+        Self { additional_damping: false, friction_combine: false, springs: false, spring_motor_damping: BULLET_SPRING_MOTOR_DAMPING }
+    }
+}
+
+/// The three turn angles Bullet's 6DOF joint measures between its two frames
+/// (btGeneric6DofConstraint::calculateAngleInfo → matrixToEulerXYZ). Bullet reads the matrix
+/// element (index % 3, index / 3), so it decomposes the transpose of `rel`; for small turns that
+/// is minus the turn about each axis. Returned with the sign flipped back, so a positive value
+/// is a positive turn about that axis of frame A (the way Rapier measures its limits); the
+/// sizes are exactly Bullet's.
+pub fn bullet_joint_angles(rel: Quat) -> Vec3 {
+    let m = glam::Mat3::from_quat(rel);
+    // Bullet's mat[i][j] = row i, column j; glam stores columns.
+    let e = |i: usize, j: usize| m.col(j)[i];
+    let (x, y, z);
+    let fi = e(2, 0);
+    if fi < 1.0 {
+        if fi > -1.0 {
+            x = (-e(2, 1)).atan2(e(2, 2));
+            y = fi.asin();
+            z = (-e(1, 0)).atan2(e(0, 0));
+        } else {
+            x = -e(0, 1).atan2(e(1, 1));
+            y = -std::f32::consts::FRAC_PI_2;
+            z = 0.0;
+        }
+    } else {
+        x = e(0, 1).atan2(e(1, 1));
+        y = std::f32::consts::FRAC_PI_2;
+        z = 0.0;
+    }
+    -Vec3::new(x, y, z)
+}
+
+/// One axis of a Bullet 6DOF spring (btGeneric6DofSpringConstraint::internalUpdateSprings) as a
+/// Rapier motor: the speed body B should have relative to A along the axis, and the largest
+/// force. Bullet: force = k·δ, speed target = (1/dt)/iterations·force, max force = |force|,
+/// whose impulse cap per step is |force|·dt in both engines. `delta` is B's offset from the
+/// rest pose along the axis (sign as Rapier measures it); the result pulls it back.
+pub fn bullet_spring_motor(k: f32, delta: f32, dt: f32) -> (f32, f32) {
+    let force = k * delta;
+    (-force / (dt.max(1e-6) * BULLET_SOLVER_ITERATIONS), force.abs())
+}
+
+/// The six joint axes in the order springs are stored (sliding x y z, turning x y z).
+const SPRING_AXES: [JointAxis; 6] = [JointAxis::LinX, JointAxis::LinY, JointAxis::LinZ, JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
 
 /// A joint's sliding range narrower than this (model units) is treated as no sliding at all.
 /// Tiny ranges (e.g. 0..0.005) became limit rows that Rapier 0.35+ only corrects gradually,
@@ -272,6 +331,8 @@ pub struct Physics {
     /// in body A's space, and its springs (lin xyz, ang xyz) as read from the model.
     joint_info: Vec<(ImpulseJointHandle, usize, usize, usize, Vec3, [f32; 6])>,
     applied_spring_mul: f32,
+    /// Whether the joint springs are set up the Bullet way (the "Bullet joint springs" switch).
+    applied_bullet_springs: bool,
     accum: f32,
     pub gravity: Vec3,
     pub substeps: u32,
@@ -606,6 +667,7 @@ impl Physics {
             model_damping,
             joint_info,
             applied_spring_mul: 1.0,
+            applied_bullet_springs: false,
             accum: 0.0,
             gravity: Vec3::new(0.0, -98.0, 0.0),
             substeps: 2,
@@ -800,20 +862,27 @@ impl Physics {
                 BigMove::Off => {}
             }
         }
-        // Joint springs follow the stiffness multiplier live.
-        if (cfg.spring_mul - self.applied_spring_mul).abs() > 1e-5 {
-            let axes = [JointAxis::LinX, JointAxis::LinY, JointAxis::LinZ, JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
+        // Joint springs follow the stiffness multiplier live (Bullet-like springs are set every
+        // engine step below); turning the Bullet switch off puts the usual springs back.
+        let bullet_springs = cfg.engine.bullet.springs;
+        if !bullet_springs && ((cfg.spring_mul - self.applied_spring_mul).abs() > 1e-5 || self.applied_bullet_springs) {
+            let was_bullet = self.applied_bullet_springs;
             for (jh, _, _, _, _, springs) in &self.joint_info {
                 if let Some(j) = self.joints.get_mut(*jh, true) {
                     for k in 0..6 {
                         if springs[k] > 0.0 {
-                            j.data.set_motor(axes[k], 0.0, 0.0, springs[k] * cfg.spring_mul.max(0.0), 0.1);
+                            if was_bullet {
+                                j.data.set_motor_model(SPRING_AXES[k], MotorModel::AccelerationBased);
+                                j.data.set_motor_max_force(SPRING_AXES[k], Real::MAX);
+                            }
+                            j.data.set_motor(SPRING_AXES[k], 0.0, 0.0, springs[k] * cfg.spring_mul.max(0.0), 0.1);
                         }
                     }
                 }
             }
             self.applied_spring_mul = cfg.spring_mul;
         }
+        self.applied_bullet_springs = bullet_springs;
         let fixed = cfg.fixed_step > 0.0;
         let starts: Vec<Pose> = if fixed { targets.iter().map(|(h, _)| *self.bodies[*h].position()).collect() } else { Vec::new() };
         if !fixed {
@@ -864,6 +933,9 @@ impl Physics {
             for k in 0..n {
                 if cfg.engine.bullet.additional_damping {
                     self.bullet_damp_step(cfg.damping_mul);
+                }
+                if bullet_springs {
+                    self.bullet_spring_step(cfg.spring_mul, cfg.engine.bullet.spring_motor_damping);
                 }
                 if fixed {
                     let t = (k + 1) as f32 / n as f32;
@@ -1064,6 +1136,40 @@ impl Physics {
             }
             if w != gv(b.angvel()) {
                 b.set_angvel(rv(w), false);
+            }
+        }
+    }
+
+    /// Bullet-like joint springs before one engine step: each spring axis gets a motor whose
+    /// speed target and largest force come from how far the joint is from its rest pose now.
+    /// Like Bullet, an axis that is past its limit gets no spring push this step.
+    fn bullet_spring_step(&mut self, spring_mul: f32, motor_damping: f32) {
+        let dt = self.params.dt;
+        let mul = spring_mul.max(0.0);
+        let damping = if motor_damping.is_finite() && motor_damping > 0.0 { motor_damping } else { BULLET_SPRING_MOTOR_DAMPING };
+        for (jh, _, _, _, _, springs) in &self.joint_info {
+            if springs.iter().all(|&s| s <= 0.0) {
+                continue;
+            }
+            let Some(j) = self.joints.get(*jh) else { continue };
+            let (Some(b1), Some(b2)) = (self.bodies.get(j.body1()), self.bodies.get(j.body2())) else { continue };
+            let f1 = *b1.position() * j.data.local_frame1;
+            let f2 = *b2.position() * j.data.local_frame2;
+            let inv1 = f1.rotation.inverse();
+            let lin = gv(inv1 * (f2.translation - f1.translation));
+            let ang = bullet_joint_angles(gq(inv1 * f2.rotation));
+            let Some(j) = self.joints.get_mut(*jh, true) else { continue };
+            for k in 0..6 {
+                if springs[k] <= 0.0 {
+                    continue;
+                }
+                let axis = SPRING_AXES[k];
+                let delta = if k < 3 { lin[k] } else { ang[k - 3] };
+                let past_limit = j.data.limits(axis).is_some_and(|l| delta < l.min || delta > l.max);
+                let (target_vel, max_force) = bullet_spring_motor(springs[k] * mul, delta, dt);
+                j.data.set_motor_model(axis, MotorModel::ForceBased);
+                j.data.set_motor(axis, 0.0, target_vel, 0.0, damping);
+                j.data.set_motor_max_force(axis, if past_limit { 0.0 } else { max_force });
             }
         }
     }
@@ -1510,5 +1616,110 @@ pub(crate) mod bullet_tests_support {
             spring_ang: Vec3::ZERO,
         });
         d
+    }
+}
+
+#[cfg(test)]
+mod bullet_spring_tests {
+    use super::*;
+
+    /// `two_balls` with a turning spring on X (and a sliding one on Y), limits ±1 rad / ±1 unit.
+    fn sprung(k: f32) -> ModelData {
+        let mut d = crate::physics::bullet_tests_support::two_balls();
+        d.joints[0].spring_ang = Vec3::new(k, 0.0, 0.0);
+        d.joints[0].lin_min = Vec3::new(0.0, -1.0, 0.0);
+        d.joints[0].lin_max = Vec3::new(0.0, 1.0, 0.0);
+        d.joints[0].spring_lin = Vec3::new(0.0, k, 0.0);
+        d
+    }
+
+    /// Motor settings of every spring axis, without the impulse the solver carried over.
+    fn motors(ph: &Physics) -> Vec<(f32, f32, f32, f32, f32, MotorModel)> {
+        let (jh, ..) = ph.joint_info[0];
+        let j = ph.joints.get(jh).unwrap();
+        SPRING_AXES.iter().filter_map(|&a| j.data.motor(a)).map(|m| (m.target_pos, m.target_vel, m.stiffness, m.damping, m.max_force, m.model)).collect()
+    }
+
+    #[test]
+    fn bullet_joint_angles_match_bullets_euler_reading() {
+        // If this fails, the angles the Bullet-like springs measure no longer match Bullet's
+        // matrixToEulerXYZ (it reads the transposed matrix), so springs pull the wrong way or
+        // with the wrong strength.
+        for (axis, k) in [(Vec3::X, 0), (Vec3::Y, 1), (Vec3::Z, 2)] {
+            let a = bullet_joint_angles(Quat::from_axis_angle(axis, 0.3));
+            assert!((a[k] - 0.3).abs() < 1e-5, "a 0.3 rad turn about axis {k} reads {a:?}");
+        }
+        // two turns at once: Bullet decomposes Rᵀ = Rx·Ry·Rz, i.e. R = Rz(−z)·Ry(−y)·Rx(−x)
+        let q = Quat::from_rotation_z(0.2) * Quat::from_rotation_y(0.1) * Quat::from_rotation_x(0.4);
+        let a = bullet_joint_angles(q);
+        assert!((a - Vec3::new(0.4, 0.1, 0.2)).length() < 1e-5, "{a:?}");
+    }
+
+    #[test]
+    fn bullet_spring_motor_caps_the_push_at_k_delta_and_aims_back_to_rest() {
+        // If this fails, the Bullet-like spring no longer follows internalUpdateSprings: speed
+        // target (1/dt)/10·k·δ toward rest, largest force k·|δ| (impulse k·|δ|·dt per step).
+        let (v, f) = bullet_spring_motor(100.0, 0.1, 1.0 / 60.0);
+        assert!((v + 60.0).abs() < 1e-3, "60/10 × 100 × 0.1 = 60 back toward rest, got {v}");
+        assert!((f - 10.0).abs() < 1e-5 && (f / 60.0 - 0.1667).abs() < 1e-3, "force 10, impulse 0.1667 per step, got {f}");
+        let (v, _) = bullet_spring_motor(100.0, -0.1, 1.0 / 60.0);
+        assert!(v > 0.0, "the other side pulls the other way");
+    }
+
+    #[test]
+    fn with_bullet_springs_off_the_joint_motors_are_exactly_as_before() {
+        // If this fails, the usual joint springs changed while the Bullet switch is off: every
+        // spring axis must stay an acceleration motor (target 0, stiffness k × Springs ×,
+        // damping 0.1, no force limit), also after the switch was on and turned off again.
+        let d = sprung(40.0);
+        let mut skel = Skeleton::new(&d);
+        let mut ph = Physics::new(&d, &skel).unwrap();
+        let usual = |k: f32| (0.0, 0.0, k, 0.1, Real::MAX, MotorModel::AccelerationBased);
+        assert_eq!(motors(&ph), vec![usual(40.0), usual(40.0)], "as built");
+        let mut cfg = PhysicsCfg::default();
+        for t in 0..5 {
+            ph.step(&mut skel, 1.0 / 60.0, &cfg, t as f32 / 60.0);
+        }
+        assert_eq!(motors(&ph), vec![usual(40.0), usual(40.0)], "off: untouched by stepping");
+        cfg.engine.bullet.springs = true;
+        ph.step(&mut skel, 1.0 / 60.0, &cfg, 0.1);
+        assert!(motors(&ph).iter().all(|m| m.5 == MotorModel::ForceBased && m.2 == 0.0), "on: Bullet-like motors {:?}", motors(&ph));
+        cfg.engine.bullet.springs = false;
+        cfg.spring_mul = 1.0;
+        ph.step(&mut skel, 1.0 / 60.0, &cfg, 0.2);
+        assert_eq!(motors(&ph), vec![usual(40.0), usual(40.0)], "off again: exactly the usual springs");
+        cfg.spring_mul = 2.0;
+        ph.step(&mut skel, 1.0 / 60.0, &cfg, 0.3);
+        assert_eq!(motors(&ph), vec![usual(80.0), usual(80.0)], "Springs × still works");
+    }
+
+    #[test]
+    fn bullet_springs_pull_a_turned_part_back_and_follow_springs_x() {
+        // If this fails, the Bullet-like springs push the wrong way, ignore Springs ×, or set a
+        // force limit that isn't k·|δ| (so the push per step differs from Bullet's).
+        let d = sprung(40.0);
+        let turned = |mul: f32| {
+            let mut skel = Skeleton::new(&d);
+            let mut ph = Physics::new(&d, &skel).unwrap();
+            let mut cfg = PhysicsCfg { gravity: 0.0, spring_mul: mul, ..Default::default() };
+            cfg.engine.bullet.springs = true;
+            // turn the hanging ball 0.5 rad about X around the joint point (y = 9)
+            let h = ph.handles[1].unwrap();
+            let pivot = rv(Vec3::new(0.0, 9.0, 0.0));
+            let r = rq(Quat::from_rotation_x(0.5));
+            let p = *ph.bodies[h].position();
+            ph.bodies[h].set_position(Pose::from_parts(pivot + r * (p.translation - pivot), r * p.rotation), true);
+            ph.step(&mut skel, 1.0 / 60.0, &cfg, 0.0);
+            let m = motors(&ph);
+            let w = ph.body_motion(1).unwrap().angvel.x;
+            (m[1], w)
+        };
+        let ((_, v, _, _, f, _), w) = turned(1.0);
+        assert!(v < 0.0, "aims back toward rest: {v}");
+        assert!(f > 0.0 && (f - 40.0 * 0.5).abs() < 0.05 * 20.0, "largest force ≈ k·δ = 20: {f}");
+        assert!(w < 0.0, "and the ball starts turning back: {w}");
+        let ((_, _, _, _, f2, _), w2) = turned(2.0);
+        assert!((f2 / f - 2.0).abs() < 0.05, "Springs × doubles the push: {f} → {f2}");
+        assert!(w2 < w, "a stronger push turns back faster: {w} vs {w2}");
     }
 }
