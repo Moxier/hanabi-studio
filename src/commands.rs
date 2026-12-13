@@ -423,6 +423,24 @@ impl App {
                     None => None,
                 };
                 self.start_render_job();
+                if b("fresh_physics") && self.job.is_some() {
+                    // Research: start each model's simulation, pose and morph state as if it had
+                    // just been loaded, as the selftest does. A reset of the live model keeps
+                    // engine caches, the last physics pose and morph state, and hair and cloth
+                    // then take a slightly different path that grows over the dance.
+                    let cfg = self.scene.physics_cfg.clone();
+                    let (f, on, fps) = (self.scene.frame, self.scene.stage.physics, self.scene.fps);
+                    for m in self.scene.models.iter_mut().filter(|m| m.physics.is_some()) {
+                        let mut fresh = crate::scene::ModelInstance::new(m.id, (*m.data).clone());
+                        fresh.evaluate(f, None, on, &cfg, f / fps);
+                        m.restore_pose(fresh.pose_snapshot());
+                        let substeps = m.physics.as_ref().map(|p| p.substeps).unwrap_or(2);
+                        m.physics = fresh.physics.take();
+                        if let Some(p) = m.physics.as_mut() {
+                            p.substeps = substeps;
+                        }
+                    }
+                }
                 if self.status_err {
                     return Err(self.status.clone());
                 }

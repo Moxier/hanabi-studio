@@ -368,6 +368,10 @@ pub fn run(root: &Path, deep: bool) -> i32 {
             let mut nan_frame = None;
             let mut f = 0.0;
             scene.force_reset_physics();
+            let mut stretch_log = std::env::var("HST_STRETCH_LOG").ok().and_then(|dir| {
+                let name: String = short(root, &model.path).chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+                std::fs::File::create(std::path::Path::new(&dir).join(format!("{name}.jsonl"))).ok().map(std::io::BufWriter::new)
+            });
             // Jitter: how sharply physics parts change direction from frame to frame, measured in
             // their parent's space (so the dancer's own movement doesn't count). Smooth swinging
             // gives small numbers; buzzing, popping or snapping gives spikes.
@@ -387,6 +391,14 @@ pub fn run(root: &Path, deep: bool) -> i32 {
                     }
                 }
                 hist2 = std::mem::replace(&mut hist1, now_l);
+                if let Some(log) = stretch_log.as_mut() {
+                    // research (HST_STRETCH_LOG): the same per-frame lines as render_video's stretch_log
+                    use std::io::Write;
+                    if m.visible {
+                        let line = serde_json::json!({"frame": f, "model": i, "name": m.name(), "worst_stretch": crate::physlab::worst_stretch(m, &scene.camera)});
+                        let _ = writeln!(log, "{line}");
+                    }
+                }
                 if nan_frame.is_none() && m.skin.iter().any(|s| !s.is_finite()) {
                     nan_frame = Some(f as u32);
                 }
