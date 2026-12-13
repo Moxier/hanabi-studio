@@ -433,7 +433,10 @@ impl App {
                     for m in self.scene.models.iter_mut().filter(|m| m.physics.is_some()) {
                         let mut fresh = crate::scene::ModelInstance::new(m.id, (*m.data).clone());
                         fresh.evaluate(f, None, on, &cfg, f / fps);
+                        // a hidden model stays hidden (the motion's own show keys still apply)
+                        let shown = m.visible;
                         m.restore_pose(fresh.pose_snapshot());
+                        m.visible = shown;
                         let substeps = m.physics.as_ref().map(|p| p.substeps).unwrap_or(2);
                         m.physics = fresh.physics.take();
                         if let Some(p) = m.physics.as_mut() {
