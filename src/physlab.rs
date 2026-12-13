@@ -31,7 +31,7 @@ pub fn run_private(
     c.fixed_step = dt;
     let substeps = m.physics.as_ref().map(|p| p.substeps).unwrap_or(2);
     let saved = (m.physics.take(), m.physics_paused, m.physics_frozen, m.physics_enabled);
-    m.physics = crate::physics::Physics::new(&m.data, &m.skel);
+    m.physics = crate::physics::Physics::new_cfg(&m.data, &m.skel, &c.engine);
     if let Some(p) = m.physics.as_mut() {
         p.substeps = substeps;
     }
@@ -354,8 +354,12 @@ pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Res
     let mut cnt_end = cnt_before.clone();
     let (mut t_last, mut ms_sum, mut ms_max, mut ms_n) = (std::time::Instant::now(), 0.0f64, 0.0f32, 0usize);
 
+    let mut build = serde_json::Value::Null;
     let pose = m.pose_snapshot();
     let ran = run_private(m, cfg, frame_at, hz, steps, |k, st, ph, skel| {
+        if k + 1 == steps {
+            build = ph.build_info();
+        }
         let ms = t_last.elapsed().as_secs_f32() * 1000.0;
         let f = frame_at(k + 1);
         let meas = f >= from && f < end;
@@ -496,6 +500,7 @@ pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Res
             "step_ms_avg": if ms_n > 0 { ms_sum / ms_n as f64 } else { 0.0 }, "step_ms_max": ms_max,
             "run_seconds": t0.elapsed().as_secs_f64(),
         },
+        "engine_build": build,
         "parts_worst_jitter": parts,
         "parts_held": held_rows,
         "pairs_worst": pair_rows,
@@ -943,5 +948,58 @@ mod tests {
         let per_part: u64 = r["parts_worst_jitter"].as_array().unwrap().iter().map(|p| p["hold_corrections"].as_u64().unwrap()).sum();
         let listed: u64 = r["parts_held"].as_array().unwrap().iter().map(|p| p["hold_corrections"].as_u64().unwrap()).sum();
         assert!(per_part <= s["hold_corrections"].as_u64().unwrap() && listed == s["hold_corrections"].as_u64().unwrap(), "the total adds up: {r}");
+    }
+
+    #[test]
+    fn switching_the_weld_setting_live_rebuilds_the_simulation_safely() {
+        // If this fails, changing weld_locked_joints over MCP leaves the old build in place,
+        // panics, or starts the parts away from their bones; or the setting isn't undoable.
+        let mut app = app_with_mannequin();
+        let mut d = crate::demo::mannequin();
+        for j in d.joints.iter_mut().skip(1) {
+            (j.ang_min, j.ang_max, j.lin_min, j.lin_max) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
+        }
+        d.name = "Locked".into();
+        let mi = app.scene.add_model(d);
+        app.scene.selected = Some(mi);
+        let build = |app: &mut crate::app::App| {
+            app.scene.evaluate();
+            app.scene.models[mi].physics.as_ref().unwrap().build_info()
+        };
+        let all = build(&mut app);
+        assert!(all["welded_joints"].as_u64().unwrap() > 0, "the locked hair links are welded: {all}");
+        for w in ["none", "no_body_contact", "all", "none"] {
+            call(&mut app, "set_physics_engine", json!({"settings": {"weld_locked_joints": w}}));
+            for k in 0..30 {
+                app.scene.frame = k as f32;
+                app.scene.evaluate();
+            }
+            let b = build(&mut app);
+            assert_eq!(b["weld_locked_joints"], json!(w), "rebuilt for {w}");
+            let ph = app.scene.models[mi].physics.as_ref().unwrap();
+            assert!((0..app.scene.models[mi].data.rigid_bodies.len()).all(|i| ph.body_motion(i).is_none_or(|s| s.pos.is_finite())));
+        }
+        let none = build(&mut app);
+        assert_eq!(none["welded_joints"], json!(0));
+        assert_eq!(none["engine_joints"].as_u64().unwrap(), all["engine_joints"].as_u64().unwrap() + all["welded_joints"].as_u64().unwrap(), "every joint is an engine joint");
+        let g = call(&mut app, "get_physics", json!({}));
+        assert_eq!(g["settings"]["engine"]["weld_locked_joints"], json!("none"));
+        let err = app.tool_more("set_physics_engine", &json!({"settings": {"weld_locked_joints": "some"}})).unwrap().unwrap_err();
+        assert!(err.contains("no_body_contact"), "{err}");
+        let r = call(&mut app, "set_physics_engine", json!({"settings": {"locked_joint_softness": {"natural_frequency": 133.5, "damping_ratio": 10}, "locked_extra_iterations": 4, "hold_joint_distance": 0.6}}));
+        assert_eq!(r["engine"]["locked_joint_natural_frequency"].as_f64(), Some(133.5));
+        assert_eq!(r["engine"]["locked_extra_iterations"], json!(4));
+        call(&mut app, "set_physics_engine", json!({"settings": {"locked_joint_softness": "none"}}));
+        assert_eq!(app.scene.physics_cfg.engine.locked_joint_natural_frequency, 0.0);
+        for _ in 0..4 {
+            call(&mut app, "physics_undo", json!({}));
+        }
+        // back to the weld test's first setting and further: the defaults
+        while app.scene.physics_cfg.engine != crate::physics::EngineCfg::default() {
+            let before = app.scene.physics_cfg.engine.clone();
+            call(&mut app, "physics_undo", json!({}));
+            assert_ne!(before, app.scene.physics_cfg.engine, "undo must make progress");
+        }
+        assert_eq!(build(&mut app)["weld_locked_joints"], json!("all"), "undo rebuilds with welding");
     }
 }

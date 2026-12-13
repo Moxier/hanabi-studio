@@ -257,9 +257,24 @@ pub fn run(root: &Path, deep: bool) -> i32 {
     if !dancers.is_empty() && !dances.is_empty() {
         println!("\n## Dances with physics\n");
         let pairs = if deep { dancers.len().max(dances.len()) } else { dancers.len() };
-        for k in 0..pairs {
-            let model = dancers[k % dancers.len()];
-            let (mp, motion) = dances[k % dances.len()];
+        // HST_PAIRS (research): "model text|dance text;…" plays only those pairs (each text is
+        // part of the file path), instead of dancer k with dance k.
+        let mut chosen: Vec<(usize, usize)> = (0..pairs).map(|k| (k % dancers.len(), k % dances.len())).collect();
+        if let Ok(list) = std::env::var("HST_PAIRS") {
+            chosen.clear();
+            for item in list.split(';').map(str::trim).filter(|x| !x.is_empty()) {
+                let (mt, dt) = item.split_once('|').unwrap_or((item, ""));
+                let mi = dancers.iter().position(|m| m.path.to_string_lossy().contains(mt.trim()));
+                let di = dances.iter().position(|(p, _)| p.to_string_lossy().contains(dt.trim()));
+                match (mi, di) {
+                    (Some(mi), Some(di)) => chosen.push((mi, di)),
+                    _ => println!("WARN  HST_PAIRS: no dancer / dance matches “{item}”"),
+                }
+            }
+        }
+        for &(km, kd) in &chosen {
+            let model = dancers[km];
+            let (mp, motion) = dances[kd];
             let d = model.data.as_ref().unwrap();
             let mut scene = Scene::new();
             crate::physics::research_env(&mut scene.physics_cfg);

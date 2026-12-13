@@ -398,8 +398,20 @@ impl ModelInstance {
         self.apply_morphs();
         self.skel.update(&d, false);
         let use_phys = physics_on && self.physics_enabled && self.shown() && !self.physics_frozen;
-        let physics_step = if self.physics_paused && use_phys { None } else { physics_step };
+        let mut physics_step = if self.physics_paused && use_phys { None } else { physics_step };
         self.physics_paused = !self.shown();
+        // Which locked joints are welded shapes the simulation itself: a change rebuilds it
+        // and starts it again from the pose.
+        if let Some(ph) = self.physics.as_ref() {
+            if ph.weld_mode() != cfg.engine.weld_locked_joints {
+                let substeps = ph.substeps;
+                self.physics = Physics::new_cfg(&self.data, &self.skel, &cfg.engine);
+                if let Some(p) = self.physics.as_mut() {
+                    p.substeps = substeps;
+                }
+                physics_step = None;
+            }
+        }
         if let Some(ph) = self.physics.as_mut() {
             if use_phys {
                 match physics_step {

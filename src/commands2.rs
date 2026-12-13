@@ -85,7 +85,7 @@ pub fn tools_more() -> Vec<Value> {
         // ── Physics research (deterministic tests, engine internals, contacts, traces)
         tool("physics_settle_test", "Does cloth come to rest? Runs a model's physics privately (the live simulation is untouched): posed at `frame`, put back on its bones and settled as after reset_physics, then `seconds` of fixed steps at step_hz (default: the scene's fixed step, else 60) with the frame held, as while paused. No real-time clock: the same input always gives the same numbers. Returns the total kinetic energy of the simulated parts (at the end, and averaged over the last 2 s), contact penetration over the last 2 s (deepest overlap of any touching pair at any step, and the sum over all pairs averaged per step: \"calm\" and \"not clipping\" in one test) and, per part (rigid body name), its RMS movement and max speed over the last 2 s, worst first.",
             json!({"model": s("model name (or index as a number); default the selected model"), "frame": n("frame to hold"), "seconds": n("simulated seconds (default 10)"), "step_hz": n("steps per second (20..960)"), "limit": n("parts listed (default 30)")}), &["frame"]),
-        tool("set_physics_engine", "Change physics engine (Rapier) internals live; undoable with physics_undo, shown by get_physics under settings.engine, saved with the project. settings fields: num_solver_iterations, num_internal_pgs_iterations, num_internal_stabilization_iterations, contact_softness {natural_frequency, damping_ratio}, joint_softness {natural_frequency, damping_ratio}, length_unit, contact_skin, min_box_thickness, normalized_prediction_distance, normalized_allowed_linear_error, normalized_max_corrective_velocity, warmstart_coefficient (0..1), ccd (true/false); Bullet-like experiments (app preferences, not saved in the project, off by default): bullet_additional_damping, bullet_friction_combine, bullet_springs (true/false), bullet_spring_motor_damping (research: the motor damping used for Bullet-like springs, default 1e6 = hard); defaults=true puts them all back.",
+        tool("set_physics_engine", "Change physics engine (Rapier) internals live; undoable with physics_undo, shown by get_physics under settings.engine, saved with the project. settings fields: num_solver_iterations, num_internal_pgs_iterations, num_internal_stabilization_iterations, contact_softness {natural_frequency, damping_ratio}, joint_softness {natural_frequency, damping_ratio}, length_unit, contact_skin, min_box_thickness, normalized_prediction_distance, normalized_allowed_linear_error, normalized_max_corrective_velocity, warmstart_coefficient (0..1), ccd (true/false); locked-joint research: weld_locked_joints ('all' = default, parts on fully locked joints become one engine body | 'none' = every locked joint stays an engine joint | 'no_body_contact' = weld only where neither part can touch a part that follows a bone, not counting parts it is joined to directly; changing it rebuilds the simulation), locked_joint_softness ('none' = default | {natural_frequency, damping_ratio}: softness of the fully locked engine joints only, the joint_softness above still applies to the others), locked_joint_softness_scope ('locked' = default | 'all' joints), locked_extra_iterations (0..32, default 0: extra solver passes for parts on fully locked joints), hold_joint_distance (default 0.3: how far a chain part may drift from its joint before it is put back; get_physics models[].engine_build tells how many joints the locked softness reaches); Bullet-like experiments (app preferences, not saved in the project, off by default): bullet_additional_damping, bullet_friction_combine, bullet_springs (true/false), bullet_spring_motor_damping (research: the motor damping used for Bullet-like springs, default 1e6 = hard); defaults=true puts them all back.",
             json!({"settings": json!({"type": "object"})}), &["settings"]),
         tool("physics_contacts", "Pairs of a model's physics parts touching right now in the live simulation: body A, body B, deepest penetration (model units) and the normal impulse of the last step, strongest first. Shows which pair keeps pushing.",
             json!({"model": s("model name (or index as a number); default the selected model"), "filter": s("only pairs where a body name contains this"), "limit": n("pairs listed (default 50)")}), &[]),
@@ -682,6 +682,7 @@ impl App {
                     "name": m.name(), "physics": m.physics_enabled,
                     "widest_gap": gap, "widest_gap_bone": gap_bone,
                     "drift_score": m.physics.as_ref().map(|p| p.last_score).unwrap_or(0.0),
+                    "engine_build": m.physics.as_ref().map(|p| p.build_info()),
                     "torn_links": m.physics.as_ref().map(|p| p.torn).unwrap_or(0),
                     "flipped_links": m.physics.as_ref().map(|p| p.flipped).unwrap_or(0),
                     "max_flip_degrees": m.physics.as_ref().map(|p| p.max_flip_deg).unwrap_or(0.0),
@@ -921,6 +922,34 @@ impl App {
             })(),
             "set_physics_engine" => (|| {
                 let st = a.get("settings").ok_or("settings is required")?;
+                use crate::physics::{SoftnessScope, WeldLocked};
+                let weld = match st.get("weld_locked_joints").map(|v| v.as_str()) {
+                    None => None,
+                    Some(Some("all")) => Some(WeldLocked::All),
+                    Some(Some("none")) => Some(WeldLocked::None),
+                    Some(Some("no_body_contact")) => Some(WeldLocked::NoBodyContact),
+                    Some(_) => return Err("weld_locked_joints must be \"all\", \"none\" or \"no_body_contact\"".to_string()),
+                };
+                let scope = match st.get("locked_joint_softness_scope").map(|v| v.as_str()) {
+                    None => None,
+                    Some(Some("locked")) => Some(SoftnessScope::Locked),
+                    Some(Some("all")) => Some(SoftnessScope::All),
+                    Some(_) => return Err("locked_joint_softness_scope must be \"locked\" or \"all\"".to_string()),
+                };
+                let locked_soft = match st.get("locked_joint_softness") {
+                    None => None,
+                    Some(Value::Null) => Some(None),
+                    Some(Value::String(x)) if x == "none" => Some(None),
+                    Some(o @ Value::Object(_)) => {
+                        let nf = o.get("natural_frequency").and_then(|x| x.as_f64()).ok_or("locked_joint_softness needs natural_frequency (Hz, > 0)")? as f32;
+                        if !(nf > 0.0 && nf.is_finite()) {
+                            return Err("locked_joint_softness natural_frequency must be above 0 (use \"none\" to switch it off)".to_string());
+                        }
+                        let dr = o.get("damping_ratio").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32;
+                        Some(Some((nf, dr.max(0.0))))
+                    }
+                    Some(_) => return Err("locked_joint_softness must be \"none\" or {natural_frequency, damping_ratio}".to_string()),
+                };
                 self.phys_push_undo("physics engine setting (AI)");
                 let e = &mut self.scene.physics_cfg.engine;
                 if st.get("defaults").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -947,6 +976,15 @@ impl App {
                 if let Some(v) = f(st, "normalized_max_corrective_velocity") { e.normalized_max_corrective_velocity = v.clamp(0.0, 1.0e6); }
                 if let Some(v) = f(st, "warmstart_coefficient") { e.warmstart_coefficient = v.clamp(0.0, 1.0); }
                 if let Some(v) = st.get("ccd").and_then(|v| v.as_bool()) { e.ccd = v; }
+                if let Some(w) = weld { e.weld_locked_joints = w; }
+                if let Some(sc) = scope { e.locked_joint_softness_scope = sc; }
+                match locked_soft {
+                    Some(None) => (e.locked_joint_natural_frequency, e.locked_joint_damping_ratio) = (0.0, 1.0),
+                    Some(Some((nf, dr))) => (e.locked_joint_natural_frequency, e.locked_joint_damping_ratio) = (nf, dr),
+                    None => {}
+                }
+                if let Some(v) = f(st, "locked_extra_iterations") { e.locked_extra_iterations = (v.round().max(0.0) as u32).min(32); }
+                if let Some(v) = f(st, "hold_joint_distance") { e.hold_joint_distance = v.clamp(0.0, 1000.0); }
                 // Bullet-like experiments: app preferences (not the project), switched live
                 let b = st.get("defaults").and_then(|v| v.as_bool()).unwrap_or(false);
                 let mut t = if b { Default::default() } else { self.prefs.physics_bullet };

@@ -71,11 +71,55 @@ pub struct EngineCfg {
     pub warmstart_coefficient: f32,
     /// Continuous collision detection on simulated parts.
     pub ccd: bool,
+    /// Which fully locked joints between simulated parts become one engine body (research;
+    /// changing it rebuilds the model's simulation).
+    pub weld_locked_joints: WeldLocked,
+    /// Softness of fully locked joints that stay engine joints (spring frequency, damping
+    /// ratio); 0 Hz = none, they use the joint softness above like every other joint.
+    pub locked_joint_natural_frequency: f32,
+    pub locked_joint_damping_ratio: f32,
+    /// Which joints that locked softness reaches.
+    pub locked_joint_softness_scope: SoftnessScope,
+    /// Extra solver passes for the parts on fully locked joints (Rapier's additional solver
+    /// iterations: their whole connected group then steps in smaller pieces).
+    pub locked_extra_iterations: u32,
+    /// How far (model units) a chain part may drift from its joint before the joint hold puts
+    /// it back.
+    pub hold_joint_distance: f32,
     /// Bullet-like experiments. They are app preferences, never saved in the project: the app
     /// copies them in from Preferences every frame.
     #[serde(skip)]
     pub bullet: BulletToggles,
 }
+
+/// Which fully locked joints between two simulated parts are welded (the two parts become one
+/// engine body with several shapes) instead of being engine joints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeldLocked {
+    /// Every one (the app's behaviour).
+    #[default]
+    All,
+    /// None: every locked joint stays an engine joint.
+    None,
+    /// Only when neither part can touch a part that follows a bone (parts joined directly to
+    /// it don't count: a joint turns their contacts off).
+    NoBodyContact,
+}
+
+/// Which joints the locked-joint softness reaches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoftnessScope {
+    /// Fully locked joints only.
+    #[default]
+    Locked,
+    /// Every joint.
+    All,
+}
+
+/// The joint hold puts a chain part back once it has drifted this far (model units).
+pub const HOLD_JOINT_DISTANCE: f32 = 0.3;
 
 /// Experiments that make the engine behave more like Bullet (MMD's engine). All off by default.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -168,6 +212,26 @@ pub fn research_env(cfg: &mut PhysicsCfg) {
     if let Some(hz) = std::env::var("HST_STEP").ok().and_then(|v| v.parse::<f32>().ok()) {
         cfg.fixed_step = 1.0 / hz.clamp(20.0, 960.0);
     }
+    // HST_ENGINE: a JSON object of engine settings (field names as saved), laid over the
+    // current ones, e.g. {"weld_locked_joints":"none","locked_joint_natural_frequency":120}
+    if let Ok(text) = std::env::var("HST_ENGINE") {
+        match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(over)) => {
+                let mut cur = serde_json::to_value(&cfg.engine).unwrap_or_default();
+                for (k, v) in over {
+                    cur[k] = v;
+                }
+                match serde_json::from_value::<EngineCfg>(cur) {
+                    Ok(mut e) => {
+                        e.bullet = cfg.engine.bullet;
+                        cfg.engine = e;
+                    }
+                    Err(err) => eprintln!("HST_ENGINE ignored: {err}"),
+                }
+            }
+            _ => eprintln!("HST_ENGINE ignored: not a JSON object"),
+        }
+    }
 }
 
 /// The six joint axes in the order springs are stored (sliding x y z, turning x y z).
@@ -184,7 +248,36 @@ pub const LOCK_ANGLE_BELOW: f32 = 1e-5;
 /// every axis locked (e.g. a hair strand built as a rigid chain) become one engine body with
 /// several shapes, so the strand can't stretch. Parts that follow bones are never merged.
 fn welded_groups(m: &ModelData) -> Vec<usize> {
+    welded_groups_for(m, WeldLocked::All)
+}
+
+/// Whether two parts' collision groups let them touch (each one's group is in the other's
+/// mask: the And test).
+fn may_touch(a: &crate::model::RigidBody, b: &crate::model::RigidBody) -> bool {
+    let bit = |r: &crate::model::RigidBody| 1u32 << (r.group.min(15) as u32);
+    bit(a) & (b.mask as u32) != 0 && bit(b) & (a.mask as u32) != 0
+}
+
+/// For each part: whether it can touch a part that follows a bone it isn't joined to directly.
+fn touches_body(m: &ModelData) -> Vec<bool> {
     let n = m.rigid_bodies.len();
+    let mut joined = std::collections::HashSet::new();
+    for j in &m.joints {
+        if j.a >= 0 && j.b >= 0 {
+            joined.insert((j.a.min(j.b) as usize, j.a.max(j.b) as usize));
+        }
+    }
+    (0..n)
+        .map(|i| {
+            let a = &m.rigid_bodies[i];
+            (0..n).any(|k| k != i && m.rigid_bodies[k].mode == RigidMode::FollowBone && may_touch(a, &m.rigid_bodies[k]) && !joined.contains(&(i.min(k), i.max(k))))
+        })
+        .collect()
+}
+
+fn welded_groups_for(m: &ModelData, mode: WeldLocked) -> Vec<usize> {
+    let n = m.rigid_bodies.len();
+    let body_contact = if mode == WeldLocked::NoBodyContact { touches_body(m) } else { vec![false; n] };
     let mut up: Vec<usize> = (0..n).collect();
     fn find(up: &mut [usize], mut x: usize) -> usize {
         while up[x] != x {
@@ -200,6 +293,9 @@ fn welded_groups(m: &ModelData) -> Vec<usize> {
         }
         let (a, b) = (a as usize, b as usize);
         if m.rigid_bodies[a].mode == RigidMode::FollowBone || m.rigid_bodies[b].mode == RigidMode::FollowBone {
+            continue;
+        }
+        if mode == WeldLocked::None || body_contact[a] || body_contact[b] {
             continue;
         }
         if locked_axes(j).contains(JointAxesMask::LOCKED_FIXED_AXES) {
@@ -251,6 +347,12 @@ impl Default for EngineCfg {
             normalized_max_corrective_velocity: p.normalized_max_corrective_velocity,
             warmstart_coefficient: 0.5,
             ccd: false,
+            weld_locked_joints: WeldLocked::All,
+            locked_joint_natural_frequency: 0.0,
+            locked_joint_damping_ratio: 1.0,
+            locked_joint_softness_scope: SoftnessScope::Locked,
+            locked_extra_iterations: 0,
+            hold_joint_distance: HOLD_JOINT_DISTANCE,
             bullet: BulletToggles::default(),
         }
     }
@@ -417,6 +519,12 @@ pub struct Physics {
     shape_src: Vec<(Shape, Vec3)>,
     /// Engine settings the colliders, joints and bodies were last set up with.
     applied_engine: EngineCfg,
+    /// Which locked joints were welded when this simulation was built.
+    weld_mode: WeldLocked,
+    /// For each entry of `joint_info`: every axis locked.
+    joint_locked: Vec<bool>,
+    /// Joints the locked-joint softness reaches now.
+    softened_joints: usize,
 }
 
 /// A simulated part counts as flipped when it has turned more than this far from its rest
@@ -485,6 +593,12 @@ pub fn bullet_extra_damping(v: Vec3, w: Vec3, lin_d: f32, ang_d: f32) -> (Vec3, 
 
 impl Physics {
     pub fn new(m: &ModelData, skel: &Skeleton) -> Option<Self> {
+        Self::new_cfg(m, skel, &EngineCfg::default())
+    }
+
+    /// Build with the engine settings that shape the build itself (which locked joints are
+    /// welded); the rest is applied on the first step as usual.
+    pub fn new_cfg(m: &ModelData, skel: &Skeleton, engine: &EngineCfg) -> Option<Self> {
         if m.rigid_bodies.is_empty() {
             return None;
         }
@@ -507,7 +621,8 @@ impl Physics {
         let mut rest_worlds: Vec<Mat4> = Vec::with_capacity(m.rigid_bodies.len());
         // Research round 6: a fully welded 9-part hair strand (RacingMiku) stretched x2.9 as
         // separate bodies held by fixed joints; as one body it can't (x1.8, main x1.85).
-        let weld_root = welded_groups(m);
+        let weld_mode = engine.weld_locked_joints;
+        let weld_root = welded_groups_for(m, weld_mode);
         let mut locals = Vec::new();
         let mut group_mass = vec![0.0f32; m.rigid_bodies.len()];
         for (i, rb) in m.rigid_bodies.iter().enumerate() {
@@ -564,6 +679,7 @@ impl Physics {
         let mut links: Vec<(usize, usize, Vec3, Vec3)> = Vec::new();
         let mut welded_pairs: Vec<(usize, usize)> = Vec::new();
         let mut weld_joints = Vec::new();
+        let mut joint_locked: Vec<bool> = Vec::new();
 
         for (ji, j) in m.joints.iter().enumerate() {
             let (a, b) = (j.a, j.b);
@@ -621,6 +737,7 @@ impl Physics {
             let free: Vec<bool> = (0..6).map(|k| !locked.contains(if k < 3 { lin_bits[k] } else { ang_bits[k - 3] })).collect();
             let springs: [f32; 6] = std::array::from_fn(|k| if free[k] { springs[k].max(0.0) } else { 0.0 });
             joint_info.push((jh, ji, a as usize, b as usize, (pa.inverse() * jw).w_axis.truncate(), springs));
+            joint_locked.push(locked.contains(JointAxesMask::LOCKED_FIXED_AXES));
         }
         // Order the links outward from the bodies that follow bones (breadth first), so each
         // piece is corrected after the piece it hangs from.
@@ -683,6 +800,9 @@ impl Physics {
             locals,
             weld_root,
             weld_joints,
+            weld_mode,
+            joint_locked,
+            softened_joints: 0,
             offsets,
             inv_offsets,
             modes,
@@ -811,6 +931,24 @@ impl Physics {
             shape_src,
             applied_engine: EngineCfg::default(),
         })
+    }
+
+    /// How this simulation was built, for research reports: engine bodies, welded joints,
+    /// fully locked engine joints, joints the locked softness reaches, the weld setting.
+    pub fn build_info(&self) -> serde_json::Value {
+        serde_json::json!({
+            "engine_bodies": self.bodies.len(),
+            "welded_joints": self.weld_joints.len(),
+            "engine_joints": self.joint_info.len(),
+            "locked_engine_joints": self.joint_locked.iter().filter(|&&l| l).count(),
+            "locked_softness_reaches": self.softened_joints,
+            "weld_locked_joints": self.weld_mode,
+        })
+    }
+
+    /// Which locked joints were welded when this simulation was built.
+    pub fn weld_mode(&self) -> WeldLocked {
+        self.weld_mode
     }
 
     pub fn body_count(&self) -> usize {
@@ -1129,11 +1267,31 @@ impl Physics {
             return;
         }
         let was = std::mem::replace(&mut self.applied_engine, e.clone());
-        if was.joint_natural_frequency != e.joint_natural_frequency || was.joint_damping_ratio != e.joint_damping_ratio {
+        let locked_soft_changed = was.locked_joint_natural_frequency != e.locked_joint_natural_frequency
+            || was.locked_joint_damping_ratio != e.locked_joint_damping_ratio
+            || was.locked_joint_softness_scope != e.locked_joint_softness_scope;
+        if was.joint_natural_frequency != e.joint_natural_frequency || was.joint_damping_ratio != e.joint_damping_ratio || locked_soft_changed {
             let soft = SpringCoefficients { natural_frequency: e.joint_natural_frequency.max(0.01), damping_ratio: e.joint_damping_ratio.max(0.0) };
-            for (jh, ..) in &self.joint_info {
+            let locked_soft = (e.locked_joint_natural_frequency > 0.0).then(|| SpringCoefficients { natural_frequency: e.locked_joint_natural_frequency, damping_ratio: e.locked_joint_damping_ratio.max(0.0) });
+            self.softened_joints = 0;
+            for (k, (jh, ..)) in self.joint_info.iter().enumerate() {
+                let reached = locked_soft.is_some() && (e.locked_joint_softness_scope == SoftnessScope::All || self.joint_locked[k]);
                 if let Some(j) = self.joints.get_mut(*jh, true) {
-                    let _ = j.data.set_softness(soft);
+                    let _ = j.data.set_softness(if reached { locked_soft.unwrap() } else { soft });
+                }
+                self.softened_joints += reached as usize;
+            }
+        }
+        if was.locked_extra_iterations != e.locked_extra_iterations {
+            let extra = e.locked_extra_iterations.min(32) as usize;
+            for (k, &(_, _, a, b, ..)) in self.joint_info.iter().enumerate() {
+                if !self.joint_locked[k] {
+                    continue;
+                }
+                for i in [a, b] {
+                    if let (Some(h), false) = (self.handles[i], self.modes[i] == RigidMode::FollowBone) {
+                        self.bodies[h].set_additional_solver_iterations(extra);
+                    }
                 }
             }
         }
@@ -1362,7 +1520,7 @@ impl Physics {
             // Small errors are the engine's normal give; only step in when a piece has really
             // drifted (tested on 20+ community models: 0.3 units keeps every chain together
             // without fighting skirts and helper-link rigs).
-            if !d.is_finite() || d.length() < 0.3 {
+            if !d.is_finite() || d.length() < self.applied_engine.hold_joint_distance.max(0.0) {
                 continue;
             }
             pose.translation += rv(d);
@@ -1500,6 +1658,107 @@ mod lock_tests {
         (weld.a, weld.b) = (1, 2);
         d.joints = vec![hinge, weld];
         d
+    }
+
+    /// Engine settings with only the weld rule changed.
+    fn weld(w: WeldLocked) -> EngineCfg {
+        EngineCfg { weld_locked_joints: w, ..Default::default() }
+    }
+
+    #[test]
+    fn with_welding_off_every_model_joint_is_an_engine_joint() {
+        // If this fails, weld_locked_joints "none" still merges parts (so it can't be compared
+        // with welding), drops a joint, or the simulation breaks without any welded group.
+        let d = welded_arm();
+        let mut skel = Skeleton::new(&d);
+        let mut ph = Physics::new_cfg(&d, &skel, &weld(WeldLocked::None)).unwrap();
+        assert_eq!(ph.bodies.len(), 3, "every part is its own engine body");
+        assert_eq!(ph.joint_info.len(), 2, "one engine joint per model joint");
+        assert!(ph.weld_joints.is_empty() && ph.weld_root == vec![0, 1, 2], "no welded groups");
+        assert_eq!(ph.joint_locked, vec![false, true], "the weld joint stays locked on every axis");
+        let cfg = PhysicsCfg { engine: weld(WeldLocked::None), ..Default::default() };
+        for k in 0..120 {
+            ph.step(&mut skel, 1.0 / 60.0, &cfg, k as f32 / 60.0);
+        }
+        let (u, l) = (ph.body_motion(1).unwrap().pos, ph.body_motion(2).unwrap().pos);
+        assert!(u.is_finite() && l.is_finite());
+        assert!(((l - u).length() - 2.0).abs() < 0.05, "the locked joint still holds the arm together: {}", (l - u).length());
+        assert_eq!(ph.weld_mode(), WeldLocked::None);
+    }
+
+    #[test]
+    fn no_body_contact_welds_only_parts_that_cannot_touch_the_body() {
+        // If this fails, "no_body_contact" either counts the part a chain hangs from (joints turn
+        // that contact off, so every chain would stay unwelded, the same as "none") or ignores a
+        // body part the chain really can touch.
+        let mut d = welded_arm();
+        for rb in &mut d.rigid_bodies {
+            (rb.group, rb.mask) = (0, 1);
+        }
+        // the lower part may touch the base, which it isn't joined to: no weld
+        assert_eq!(welded_groups_for(&d, WeldLocked::NoBodyContact), vec![0, 1, 2]);
+        d.rigid_bodies[2].mask = 0;
+        // now only the upper part touches the base, and it is joined to it directly
+        assert_eq!(welded_groups_for(&d, WeldLocked::NoBodyContact), vec![0, 1, 1]);
+        // a chest that follows a bone, not joined, and in reach of the collision groups
+        let mut chest = d.rigid_bodies[0].clone();
+        chest.name = "chest".into();
+        d.rigid_bodies.push(chest);
+        assert_eq!(welded_groups_for(&d, WeldLocked::NoBodyContact), vec![0, 1, 2, 3]);
+        // …unless its group is not in their mask
+        d.rigid_bodies[3].group = 5;
+        assert_eq!(welded_groups_for(&d, WeldLocked::NoBodyContact), vec![0, 1, 1, 3]);
+        assert_eq!(welded_groups_for(&d, WeldLocked::All), welded_groups(&d));
+    }
+
+    #[test]
+    fn locked_softness_reaches_only_fully_locked_joints_and_survives_a_joint_softness_change() {
+        // If this fails, locked_joint_softness also softens joints that may move, misses a
+        // locked joint, or is overwritten when the engine-wide joint softness changes.
+        let d = welded_arm();
+        let mut skel = Skeleton::new(&d);
+        let mut e = weld(WeldLocked::None);
+        let mut ph = Physics::new_cfg(&d, &skel, &e).unwrap();
+        let soft = |ph: &Physics, k: usize| {
+            let s = ph.joints.get(ph.joint_info[k].0).unwrap().data.softness;
+            (s.natural_frequency, s.damping_ratio)
+        };
+        let usual = (EngineCfg::default().joint_natural_frequency, EngineCfg::default().joint_damping_ratio);
+        let mut step = |ph: &mut Physics, e: &EngineCfg| ph.step(&mut skel, 1.0 / 60.0, &PhysicsCfg { engine: e.clone(), ..Default::default() }, 0.0);
+        e.locked_joint_natural_frequency = 120.0;
+        e.locked_joint_damping_ratio = 5.0;
+        step(&mut ph, &e);
+        assert_eq!(soft(&ph, 1), (120.0, 5.0), "the locked joint is softened");
+        assert_eq!(soft(&ph, 0), usual, "the turning joint is not");
+        assert_eq!(ph.build_info()["locked_softness_reaches"], serde_json::json!(1));
+        e.joint_natural_frequency = 500.0;
+        step(&mut ph, &e);
+        assert_eq!(soft(&ph, 1), (120.0, 5.0), "a new engine-wide joint softness leaves it alone");
+        assert_eq!(soft(&ph, 0).0, 500.0, "and reaches the other joint");
+        e.locked_joint_softness_scope = SoftnessScope::All;
+        step(&mut ph, &e);
+        assert_eq!((soft(&ph, 0), soft(&ph, 1)), ((120.0, 5.0), (120.0, 5.0)), "scope all: every joint");
+        e.locked_joint_natural_frequency = 0.0;
+        step(&mut ph, &e);
+        assert_eq!((soft(&ph, 0).0, soft(&ph, 1).0), (500.0, 500.0), "none: back to the engine-wide softness");
+        assert_eq!(ph.build_info()["locked_softness_reaches"], serde_json::json!(0));
+    }
+
+    #[test]
+    fn extra_iterations_reach_the_parts_on_locked_joints_only() {
+        // If this fails, locked_extra_iterations doesn't reach the parts joined by fully locked
+        // joints (or also slows down parts that follow bones).
+        let d = welded_arm();
+        let mut skel = Skeleton::new(&d);
+        let mut e = weld(WeldLocked::None);
+        e.locked_extra_iterations = 4;
+        let mut ph = Physics::new_cfg(&d, &skel, &e).unwrap();
+        ph.step(&mut skel, 1.0 / 60.0, &PhysicsCfg { engine: e.clone(), ..Default::default() }, 0.0);
+        let extra = |ph: &Physics, i: usize| ph.bodies[ph.handles[i].unwrap()].additional_solver_iterations();
+        assert_eq!((extra(&ph, 0), extra(&ph, 1), extra(&ph, 2)), (0, 4, 4));
+        e.locked_extra_iterations = 0;
+        ph.step(&mut skel, 1.0 / 60.0, &PhysicsCfg { engine: e, ..Default::default() }, 0.0);
+        assert_eq!((extra(&ph, 1), extra(&ph, 2)), (0, 0), "and go away again");
     }
 
     #[test]
