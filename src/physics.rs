@@ -370,6 +370,8 @@ pub struct Physics {
     jointed: Vec<bool>,
     /// Times parts flew off and were put back on their bones.
     pub blowups: u32,
+    /// For each model part: times the joint-hold pass moved it back onto its chain.
+    pub hold_counts: Vec<u32>,
     /// The part that drifted furthest in the last step.
     pub worst_body: usize,
     /// For each body: its bone's rest offset from the parent bone, when both bone and parent
@@ -706,6 +708,7 @@ impl Physics {
             last_score: 0.0,
             jointed: jointed.clone(),
             blowups: 0,
+            hold_counts: vec![0; m.rigid_bodies.len()],
             worst_body: 0,
             chain_rest: {
                 // bone -> is it moved by a jointed, simulated body?
@@ -1364,6 +1367,9 @@ impl Physics {
             }
             pose.translation += rv(d);
             body.set_position(pose, false);
+            if let Some(n) = self.hold_counts.get_mut(c) {
+                *n += 1;
+            }
         }
     }
 
@@ -1766,5 +1772,28 @@ mod bullet_spring_tests {
         let ((_, _, _, _, f2, _), w2) = turned(2.0);
         assert!((f2 / f - 2.0).abs() < 0.05, "Springs × doubles the push: {f} → {f2}");
         assert!(w2 < w, "a stronger push turns back faster: {w} vs {w2}");
+    }
+
+    #[test]
+    fn the_joint_hold_counts_each_part_it_pulls_back() {
+        // If this fails, the joint-hold pass moves parts without counting them (or counts parts
+        // it left alone), so physics_dance_test can't show how often it had to step in.
+        let d = crate::demo::mannequin();
+        let mut skel = Skeleton::new(&d);
+        let mut ph = Physics::new(&d, &skel).unwrap();
+        let cfg = PhysicsCfg::default();
+        ph.step(&mut skel, 1.0 / 60.0, &cfg, 0.0);
+        assert!(ph.hold_counts.iter().all(|&n| n == 0), "a calm step needs no holds: {:?}", ph.hold_counts);
+        assert_eq!(ph.hold_counts.len(), d.rigid_bodies.len(), "one count per model part");
+        let (_, c, _, _) = ph.chain[0];
+        let h = ph.handles[c].unwrap();
+        let mut p = *ph.bodies[h].position();
+        p.translation += rv(Vec3::new(2.0, 0.0, 0.0));
+        ph.bodies[h].set_position(p, true);
+        // the hold pass on its own (inside a step the engine's joints may already have closed it)
+        ph.hold_joints();
+        assert_eq!(ph.hold_counts[c], 1, "the torn-off part was pulled back once: {:?}", ph.hold_counts);
+        ph.hold_joints();
+        assert_eq!(ph.hold_counts[c], 1, "and once it's back nothing more is counted");
     }
 }

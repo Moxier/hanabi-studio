@@ -282,6 +282,18 @@ pub fn jitter_of(rel: &[Vec3], measured: &[bool], half: usize, hz: f32) -> (Vec<
     (res.iter().map(|r| r.map(|v| v.length())).collect(), rms, hz_out)
 }
 
+/// How far a part moves around its own average place (seen from its reference bone) over
+/// the measured steps: the RMS distance from the mean. 0 for a part that stays put; large for
+/// a part that swings widely, whether it moves smoothly or buzzes.
+pub fn swing_of(rel: &[Vec3], measured: &[bool]) -> f32 {
+    let pts: Vec<Vec3> = rel.iter().zip(measured).filter(|(_, m)| **m).map(|(p, _)| *p).collect();
+    if pts.is_empty() {
+        return 0.0;
+    }
+    let mean = pts.iter().copied().sum::<Vec3>() / pts.len() as f32;
+    (pts.iter().map(|p| (*p - mean).length_squared()).sum::<f32>() / pts.len() as f32).sqrt()
+}
+
 /// One touching pair over the measured range.
 #[derive(Clone, Copy, Default)]
 struct PairStat {
@@ -335,7 +347,11 @@ pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Res
     let mut step_pair: Vec<Option<(usize, usize, f32)>> = Vec::with_capacity(steps);
     let mut max_speed = vec![0.0f32; n];
     let mut pairs: std::collections::BTreeMap<(usize, usize), PairStat> = Default::default();
-    let (mut flip_max, mut flips_before, mut flips_end) = (0.0f32, None::<u32>, 0u32);
+    let mut flip_max = 0.0f32;
+    // engine counters (flips, blow-ups, snaps, joint holds per part) as they stood just before
+    // the measured range and at its end; a fresh simulation starts them all at zero
+    let mut cnt_before: (u32, u32, u32, Vec<u32>) = (0, 0, 0, vec![0; n]);
+    let mut cnt_end = cnt_before.clone();
     let (mut t_last, mut ms_sum, mut ms_max, mut ms_n) = (std::time::Instant::now(), 0.0f64, 0.0f32, 0usize);
 
     let pose = m.pose_snapshot();
@@ -390,12 +406,13 @@ pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Res
                 }
             }
             flip_max = flip_max.max(ph.max_flip_deg);
-            if flips_before.is_none() {
-                flips_before = Some(ph.flip_events);
-            }
-            flips_end = ph.flip_events;
-        } else if flips_before.is_none() {
-            flips_end = ph.flip_events;
+        }
+        let now = (ph.flip_events, ph.blowups, ph.snaps, ph.hold_counts.clone());
+        if meas {
+            cnt_end = now;
+        } else if k == 0 || f < from {
+            cnt_before = now.clone();
+            cnt_end = now;
         }
         step_pen_max.push(pmax);
         step_pen_total.push(ptot);
@@ -423,14 +440,20 @@ pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Res
         pen_sum += step_pen_total[k] as f64;
         ke_sum += step_ke[k] as f64;
     }
-    let flip_events = flips_end.saturating_sub(flips_before.unwrap_or(flips_end));
+    let flip_events = cnt_end.0.saturating_sub(cnt_before.0);
+    let blowups = cnt_end.1.saturating_sub(cnt_before.1);
+    let snaps = cnt_end.2.saturating_sub(cnt_before.2);
+    let holds: Vec<u32> = (0..n).map(|i| cnt_end.3.get(i).copied().unwrap_or(0).saturating_sub(cnt_before.3.get(i).copied().unwrap_or(0))).collect();
+    let hold_total: u32 = holds.iter().sum();
 
     // jitter per part
     let half = jitter_half_window(hz);
     let wanted = |i: usize| a.filter.as_ref().is_none_or(|f| names[i].contains(f.as_str()));
     let mut residuals: Vec<Option<Vec<Option<f32>>>> = vec![None; n];
     let mut rows: Vec<(usize, f32, f32, u32)> = Vec::new();
+    let mut swing = vec![0.0f32; n];
     for i in (0..n).filter(|&i| simulated[i]) {
+        swing[i] = swing_of(&rel[i], &measured);
         let (res, rms, jhz) = jitter_of(&rel[i], &measured, half, hz);
         let peak = res.iter().enumerate().filter_map(|(k, r)| r.map(|r| (k, r))).fold(None::<(usize, f32)>, |b, (k, r)| if b.is_none_or(|b| r > b.1) { Some((k, r)) } else { b });
         if wanted(i) {
@@ -443,8 +466,13 @@ pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Res
     let parts: Vec<serde_json::Value> = rows
         .iter()
         .take(a.limit)
-        .map(|&(i, rms, jhz, pf)| json!({"name": names[i], "index": i, "reference_bone": bone_name(refs[i]), "jitter": rms, "jitter_hz": jhz, "max_speed": max_speed[i], "peak_frame": pf}))
+        .map(|&(i, rms, jhz, pf)| json!({"name": names[i], "index": i, "reference_bone": bone_name(refs[i]), "jitter": rms, "jitter_hz": jhz, "swing": swing[i], "max_speed": max_speed[i], "peak_frame": pf, "hold_corrections": holds[i]}))
         .collect();
+
+    // parts the joint-hold pass had to pull back, most first
+    let mut held: Vec<usize> = (0..n).filter(|&i| holds[i] > 0 && wanted(i)).collect();
+    held.sort_by(|x, y| holds[*y].cmp(&holds[*x]).then(x.cmp(y)));
+    let held_rows: Vec<serde_json::Value> = held.iter().take(a.limit).map(|&i| json!({"name": names[i], "index": i, "hold_corrections": holds[i]})).collect();
 
     // pairs
     let mut pv: Vec<((usize, usize), PairStat)> = pairs.into_iter().collect();
@@ -464,10 +492,12 @@ pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Res
             "penetration_total_avg": pen_sum / cnt as f64,
             "kinetic_energy_avg": ke_sum / cnt as f64, "kinetic_energy_max": ke_max, "kinetic_energy_max_frame": ke_max_frame,
             "max_flip_degrees": flip_max, "flip_events": flip_events,
+            "blowups": blowups, "snaps": snaps, "hold_corrections": hold_total,
             "step_ms_avg": if ms_n > 0 { ms_sum / ms_n as f64 } else { 0.0 }, "step_ms_max": ms_max,
             "run_seconds": t0.elapsed().as_secs_f64(),
         },
         "parts_worst_jitter": parts,
+        "parts_held": held_rows,
         "pairs_worst": pair_rows,
     });
     if let Some(nt) = note {
@@ -516,7 +546,7 @@ pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{jitter_half_window, jitter_of, run_private};
+    use super::{jitter_half_window, jitter_of, run_private, swing_of};
     use crate::model::{Bone, ModelData, RigidBody, RigidMode, Shape};
     use glam::Vec3;
     use serde_json::{json, Value};
@@ -866,5 +896,52 @@ mod tests {
         assert_eq!(old, e);
         let app = crate::selftest_tlperf::headless_app(&egui::Context::default());
         assert_eq!(app.scene.physics_cfg.engine, e);
+    }
+
+    #[test]
+    fn swing_tells_a_still_part_from_a_swinging_one() {
+        // If this fails, `swing` no longer measures how widely a part moves around its average
+        // place, so a tail that hangs dead still can't be told from one that swings.
+        let n = 120;
+        let still = vec![Vec3::new(0.0, -2.0, 0.0); n];
+        let measured = vec![true; n];
+        assert!(swing_of(&still, &measured) < 1e-6);
+        // a full circle of radius 0.8 around (0, -2, 0): every point is 0.8 from the middle
+        let circle: Vec<Vec3> = (0..n).map(|k| {
+            let a = k as f32 / n as f32 * std::f32::consts::TAU;
+            Vec3::new(a.cos() * 0.8, -2.0, a.sin() * 0.8)
+        }).collect();
+        assert!((swing_of(&circle, &measured) - 0.8).abs() < 1e-3);
+        // steps outside the measured range don't count
+        let mut part = still.clone();
+        part[0] = Vec3::splat(50.0);
+        let mut m = measured.clone();
+        m[0] = false;
+        assert!(swing_of(&part, &m) < 1e-6);
+    }
+
+    #[test]
+    fn the_dance_test_reports_swing_and_engine_counts() {
+        // If this fails, the dance test lost its swing column or its run counts (blow-ups,
+        // snaps, flips, joint holds), which the engine screening uses to drop bad settings.
+        let mut app = app_with_mannequin();
+        let mut d = crate::demo::mannequin();
+        d.joints[0].ang_min = Vec3::ZERO;
+        d.joints[0].ang_max = Vec3::ZERO;
+        d.name = "Stiff".into();
+        let mi = app.scene.add_model(d);
+        app.scene.selected = Some(mi);
+        let r = call(&mut app, "physics_dance_test", json!({"model": mi, "from": 30, "to": 150, "per_frame": false}));
+        let stiff = hair_row(&r, "rb 1")["swing"].as_f64().unwrap();
+        let free = hair_row(&r, "rb 3")["swing"].as_f64().unwrap();
+        assert!(stiff < 1e-3, "the part locked to the head doesn't swing: {stiff}");
+        assert!(free > 0.01 && free > 20.0 * stiff, "the loose hair end does: {free}");
+        let s = &r["summary"];
+        for k in ["blowups", "snaps", "flip_events", "hold_corrections"] {
+            assert!(s[k].as_u64().is_some(), "{k} is reported: {s}");
+        }
+        let per_part: u64 = r["parts_worst_jitter"].as_array().unwrap().iter().map(|p| p["hold_corrections"].as_u64().unwrap()).sum();
+        let listed: u64 = r["parts_held"].as_array().unwrap().iter().map(|p| p["hold_corrections"].as_u64().unwrap()).sum();
+        assert!(per_part <= s["hold_corrections"].as_u64().unwrap() && listed == s["hold_corrections"].as_u64().unwrap(), "the total adds up: {r}");
     }
 }
