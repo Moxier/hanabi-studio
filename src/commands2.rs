@@ -678,9 +678,11 @@ impl App {
                             gap_bone = bn.name.clone();
                         }
                     }
+                    let stretch = crate::physlab::worst_stretch(m, &self.scene.camera);
                     json!({
                     "name": m.name(), "physics": m.physics_enabled,
                     "widest_gap": gap, "widest_gap_bone": gap_bone,
+                    "worst_stretch": stretch,
                     "drift_score": m.physics.as_ref().map(|p| p.last_score).unwrap_or(0.0),
                     "engine_build": m.physics.as_ref().map(|p| p.build_info()),
                     "torn_links": m.physics.as_ref().map(|p| p.torn).unwrap_or(0),

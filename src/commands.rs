@@ -418,6 +418,10 @@ impl App {
                 if let Some(f) = n("fps") { rs.fps = f; }
                 if let Some(q) = n("quality") { rs.quality = (q as u32).clamp(12, 32); }
                 if let Some(v) = a.get("include_audio").and_then(|v| v.as_bool()) { rs.include_audio = v; }
+                self.render_stretch_log = match s("stretch_log") {
+                    Some(l) => Some(std::io::BufWriter::new(std::fs::File::create(&l).map_err(|e| format!("stretch_log {l}: {e}"))?)),
+                    None => None,
+                };
                 self.start_render_job();
                 if self.status_err {
                     return Err(self.status.clone());

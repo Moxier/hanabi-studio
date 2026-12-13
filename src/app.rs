@@ -481,6 +481,9 @@ pub struct App {
     pub nodes: NodeUi,
     pub render_settings: RenderSettings,
     pub job: Option<RenderJob>,
+    /// Research: while a render job runs, one JSON line per rendered frame and model with its
+    /// worst physics stretch (render_video stretch_log).
+    pub render_stretch_log: Option<std::io::BufWriter<std::fs::File>>,
     pub mcp: Option<Mcp>,
     pub status: String,
     pub status_err: bool,
@@ -786,6 +789,7 @@ impl App {
             nodes: NodeUi { zoom: 1.0, pan: egui::vec2(260.0, 40.0), fit_pending: true, ..Default::default() },
             render_settings: RenderSettings::default(),
             job: None,
+            render_stretch_log: None,
             mcp,
             status: "Welcome! Drop a .pmx/.pmd model, .vmd motion or .wav song onto the window to begin.".into(),
             status_err: false,
@@ -2075,6 +2079,10 @@ impl App {
     }
 
     fn pump_render_job(&mut self, frame: &mut eframe::Frame) {
+        /// Whether the frame being rendered now is the job's last.
+        fn job_done_after(j: Option<&RenderJob>) -> bool {
+            j.is_some_and(|j| j.next + 1 >= j.total())
+        }
         let Some(gl) = frame.gl().cloned() else { return };
         let t0 = Instant::now();
         if self.job.is_none() {
@@ -2097,6 +2105,16 @@ impl App {
             let (w, h, msaa, fps) = (job.settings.width, job.settings.height, job.settings.msaa, job.settings.fps);
             self.scene.frame = tl;
             self.scene.evaluate();
+            if let Some(log) = self.render_stretch_log.as_mut() {
+                use std::io::Write;
+                for (mi, m) in self.scene.models.iter().enumerate().filter(|(_, m)| m.visible && m.physics.is_some()) {
+                    let line = serde_json::json!({"frame": tl, "model": mi, "name": m.name(), "worst_stretch": crate::physlab::worst_stretch(m, &self.scene.camera)});
+                    let _ = writeln!(log, "{line}");
+                }
+                if job_done_after(self.job.as_ref()) {
+                    let _ = log.flush();
+                }
+            }
             let ft = Instant::now();
             let px = self.render_offline(&gl, w, h, 1.0 / fps, msaa);
             let job = self.job.as_mut().unwrap();

@@ -282,6 +282,33 @@ pub fn jitter_of(rel: &[Vec3], measured: &[bool], half: usize, hz: f32) -> (Vec<
     (res.iter().map(|r| r.map(|v| v.length())).collect(), rms, hz_out)
 }
 
+/// The most-stretched physics bone of a model right now, measured as the selftest does (its
+/// length to the parent bone over the rest length; rest lengths under 0.05 left out): bone,
+/// ratio, rest, extra length, place in the world and on a 16:9 picture of `cam`.
+pub fn worst_stretch(m: &ModelInstance, cam: &crate::scene::CameraState) -> Option<serde_json::Value> {
+    let d = &m.data;
+    let mut st: Option<(f32, usize, f32, f32)> = None;
+    for (bi, bn) in d.bones.iter().enumerate() {
+        if !m.physics_bones.get(bi).copied().unwrap_or(false) || bn.parent < 0 {
+            continue;
+        }
+        let rest = (bn.position - d.bones[bn.parent as usize].position).length();
+        if rest < 0.05 {
+            continue;
+        }
+        let now = (m.skel.global_pos(bi) - m.skel.global_pos(bn.parent as usize)).length();
+        if st.is_none_or(|s| now / rest > s.0) {
+            st = Some((now / rest, bi, rest, now - rest));
+        }
+    }
+    st.map(|(r, bi, rest, extra)| {
+        let w = m.world.transform_point3(m.skel.global_pos(bi));
+        let c = cam.proj(16.0 / 9.0) * cam.view() * w.extend(1.0);
+        let sc = (c.w > 0.0).then(|| [0.5 + 0.5 * c.x / c.w, 0.5 - 0.5 * c.y / c.w]);
+        serde_json::json!({"bone": d.bones[bi].name, "ratio": r, "rest": rest, "extra": extra, "world": [w.x, w.y, w.z], "screen_16x9": sc})
+    })
+}
+
 /// How far a part moves around its own average place (seen from its reference bone) over
 /// the measured steps: the RMS distance from the mean. 0 for a part that stays put; large for
 /// a part that swings widely, whether it moves smoothly or buzzes.
@@ -551,7 +578,7 @@ pub fn dance_test(m: &mut ModelInstance, cfg: &PhysicsCfg, a: &DanceArgs) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{jitter_half_window, jitter_of, run_private, swing_of};
+    use super::{jitter_half_window, jitter_of, run_private, swing_of, worst_stretch};
     use crate::model::{Bone, ModelData, RigidBody, RigidMode, Shape};
     use glam::Vec3;
     use serde_json::{json, Value};
@@ -1001,5 +1028,29 @@ mod tests {
             assert_ne!(before, app.scene.physics_cfg.engine, "undo must make progress");
         }
         assert_eq!(build(&mut app)["weld_locked_joints"], json!("all"), "undo rebuilds with welding");
+    }
+
+    #[test]
+    fn worst_stretch_names_the_bone_pulled_furthest_from_its_parent() {
+        // If this fails, the stretch that render_video's stretch_log and get_physics report is
+        // measured differently from the selftest (wrong bone, ratio or extra length), so a
+        // picture can't be matched to a selftest line.
+        let mut app = app_with_mannequin();
+        let mi = app.scene.selected.unwrap();
+        app.scene.evaluate();
+        let m = &mut app.scene.models[mi];
+        let b = (0..m.data.bones.len()).rev().find(|&b| m.physics_bones[b] && m.data.bones[b].parent >= 0).unwrap();
+        let p = m.data.bones[b].parent as usize;
+        let rest = (m.data.bones[b].position - m.data.bones[p].position).length();
+        assert!(rest >= 0.05);
+        let dir = (m.skel.global_pos(b) - m.skel.global_pos(p)).normalize();
+        let pulled = m.skel.global_pos(p) + dir * rest * 5.0;
+        m.skel.states[b].global.w_axis = pulled.extend(1.0);
+        let w = worst_stretch(m, &app.scene.camera).unwrap();
+        assert_eq!(w["bone"], json!(m.data.bones[b].name));
+        assert!((w["ratio"].as_f64().unwrap() - 5.0).abs() < 1e-3, "{w}");
+        assert!((w["extra"].as_f64().unwrap() - 4.0 * rest as f64).abs() < 1e-3, "{w}");
+        let sc = w["screen_16x9"].as_array().unwrap();
+        assert!(sc.iter().all(|v| (0.0..=1.0).contains(&v.as_f64().unwrap())), "the default camera sees it: {w}");
     }
 }
