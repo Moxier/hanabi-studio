@@ -31,6 +31,50 @@ fn short(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).display().to_string()
 }
 
+/// The dance each model plays in "Dances with physics", by path under the test folder.
+/// Written out so that adding a model or a dance never reshuffles the pairs: they used to be
+/// paired by list position, and one new dance once moved RacingMiku (the model the welded
+/// joints were made for) onto a dance that keeps it hidden for the whole test, so nothing was
+/// measured. Add new models here; a model that isn't listed plays the first dance and its line
+/// says so.
+const DANCE_PAIRS: &[(&str, &str)] = &[
+    ("models/GAL-Miku/Tda_é¼éßéΘé▌é¡.pmx", "motions/EYES/Motion-EYE.vmd"),
+    ("models/HatsuneMikuSP_PMX/PMX_Ver1.00/HatsuneMiku_SP.pmx", "motions/Mikusaki Collections/Afraid/Motion.vmd"),
+    ("models/IA by MMDMMiki/IA (NCHLS).pmx", "motions/Mikusaki Collections/Airplanes/Motion.vmd"),
+    ("models/IA by MMDMMiki/IA.pmx", "motions/Mikusaki Collections/All Time Low/Afterlife/Motion.vmd"),
+    ("models/MASTERLUO_BlueDancer/洛少爷模型.pmx", "motions/Mikusaki Collections/All Time Low/M.vmd"),
+    ("models/MeiLin/Mei_Lin.pmx", "motions/Mikusaki Collections/All Time Low/Tda式 ぎゃるみく.vmd"),
+    ("models/Miku Hatsune by ìÑΓá¡á/Miku Hatsune.pmx", "motions/Mikusaki Collections/Control/Kid.vmd"),
+    ("models/Model Request by JunMaeda/FULL.pmx", "motions/Mikusaki Collections/Control/M.vmd"),
+    ("models/Mumei-MMD/Ä╡ÄìâÇâüâC_âtâ@âôâüâCâhMMD.pmx", "motions/Mikusaki Collections/Doubt - Motion Created By Mikusaki/Motion 1.vmd"),
+    ("models/Nocturne/Staind_Nocturne.pmx", "motions/Mikusaki Collections/Doubt - Motion Created By Mikusaki/Motion 2.vmd"),
+    ("models/RacingMiku/racingmiku2021private1.2.pmx", "motions/Mikusaki Collections/Forget/Motion.vmd"),
+    ("models/Sextans (Default)/GirlsFrontline SextansDefault 1.1.pmx", "motions/Mikusaki Collections/Forget/Motion.vmd"),
+    ("models/TDA Whitedress/Amiya/Amiya_White.pmx", "motions/Mikusaki Collections/Here/Motion.vmd"),
+    ("models/TakaneLui/TakaneLui.pmx", "motions/Mikusaki Collections/Honest - Motion Made By Mikusaki/Motion.vmd"),
+    ("models/TakaneLui/TakaneLui_cloakoff.pmx", "motions/Mikusaki Collections/Human - Mikusaki/M.vmd"),
+    ("models/Tda初音ミクKimono/Tda初音ミクkimono longHair.pmx", "motions/Mikusaki Collections/Hurts Like Hell/Motion.vmd"),
+    ("models/Tda初音ミクKimono/Tda初音ミクkimono.pmx", "motions/Mikusaki Collections/I Do Love You (My Favorite Motion)/1.vmd"),
+    ("models/UsadaPekora/PMX/UsadaPekora.pmx", "motions/Mikusaki Collections/I Do Love You (My Favorite Motion)/Motion.vmd"),
+    ("models/YYB-PlaidMiku/Miku.pmx", "motions/Mikusaki Collections/Love Me/Motion 1.vmd"),
+    ("models/ちひ式一伊那尓栖ver2.0/inav2.0.pmx", "motions/Mikusaki Collections/Love Me/Motion 2.vmd"),
+    ("models/洛少爷MASTERLUO_mini/洛少爷MASTERLUO_mini.pmx", "motions/Mikusaki Collections/Me, Myself, And I/Motion.vmd"),
+    ("stages/museum_hall/èGëµé╠ùmè┘.pmx", "motions/Mikusaki Collections/Missing Remake/Motion.vmd"),
+    ("stages/museum_hall/èGëµé╠ùmè┘sm.pmx", "motions/Mikusaki Collections/Revolution/Motion.vmd"),
+];
+
+/// Which of `dances` (paths under the test folder, with `/`) the model at `model` plays, by
+/// `DANCE_PAIRS`; None when the model or its dance isn't there.
+fn listed_dance(model: &str, dances: &[String]) -> Option<usize> {
+    let (_, dp) = DANCE_PAIRS.iter().find(|(m, _)| *m == model)?;
+    dances.iter().position(|d| d == dp)
+}
+
+/// A path under the test folder written with `/`, as in `DANCE_PAIRS`.
+fn rel_slash(root: &Path, p: &Path) -> String {
+    short(root, p).replace('\\', "/")
+}
+
 struct ModelResult {
     path: PathBuf,
     data: Option<std::sync::Arc<crate::model::ModelData>>,
@@ -259,7 +303,21 @@ pub fn run(root: &Path, deep: bool) -> i32 {
         let pairs = if deep { dancers.len().max(dances.len()) } else { dancers.len() };
         // HST_PAIRS (research): "model text|dance text;…" plays only those pairs (each text is
         // part of the file path), instead of dancer k with dance k.
-        let mut chosen: Vec<(usize, usize)> = (0..pairs).map(|k| (k % dancers.len(), k % dances.len())).collect();
+        let mut chosen: Vec<(usize, usize)> = if deep {
+            (0..pairs).map(|k| (k % dancers.len(), k % dances.len())).collect()
+        } else {
+            let dance_paths: Vec<String> = dances.iter().map(|(p, _)| rel_slash(root, p)).collect();
+            (0..dancers.len())
+                .map(|k| {
+                    let mp = rel_slash(root, &dancers[k].path);
+                    let listed = listed_dance(&mp, &dance_paths);
+                    if listed.is_none() {
+                        println!("note  {mp} has no dance in the selftest pair list (DANCE_PAIRS): it plays the first dance");
+                    }
+                    (k, listed.unwrap_or(0))
+                })
+                .collect()
+        };
         if let Ok(list) = std::env::var("HST_PAIRS") {
             chosen.clear();
             for item in list.split(';').map(str::trim).filter(|x| !x.is_empty()) {
@@ -305,6 +363,8 @@ pub fn run(root: &Path, deep: bool) -> i32 {
             let mut worst_frame = 0;
             let mut worst_gap = 0.0f32;
             let mut worst_bone = String::new();
+            // the bone of the worst stretch, its rest length and how much longer it was
+            let (mut stretch_bone, mut stretch_rest, mut stretch_extra) = (String::new(), 0.0f32, 0.0f32);
             let mut nan_frame = None;
             let mut f = 0.0;
             scene.force_reset_physics();
@@ -345,6 +405,7 @@ pub fn run(root: &Path, deep: bool) -> i32 {
                     if s > worst_stretch {
                         worst_stretch = s;
                         worst_frame = f as u32;
+                        (stretch_bone, stretch_rest, stretch_extra) = (b.name.clone(), rest, now - rest);
                     }
                     if now - rest > worst_gap {
                         worst_gap = now - rest;
@@ -397,7 +458,7 @@ pub fn run(root: &Path, deep: bool) -> i32 {
                 "ok  "
             };
             println!(
-                "{verdict}  {} + {}: {matched}/{} bones, {morph_matched}/{} morphs matched ({renamed} long names restored), {} frames at {fps:.0} fps (motion + IK + physics), worst physics stretch ×{worst_stretch:.2} at frame {worst_frame}, widest gap {worst_gap:.2} units ({worst_bone}), jitter avg {jitter:.4} max {jit_max:.2}, settles in {settle_at:.1} s (still moving {residual:.3}/s after 2 s), guard resets {}{}",
+                "{verdict}  {} + {}: {matched}/{} bones, {morph_matched}/{} morphs matched ({renamed} long names restored), {} frames at {fps:.0} fps (motion + IK + physics), worst physics stretch ×{worst_stretch:.2} at frame {worst_frame}, widest gap {worst_gap:.2} units ({worst_bone}), jitter avg {jitter:.4} max {jit_max:.2}, settles in {settle_at:.1} s (still moving {residual:.3}/s after 2 s), guard resets {}{}{}",
                 short(root, &model.path),
                 short(root, mp),
                 motion.bones.len(),
@@ -409,7 +470,8 @@ pub fn run(root: &Path, deep: bool) -> i32 {
                     scene.models[i].physics.as_ref().map(|p| p.flip_events).unwrap_or(0),
                     scene.models[i].physics.as_ref().filter(|p| p.flip_events > 0).map(|p| format!(" ({})", p.last_flip.iter().take(4).filter_map(|&b| d.bones.get(b).map(|x| x.name.clone())).collect::<Vec<_>>().join(", "))).unwrap_or_default()
                 ),
-                nan_frame.map(|f| format!(", broken numbers from frame {f}")).unwrap_or_default()
+                nan_frame.map(|f| format!(", broken numbers from frame {f}")).unwrap_or_default(),
+                if stretch_bone.is_empty() { String::new() } else { format!(", worst stretch bone {stretch_bone} (rest {stretch_rest:.2}, extra {stretch_extra:.2})") }
             );
         }
     }
@@ -557,4 +619,27 @@ fn local_physics_positions(m: &ModelInstance, d: &crate::model::ModelData) -> Ve
         .filter(|(bi, b)| m.physics_bones[*bi] && b.parent >= 0)
         .map(|(bi, b)| m.skel.states[b.parent as usize].global.inverse().transform_point3(m.skel.global_pos(bi)))
         .collect()
+}
+
+#[cfg(test)]
+mod pair_tests {
+    use super::*;
+
+    #[test]
+    fn models_keep_their_dance_when_dances_are_added_or_reordered() {
+        // If this fails, the selftest pairs models with dances by position again: one new dance
+        // file reshuffles every pair (RacingMiku once landed on a dance that hides it, so it
+        // measured nothing), and runs from before and after can't be compared.
+        let mut dances: Vec<String> = DANCE_PAIRS.iter().map(|(_, d)| d.to_string()).collect();
+        dances.dedup();
+        let racing = "models/RacingMiku/racingmiku2021private1.2.pmx";
+        let forget = "motions/Mikusaki Collections/Forget/Motion.vmd";
+        assert_eq!(dances[listed_dance(racing, &dances).unwrap()], forget);
+        dances.insert(0, "motions/A brand new dance/Motion.vmd".into());
+        dances.reverse();
+        assert_eq!(dances[listed_dance(racing, &dances).unwrap()], forget, "still Forget after adding and reordering");
+        assert_eq!(listed_dance("models/Someone new/new.pmx", &dances), None, "an unlisted model isn't silently given a listed pair");
+        let nocturne = "models/Nocturne/Staind_Nocturne.pmx";
+        assert!(dances[listed_dance(nocturne, &dances).unwrap()].ends_with("Motion 2.vmd"));
+    }
 }
