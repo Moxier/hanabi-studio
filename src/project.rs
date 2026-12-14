@@ -256,9 +256,15 @@ impl Picture {
     }
 }
 
+/// The project version written on save. 3 (2026-12): also marks that the physics engine
+/// settings were saved after "Flexible" locked joints became the default, so an older file
+/// holding exactly the old ("Rigid") values held them only because they were the default.
+pub const PROJECT_VERSION: u32 = 3;
+
 #[derive(Serialize, Deserialize)]
 pub struct Project {
     pub format: String,
+    /// See `PROJECT_VERSION`.
     pub version: u32,
     pub models: Vec<ProjModel>,
     #[serde(with = "crate::motionbin")]
@@ -324,6 +330,10 @@ pub struct Project {
     pub backdrop_picture_rel: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop_video_rel: Option<String>,
+    /// Set by `load` when an older file's old-default locked joints were switched to Flexible
+    /// (never saved).
+    #[serde(skip)]
+    pub locked_joints_switched: bool,
 }
 
 /// The render save location as stored in a project: relative (with "/") when it's inside
@@ -492,7 +502,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
     };
     let mut p = Project {
         format: "hanabi-project".into(),
-        version: 2,
+        version: PROJECT_VERSION,
         models: Vec::new(),
         camera_motion: scene.camera_motion.clone(),
         effects: effects.clone(),
@@ -528,6 +538,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         backdrop_video_rel: scene.stage.backdrop.video.as_deref().and_then(|f| relative_path(project_dir?, f)),
         // the draw order by place in the saved list (missing models keep theirs)
         draw_order: scene.draw_order.iter().filter_map(|&id| index_of(AttachTarget::Model(id)).or_else(|| index_of(AttachTarget::Missing(id)))).collect(),
+        locked_joints_switched: false,
     };
     if scene.missing_models.is_empty() {
         // nothing missing: written exactly as before
@@ -614,12 +625,24 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
 }
 
 pub fn load(text: &str) -> Result<Project, String> {
-    let p: Project = serde_json::from_str(text).map_err(|e| format!("not a valid project: {e}"))?;
+    let mut p: Project = serde_json::from_str(text).map_err(|e| format!("not a valid project: {e}"))?;
     if p.format != "hanabi-project" {
         return Err("not a Hanabi Studio project".into());
     }
+    // Locked joints: a file without the settings already gets the default (Flexible). A file
+    // from before version 3 that holds exactly the old default values ("Rigid") never chose
+    // them (they had no control then): switch it to Flexible once. Other values were set on
+    // purpose (over MCP) and stay.
+    use crate::physics::LockedJoints;
+    if p.version < PROJECT_VERSION && LockedJoints::of(&p.physics.engine) == Some(LockedJoints::Rigid) {
+        LockedJoints::Flexible.apply(&mut p.physics.engine);
+        p.locked_joints_switched = true;
+    }
     Ok(p)
 }
+
+/// The one-line note shown when `load` switched an older project's locked joints.
+pub const LOCKED_JOINTS_SWITCHED_NOTE: &str = "Physics: this older project now uses Flexible (MMD-like) locked joints, the new default · Physics → Global → Locked joints → Rigid (classic) brings the old behaviour back";
 
 /// Put a model's saved settings on a loaded model (keys, layers, modifiers, name, visibility,
 /// physics, outline, prop placement, physics tweaks). Used when a project opens and when a
@@ -1102,6 +1125,114 @@ mod tests {
     }
 
     /// A look and render settings that differ from the defaults.
+    /// A saved project of a scene with the demo mannequin, as JSON, with the engine settings
+    /// changed by `edit` and the version set (an older file when below PROJECT_VERSION).
+    fn locked_file(version: u32, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+        let mut scene = Scene::new();
+        scene.add_model(crate::demo::mannequin());
+        let look = busy_look();
+        let mut v: serde_json::Value = serde_json::from_str(&save(&scene, &look.0, &look.1, &look.2, None).unwrap()).unwrap();
+        v["version"] = serde_json::json!(version);
+        edit(&mut v["physics"]["engine"]);
+        v.to_string()
+    }
+
+    fn rigid_json(e: &mut serde_json::Value) {
+        let mut r = crate::physics::EngineCfg::default();
+        crate::physics::LockedJoints::Rigid.apply(&mut r);
+        *e = serde_json::to_value(&r).unwrap();
+    }
+
+    #[test]
+    fn a_new_project_gets_flexible_locked_joints_and_saves_the_version_marker() {
+        // If this fails, a new scene doesn't start with the default "Flexible" locked joints, or
+        // saving doesn't write the version that tells a chosen Rigid from an old default.
+        use crate::physics::LockedJoints;
+        let scene = Scene::new();
+        assert_eq!(LockedJoints::of(&scene.physics_cfg.engine), Some(LockedJoints::Flexible));
+        let text = locked_file(PROJECT_VERSION, |_| {});
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["physics"]["engine"]["weld_locked_joints"], serde_json::json!("none"));
+        let p = load(&text).unwrap();
+        assert_eq!((p.version, p.locked_joints_switched), (PROJECT_VERSION, false));
+        let (mut scene, _, _) = open_scene(&locked_file(2, |_| {}), std::path::Path::new("/tmp/x.hproj")).unwrap();
+        scene.models.clear();
+        let look = busy_look();
+        let saved: serde_json::Value = serde_json::from_str(&save(&scene, &look.0, &look.1, &look.2, None).unwrap()).unwrap();
+        assert_eq!(saved["version"], serde_json::json!(PROJECT_VERSION), "every save writes the marker");
+    }
+
+    #[test]
+    fn an_old_project_without_the_locked_joint_fields_opens_with_flexible() {
+        // If this fails, a project saved before the locked-joint settings existed (or without
+        // any engine settings) doesn't get the default, or shows a switch it didn't need.
+        use crate::physics::LockedJoints;
+        for fields in [&["weld_locked_joints", "locked_joint_natural_frequency", "locked_joint_damping_ratio", "locked_joint_softness_scope", "locked_extra_iterations", "hold_joint_distance"][..], &[]] {
+            let text = locked_file(2, |e| {
+                if fields.is_empty() {
+                    *e = serde_json::Value::Null;
+                } else {
+                    for f in fields {
+                        e.as_object_mut().unwrap().remove(*f);
+                    }
+                }
+            });
+            let text = if fields.is_empty() { text.replace("\"engine\":null,", "").replace(",\"engine\":null", "") } else { text };
+            let p = load(&text).unwrap();
+            assert_eq!(LockedJoints::of(&p.physics.engine), Some(LockedJoints::Flexible), "fields removed: {fields:?}");
+            assert!(!p.locked_joints_switched);
+        }
+    }
+
+    #[test]
+    fn an_old_default_project_without_the_marker_switches_to_flexible_once() {
+        // If this fails, a project saved with the old default values (Rigid, before there was a
+        // control for it) keeps behaving the old way, switches without telling, or switches
+        // again after it was saved with the marker (when Rigid is a real choice).
+        use crate::physics::LockedJoints;
+        let file = std::env::temp_dir().join(format!("hanabi-locked-{}.hproj", std::process::id()));
+        let old = locked_file(2, rigid_json);
+        let p = load(&old).unwrap();
+        assert!(p.locked_joints_switched, "the switch is reported (one status line)");
+        assert_eq!(LockedJoints::of(&p.physics.engine), Some(LockedJoints::Flexible));
+        let (scene, p, _) = open_scene(&old, &file).unwrap();
+        assert!(p.locked_joints_switched);
+        assert_eq!(LockedJoints::of(&scene.physics_cfg.engine), Some(LockedJoints::Flexible));
+        let look = busy_look();
+        let saved = save(&scene, &look.0, &look.1, &look.2, Some(&file)).unwrap();
+        let again = load(&saved).unwrap();
+        assert_eq!((again.version, again.locked_joints_switched), (PROJECT_VERSION, false), "saved with the marker");
+        assert_eq!(LockedJoints::of(&again.physics.engine), Some(LockedJoints::Flexible));
+        // Rigid saved with the marker is a choice: it stays
+        let chosen = load(&locked_file(PROJECT_VERSION, rigid_json)).unwrap();
+        assert_eq!(LockedJoints::of(&chosen.physics.engine), Some(LockedJoints::Rigid));
+        assert!(!chosen.locked_joints_switched);
+    }
+
+    #[test]
+    fn an_old_project_with_other_locked_joint_values_keeps_them() {
+        // If this fails, values someone set over MCP (neither the old nor the new default) are
+        // overwritten when an older project opens.
+        for edit in [
+            (|e: &mut serde_json::Value| {
+                rigid_json(e);
+                e["locked_extra_iterations"] = serde_json::json!(2);
+            }) as fn(&mut serde_json::Value),
+            |e| {
+                rigid_json(e);
+                e["weld_locked_joints"] = serde_json::json!("no_body_contact");
+            },
+            |e| e["locked_joint_natural_frequency"] = serde_json::json!(90.0),
+        ] {
+            let text = locked_file(2, edit);
+            let stored: crate::physics::EngineCfg = serde_json::from_value(serde_json::from_str::<serde_json::Value>(&text).unwrap()["physics"]["engine"].clone()).unwrap();
+            let p = load(&text).unwrap();
+            assert_eq!(p.physics.engine, stored, "kept as stored");
+            assert!(!p.locked_joints_switched);
+            assert_eq!(crate::physics::LockedJoints::of(&p.physics.engine), None, "shows as Custom");
+        }
+    }
+
     fn busy_look() -> (EffectGraph, ColorGrade, crate::export::RenderSettings) {
         let mut fx = (crate::effects::presets()[0].build)();
         if let Some(n) = fx.nodes.first_mut() {

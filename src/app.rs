@@ -1750,6 +1750,7 @@ impl App {
     pub fn load_project(&mut self, path: &std::path::Path) -> Result<String, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let (scene, p, problems) = crate::project::open_scene(&text, path)?;
+        let p_switched = p.locked_joints_switched;
         let mut render_note = None;
         let render = match &p.render {
             Some(r) => {
@@ -1780,7 +1781,10 @@ impl App {
             (Ok(x), Ok(y)) => x > y,
             _ => false,
         };
-        let note = render_note.map(|n| format!(" {n}")).unwrap_or_default();
+        let mut note = render_note.map(|n| format!(" {n}")).unwrap_or_default();
+        if p_switched {
+            note = format!(" · {}{note}", crate::project::LOCKED_JOINTS_SWITCHED_NOTE);
+        }
         if problems.is_empty() && auto != path && newer(&auto, path) {
             Ok(format!("Opened project {}. There's a newer autosave: File → Open last autosave.{note}", path.display()))
         } else if problems.is_empty() {
