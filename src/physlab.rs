@@ -993,6 +993,10 @@ mod tests {
             app.scene.evaluate();
             app.scene.models[mi].physics.as_ref().unwrap().build_info()
         };
+        // start from "Rigid (classic)": every locked link welded
+        let mut rigid = app.scene.physics_cfg.engine.clone();
+        crate::physics::LockedJoints::Rigid.apply(&mut rigid);
+        app.scene.physics_cfg.engine = rigid.clone();
         let all = build(&mut app);
         assert!(all["welded_joints"].as_u64().unwrap() > 0, "the locked hair links are welded: {all}");
         for w in ["none", "no_body_contact", "all", "none"] {
@@ -1021,8 +1025,8 @@ mod tests {
         for _ in 0..4 {
             call(&mut app, "physics_undo", json!({}));
         }
-        // back to the weld test's first setting and further: the defaults
-        while app.scene.physics_cfg.engine != crate::physics::EngineCfg::default() {
+        // back to the weld test's first setting (Rigid)
+        while app.scene.physics_cfg.engine != rigid {
             let before = app.scene.physics_cfg.engine.clone();
             call(&mut app, "physics_undo", json!({}));
             assert_ne!(before, app.scene.physics_cfg.engine, "undo must make progress");

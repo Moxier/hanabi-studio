@@ -37,6 +37,10 @@ fn short(root: &Path, p: &Path) -> String {
 /// joints were made for) onto a dance that keeps it hidden for the whole test, so nothing was
 /// measured. Add new models here; a model that isn't listed plays the first dance and its line
 /// says so.
+///
+/// The physics is the app's default ("Flexible" locked joints). To run the old "Rigid
+/// (classic)" behaviour for comparison, set HST_ENGINE to:
+/// {"weld_locked_joints":"all","locked_joint_natural_frequency":0,"locked_joint_damping_ratio":1,"locked_joint_softness_scope":"locked","locked_extra_iterations":0,"hold_joint_distance":0.3}
 const DANCE_PAIRS: &[(&str, &str)] = &[
     ("models/GAL-Miku/Tda_é¼éßéΘé▌é¡.pmx", "motions/EYES/Motion-EYE.vmd"),
     ("models/HatsuneMikuSP_PMX/PMX_Ver1.00/HatsuneMiku_SP.pmx", "motions/Mikusaki Collections/Afraid/Motion.vmd"),
