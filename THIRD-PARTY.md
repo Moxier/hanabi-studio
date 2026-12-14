@@ -180,7 +180,7 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | pico-args | v0.5.0 | MIT |
 | pin-project | v1.1.13 | Apache-2.0 OR MIT |
 | pin-project-internal | v1.1.13 | Apache-2.0 OR MIT |
-| pin-project-lite | v0.2.17 | Apache-2.0 OR MIT |
+| pin-project-lite | v0.2.19 | Apache-2.0 OR MIT |
 | pkg-config | v0.3.34 | MIT OR Apache-2.0 |
 | plain | v0.2.3 | MIT/Apache-2.0 |
 | png | v0.17.16 | MIT OR Apache-2.0 |
@@ -225,10 +225,10 @@ Not included: **ffmpeg**, used for video export, is a separate program the perso
 | self_cell | v1.3.0 | Apache-2.0 OR GPL-2.0-only |
 | semver | v1.0.28 | MIT OR Apache-2.0 |
 | send_wrapper | v0.6.0 | MIT/Apache-2.0 |
-| serde | v1.0.229 | MIT OR Apache-2.0 |
-| serde_core | v1.0.229 | MIT OR Apache-2.0 |
-| serde_derive | v1.0.229 | MIT OR Apache-2.0 |
-| serde_json | v1.0.154 | MIT OR Apache-2.0 |
+| serde | v1.0.230 | MIT OR Apache-2.0 |
+| serde_core | v1.0.230 | MIT OR Apache-2.0 |
+| serde_derive | v1.0.230 | MIT OR Apache-2.0 |
+| serde_json | v1.0.157 | MIT OR Apache-2.0 |
 | shlex | v2.0.1 | MIT OR Apache-2.0 |
 | simba | v0.10.2 | Apache-2.0 |
 | simd-adler32 | v0.3.10 | MIT |
