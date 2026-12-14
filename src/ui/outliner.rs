@@ -960,7 +960,8 @@ mod tests {
         let left = &anim[anim.find("fn outliner(").unwrap()..];
         let left = &left[..left.find("\n    pub fn ").or_else(|| left.find("\n    fn ")).unwrap()];
         assert!(!left.contains("audio_props"), "the left panel still draws the song settings");
-        let insp = include_str!("inspector.rs");
+        // a Windows checkout has CRLF line endings
+        let insp = include_str!("inspector.rs").replace("\r\n", "\n");
         assert!(insp.contains("(InspCtx::Song, _, _) => self.audio_props(ui)"));
         assert!(insp.contains("if self.sel_audio && self.scene.audio.is_some() {\n            return InspCtx::Song;"));
     }
