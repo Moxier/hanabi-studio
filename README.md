@@ -122,8 +122,12 @@ Open **Physics…** in the toolbar: the tool docks in the right panel so the vie
 
 **What's new in physics (December 2026):** the engine is now Rapier 0.36, tuned with a warm start
 of 0.5 and 2 stabilization passes, so capes and skirts settle much more calmly. Joints that may
-slide less than 0.05 units count as locked, and parts welded on every axis (such as a rigid hair
-strand) move as one body with several shapes, so they no longer stretch or tear on fast moves.
+slide less than 0.05 units count as locked. **Locked joints** (Physics → Global → Simulation)
+choose how parts locked on every axis (skirt and hair chains built as rigid links) move:
+**Flexible (MMD-like)**, the default, keeps them as soft joints so skirts bend instead of buzzing
+and tails swing and settle; **Rigid (classic)** joins them into one solid piece (the older
+behaviour, faster). Very fast moves can stretch a Flexible chain a little, as they can in MMD.
+Projects saved with the old rigid values switch to Flexible once when opened.
 
 ## 📁 Files it opens and saves
 

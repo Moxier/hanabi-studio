@@ -11,6 +11,9 @@ use crate::ui::theme;
 use egui::{vec2, Color32, RichText};
 use glam::Vec3;
 
+/// The Physics window's "Locked joints" tooltip.
+pub const LOCKED_JOINTS_TIP: &str = "Flexible lets skirt and hair chains bend like in MMD. Rigid joins fully locked parts into one solid piece (older behaviour, faster).";
+
 fn vec3_edit(ui: &mut egui::Ui, v: &mut Vec3, speed: f64, deg: bool) -> bool {
     let mut changed = false;
     for k in 0..3 {
@@ -317,11 +320,14 @@ impl App {
         let lc = theme::LABEL_COL;
         // ── Simulation
         let c = self.scene.physics_cfg.clone();
-        let sim_default = c.gravity == dflt.gravity && c.gravity_dir == dflt.gravity_dir && c.fixed_step == dflt.fixed_step && c.damping_mul == dflt.damping_mul && c.spring_mul == dflt.spring_mul && self.scene.stage.physics_substeps == sdef.physics_substeps;
+        use crate::physics::LockedJoints;
+        let locked_default = LockedJoints::of(&c.engine) == Some(LockedJoints::Flexible);
+        let sim_default = c.gravity == dflt.gravity && c.gravity_dir == dflt.gravity_dir && c.fixed_step == dflt.fixed_step && c.damping_mul == dflt.damping_mul && c.spring_mul == dflt.spring_mul && self.scene.stage.physics_substeps == sdef.physics_substeps && locked_default;
         let (open, reset) = self.fold_reset(ui, "phys.sim", "Simulation", "Simulation settings back to their defaults", !sim_default);
         if reset {
             let c = &mut self.scene.physics_cfg;
             (c.gravity, c.gravity_dir, c.fixed_step, c.damping_mul, c.spring_mul) = (dflt.gravity, dflt.gravity_dir, dflt.fixed_step, dflt.damping_mul, dflt.spring_mul);
+            LockedJoints::Flexible.apply(&mut c.engine);
             self.scene.stage.physics_substeps = sdef.physics_substeps;
         }
         if open {
@@ -348,6 +354,23 @@ impl App {
                             ui.selectable_value(&mut c.fixed_step, v, label(v));
                         }
                     });
+                });
+                theme::labelled_row(ui, "Locked joints", LOCKED_JOINTS_TIP, |ui| {
+                    let now = LockedJoints::of(&c.engine);
+                    let label = |v: Option<LockedJoints>| match v {
+                        Some(LockedJoints::Flexible) => "Flexible (MMD-like)",
+                        Some(LockedJoints::Rigid) => "Rigid (classic)",
+                        None => "Custom",
+                    };
+                    egui::ComboBox::from_id_salt("phys_locked").selected_text(label(now)).width(140.0).show_ui(ui, |ui| {
+                        for v in [LockedJoints::Flexible, LockedJoints::Rigid] {
+                            if ui.selectable_label(now == Some(v), label(Some(v))).clicked() {
+                                v.apply(&mut c.engine);
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(if now.is_none() { "Custom: values set by the AI assistant · picking a choice replaces them" } else { LOCKED_JOINTS_TIP });
                 });
                 // sub-steps only split a frame's time when following the frame rate; a fixed
                 // step already sets the step size, so the setting is shown only then
@@ -1052,6 +1075,77 @@ fn phys_tree(
 
 #[cfg(test)]
 mod tests {
+    use crate::physics::LockedJoints;
+
+    /// Draw the docked Physics tab (Global page) once with these input events; returns where
+    /// each piece of text was drawn.
+    fn physics_frame(app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        *t += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(520.0, 2400.0))), events, time: Some(*t), ..Default::default() };
+        let out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.physics_tab(ui));
+        });
+        fn walk(s: &egui::Shape, texts: &mut Vec<(String, egui::Pos2)>) {
+            match s {
+                egui::Shape::Text(t) => texts.push((t.galley.text().to_string(), t.visual_bounding_rect().center())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, texts)),
+                _ => {}
+            }
+        }
+        let mut texts = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+        texts
+    }
+
+    fn click(app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, at: egui::Pos2) -> Vec<(String, egui::Pos2)> {
+        let b = egui::PointerButton::Primary;
+        physics_frame(app, ctx, t, vec![egui::Event::PointerMoved(at)]);
+        physics_frame(app, ctx, t, vec![egui::Event::PointerButton { pos: at, button: b, pressed: true, modifiers: Default::default() }]);
+        physics_frame(app, ctx, t, vec![egui::Event::PointerButton { pos: at, button: b, pressed: false, modifiers: Default::default() }]);
+        physics_frame(app, ctx, t, vec![])
+    }
+
+    fn find(texts: &[(String, egui::Pos2)], label: &str) -> Option<egui::Pos2> {
+        texts.iter().find(|(s, _)| s == label).map(|(_, p)| *p)
+    }
+
+    #[test]
+    fn the_locked_joints_choice_switches_and_physics_undo_restores_it() {
+        // If this fails, the Physics window's "Locked joints" control doesn't show the scene's
+        // choice, picking Rigid doesn't change the engine settings, the change isn't one undo
+        // step (Ctrl+Z must bring Flexible back), or values set over MCP don't show as Custom.
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        let mi = app.scene.add_model(crate::demo::mannequin());
+        app.scene.selected = Some(mi);
+        app.phys_tab = 0;
+        let mut t = 0.0;
+        physics_frame(&mut app, &ctx, &mut t, vec![]);
+        let texts = physics_frame(&mut app, &ctx, &mut t, vec![]);
+        assert!(find(&texts, "Locked joints").is_some(), "the control is in the Physics tab");
+        let combo = find(&texts, "Flexible (MMD-like)").expect("a new scene shows Flexible");
+        assert_eq!(LockedJoints::of(&app.scene.physics_cfg.engine), Some(LockedJoints::Flexible));
+        let undo_before = app.undo.len();
+        let open = click(&mut app, &ctx, &mut t, combo);
+        let rigid = find(&open, "Rigid (classic)").expect("the list offers Rigid");
+        let after = click(&mut app, &ctx, &mut t, rigid);
+        assert_eq!(LockedJoints::of(&app.scene.physics_cfg.engine), Some(LockedJoints::Rigid), "picking Rigid sets its values");
+        assert!(find(&after, "Rigid (classic)").is_some(), "and the control shows it");
+        assert_eq!(app.undo.len(), undo_before + 1, "one undo step");
+        app.do_undo();
+        assert_eq!(LockedJoints::of(&app.scene.physics_cfg.engine), Some(LockedJoints::Flexible), "undo brings Flexible back");
+        app.do_redo();
+        assert_eq!(LockedJoints::of(&app.scene.physics_cfg.engine), Some(LockedJoints::Rigid), "redo picks Rigid again");
+        // values set over MCP that match neither choice
+        app.scene.physics_cfg.engine.locked_extra_iterations = 7;
+        let texts = physics_frame(&mut app, &ctx, &mut t, vec![]);
+        let custom = find(&texts, "Custom").expect("other values show as Custom");
+        let open = click(&mut app, &ctx, &mut t, custom);
+        let flex = find(&open, "Flexible (MMD-like)").expect("the list offers Flexible");
+        click(&mut app, &ctx, &mut t, flex);
+        assert_eq!(LockedJoints::of(&app.scene.physics_cfg.engine), Some(LockedJoints::Flexible), "picking a choice replaces custom values");
+    }
+
     #[test]
     fn the_physics_part_type_and_big_move_labels_are_short_enough_not_to_be_cut() {
         // If this fails, the Type row ("+ bone…", "Follow…") or Big move ("Snap b…") is cut
