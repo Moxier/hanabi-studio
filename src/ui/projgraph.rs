@@ -159,7 +159,7 @@ impl App {
         // Looks and stage effects plugged into the scene
         let scene_id = self.graph.nodes.iter().find(|x| x.kind == NodeKind::SceneRender).map(|x| x.id);
         for fx in &self.graph.nodes {
-            if fx.kind.info().output != Some(Socket::Fx) {
+            if fx.kind.info().output != Some(Socket::Scene) {
                 continue;
             }
             let info = fx.kind.info();

@@ -37,10 +37,52 @@ pub enum NodeKind {
     MotionBlur,
 }
 
+/// What travels along a link between two nodes. Today's nodes use Image (a picture) and Scene
+/// (a look the Scene Render node draws with); Value, Colour, Vector and Mask are for the node
+/// toolkit, defined now so every link follows one rule (`Socket::feeds`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Socket {
+    /// A whole picture (colour per pixel).
     Image,
-    Fx,
+    /// A scene look (lighting, particles, water…) that Scene Render draws with.
+    Scene,
+    /// One number.
+    Value,
+    /// An RGB colour.
+    Colour,
+    /// Three numbers (a direction or a place).
+    Vector,
+    /// A 0–1 amount per pixel that says where an effect applies.
+    Mask,
+}
+
+impl Socket {
+    pub const ALL: [Socket; 6] = [Socket::Image, Socket::Scene, Socket::Value, Socket::Colour, Socket::Vector, Socket::Mask];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Socket::Image => "Image",
+            Socket::Scene => "Scene",
+            Socket::Value => "Value",
+            Socket::Colour => "Colour",
+            Socket::Vector => "Vector",
+            Socket::Mask => "Mask",
+        }
+    }
+
+    /// Whether an output of this type may plug into an input of type `to`: the same type, or a
+    /// number widened to what the input wants (a Value as a grey Colour, as the same number on
+    /// all three axes of a Vector, or as a Mask that is the same everywhere; a Mask as a Value).
+    pub fn feeds(self, to: Socket) -> bool {
+        use Socket::*;
+        self == to || matches!((self, to), (Value, Colour) | (Value, Vector) | (Value, Mask) | (Mask, Value))
+    }
+
+    /// Whether one input of this type takes several links (Scene: every look plugged into Scene
+    /// Render applies); any other input holds one link, and a new one replaces it.
+    pub fn many(self) -> bool {
+        self == Socket::Scene
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -127,7 +169,7 @@ impl NodeKind {
                 "Scene Render",
                 "Source",
                 "Draws the stage: models, floor, shadows. Plug look nodes into Scene FX.",
-                vec![("Scene FX", Socket::Fx)],
+                vec![("Scene FX", Socket::Scene)],
                 Some(Socket::Image),
                 vec![],
             ),
@@ -137,7 +179,7 @@ impl NodeKind {
                 "Scene look",
                 "How characters are lit: toon, polished toon, realistic or bright anime.",
                 vec![],
-                Some(Socket::Fx),
+                Some(Socket::Scene),
                 vec![
                     ch("Style", STYLES, 1, "Overall material lighting model"),
                     fl("Rim light", 0.0, 2.0, 0.5, "Bright edge around silhouettes"),
@@ -155,7 +197,7 @@ impl NodeKind {
                 "Scene look",
                 "Physically based lighting: real light energy, sky light from all directions, metal / skin / cloth / glass materials, soft skin scattering. Pair with Ambient Occlusion, Screen Reflections, Auto Exposure and Tone Map.",
                 vec![],
-                Some(Socket::Fx),
+                Some(Socket::Scene),
                 vec![
                     fl("Sun strength", 0.0, 8.0, 3.0, "Brightness of the main light"),
                     fl("Sky light", 0.0, 4.0, 1.0, "Light coming from the sky around the scene"),
@@ -207,7 +249,7 @@ impl NodeKind {
                 "Scene look",
                 "GPU-drawn particles: sparkles, snow, petals, embers, bubbles, confetti, fireflies.",
                 vec![],
-                Some(Socket::Fx),
+                Some(Socket::Scene),
                 vec![
                     ch("Kind", PARTICLE_KINDS, 0, ""),
                     fl("Amount", 100.0, 60000.0, 1500.0, "Number of particles alive"),
@@ -225,7 +267,7 @@ impl NodeKind {
                 "Scene look",
                 "Sweeping stage beams and lasers from above or below.",
                 vec![],
-                Some(Socket::Fx),
+                Some(Socket::Scene),
                 vec![
                     fl("Count", 1.0, 32.0, 8.0, ""),
                     col("Colour", [0.5, 0.75, 1.0], ""),
@@ -244,7 +286,7 @@ impl NodeKind {
                 "Scene look",
                 "Animated water with reflections, ripples and shine.",
                 vec![],
-                Some(Socket::Fx),
+                Some(Socket::Scene),
                 vec![
                     fl("Level", -20.0, 20.0, 0.0, "Height of the water"),
                     col("Deep colour", [0.02, 0.12, 0.2], ""),
@@ -262,7 +304,7 @@ impl NodeKind {
                 "Scene look",
                 "Glossy stage floor that reflects the dancers.",
                 vec![],
-                Some(Socket::Fx),
+                Some(Socket::Scene),
                 vec![fl("Reflection", 0.0, 1.0, 0.45, ""), fl("Blur", 0.0, 1.0, 0.3, ""), col("Tint", [0.8, 0.85, 1.0], "")],
             ),
             Sky => (
@@ -270,7 +312,7 @@ impl NodeKind {
                 "Scene look",
                 "Background gradient with optional stars.",
                 vec![],
-                Some(Socket::Fx),
+                Some(Socket::Scene),
                 vec![
                     col("Top", [0.05, 0.07, 0.16], ""),
                     col("Horizon", [0.35, 0.3, 0.45], ""),
@@ -743,10 +785,10 @@ impl EffectGraph {
         let out = f.kind.info().output;
         let ins = t.kind.info().inputs;
         let Some(&(_, sock)) = ins.get(slot) else { return };
-        if out != Some(sock) || from == to {
+        if !out.is_some_and(|o| o.feeds(sock)) || from == to {
             return;
         }
-        if sock == Socket::Image {
+        if !sock.many() {
             self.links.retain(|l| !(l.to == to && l.slot == slot));
             // Prevent cycles: refuse if `to` already feeds `from`.
             if self.reaches(to, from) {
@@ -804,7 +846,7 @@ impl EffectGraph {
             o.pos[0] += 190.0;
         }
         let id = self.add(kind, pos);
-        if kind.info().output == Some(Socket::Fx) {
+        if kind.info().output == Some(Socket::Scene) {
             if let Some(s) = self.nodes.iter().find(|n| n.kind == NodeKind::SceneRender).map(|n| n.id) {
                 if let Some(n) = self.node_mut(id) {
                     n.pos = [pos[0] - 300.0, pos[1] + 140.0];
@@ -897,7 +939,7 @@ impl EffectGraph {
         // its image chain, so the preset stays together as one tidy group.
         let row_y = self.nodes.iter().filter(|n| n.kind != NodeKind::Output).map(|n| n.pos[1]).fold(f32::MIN, f32::max) + 170.0;
         let mut x = scene.1[0];
-        for pn in preset.nodes.iter().filter(|n| n.kind.info().output == Some(Socket::Fx)) {
+        for pn in preset.nodes.iter().filter(|n| n.kind.info().output == Some(Socket::Scene)) {
             if single_instance(pn.kind) {
                 let existing = self.links.iter().filter(|l| l.to == scene.0).filter_map(|l| self.node(l.from)).find(|n| n.kind == pn.kind).map(|n| n.id);
                 if let Some(e) = existing {
@@ -1488,5 +1530,41 @@ impl ParticleSim {
             };
             ParticleInstance { pos: p.pos.to_array(), size: sz, color: Vec4::new(c.x, c.y, c.z, a).to_array() }
         }));
+    }
+}
+
+#[cfg(test)]
+mod socket_tests {
+    use super::*;
+
+    #[test]
+    fn links_join_matching_sockets_and_numbers_widen_to_what_an_input_wants() {
+        // If this fails, a link between two node sockets follows a different rule than the
+        // toolkit expects: a picture plugged into a scene-look input, a colour squeezed into a
+        // number, a scene look that can't be stacked, or a picture input that takes two links.
+        use Socket::*;
+        for s in Socket::ALL {
+            assert!(s.feeds(s), "{} into {}", s.label(), s.label());
+        }
+        for (a, b) in [(Value, Colour), (Value, Vector), (Value, Mask), (Mask, Value)] {
+            assert!(a.feeds(b), "{} widens to {}", a.label(), b.label());
+        }
+        for (a, b) in [(Image, Scene), (Scene, Image), (Colour, Value), (Vector, Value), (Image, Mask), (Colour, Image)] {
+            assert!(!a.feeds(b), "{} must not plug into {}", a.label(), b.label());
+        }
+        assert!(Scene.many() && !Image.many() && !Value.many() && !Mask.many());
+        // today's graph: looks stack into Scene Render, a picture input keeps only its last link
+        let mut g = EffectGraph::chain(&[NodeKind::Bloom], &[NodeKind::Particles, NodeKind::Water], "t");
+        let scene = g.nodes.iter().find(|n| n.kind == NodeKind::SceneRender).unwrap().id;
+        let looks = g.links.iter().filter(|l| l.to == scene).count();
+        assert_eq!(looks, 2, "both scene looks plug into Scene Render");
+        let bloom = g.nodes.iter().find(|n| n.kind == NodeKind::Bloom).unwrap().id;
+        let water = g.nodes.iter().find(|n| n.kind == NodeKind::Water).unwrap().id;
+        let before = g.links.clone();
+        g.connect(water, bloom, 0);
+        assert_eq!(g.links, before, "a scene look can't plug into a picture input");
+        let extra = g.add(NodeKind::Vignette, [0.0, 0.0]);
+        g.connect(extra, bloom, 0);
+        assert_eq!(g.links.iter().filter(|l| l.to == bloom && l.slot == 0).count(), 1, "a picture input holds one link");
     }
 }
