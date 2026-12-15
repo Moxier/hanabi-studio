@@ -1660,7 +1660,13 @@ impl Scene {
                 Ok(msg)
             }
             FileKind::Accessory => {
-                let mut m = formats::xfile::read(&data)?;
+                let read = formats::xfile::read(&data);
+                // an MME effect controller: say so (with a built-in effect to use) instead of
+                // loading its little handle mesh
+                if let Some(msg) = formats::mme::controller_message(path, read.as_ref().ok().map(|m| m.vertices.len())) {
+                    return Err(msg);
+                }
+                let mut m = read?;
                 m.name = fname.clone();
                 m.path = Some(path.to_path_buf());
                 self.add_model(m);

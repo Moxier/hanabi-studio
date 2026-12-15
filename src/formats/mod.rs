@@ -1,5 +1,6 @@
 pub mod pmd;
 pub mod pmx;
+pub mod mme;
 pub mod reader;
 pub mod vmd;
 pub mod vpd;
