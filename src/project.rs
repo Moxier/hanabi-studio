@@ -334,6 +334,10 @@ pub struct Project {
     /// (never saved).
     #[serde(skip)]
     pub locked_joints_switched: bool,
+    /// Set by `load` when the file's effects were from an older version and were converted:
+    /// that version (never saved). See `keep_pre_upgrade_copy`.
+    #[serde(skip)]
+    pub effects_upgraded_from: Option<u32>,
 }
 
 /// The render save location as stored in a project: relative (with "/") when it's inside
@@ -539,6 +543,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         // the draw order by place in the saved list (missing models keep theirs)
         draw_order: scene.draw_order.iter().filter_map(|&id| index_of(AttachTarget::Model(id)).or_else(|| index_of(AttachTarget::Missing(id)))).collect(),
         locked_joints_switched: false,
+        effects_upgraded_from: None,
     };
     if scene.missing_models.is_empty() {
         // nothing missing: written exactly as before
@@ -638,7 +643,31 @@ pub fn load(text: &str) -> Result<Project, String> {
         LockedJoints::Flexible.apply(&mut p.physics.engine);
         p.locked_joints_switched = true;
     }
+    // Effects saved by an older version are converted now (so the opened project isn't marked
+    // changed a frame later); the app keeps a copy of the old file on the first save.
+    let fx_version = p.effects.version;
+    p.effects.upgrade();
+    if fx_version < crate::effects::GRAPH_VERSION {
+        p.effects_upgraded_from = Some(fx_version);
+    }
     Ok(p)
+}
+
+/// Where the copy of a project from before its effects were converted is kept
+/// (`name.hproj` → `name.hproj.v0.bak` for a file from version 0).
+pub fn pre_upgrade_copy_path(path: &std::path::Path, old_version: u32) -> PathBuf {
+    path.with_extension(format!("hproj.v{old_version}.bak"))
+}
+
+/// Before the first save over a project whose effects were converted from an older version,
+/// copy the file as it was (once: an existing copy is never replaced). The normal `.bak` only
+/// keeps the previous save, so without this the original would be gone after two saves.
+pub fn keep_pre_upgrade_copy(path: &std::path::Path, old_version: u32) -> Option<PathBuf> {
+    let copy = pre_upgrade_copy_path(path, old_version);
+    if !path.exists() || copy.exists() {
+        return None;
+    }
+    std::fs::copy(path, &copy).ok().map(|_| copy)
 }
 
 /// The one-line note shown when `load` switched an older project's locked joints.
@@ -1396,6 +1425,54 @@ mod tests {
         write_safely(&path, "third version", true).unwrap();
         assert_eq!(std::fs::read_to_string(&bak).unwrap(), "second version", "the .bak follows each save");
         assert!(!dir.join("song.hproj.saving").exists(), "no temporary file is left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, a project saved by v0.2.0 or older (effects without a version number)
+    // doesn't get its effects brought up to date when it opens, or saving doesn't write the
+    // current version back.
+    #[test]
+    fn an_older_projects_effects_are_converted_on_open_and_saved_with_the_version() {
+        use crate::effects::{NodeKind, PVal, GRAPH_VERSION};
+        let mut fx = crate::effects::EffectGraph::empty();
+        let dof = fx.add(NodeKind::DepthOfField, [0.0, 0.0]);
+        // a Depth of Field node as v0.1 saved it: an "Auto focus" switch and fewer settings
+        fx.node_mut(dof).unwrap().values = vec![PVal::B(false), PVal::F(12.0)];
+        let scene = busy_scene();
+        let look = busy_look();
+        let mut v: serde_json::Value = serde_json::from_str(&save(&scene, &fx, &look.1, &look.2, None).unwrap()).unwrap();
+        v["effects"].as_object_mut().unwrap().remove("version");
+        let p = load(&v.to_string()).unwrap();
+        assert_eq!((p.effects.version, p.effects_upgraded_from), (GRAPH_VERSION, Some(0)));
+        let n = p.effects.node(dof).unwrap();
+        assert_eq!(n.values.len(), NodeKind::DepthOfField.info().params.len(), "every setting has a value");
+        assert_eq!((n.i("Focus on"), n.f("Focus distance")), (2, 12.0), "Auto focus off became a fixed distance, the distance kept");
+        let again: serde_json::Value = serde_json::from_str(&save(&scene, &p.effects, &look.1, &look.2, None).unwrap()).unwrap();
+        assert_eq!(again["effects"]["version"], serde_json::json!(GRAPH_VERSION));
+        assert_eq!(load(&again.to_string()).unwrap().effects_upgraded_from, None, "a current file isn't converted again");
+        // a file from a newer version keeps its number (and still opens)
+        v["effects"]["version"] = serde_json::json!(GRAPH_VERSION + 5);
+        assert_eq!(load(&v.to_string()).unwrap().effects.version, GRAPH_VERSION + 5);
+    }
+
+    // If this fails, the first save over a converted older project doesn't keep the original
+    // file, or a later save replaces that copy (after two saves the .bak alone no longer holds
+    // the original).
+    #[test]
+    fn the_original_of_a_converted_project_is_kept_once() {
+        let dir = std::env::temp_dir().join(format!("hanabi-test-preupgrade-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("song.hproj");
+        assert_eq!(keep_pre_upgrade_copy(&path, 0), None, "nothing to copy before the file exists");
+        std::fs::write(&path, "made by v0.2.0").unwrap();
+        let copy = keep_pre_upgrade_copy(&path, 0).unwrap();
+        assert_eq!(copy, dir.join("song.hproj.v0.bak"));
+        write_safely(&path, "saved once", true).unwrap();
+        write_safely(&path, "saved twice", true).unwrap();
+        std::fs::write(&path, "made by v0.2.0 again").unwrap();
+        assert_eq!(keep_pre_upgrade_copy(&path, 0), None, "an existing copy is never replaced");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "made by v0.2.0");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -494,6 +494,9 @@ pub struct App {
     pub fps: f32,
     pub audio: AudioPlayer,
     pub project_path: Option<PathBuf>,
+    /// The opened project and its effects version, when they were converted from an older
+    /// version and the file wasn't saved over yet (see project::keep_pre_upgrade_copy).
+    pub effects_upgraded_from: Option<(PathBuf, u32)>,
     pub frame_count: u64,
     pub wall_extra: f32,
     pub histogram: Vec<[f32; 3]>,
@@ -799,6 +802,7 @@ impl App {
             fps: 60.0,
             audio: AudioPlayer::new(),
             project_path: None,
+            effects_upgraded_from: None,
             frame_count: 0,
             wall_extra: 0.0,
             histogram: Vec::new(),
@@ -1688,6 +1692,12 @@ impl App {
 
     pub fn save_project_to(&mut self, path: &std::path::Path) -> Result<String, String> {
         let s = crate::project::save(&self.scene, &self.graph, &self.grade, &self.render_settings, Some(path))?;
+        // a project opened from an older version: keep the file as it was before converting
+        if let Some((opened, old)) = self.effects_upgraded_from.take() {
+            if opened == path {
+                crate::project::keep_pre_upgrade_copy(path, old);
+            }
+        }
         crate::project::write_safely(path, &s, true)?;
         // The project is saved, so its automatic backup is no longer needed.
         let _ = std::fs::remove_file(crate::project::autosave_path(Some(path)));
@@ -1751,6 +1761,7 @@ impl App {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let (scene, p, problems) = crate::project::open_scene(&text, path)?;
         let p_switched = p.locked_joints_switched;
+        self.effects_upgraded_from = p.effects_upgraded_from.map(|v| (path.to_path_buf(), v));
         let mut render_note = None;
         let render = match &p.render {
             Some(r) => {
@@ -1784,6 +1795,9 @@ impl App {
         let mut note = render_note.map(|n| format!(" {n}")).unwrap_or_default();
         if p_switched {
             note = format!(" · {}{note}", crate::project::LOCKED_JOINTS_SWITCHED_NOTE);
+        }
+        if self.graph.version > crate::effects::GRAPH_VERSION {
+            note = format!(" · Made with a newer Hanabi Studio: some effect settings may not show{note}");
         }
         if problems.is_empty() && auto != path && newer(&auto, path) {
             Ok(format!("Opened project {}. There's a newer autosave: File → Open last autosave.{note}", path.display()))

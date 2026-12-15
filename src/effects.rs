@@ -575,8 +575,17 @@ pub struct NodeGroup {
     pub collapsed: bool,
 }
 
+/// Version of the effect-graph data in projects and presets (the `version` field of the graph).
+/// 0: files from before the number existed (v0.2.0 and older). 1 (2026-12): settings have
+/// permanent IDs (src/params.rs) and old nodes are brought up to date when the file is opened.
+/// Raise it when saved effect data changes meaning, and convert the older data in `upgrade`.
+pub const GRAPH_VERSION: u32 = 1;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EffectGraph {
+    /// See `GRAPH_VERSION` (missing in older files, which then read as 0).
+    #[serde(default)]
+    pub version: u32,
     pub nodes: Vec<Node>,
     pub links: Vec<Link>,
     pub next_id: u32,
@@ -751,15 +760,21 @@ pub struct Pass {
 pub const SCENE: usize = usize::MAX;
 
 impl EffectGraph {
-    /// See `Node::upgrade` (cheap; run on every frame so loaded projects and presets are current).
+    /// Bring a graph saved by an older version up to date (see `GRAPH_VERSION` and
+    /// `Node::upgrade`). Cheap: run when a project opens and on every frame, so presets and
+    /// graphs set over MCP are current too. A graph from a newer version keeps its number.
     pub fn upgrade(&mut self) {
         for n in &mut self.nodes {
             n.upgrade();
         }
+        // version 0 → 1: nothing beyond the node values above
+        if self.version < GRAPH_VERSION {
+            self.version = GRAPH_VERSION;
+        }
     }
 
     pub fn empty() -> Self {
-        let mut g = Self { nodes: vec![], links: vec![], next_id: 1, preset_name: "Custom".into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new() };
+        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: "Custom".into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new() };
         let s = g.add(NodeKind::SceneRender, [40.0, 160.0]);
         let o = g.add(NodeKind::Output, [720.0, 160.0]);
         g.connect(s, o, 0);
@@ -1141,7 +1156,7 @@ impl EffectGraph {
 
     /// Lay nodes out left-to-right in chain order (used by presets).
     pub fn chain(kinds: &[NodeKind], fx: &[NodeKind], name: &str) -> Self {
-        let mut g = Self { nodes: vec![], links: vec![], next_id: 1, preset_name: name.into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new() };
+        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: name.into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new() };
         let scene = g.add(NodeKind::SceneRender, [40.0, 120.0]);
         for (i, k) in fx.iter().enumerate() {
             let id = g.add(*k, [-230.0 + 0.0 * i as f32, 30.0 + 120.0 * i as f32]);
