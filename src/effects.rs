@@ -95,22 +95,25 @@ pub enum PKind {
 
 #[derive(Clone, Debug)]
 pub struct ParamSpec {
+    /// Permanent key of this setting inside its node (see `crate::params`): never changes, even
+    /// when the label shown (`name`) does.
+    pub key: &'static str,
     pub name: &'static str,
     pub kind: PKind,
     pub help: &'static str,
 }
 
-const fn fl(name: &'static str, min: f32, max: f32, d: f32, help: &'static str) -> ParamSpec {
-    ParamSpec { name, kind: PKind::Float(min, max, d), help }
+const fn fl(key: &'static str, name: &'static str, min: f32, max: f32, d: f32, help: &'static str) -> ParamSpec {
+    ParamSpec { key, name, kind: PKind::Float(min, max, d), help }
 }
-const fn col(name: &'static str, c: [f32; 3], help: &'static str) -> ParamSpec {
-    ParamSpec { name, kind: PKind::Color(c), help }
+const fn col(key: &'static str, name: &'static str, c: [f32; 3], help: &'static str) -> ParamSpec {
+    ParamSpec { key, name, kind: PKind::Color(c), help }
 }
-const fn ch(name: &'static str, o: &'static [&'static str], d: usize, help: &'static str) -> ParamSpec {
-    ParamSpec { name, kind: PKind::Choice(o, d), help }
+const fn ch(key: &'static str, name: &'static str, o: &'static [&'static str], d: usize, help: &'static str) -> ParamSpec {
+    ParamSpec { key, name, kind: PKind::Choice(o, d), help }
 }
-const fn tg(name: &'static str, d: bool, help: &'static str) -> ParamSpec {
-    ParamSpec { name, kind: PKind::Toggle(d), help }
+const fn tg(key: &'static str, name: &'static str, d: bool, help: &'static str) -> ParamSpec {
+    ParamSpec { key, name, kind: PKind::Toggle(d), help }
 }
 
 pub const STYLES: &[&str] = &["Classic toon", "Polished toon", "Realistic light", "Bright anime"];
@@ -181,15 +184,15 @@ impl NodeKind {
                 vec![],
                 Some(Socket::Scene),
                 vec![
-                    ch("Style", STYLES, 1, "Overall material lighting model"),
-                    fl("Rim light", 0.0, 2.0, 0.5, "Bright edge around silhouettes"),
-                    col("Rim colour", [1.0, 0.95, 0.9], ""),
-                    fl("Specular boost", 0.0, 3.0, 1.0, "Shine strength"),
-                    fl("Shadow softness", 0.0, 1.0, 0.4, "Hard to soft toon edge"),
-                    col("Shadow tint", [0.72, 0.62, 0.78], "Colour of shaded areas"),
-                    fl("Skin glow", 0.0, 1.0, 0.25, "Subsurface-like warmth"),
-                    fl("Saturation", 0.0, 2.0, 1.0, ""),
-                    fl("Ambient light", 0.0, 2.0, 1.0, ""),
+                    ch("style", "Style", STYLES, 1, "Overall material lighting model"),
+                    fl("rim_light", "Rim light", 0.0, 2.0, 0.5, "Bright edge around silhouettes"),
+                    col("rim_colour", "Rim colour", [1.0, 0.95, 0.9], ""),
+                    fl("specular_boost", "Specular boost", 0.0, 3.0, 1.0, "Shine strength"),
+                    fl("shadow_softness", "Shadow softness", 0.0, 1.0, 0.4, "Hard to soft toon edge"),
+                    col("shadow_tint", "Shadow tint", [0.72, 0.62, 0.78], "Colour of shaded areas"),
+                    fl("skin_glow", "Skin glow", 0.0, 1.0, 0.25, "Subsurface-like warmth"),
+                    fl("saturation", "Saturation", 0.0, 2.0, 1.0, ""),
+                    fl("ambient_light", "Ambient light", 0.0, 2.0, 1.0, ""),
                 ],
             ),
             RayLighting => (
@@ -199,15 +202,15 @@ impl NodeKind {
                 vec![],
                 Some(Socket::Scene),
                 vec![
-                    fl("Sun strength", 0.0, 8.0, 3.0, "Brightness of the main light"),
-                    fl("Sky light", 0.0, 4.0, 1.0, "Light coming from the sky around the scene"),
-                    col("Sky colour", [0.55, 0.68, 0.95], "Used when there is no Sky Gradient node"),
-                    col("Ground colour", [0.35, 0.3, 0.27], "Light bounced from the floor"),
-                    fl("Skin scattering", 0.0, 1.0, 0.6, "Soft, warm light through skin"),
-                    fl("Roughness", 0.05, 1.0, 0.55, "Default surface roughness for cloth and unknown materials"),
-                    fl("Specular", 0.0, 2.0, 1.0, "Strength of reflections and highlights"),
-                    fl("Emissive", 0.0, 10.0, 2.0, "Brightness of glowing materials"),
-                    tg("Auto materials", true, "Guess skin, hair, eyes, metal and glass from material names"),
+                    fl("sun_strength", "Sun strength", 0.0, 8.0, 3.0, "Brightness of the main light"),
+                    fl("sky_light", "Sky light", 0.0, 4.0, 1.0, "Light coming from the sky around the scene"),
+                    col("sky_colour", "Sky colour", [0.55, 0.68, 0.95], "Used when there is no Sky Gradient node"),
+                    col("ground_colour", "Ground colour", [0.35, 0.3, 0.27], "Light bounced from the floor"),
+                    fl("skin_scattering", "Skin scattering", 0.0, 1.0, 0.6, "Soft, warm light through skin"),
+                    fl("roughness", "Roughness", 0.05, 1.0, 0.55, "Default surface roughness for cloth and unknown materials"),
+                    fl("specular", "Specular", 0.0, 2.0, 1.0, "Strength of reflections and highlights"),
+                    fl("emissive", "Emissive", 0.0, 10.0, 2.0, "Brightness of glowing materials"),
+                    tg("auto_materials", "Auto materials", true, "Guess skin, hair, eyes, metal and glass from material names"),
                 ],
             ),
             ScreenReflections => (
@@ -217,10 +220,10 @@ impl NodeKind {
                 img(),
                 Some(Socket::Image),
                 vec![
-                    fl("Strength", 0.0, 2.0, 1.0, ""),
-                    fl("Max distance", 5.0, 300.0, 80.0, "How far rays travel"),
-                    fl("Thickness", 0.1, 10.0, 1.5, "How thick objects are assumed to be"),
-                    fl("Roughness cut-off", 0.1, 1.0, 0.7, "Surfaces rougher than this reflect nothing"),
+                    fl("strength", "Strength", 0.0, 2.0, 1.0, ""),
+                    fl("max_distance", "Max distance", 5.0, 300.0, 80.0, "How far rays travel"),
+                    fl("thickness", "Thickness", 0.1, 10.0, 1.5, "How thick objects are assumed to be"),
+                    fl("roughness_cut_off", "Roughness cut-off", 0.1, 1.0, 0.7, "Surfaces rougher than this reflect nothing"),
                 ],
             ),
             AutoExposure => (
@@ -230,10 +233,10 @@ impl NodeKind {
                 img(),
                 Some(Socket::Image),
                 vec![
-                    fl("Target brightness", 0.1, 1.0, 0.45, "Average brightness to aim for"),
-                    fl("Speed", 0.1, 10.0, 1.5, "How quickly it adapts"),
-                    fl("Min exposure", -4.0, 0.0, -2.0, "In stops"),
-                    fl("Max exposure", 0.0, 4.0, 2.0, "In stops"),
+                    fl("target_brightness", "Target brightness", 0.1, 1.0, 0.45, "Average brightness to aim for"),
+                    fl("speed", "Speed", 0.1, 10.0, 1.5, "How quickly it adapts"),
+                    fl("min_exposure", "Min exposure", -4.0, 0.0, -2.0, "In stops"),
+                    fl("max_exposure", "Max exposure", 0.0, 4.0, 2.0, "In stops"),
                 ],
             ),
             MotionBlur => (
@@ -242,7 +245,7 @@ impl NodeKind {
                 "Blur from camera movement, like a real shutter.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("Shutter", 0.0, 2.0, 0.5, "Amount of blur"), fl("Samples", 4.0, 24.0, 12.0, "")],
+                vec![fl("shutter", "Shutter", 0.0, 2.0, 0.5, "Amount of blur"), fl("samples", "Samples", 4.0, 24.0, 12.0, "")],
             ),
             Particles => (
                 "Particles",
@@ -251,15 +254,15 @@ impl NodeKind {
                 vec![],
                 Some(Socket::Scene),
                 vec![
-                    ch("Kind", PARTICLE_KINDS, 0, ""),
-                    fl("Amount", 100.0, 60000.0, 1500.0, "Number of particles alive"),
-                    fl("Size", 0.02, 2.0, 0.18, ""),
-                    fl("Speed", 0.0, 4.0, 1.0, ""),
-                    fl("Area", 2.0, 120.0, 30.0, "Width of the emitting area"),
-                    fl("Height", 0.0, 80.0, 25.0, ""),
-                    col("Colour", [1.0, 0.85, 0.55], ""),
-                    fl("Glow", 0.0, 6.0, 1.2, "Brightness (feeds Bloom)"),
-                    fl("Wind", -4.0, 4.0, 0.3, ""),
+                    ch("kind", "Kind", PARTICLE_KINDS, 0, ""),
+                    fl("amount", "Amount", 100.0, 60000.0, 1500.0, "Number of particles alive"),
+                    fl("size", "Size", 0.02, 2.0, 0.18, ""),
+                    fl("speed", "Speed", 0.0, 4.0, 1.0, ""),
+                    fl("area", "Area", 2.0, 120.0, 30.0, "Width of the emitting area"),
+                    fl("height", "Height", 0.0, 80.0, 25.0, ""),
+                    col("colour", "Colour", [1.0, 0.85, 0.55], ""),
+                    fl("glow", "Glow", 0.0, 6.0, 1.2, "Brightness (feeds Bloom)"),
+                    fl("wind", "Wind", -4.0, 4.0, 0.3, ""),
                 ],
             ),
             LightBeams => (
@@ -269,16 +272,16 @@ impl NodeKind {
                 vec![],
                 Some(Socket::Scene),
                 vec![
-                    fl("Count", 1.0, 32.0, 8.0, ""),
-                    col("Colour", [0.5, 0.75, 1.0], ""),
-                    fl("Length", 5.0, 200.0, 80.0, ""),
-                    fl("Width", 0.05, 6.0, 1.2, ""),
-                    fl("Sweep speed", 0.0, 4.0, 0.6, ""),
-                    fl("Spread", 0.0, 1.5, 0.6, "How far beams swing"),
-                    fl("Brightness", 0.0, 8.0, 1.6, ""),
-                    fl("Origin height", -10.0, 80.0, 40.0, ""),
-                    ch("Pattern", &["Fan from above", "Fan from floor", "Laser grid", "Spot circle"], 0, ""),
-                    tg("Rainbow", false, "Cycle beam colours"),
+                    fl("count", "Count", 1.0, 32.0, 8.0, ""),
+                    col("colour", "Colour", [0.5, 0.75, 1.0], ""),
+                    fl("length", "Length", 5.0, 200.0, 80.0, ""),
+                    fl("width", "Width", 0.05, 6.0, 1.2, ""),
+                    fl("sweep_speed", "Sweep speed", 0.0, 4.0, 0.6, ""),
+                    fl("spread", "Spread", 0.0, 1.5, 0.6, "How far beams swing"),
+                    fl("brightness", "Brightness", 0.0, 8.0, 1.6, ""),
+                    fl("origin_height", "Origin height", -10.0, 80.0, 40.0, ""),
+                    ch("pattern", "Pattern", &["Fan from above", "Fan from floor", "Laser grid", "Spot circle"], 0, ""),
+                    tg("rainbow", "Rainbow", false, "Cycle beam colours"),
                 ],
             ),
             Water => (
@@ -288,15 +291,15 @@ impl NodeKind {
                 vec![],
                 Some(Socket::Scene),
                 vec![
-                    fl("Level", -20.0, 20.0, 0.0, "Height of the water"),
-                    col("Deep colour", [0.02, 0.12, 0.2], ""),
-                    col("Shallow colour", [0.1, 0.45, 0.55], ""),
-                    fl("Wave size", 0.1, 4.0, 1.0, ""),
-                    fl("Wave speed", 0.0, 4.0, 1.0, ""),
-                    fl("Reflection", 0.0, 1.0, 0.75, ""),
-                    fl("Clarity", 0.0, 1.0, 0.35, "How see-through"),
-                    fl("Size", 20.0, 600.0, 200.0, ""),
-                    fl("Sparkle", 0.0, 4.0, 1.0, "Sun glints"),
+                    fl("level", "Level", -20.0, 20.0, 0.0, "Height of the water"),
+                    col("deep_colour", "Deep colour", [0.02, 0.12, 0.2], ""),
+                    col("shallow_colour", "Shallow colour", [0.1, 0.45, 0.55], ""),
+                    fl("wave_size", "Wave size", 0.1, 4.0, 1.0, ""),
+                    fl("wave_speed", "Wave speed", 0.0, 4.0, 1.0, ""),
+                    fl("reflection", "Reflection", 0.0, 1.0, 0.75, ""),
+                    fl("clarity", "Clarity", 0.0, 1.0, 0.35, "How see-through"),
+                    fl("size", "Size", 20.0, 600.0, 200.0, ""),
+                    fl("sparkle", "Sparkle", 0.0, 4.0, 1.0, "Sun glints"),
                 ],
             ),
             MirrorFloor => (
@@ -305,7 +308,7 @@ impl NodeKind {
                 "Glossy stage floor that reflects the dancers.",
                 vec![],
                 Some(Socket::Scene),
-                vec![fl("Reflection", 0.0, 1.0, 0.45, ""), fl("Blur", 0.0, 1.0, 0.3, ""), col("Tint", [0.8, 0.85, 1.0], "")],
+                vec![fl("reflection", "Reflection", 0.0, 1.0, 0.45, ""), fl("blur", "Blur", 0.0, 1.0, 0.3, ""), col("tint", "Tint", [0.8, 0.85, 1.0], "")],
             ),
             Sky => (
                 "Sky Gradient",
@@ -314,10 +317,10 @@ impl NodeKind {
                 vec![],
                 Some(Socket::Scene),
                 vec![
-                    col("Top", [0.05, 0.07, 0.16], ""),
-                    col("Horizon", [0.35, 0.3, 0.45], ""),
-                    col("Bottom", [0.06, 0.05, 0.08], ""),
-                    fl("Stars", 0.0, 1.0, 0.0, ""),
+                    col("top", "Top", [0.05, 0.07, 0.16], ""),
+                    col("horizon", "Horizon", [0.35, 0.3, 0.45], ""),
+                    col("bottom", "Bottom", [0.06, 0.05, 0.08], ""),
+                    fl("stars", "Stars", 0.0, 1.0, 0.0, ""),
                 ],
             ),
             Bloom => (
@@ -326,7 +329,7 @@ impl NodeKind {
                 "Soft glow around bright areas.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("Threshold", 0.0, 2.0, 0.8, ""), fl("Intensity", 0.0, 4.0, 0.8, ""), fl("Radius", 0.2, 2.0, 1.0, "")],
+                vec![fl("threshold", "Threshold", 0.0, 2.0, 0.8, ""), fl("intensity", "Intensity", 0.0, 4.0, 0.8, ""), fl("radius", "Radius", 0.2, 2.0, 1.0, "")],
             ),
             Tonemap => (
                 "Tone Map",
@@ -334,7 +337,7 @@ impl NodeKind {
                 "Maps bright light to screen colour, like a camera.",
                 img(),
                 Some(Socket::Image),
-                vec![ch("Curve", TONEMAPS, 1, ""), fl("Exposure", -3.0, 3.0, 0.0, "In stops")],
+                vec![ch("curve", "Curve", TONEMAPS, 1, ""), fl("exposure", "Exposure", -3.0, 3.0, 0.0, "In stops")],
             ),
             Ssao => (
                 "Ambient Occlusion",
@@ -342,7 +345,7 @@ impl NodeKind {
                 "Contact shadows in creases and where objects meet.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("Radius", 0.1, 6.0, 1.5, ""), fl("Strength", 0.0, 3.0, 1.0, "")],
+                vec![fl("radius", "Radius", 0.1, 6.0, 1.5, ""), fl("strength", "Strength", 0.0, 3.0, 1.0, "")],
             ),
             DepthOfField => (
                 "Depth of Field",
@@ -353,20 +356,20 @@ impl NodeKind {
                 vec![
                     // values are stored by position: older projects have the first 7 (see
                     // Node::upgrade), new settings are added at the end
-                    ch("Focus on", FOCUS_MODES, 0, "What stays sharp"),
-                    fl("Focus distance", 1.0, 300.0, 42.0, "Distance from the camera that stays sharp"),
-                    fl("F-stop", 0.95, 22.0, 2.0, "Smaller number = more blur"),
-                    fl("Lens (mm)", 14.0, 200.0, 85.0, "Longer lens = more blur"),
-                    ch("Bokeh shape", &["Circle", "Hexagon", "Octagon"], 1, "Shape of out-of-focus highlights"),
-                    fl("Bokeh brightness", 0.0, 4.0, 1.5, "How strongly bright spots bloom into discs"),
-                    fl("Max blur", 2.0, 40.0, 18.0, "Largest blur in pixels"),
-                    ch("Focus model", &[], 0, "The model to keep sharp"),
-                    ch("Focus bone", &[], 0, "The bone to keep sharp (Auto: head, neck or centre)"),
-                    fl("Focus offset", -20.0, 20.0, 0.0, "Move the focus in front of (−) or behind (+) the point"),
-                    ch("Lens", &["From camera", "Manual"], 0, "From camera: the focal length follows the camera's field of view"),
-                    fl("Sharp zone", 0.0, 30.0, 4.0, "Depth around the focus that stays fully sharp"),
-                    fl("Focus pull", 0.0, 20.0, 0.0, "Frames the focus takes to follow (snaps at camera cuts)"),
-                    tg("Show focus", false, "View only: sharp parts green, blur in front red, behind blue"),
+                    ch("focus_on", "Focus on", FOCUS_MODES, 0, "What stays sharp"),
+                    fl("focus_distance", "Focus distance", 1.0, 300.0, 42.0, "Distance from the camera that stays sharp"),
+                    fl("f_stop", "F-stop", 0.95, 22.0, 2.0, "Smaller number = more blur"),
+                    fl("lens_mm", "Lens (mm)", 14.0, 200.0, 85.0, "Longer lens = more blur"),
+                    ch("bokeh_shape", "Bokeh shape", &["Circle", "Hexagon", "Octagon"], 1, "Shape of out-of-focus highlights"),
+                    fl("bokeh_brightness", "Bokeh brightness", 0.0, 4.0, 1.5, "How strongly bright spots bloom into discs"),
+                    fl("max_blur", "Max blur", 2.0, 40.0, 18.0, "Largest blur in pixels"),
+                    ch("focus_model", "Focus model", &[], 0, "The model to keep sharp"),
+                    ch("focus_bone", "Focus bone", &[], 0, "The bone to keep sharp (Auto: head, neck or centre)"),
+                    fl("focus_offset", "Focus offset", -20.0, 20.0, 0.0, "Move the focus in front of (−) or behind (+) the point"),
+                    ch("lens", "Lens", &["From camera", "Manual"], 0, "From camera: the focal length follows the camera's field of view"),
+                    fl("sharp_zone", "Sharp zone", 0.0, 30.0, 4.0, "Depth around the focus that stays fully sharp"),
+                    fl("focus_pull", "Focus pull", 0.0, 20.0, 0.0, "Frames the focus takes to follow (snaps at camera cuts)"),
+                    tg("show_focus", "Show focus", false, "View only: sharp parts green, blur in front red, behind blue"),
                 ],
             ),
             LightShafts => (
@@ -376,12 +379,12 @@ impl NodeKind {
                 img(),
                 Some(Socket::Image),
                 vec![
-                    fl("Strength", 0.0, 3.0, 0.6, ""),
-                    fl("Length", 0.1, 1.0, 0.7, ""),
-                    fl("Threshold", 0.0, 2.0, 0.7, ""),
-                    col("Colour", [1.0, 0.95, 0.85], ""),
-                    fl("Source X", 0.0, 1.0, 0.5, ""),
-                    fl("Source Y", 0.0, 1.0, 0.92, ""),
+                    fl("strength", "Strength", 0.0, 3.0, 0.6, ""),
+                    fl("length", "Length", 0.1, 1.0, 0.7, ""),
+                    fl("threshold", "Threshold", 0.0, 2.0, 0.7, ""),
+                    col("colour", "Colour", [1.0, 0.95, 0.85], ""),
+                    fl("source_x", "Source X", 0.0, 1.0, 0.5, ""),
+                    fl("source_y", "Source Y", 0.0, 1.0, 0.92, ""),
                 ],
             ),
             Fog => (
@@ -390,7 +393,7 @@ impl NodeKind {
                 "Atmospheric haze by distance.",
                 img(),
                 Some(Socket::Image),
-                vec![col("Colour", [0.6, 0.65, 0.75], ""), fl("Start", 0.0, 300.0, 40.0, ""), fl("Density", 0.0, 1.0, 0.25, "")],
+                vec![col("colour", "Colour", [0.6, 0.65, 0.75], ""), fl("start", "Start", 0.0, 300.0, 40.0, ""), fl("density", "Density", 0.0, 1.0, 0.25, "")],
             ),
             Outline => (
                 "Screen Outline",
@@ -398,7 +401,7 @@ impl NodeKind {
                 "Ink lines found from depth edges (on top of model edges).",
                 img(),
                 Some(Socket::Image),
-                vec![fl("Thickness", 0.5, 4.0, 1.0, ""), fl("Strength", 0.0, 1.0, 0.7, ""), col("Colour", [0.05, 0.03, 0.08], "")],
+                vec![fl("thickness", "Thickness", 0.5, 4.0, 1.0, ""), fl("strength", "Strength", 0.0, 1.0, 0.7, ""), col("colour", "Colour", [0.05, 0.03, 0.08], "")],
             ),
             Vignette => (
                 "Vignette",
@@ -406,7 +409,7 @@ impl NodeKind {
                 "Darkens the corners.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("Amount", 0.0, 1.0, 0.35, ""), fl("Softness", 0.05, 1.0, 0.5, ""), col("Colour", [0.0, 0.0, 0.0], "")],
+                vec![fl("amount", "Amount", 0.0, 1.0, 0.35, ""), fl("softness", "Softness", 0.05, 1.0, 0.5, ""), col("colour", "Colour", [0.0, 0.0, 0.0], "")],
             ),
             ChromaticAberration => (
                 "Colour Fringe",
@@ -414,7 +417,7 @@ impl NodeKind {
                 "Lens-style red/blue fringes at the edges.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("Amount", 0.0, 3.0, 0.6, "")],
+                vec![fl("amount", "Amount", 0.0, 3.0, 0.6, "")],
             ),
             FilmGrain => (
                 "Film Grain",
@@ -422,9 +425,9 @@ impl NodeKind {
                 "Moving grain like real film.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("Amount", 0.0, 0.3, 0.05, ""), fl("Size", 0.5, 4.0, 1.4, "")],
+                vec![fl("amount", "Amount", 0.0, 0.3, 0.05, ""), fl("size", "Size", 0.5, 4.0, 1.4, "")],
             ),
-            Sharpen => ("Sharpen", "Stylise", "Crisper detail.", img(), Some(Socket::Image), vec![fl("Amount", 0.0, 2.0, 0.4, "")]),
+            Sharpen => ("Sharpen", "Stylise", "Crisper detail.", img(), Some(Socket::Image), vec![fl("amount", "Amount", 0.0, 2.0, 0.4, "")]),
             Fxaa => ("Smooth Edges", "Camera", "Fast anti-aliasing for jagged lines.", img(), Some(Socket::Image), vec![]),
             Posterize => (
                 "Posterize",
@@ -432,7 +435,7 @@ impl NodeKind {
                 "Fewer colour steps for a graphic look.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("Levels", 2.0, 32.0, 8.0, ""), fl("Mix", 0.0, 1.0, 1.0, "")],
+                vec![fl("levels", "Levels", 2.0, 32.0, 8.0, ""), fl("mix", "Mix", 0.0, 1.0, 1.0, "")],
             ),
             Letterbox => (
                 "Letterbox",
@@ -440,7 +443,7 @@ impl NodeKind {
                 "Cinematic black bars.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("Aspect", 1.0, 3.0, 2.39, "Width / height of the picture")],
+                vec![fl("aspect", "Aspect", 1.0, 3.0, 2.39, "Width / height of the picture")],
             ),
             Mix => (
                 "Mix",
@@ -448,7 +451,7 @@ impl NodeKind {
                 "Combine two images.",
                 vec![("A", Socket::Image), ("B", Socket::Image)],
                 Some(Socket::Image),
-                vec![ch("Mode", MIX_MODES, 0, ""), fl("Factor", 0.0, 1.0, 0.5, "")],
+                vec![ch("mode", "Mode", MIX_MODES, 0, ""), fl("factor", "Factor", 0.0, 1.0, 0.5, "")],
             ),
         };
         NodeInfo { title, category, about, inputs, output, params }
