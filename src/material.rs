@@ -134,6 +134,9 @@ pub struct MaterialFx {
     pub ripple_speed: f32,
     /// Built in the node editor; replaces parts of the settings above when present.
     pub graph: Option<MatGraph>,
+    /// Who made this material setting (kept with saved material presets).
+    #[serde(skip_serializing_if = "crate::effects::Credit::is_empty")]
+    pub credit: crate::effects::Credit,
 }
 
 impl Default for MaterialFx {
@@ -174,6 +177,7 @@ impl MaterialFx {
             ripple_scale: 1.0,
             ripple_speed: 1.0,
             graph: None,
+            credit: Default::default(),
         };
         match p {
             MatPreset::Glass => m.special = Special::Glass,
@@ -492,6 +496,9 @@ pub struct UserPresets {
     pub materials: Vec<(String, MaterialFx)>,
     pub light_rigs: Vec<(String, Vec<SceneLight>)>,
     pub screen_stacks: Vec<(String, crate::effects::EffectGraph)>,
+    /// Who made each saved light rig, by rig name (materials and screen stacks carry theirs).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub light_rig_credits: std::collections::BTreeMap<String, crate::effects::Credit>,
 }
 
 pub fn presets_path() -> PathBuf {

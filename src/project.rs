@@ -332,6 +332,9 @@ pub struct Project {
     pub backdrop_video_rel: Option<String>,
     /// Set by `load` when an older file's old-default locked joints were switched to Flexible
     /// (never saved).
+    /// Who made the project, where it's from and its terms of use (for the credits list).
+    #[serde(default, skip_serializing_if = "crate::effects::Credit::is_empty")]
+    pub credit: crate::effects::Credit,
     #[serde(skip)]
     pub locked_joints_switched: bool,
     /// Set by `load` when the file's effects were from an older version and were converted:
@@ -527,6 +530,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         audio_muted: audio.as_ref().map(|a| a.3).unwrap_or(false),
         frame: scene.frame,
         markers: scene.markers.clone(),
+        credit: scene.credit.clone(),
         bpm: scene.bpm,
         beat_offset: scene.beat_offset,
         render: Some(crate::export::RenderSettings { path: render_path_for_save(&render.path, project_file), ..render.clone() }),
@@ -594,6 +598,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         membership: Vec<Option<u64>>,
         tweaks: Vec<&'a crate::phystune::PhysicsTweaks>,
         markers: &'a [crate::scene::Marker],
+        credit: &'a crate::effects::Credit,
         beats: (f32, f32),
         modifiers: Vec<&'a [crate::modifiers::Modifier]>,
         layers: Vec<(String, crate::layers::Blend, f32, bool, bool, bool)>,
@@ -622,6 +627,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         membership: scene.models.iter().map(|m| m.group).collect(),
         tweaks: scene.models.iter().map(|m| &m.phys_tweaks).collect(),
         markers: &scene.markers,
+        credit: &scene.credit,
         beats: (scene.bpm, scene.beat_offset),
         modifiers: scene.models.iter().flat_map(|m| (0..m.layers.len()).map(move |i| m.layer_motion(i).modifiers.as_slice())).chain([scene.camera_motion.modifiers.as_slice()]).collect(),
         layers: scene.models.iter().flat_map(|m| m.layers.iter().map(|l| (l.name.clone(), l.blend, l.weight, l.mute, l.solo, l.lock))).collect(),
@@ -856,6 +862,7 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     }
     scene.sync_groups();
     scene.markers = p.markers.clone();
+    scene.credit = p.credit.clone();
     // settings added later; older projects keep the defaults
     if let Some(c) = &p.camera {
         scene.camera = c.clone();
@@ -1453,6 +1460,42 @@ mod tests {
         // a file from a newer version keeps its number (and still opens)
         v["effects"]["version"] = serde_json::json!(GRAPH_VERSION + 5);
         assert_eq!(load(&v.to_string()).unwrap().effects.version, GRAPH_VERSION + 5);
+    }
+
+    // If this fails, who made a project, a look, a material or a light rig (and where it's
+    // from, and its terms of use) is lost on save, empty credits clutter every file, or files
+    // from before credits existed no longer open.
+    #[test]
+    fn credits_are_kept_in_projects_and_presets_and_old_files_still_open() {
+        use crate::effects::Credit;
+        let who = Credit { creator: "ハナビ 作者".into(), source: "https://example.com/looks".into(), terms: "ใช้ได้ ให้เครดิต".into() };
+        let mut scene = busy_scene();
+        scene.credit = who.clone();
+        let mut look = busy_look();
+        look.0.credit = Credit { creator: "Look maker".into(), ..Default::default() };
+        let mut glass = crate::material::MaterialFx::default();
+        glass.credit = Credit { terms: "Free to use".into(), ..Default::default() };
+        look.0.mat_fx.insert("Glass".into(), glass.clone());
+        let text = save(&scene, &look.0, &look.1, &look.2, None).unwrap();
+        let p = load(&text).unwrap();
+        assert_eq!(p.credit, who, "the project's credit (in any script)");
+        assert_eq!(p.effects.credit, look.0.credit, "the look's credit");
+        assert_eq!(p.effects.mat_fx["Glass"].credit, glass.credit, "a material's credit");
+        // nothing written when there's no credit; a file without credits opens with them empty
+        let plain = save(&busy_scene(), &busy_look().0, &look.1, &look.2, None).unwrap();
+        assert!(!plain.contains("\"credit\"") && !plain.contains("\"creator\""), "empty credits aren't saved");
+        let p = load(&plain).unwrap();
+        assert!(p.credit.is_empty() && p.effects.credit.is_empty());
+        // saved presets: materials and screen stacks carry theirs, light rigs by name
+        let mut presets = crate::material::UserPresets::default();
+        presets.materials.push(("Glass".into(), glass.clone()));
+        presets.screen_stacks.push(("Dreamy".into(), look.0.clone()));
+        presets.light_rigs.push(("Stage".into(), vec![]));
+        presets.light_rig_credits.insert("Stage".into(), who.clone());
+        let back: crate::material::UserPresets = serde_json::from_str(&serde_json::to_string(&presets).unwrap()).unwrap();
+        assert_eq!((&back.materials[0].1.credit, &back.screen_stacks[0].1.credit, &back.light_rig_credits["Stage"]), (&glass.credit, &look.0.credit, &who));
+        let old: crate::material::UserPresets = serde_json::from_str(r#"{"materials": [], "light_rigs": [["Stage", []]], "screen_stacks": []}"#).unwrap();
+        assert!(old.light_rig_credits.is_empty() && old.light_rigs.len() == 1, "presets saved before credits still load");
     }
 
     // If this fails, the first save over a converted older project doesn't keep the original

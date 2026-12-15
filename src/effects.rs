@@ -575,6 +575,29 @@ pub struct NodeGroup {
     pub collapsed: bool,
 }
 
+/// Who made a look, a material, a light rig or a project, where it's from and how it may be
+/// used (for shared .hfx looks and the credits list). Empty fields aren't saved; files without
+/// them open with them empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Credit {
+    /// Who made it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub creator: String,
+    /// Where it's from (a web page, a pack name...).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// Terms of use, in the maker's words.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub terms: String,
+}
+
+impl Credit {
+    pub fn is_empty(&self) -> bool {
+        self.creator.trim().is_empty() && self.source.trim().is_empty() && self.terms.trim().is_empty()
+    }
+}
+
 /// Version of the effect-graph data in projects and presets (the `version` field of the graph).
 /// 0: files from before the number existed (v0.2.0 and older). 1 (2026-12): settings have
 /// permanent IDs (src/params.rs) and old nodes are brought up to date when the file is opened.
@@ -604,6 +627,9 @@ pub struct EffectGraph {
     /// Extra lights placed in the scene.
     #[serde(default)]
     pub lights: Vec<crate::material::SceneLight>,
+    /// Who made this look (a saved screen stack or a shared look).
+    #[serde(default, skip_serializing_if = "Credit::is_empty")]
+    pub credit: Credit,
 }
 
 /// How one model is shaded, overriding the scene look (assigned per object, like effect assignment).
@@ -774,7 +800,7 @@ impl EffectGraph {
     }
 
     pub fn empty() -> Self {
-        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: "Custom".into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new() };
+        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: "Custom".into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new(), credit: Credit::default() };
         let s = g.add(NodeKind::SceneRender, [40.0, 160.0]);
         let o = g.add(NodeKind::Output, [720.0, 160.0]);
         g.connect(s, o, 0);
@@ -1156,7 +1182,7 @@ impl EffectGraph {
 
     /// Lay nodes out left-to-right in chain order (used by presets).
     pub fn chain(kinds: &[NodeKind], fx: &[NodeKind], name: &str) -> Self {
-        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: name.into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new() };
+        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: name.into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new(), credit: Credit::default() };
         let scene = g.add(NodeKind::SceneRender, [40.0, 120.0]);
         for (i, k) in fx.iter().enumerate() {
             let id = g.add(*k, [-230.0 + 0.0 * i as f32, 30.0 + 120.0 * i as f32]);
