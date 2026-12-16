@@ -1702,6 +1702,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // If this fails, files or folders named in Japanese, Chinese or Thai don't open, don't
+    // save, or aren't found again after the project's folder is moved (paths must stay UTF-8
+    // all the way through, on Windows too).
+    #[test]
+    fn japanese_chinese_and_thai_file_and_folder_names_open_save_and_move() {
+        let root = std::env::temp_dir().join(format!("hanabi-test-utf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("ハナビ 舞台 中文 สเตจ");
+        let models = dir.join("モデル/模型");
+        std::fs::create_dir_all(dir.join("テクスチャ")).unwrap();
+        std::fs::create_dir_all(&models).unwrap();
+        let pmx = crate::formats::pmx::tests::TinyPmx::default().bytes().0;
+        let names = ["初音ミク風.pmx", "舞者.pmx", "นางรำ.pmx"];
+        for n in names {
+            std::fs::write(models.join(n), &pmx).unwrap();
+        }
+        std::fs::write(dir.join("小道具 ไมค์.x"), "xof 0303txt 0032\nMesh {\n3; 0;0;0;, 1;0;0;, 0;1;0;; 1; 3;0,1,2;;\n}\n").unwrap();
+        std::fs::write(dir.join("ダンス 舞蹈 ท่าเต้น.vmd"), crate::formats::vmd::write(&crate::demo::dance())).unwrap();
+        let pose = crate::formats::vpd::Pose { model_name: "テスト".into(), bones: vec![("上半身".into(), Vec3::ZERO, Quat::from_rotation_x(0.3))], morphs: vec![] };
+        std::fs::write(dir.join("ポーズ ท่า.vpd"), crate::formats::vpd::write(&pose)).unwrap();
+        std::fs::copy(media_folder("utf8-song").join("song.wav"), dir.join("歌 เพลง.wav")).unwrap();
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("hanabi-test-missing-utf8-song-{}", std::process::id())));
+        // a texture in a Japanese folder, named in Thai, as a model refers to it
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 30, 30, 255])).save(dir.join("テクスチャ/ผิว.png")).unwrap();
+        let tex = crate::findfile::find_texture(&dir, "テクスチャ\\ผิว.png").expect("the texture is found");
+        assert_eq!(crate::render::decode_image(&tex).map(|t| (t.0, t.1)), Some((2, 2)));
+
+        let mut scene = Scene::new();
+        scene.models.clear();
+        for n in names {
+            scene.load_path(&models.join(n)).unwrap_or_else(|e| panic!("{n}: {e}"));
+        }
+        scene.selected = Some(0);
+        for n in ["ダンス 舞蹈 ท่าเต้น.vmd", "ポーズ ท่า.vpd", "歌 เพลง.wav", "小道具 ไมค์.x"] {
+            scene.load_path(&dir.join(n)).unwrap_or_else(|e| panic!("{n}: {e}"));
+        }
+        assert_eq!(scene.models.len(), 4, "three models and the prop");
+        let keys = scene.models[0].motion.key_count();
+        assert!(keys > 0);
+
+        // save under a Thai / Chinese / Japanese name, twice (the .bak too), and open again
+        let file = dir.join("โปรเจกต์ 项目 プロジェクト.hproj");
+        let look = busy_look();
+        let text = save(&scene, &look.0, &look.1, &look.2, Some(&file)).unwrap();
+        write_safely(&file, &text, true).unwrap();
+        write_safely(&file, &text, true).unwrap();
+        assert!(dir.join("โปรเจกต์ 项目 プロジェクト.hproj.bak").is_file());
+        assert_eq!(autosave_path(Some(&file)), dir.join("โปรเจกต์ 项目 プロジェクト.autosave.hproj"));
+        let (back, _, problems) = open_file(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(back.models.iter().map(|m| m.data.path.clone()).collect::<Vec<_>>(), scene.models.iter().map(|m| m.data.path.clone()).collect::<Vec<_>>());
+        assert_eq!((back.models[0].motion.key_count(), back.audio.is_some()), (keys, true));
+
+        // the whole folder moved and renamed: everything is found next to the project
+        let moved = root.join("移動した 移动 ย้ายแล้ว");
+        std::fs::rename(&dir, &moved).unwrap();
+        let (back, _, problems) = open_file(&moved.join("โปรเจกต์ 项目 プロジェクト.hproj"));
+        assert!(problems.is_empty() && back.missing_models.is_empty(), "{problems:?}");
+        assert_eq!(back.models[2].data.path.as_deref(), Some(moved.join("モデル/模型/นางรำ.pmx").as_path()));
+        assert!(back.audio.as_ref().is_some_and(|a| a.path == moved.join("歌 เพลง.wav")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn open_file(file: &std::path::Path) -> (Scene, Project, Vec<String>) {
         open_scene(&std::fs::read_to_string(file).unwrap(), file).unwrap()
     }
