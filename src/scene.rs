@@ -953,6 +953,8 @@ impl AudioTrack {
 
 pub struct Scene {
     pub models: Vec<ModelInstance>,
+    /// Extra lights (the main light is `light`), listed in the Scene list with the objects.
+    pub lights: Vec<crate::lightobj::LightObj>,
     pub selected: Option<usize>,
     pub camera: CameraState,
     /// Camera/light motion (scene-level keys).
@@ -1073,6 +1075,7 @@ impl Scene {
             still_step: 1.0 / 60.0,
             mods_bypass: false,
             draw_order: Vec::new(),
+            lights: Vec::new(),
         }
     }
 
@@ -1232,6 +1235,13 @@ impl Scene {
             // what followed it stays where it is now, on the ground
             let gone = self.models[i].world;
             let bones: Vec<Mat4> = self.models[i].skel.states.iter().map(|s| gone * s.global).collect();
+            // lights following one of its bones stay where they are now
+            let lights: Vec<(usize, Vec3, Vec3)> = self.lights.iter().enumerate().filter(|(_, l)| matches!(l.attach, Some((m, _)) if m == id)).map(|(k, l)| (k, l.world(self).0, l.world(self).1)).collect();
+            for (k, p, d) in lights {
+                self.lights[k].attach = None;
+                self.lights[k].light.position = p.to_array();
+                crate::lightobj::set_direction(&mut self.lights[k].light, d);
+            }
             self.models.remove(i);
             for m in &mut self.models {
                 for t in &mut m.attach_tracks {
@@ -1314,6 +1324,13 @@ impl Scene {
             let hidden = self.models[i].group.map(|g| !self.group_shown(g)).unwrap_or(false);
             self.models[i].group_hidden = hidden;
         }
+        for i in 0..self.lights.len() {
+            if matches!(self.lights[i].group, Some(g) if !ids.contains(&g)) {
+                self.lights[i].group = None;
+            }
+            let hidden = self.lights[i].group.map(|g| !self.group_shown(g)).unwrap_or(false);
+            self.lights[i].group_hidden = hidden;
+        }
     }
 
     /// Move a group into another group (or to the top with `None`); refuses loops.
@@ -1346,6 +1363,11 @@ impl Scene {
                     m.group = parent;
                 }
             }
+            for l in &mut self.lights {
+                if l.group == Some(id) {
+                    l.group = parent;
+                }
+            }
             self.groups.remove(gi);
         } else {
             let inside: Vec<u64> = self.groups.iter().map(|g| g.id).filter(|&g| self.group_within(g, id)).collect();
@@ -1356,6 +1378,7 @@ impl Scene {
                     self.remove_model(i);
                 }
             }
+            self.lights.retain(|l| !matches!(l.group, Some(g) if inside.contains(&g)));
             self.groups.retain(|g| !inside.contains(&g.id));
         }
         self.sync_groups();
@@ -1363,7 +1386,12 @@ impl Scene {
 
     /// Objects inside a group, including its sub-groups.
     pub fn group_object_count(&self, id: u64) -> usize {
-        self.models.iter().filter(|m| matches!(m.group, Some(g) if self.group_within(g, id))).count()
+        let inside = |g: Option<u64>| matches!(g, Some(g) if self.group_within(g, id));
+        self.models.iter().filter(|m| inside(m.group)).count() + self.lights.iter().filter(|l| inside(l.group)).count()
+    }
+
+    pub fn light_by_id(&self, id: u64) -> Option<usize> {
+        self.lights.iter().position(|l| l.id == id)
     }
 
     pub fn model_by_id(&self, id: u64) -> Option<usize> {

@@ -292,6 +292,9 @@ pub struct Project {
     pub frame: f32,
     #[serde(default)]
     pub markers: Vec<crate::scene::Marker>,
+    /// Extra lights (older projects kept them in `effects.lights`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lights: Vec<crate::lightobj::ProjLight>,
     #[serde(default)]
     pub bpm: f32,
     #[serde(default)]
@@ -507,6 +510,18 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         (None, Some(m)) => (Some((m.path.clone(), m.offset, m.volume, m.muted)), missing_rel(m.rel.as_deref(), Some(&m.path), m.base.as_deref(), project_dir).or_else(|| m.rel.clone())),
         (None, None) => (None, None),
     };
+    let lights: Vec<crate::lightobj::ProjLight> = scene
+        .lights
+        .iter()
+        .map(|l| {
+            let attach = match (l.attach, &l.attach_missing) {
+                (Some((mid, b)), _) => scene.model_by_id(mid).and_then(|i| Some((index_of(AttachTarget::Model(mid))?, scene.models[i].data.bones.get(b)?.name.clone()))),
+                (None, Some((slot, bone))) => scene.missing_models.iter().find(|mm| mm.slot == *slot).and_then(|mm| index_of(AttachTarget::Missing(mm.id))).map(|i| (i, bone.clone())),
+                _ => None,
+            };
+            crate::lightobj::ProjLight { light: l.light.clone(), shadows: l.shadows, group: l.group.and_then(|g| scene.group_index(g)), attach }
+        })
+        .collect();
     let mut p = Project {
         format: "hanabi-project".into(),
         version: PROJECT_VERSION,
@@ -530,6 +545,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         audio_muted: audio.as_ref().map(|a| a.3).unwrap_or(false),
         frame: scene.frame,
         markers: scene.markers.clone(),
+        lights,
         credit: scene.credit.clone(),
         bpm: scene.bpm,
         beat_offset: scene.beat_offset,
@@ -599,6 +615,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         tweaks: Vec<&'a crate::phystune::PhysicsTweaks>,
         markers: &'a [crate::scene::Marker],
         credit: &'a crate::effects::Credit,
+        lights: Vec<(&'a crate::material::SceneLight, bool, Option<u64>, Option<(u64, usize)>)>,
         beats: (f32, f32),
         modifiers: Vec<&'a [crate::modifiers::Modifier]>,
         layers: Vec<(String, crate::layers::Blend, f32, bool, bool, bool)>,
@@ -628,6 +645,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         tweaks: scene.models.iter().map(|m| &m.phys_tweaks).collect(),
         markers: &scene.markers,
         credit: &scene.credit,
+        lights: scene.lights.iter().map(|l| (&l.light, l.shadows, l.group, l.attach)).collect(),
         beats: (scene.bpm, scene.beat_offset),
         modifiers: scene.models.iter().flat_map(|m| (0..m.layers.len()).map(move |i| m.layer_motion(i).modifiers.as_slice())).chain([scene.camera_motion.modifiers.as_slice()]).collect(),
         layers: scene.models.iter().flat_map(|m| m.layers.iter().map(|l| (l.name.clone(), l.blend, l.weight, l.mute, l.solo, l.lock))).collect(),
@@ -757,7 +775,7 @@ pub fn apply_saved(m: &mut crate::scene::ModelInstance, pm: &ProjModel) {
 /// settings. Returns the scene, the project (for the settings the app keeps itself) and what
 /// couldn't be loaded.
 pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project, Vec<String>), String> {
-    let p = load(text)?;
+    let mut p = load(text)?;
     let raw: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not a valid project: {e}"))?;
     let raw_models = raw.get("models").and_then(|m| m.as_array()).cloned().unwrap_or_default();
     let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
@@ -860,6 +878,24 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     for mm in &mut scene.missing_models {
         mm.group = p.models.get(mm.slot).and_then(|pm| pm.group).and_then(|gi| gids.get(gi).copied());
     }
+    // extra lights, then those an older project kept in its effects
+    for pl in &p.lights {
+        let mut l = crate::lightobj::LightObj::new(pl.light.clone());
+        l.shadows = pl.shadows;
+        l.group = pl.group.and_then(|gi| gids.get(gi).copied());
+        if let Some((slot, bone)) = &pl.attach {
+            match targets.get(*slot) {
+                Some(AttachTarget::Model(mid)) => {
+                    let b = scene.model_by_id(*mid).and_then(|i| scene.models[i].data.bone_index(bone));
+                    l.attach = b.map(|b| (*mid, b));
+                }
+                Some(AttachTarget::Missing(_)) => l.attach_missing = Some((*slot, bone.clone())),
+                None => {}
+            }
+        }
+        scene.lights.push(l);
+    }
+    crate::lightobj::take_old_lights(&mut scene, &mut p.effects);
     scene.sync_groups();
     scene.markers = p.markers.clone();
     scene.credit = p.credit.clone();
@@ -1496,6 +1532,83 @@ mod tests {
         assert_eq!((&back.materials[0].1.credit, &back.screen_stacks[0].1.credit, &back.light_rig_credits["Stage"]), (&glass.credit, &look.0.credit, &who));
         let old: crate::material::UserPresets = serde_json::from_str(r#"{"materials": [], "light_rigs": [["Stage", []]], "screen_stacks": []}"#).unwrap();
         assert!(old.light_rig_credits.is_empty() && old.light_rigs.len() == 1, "presets saved before credits still load");
+    }
+
+    // If this fails, extra lights lose their settings, group, shadows or the bone they follow
+    // when a project is saved and opened, or an older project's lights (kept in its effects)
+    // don't come back as scene lights.
+    #[test]
+    fn extra_lights_are_scene_objects_and_older_projects_lights_move_over() {
+        use crate::lightobj::LightObj;
+        use crate::material::{LightKind, SceneLight};
+        let dir = std::env::temp_dir().join(format!("hanabi-test-lights-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("lights.hproj");
+        let mut scene = busy_scene();
+        let g = scene.new_group("Stage lights", None);
+        let mid = scene.models[0].id;
+        let bone = scene.models[0].data.bone_index("頭").or(Some(1)).unwrap();
+        let mut spot = LightObj::new(SceneLight { name: "Head torch".into(), intensity: 7.5, ..SceneLight::new(LightKind::Spot) });
+        spot.shadows = true;
+        spot.group = Some(g);
+        spot.attach_to(&scene, Some((mid, bone)));
+        let at = spot.world(&scene);
+        let point = LightObj::new(SceneLight { name: "Fill".into(), enabled: false, ..SceneLight::new(LightKind::Point) });
+        scene.lights = vec![spot, point];
+        scene.sync_groups();
+        let text = save_to(&scene, &file);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(v["effects"].get("lights").is_none(), "lights aren't written in the effects any more");
+        let (back, _, problems) = open_file(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(back.lights.len(), 2);
+        let (a, b) = (&back.lights[0], &back.lights[1]);
+        assert_eq!((a.light.name.as_str(), a.light.intensity, a.shadows, a.attach.map(|x| x.1)), ("Head torch", 7.5, true, Some(bone)));
+        assert_eq!(a.group.and_then(|g| back.group_index(g)).map(|i| back.groups[i].name.as_str()), Some("Stage lights"));
+        assert_eq!(a.attach.map(|x| x.0), Some(back.models[0].id), "it follows the same model's bone");
+        let now = a.world(&back);
+        assert!(now.0.distance(at.0) < 1e-3, "at the same place: {} {}", now.0, at.0);
+        assert!(!b.light.enabled && !b.shown() && b.group.is_none());
+
+        // an older project: its lights in "effects.lights" become scene lights
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("lights");
+        old["effects"]["lights"] = serde_json::to_value(vec![SceneLight { name: "Old spot".into(), ..SceneLight::new(LightKind::Spot) }]).unwrap();
+        old["effects"]["version"] = serde_json::json!(1);
+        std::fs::write(&file, old.to_string()).unwrap();
+        let (back, p, _) = open_file(&file);
+        assert_eq!(back.lights.iter().map(|l| l.light.name.as_str()).collect::<Vec<_>>(), ["Old spot"]);
+        assert!(p.effects.lights.is_empty() && p.effects_upgraded_from == Some(1), "moved, and the original is kept on the first save");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // If this fails, hiding a group doesn't turn its lights off, deleting a group leaves its
+    // lights behind, or deleting a model leaves the lights that followed it nowhere.
+    #[test]
+    fn lights_follow_their_group_and_stay_put_when_their_model_goes() {
+        use crate::lightobj::LightObj;
+        use crate::material::{LightKind, SceneLight};
+        let mut scene = busy_scene();
+        let g = scene.new_group("Rig", None);
+        let mut l = LightObj::new(SceneLight::new(LightKind::Point));
+        l.group = Some(g);
+        scene.lights.push(l);
+        let mut on_bone = LightObj::new(SceneLight::new(LightKind::Spot));
+        on_bone.attach_to(&scene, Some((scene.models[0].id, 1)));
+        let where_now = on_bone.world(&scene);
+        scene.lights.push(on_bone);
+        scene.sync_groups();
+        assert_eq!(scene.group_object_count(g), 1, "the light counts as one of the group's objects");
+        let gi = scene.group_index(g).unwrap();
+        scene.groups[gi].visible = false;
+        scene.sync_groups();
+        assert!(!scene.lights[0].shown(), "a hidden group's light is off");
+        scene.remove_model(0);
+        let l = &scene.lights[1];
+        assert!(l.attach.is_none() && l.world(&scene).0.distance(where_now.0) < 1e-3, "it stays where it was");
+        scene.delete_group(g, false);
+        assert_eq!(scene.lights.len(), 1, "deleting the group deletes its light");
     }
 
     // If this fails, the first save over a converted older project doesn't keep the original

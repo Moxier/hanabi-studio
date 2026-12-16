@@ -499,12 +499,12 @@ impl App {
             "add_light" => {
                 use crate::material::{builtin_light_rigs, LightKind, SceneLight};
                 if b("clear") {
-                    self.graph.lights.clear();
+                    self.scene.lights.clear();
                     return Ok(json!("removed all extra lights"));
                 }
                 if let Some(r) = s("rig") {
                     let rig = builtin_light_rigs().into_iter().find(|(n, _)| n.eq_ignore_ascii_case(&r)).ok_or(format!("no rig {r}"))?;
-                    self.graph.lights = rig.1;
+                    self.set_lights(rig.1);
                     return Ok(json!(format!("loaded rig {}", rig.0)));
                 }
                 let kind = match s("kind").unwrap_or_else(|| "point".into()).to_ascii_lowercase().as_str() {
@@ -534,9 +534,9 @@ impl App {
                 if let Some(v) = n("range") {
                     l.range = v;
                 }
-                l.name = format!("{} {}", kind.label(), self.graph.lights.len() + 1);
-                self.graph.lights.push(l);
-                Ok(json!(format!("{} lights in the scene", self.graph.lights.len())))
+                l.name = format!("{} {}", kind.label(), self.scene.lights.len() + 1);
+                self.scene.lights.push(crate::lightobj::LightObj::new(l));
+                Ok(json!(format!("{} lights in the scene", self.scene.lights.len())))
             }
             "set_material" => {
                 use crate::material::{builtin_material_presets, MaterialFx, Special};

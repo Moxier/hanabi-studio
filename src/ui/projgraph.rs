@@ -5,7 +5,7 @@
 
 use crate::app::App;
 use crate::effects::{ModelLook, NodeKind, Socket};
-use crate::material::{LightKind, SceneLight};
+use crate::material::LightKind;
 use crate::ui::home::ConfirmAction;
 use crate::ui::theme;
 use egui::{pos2, vec2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke};
@@ -40,7 +40,8 @@ pub enum PgKind {
     Material(u64, usize),
     Camera,
     Sun,
-    Light(usize),
+    /// An extra light (its id).
+    Light(u64),
     Fx(u32),
     SceneRender,
     Effect(u32),
@@ -150,9 +151,10 @@ impl App {
         n.push(node("sun".into(), PgKind::Sun, "Sun (main light)".into(), "casts the shadows".into(), vec!["Motion"], true, C_LIGHT, 1));
         l.push(Link { from: "camera".into(), to: "render".into(), slot: 0 });
         l.push(Link { from: "sun".into(), to: "render".into(), slot: 0 });
-        for (i, li) in self.graph.lights.iter().enumerate() {
+        for o in &self.scene.lights {
+            let (i, li) = (o.id, &o.light);
             let mut nd = node(format!("light:{i}"), PgKind::Light(i), li.name.clone(), format!("{} · {:.1}", li.kind.label(), li.intensity), vec![], true, C_LIGHT, 1);
-            nd.enabled = li.enabled;
+            nd.enabled = o.shown();
             n.push(nd);
             l.push(Link { from: format!("light:{i}"), to: "render".into(), slot: 0 });
         }
@@ -534,10 +536,8 @@ impl App {
                     ui.separator();
                     for kind in LightKind::ALL {
                         if ui.button(format!("{}", kind.label())).clicked() {
-                            let mut li = SceneLight::new(kind);
-                            li.name = format!("{} {}", kind.label(), self.graph.lights.len() + 1);
-                            self.graph.lights.push(li);
-                            self.pg.selected = Some(format!("light:{}", self.graph.lights.len() - 1));
+                            let id = self.add_light(kind);
+                            self.pg.selected = Some(format!("light:{id}"));
                             close = true;
                         }
                     }
@@ -620,9 +620,10 @@ impl App {
                 let name = self.scene.models[i].name().to_string();
                 self.ask("Delete from the scene?", &format!("“{name}” and its keyframes will be removed."), "Delete", ConfirmAction::DeleteModel(id));
             }
-        } else if let Some(i) = key.strip_prefix("light:").and_then(|s| s.parse::<usize>().ok()) {
-            if i < self.graph.lights.len() {
-                self.graph.lights.remove(i);
+        } else if let Some(id) = key.strip_prefix("light:").and_then(|s| s.parse::<u64>().ok()) {
+            if let Some(i) = self.scene.light_by_id(id) {
+                self.scene.lights.remove(i);
+                self.sel_light = None;
                 self.pg.selected = None;
             }
         } else if let Some(id) = Self::effect_id_of(key) {
@@ -792,8 +793,9 @@ impl App {
                 ui.checkbox(&mut self.scene.stage.self_shadow, "Self shadow");
                 ui.checkbox(&mut self.scene.stage.ground_shadow, "Ground shadow");
             }
-            PgKind::Light(i) => {
-                let Some(l) = self.graph.lights.get_mut(i) else { return };
+            PgKind::Light(id) => {
+                let Some(i) = self.scene.light_by_id(id) else { return };
+                let l = &mut self.scene.lights[i].light;
                 let ld = crate::material::SceneLight::new(l.kind);
                 let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
                 ui.checkbox(&mut l.enabled, "On");
@@ -810,39 +812,39 @@ impl App {
                     ui.color_edit_button_rgb(&mut l.color);
                     ui.horizontal(|ui| {
                         ui.add(egui::Slider::new(&mut l.intensity, 0.0..=20.0));
-                        vlabel!(ui, fixes, "Intensity", 0.0, l.intensity, ld.intensity, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.intensity));
+                        vlabel!(ui, fixes, "Intensity", 0.0, l.intensity, ld.intensity, [i = i] |a| a.scene.lights.get_mut(i).map(|l| &mut l.light.intensity));
                     });
                 });
                 if l.kind != LightKind::Directional {
                     ui.horizontal(|ui| {
-                        vlabel!(ui, fixes, "Position", 0.0, l.position, ld.position, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.position));
+                        vlabel!(ui, fixes, "Position", 0.0, l.position, ld.position, [i = i] |a| a.scene.lights.get_mut(i).map(|l| &mut l.light.position));
                         for v in l.position.iter_mut() {
                             ui.add(egui::DragValue::new(v).speed(0.1));
                         }
                     });
                     ui.horizontal(|ui| {
                         ui.add(egui::Slider::new(&mut l.range, 2.0..=300.0));
-                        vlabel!(ui, fixes, "Reach", 0.0, l.range, ld.range, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.range));
+                        vlabel!(ui, fixes, "Reach", 0.0, l.range, ld.range, [i = i] |a| a.scene.lights.get_mut(i).map(|l| &mut l.light.range));
                     });
                 }
                 if l.kind != LightKind::Point {
                     ui.horizontal(|ui| {
                         ui.add(egui::Slider::new(&mut l.pitch, -90.0..=90.0));
-                        vlabel!(ui, fixes, "Tilt (°)", 0.0, l.pitch, ld.pitch, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.pitch));
+                        vlabel!(ui, fixes, "Tilt (°)", 0.0, l.pitch, ld.pitch, [i = i] |a| a.scene.lights.get_mut(i).map(|l| &mut l.light.pitch));
                     });
                     ui.horizontal(|ui| {
                         ui.add(egui::Slider::new(&mut l.yaw, -180.0..=180.0));
-                        vlabel!(ui, fixes, "Turn (°)", 0.0, l.yaw, ld.yaw, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.yaw));
+                        vlabel!(ui, fixes, "Turn (°)", 0.0, l.yaw, ld.yaw, [i = i] |a| a.scene.lights.get_mut(i).map(|l| &mut l.light.yaw));
                     });
                 }
                 if l.kind == LightKind::Spot {
                     ui.horizontal(|ui| {
                         ui.add(egui::Slider::new(&mut l.cone, 2.0..=80.0));
-                        vlabel!(ui, fixes, "Cone (°)", 0.0, l.cone, ld.cone, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.cone));
+                        vlabel!(ui, fixes, "Cone (°)", 0.0, l.cone, ld.cone, [i = i] |a| a.scene.lights.get_mut(i).map(|l| &mut l.light.cone));
                     });
                     ui.horizontal(|ui| {
                         ui.add(egui::Slider::new(&mut l.softness, 0.0..=1.0));
-                        vlabel!(ui, fixes, "Edge softness", 0.0, l.softness, ld.softness, [i = i] |a| a.graph.lights.get_mut(i).map(|l| &mut l.softness));
+                        vlabel!(ui, fixes, "Edge softness", 0.0, l.softness, ld.softness, [i = i] |a| a.scene.lights.get_mut(i).map(|l| &mut l.light.softness));
                     });
                 }
                 pending.extend(fixes);

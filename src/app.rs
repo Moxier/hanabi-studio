@@ -611,8 +611,9 @@ pub struct App {
     pub mat_nodes_open: bool,
     pub mnodes: MatNodeUi,
     pub user_presets: crate::material::UserPresets,
-    pub light_sel: Option<usize>,
-    pub light_drag: Option<usize>,
+    /// The extra light selected (its id): the Scene list row and the inspector.
+    pub sel_light: Option<u64>,
+    pub light_drag: Option<u64>,
     pub preset_name_buf: String,
 }
 
@@ -921,7 +922,7 @@ impl App {
             mat_nodes_open: false,
             mnodes: MatNodeUi { zoom: 1.0, pan: egui::vec2(40.0, 30.0), ..Default::default() },
             user_presets: crate::material::UserPresets::load(),
-            light_sel: None,
+            sel_light: None,
             light_drag: None,
             preset_name_buf: String::new(),
         };
@@ -2761,8 +2762,12 @@ impl eframe::App for App {
         }
         self.label_pending = false;
         self.prefs_tick(&ctx);
-        // effect settings saved by older versions are brought up to date
+        // effect settings saved by older versions are brought up to date (lights a preset or
+        // an AI command brought in the old way become scene lights)
         self.graph.upgrade();
+        if crate::lightobj::take_old_lights(&mut self.scene, &mut self.graph) > 0 {
+            self.scene.sync_groups();
+        }
         // one switch for every beginner hint in the panels (theme::hint)
         crate::ui::theme::HINTS.store(self.prefs.show_hints, std::sync::atomic::Ordering::Relaxed);
         self.check_active_key();

@@ -29,6 +29,7 @@ mod hands;
 mod keyfit;
 mod layerops;
 mod layers;
+mod lightobj;
 mod lut;
 mod material;
 mod mcp;

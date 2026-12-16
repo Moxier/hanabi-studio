@@ -1209,20 +1209,21 @@ impl Renderer {
         let mut ld = Vec::new();
         let mut lc = Vec::new();
         let mut lk = Vec::new();
-        for l in graph.lights.iter().filter(|l| l.enabled) {
+        for o in scene.lights.iter().filter(|l| l.shown()) {
             if lp.len() >= 32 {
                 break;
             }
+            let l = &o.light;
+            let (pos, dir) = o.world(scene);
             let ty = match l.kind {
                 LightKind::Point => 0.0,
                 LightKind::Spot => 1.0,
                 LightKind::Directional => 2.0,
             };
-            let dir = l.direction();
             let outer = l.cone.clamp(1.0, 89.0).to_radians();
             let inner = (l.cone * (1.0 - l.softness.clamp(0.0, 1.0))).clamp(0.5, 89.0).to_radians();
             let c = Vec3::from(l.color) * l.intensity;
-            lp.extend_from_slice(&[l.position[0], l.position[1], l.position[2], ty]);
+            lp.extend_from_slice(&[pos.x, pos.y, pos.z, ty]);
             ld.extend_from_slice(&[dir.x, dir.y, dir.z, l.range]);
             lc.extend_from_slice(&[c.x, c.y, c.z, outer.cos()]);
             lk.extend_from_slice(&[inner.cos(), 0.0, 0.0, 0.0]);

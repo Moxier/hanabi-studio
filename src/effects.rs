@@ -601,8 +601,10 @@ impl Credit {
 /// Version of the effect-graph data in projects and presets (the `version` field of the graph).
 /// 0: files from before the number existed (v0.2.0 and older). 1 (2026-12): settings have
 /// permanent IDs (src/params.rs) and old nodes are brought up to date when the file is opened.
+/// 2 (2026-12): extra lights are objects of the scene, no longer kept in the graph (`lights`
+/// is only read from older files and moved over, see `lightobj::take_old_lights`).
 /// Raise it when saved effect data changes meaning, and convert the older data in `upgrade`.
-pub const GRAPH_VERSION: u32 = 1;
+pub const GRAPH_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EffectGraph {
@@ -624,8 +626,9 @@ pub struct EffectGraph {
     /// Full material settings per material name (maps, special kinds, node graph).
     #[serde(default)]
     pub mat_fx: std::collections::BTreeMap<String, crate::material::MaterialFx>,
-    /// Extra lights placed in the scene.
-    #[serde(default)]
+    /// Extra lights, as older versions kept them (now `Scene::lights`): moved into the scene
+    /// when a project or preset is opened, never written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lights: Vec<crate::material::SceneLight>,
     /// Who made this look (a saved screen stack or a shared look).
     #[serde(default, skip_serializing_if = "Credit::is_empty")]
@@ -793,7 +796,8 @@ impl EffectGraph {
         for n in &mut self.nodes {
             n.upgrade();
         }
-        // version 0 → 1: nothing beyond the node values above
+        // version 0 → 1: nothing beyond the node values above; 1 → 2: the lights move to the
+        // scene (done by whoever holds the scene: project::open_scene and the app every frame)
         if self.version < GRAPH_VERSION {
             self.version = GRAPH_VERSION;
         }

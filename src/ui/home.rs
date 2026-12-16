@@ -211,8 +211,7 @@ impl App {
                 self.set_status("Cleared the camera motion (Ctrl+Z to undo)");
             }
             ConfirmAction::SetLights(l, name) => {
-                self.graph.lights = l;
-                self.light_sel = None;
+                self.set_lights(l);
                 self.set_status(format!("Loaded light rig “{name}”"));
             }
         }
