@@ -50,6 +50,11 @@ impl App {
         let p = ui.painter_at(area);
         p.rect_filled(area, 0.0, theme::BG1);
         p.rect_filled(label, 0.0, theme::BG2);
+        // a selected effect or light key: that setting's curve
+        if let Some(t) = self.curve_param_track() {
+            self.param_curves(ui, t, label, plot, ppf, fx, xf, grid, marker_lines);
+            return;
+        }
         if self.sel_camera {
             self.camera_curves(ui, label, plot, ppf, fx, xf, grid, marker_lines);
             return;

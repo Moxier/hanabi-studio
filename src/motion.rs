@@ -246,7 +246,7 @@ impl Motion {
             TrackId::Light => KeyFrames::Light(&self.light),
             TrackId::Shadow => KeyFrames::Shadow(&self.shadow),
             // object keys live on the object (see Scene::obj_track_frames)
-            TrackId::Attach(..) | TrackId::Prop(_) => KeyFrames::Bone(&[]),
+            TrackId::Attach(..) | TrackId::Prop(_) | TrackId::FxParam(..) | TrackId::LightParam(..) => KeyFrames::Bone(&[]),
         }
     }
 
@@ -428,7 +428,7 @@ impl Motion {
                 self.shadow.retain(|k| k.frame != frame);
                 return l != self.shadow.len();
             }
-            TrackId::Attach(..) | TrackId::Prop(_) => {}
+            TrackId::Attach(..) | TrackId::Prop(_) | TrackId::FxParam(..) | TrackId::LightParam(..) => {}
         }
         false
     }
@@ -465,7 +465,7 @@ impl Motion {
                 k.frame = to;
                 self.set_shadow_key(k);
             }
-            TrackId::Attach(..) | TrackId::Prop(_) => return false,
+            TrackId::Attach(..) | TrackId::Prop(_) | TrackId::FxParam(..) | TrackId::LightParam(..) => return false,
         }
         true
     }
@@ -525,7 +525,7 @@ impl Motion {
                     self.shadow.insert(p, k);
                 }
             }
-            TrackId::Attach(..) | TrackId::Prop(_) => {}
+            TrackId::Attach(..) | TrackId::Prop(_) | TrackId::FxParam(..) | TrackId::LightParam(..) => {}
         }
     }
 
@@ -536,7 +536,7 @@ impl Motion {
             TrackId::Camera => self.camera.iter().map(|k| k.frame).collect(),
             TrackId::Light => self.light.iter().map(|k| k.frame).collect(),
             TrackId::Shadow => self.shadow.iter().map(|k| k.frame).collect(),
-            TrackId::Attach(..) | TrackId::Prop(_) => Vec::new(),
+            TrackId::Attach(..) | TrackId::Prop(_) | TrackId::FxParam(..) | TrackId::LightParam(..) => Vec::new(),
         }
     }
 
@@ -672,6 +672,10 @@ pub enum TrackId {
     Prop(u64),
     /// Self-shadow keys (on the camera motion): on/off and the shadow range.
     Shadow,
+    /// Keys of an effect's setting: (effect node id, setting ID).
+    FxParam(u32, String),
+    /// Keys of an extra light's setting: (light id, setting ID).
+    LightParam(u64, String),
 }
 
 /// One track's keys seen as their frames (sorted, as the keys are).

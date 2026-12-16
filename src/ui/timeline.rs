@@ -46,7 +46,7 @@ fn track_shape(mo: &crate::motion::Motion, t: &TrackId) -> (usize, u32, u32) {
         TrackId::Camera => s(&mo.camera, |k| k.frame),
         TrackId::Light => s(&mo.light, |k| k.frame),
         TrackId::Shadow => s(&mo.shadow, |k| k.frame),
-        TrackId::Attach(..) | TrackId::Prop(_) => (0, 0, 0),
+        TrackId::Attach(..) | TrackId::Prop(_) | TrackId::FxParam(..) | TrackId::LightParam(..) => (0, 0, 0),
     }
 }
 
@@ -291,6 +291,8 @@ enum MenuAct {
     SelectFrame(u32),
     /// (layer, keep a copy in this layer)
     ToLayer(usize, bool),
+    /// How the selected effect and light keys go on to their next key.
+    Interp(crate::paramkeys::Interp),
 }
 
 impl App {
@@ -425,6 +427,20 @@ impl App {
                 .on_hover_text("Set one channel's curve on the selected camera keys");
             }
         });
+        // effect and light keys: Linear / Ease / Step
+        if self.sel_keys.iter().any(|k| crate::ui::paramtracks::param_of(&k.0).is_some()) {
+            let cur = self.selected_param_interp();
+            ui.menu_button("Interpolation", |ui| {
+                for ip in crate::paramkeys::Interp::ALL {
+                    if ui.radio(cur == Some(ip), ip.label()).clicked() {
+                        *act = Some(MenuAct::Interp(ip));
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("How the selected effect and light keys go on to the next key: Linear, Ease (slow in and out) or Step (hold, then jump — for blinking)");
+        }
         ui.separator();
         let what = if tracks.len() == 1 { "this track" } else { "this group" };
         if ui.button(format!("Select all keys on {what}")).on_hover_text("Every key in this row · A selects all bones").clicked() {
@@ -439,6 +455,7 @@ impl App {
         match t {
             TrackId::Camera | TrackId::Light | TrackId::Shadow => self.scene.camera_motion.track_frames(t),
             TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_track_frames(t),
+            TrackId::FxParam(..) | TrackId::LightParam(..) => self.param_track_frames(t),
             _ => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).map(|m| m.motion.track_frames(t)).unwrap_or_default(),
         }
     }
@@ -454,6 +471,12 @@ impl App {
     fn track_frames_into(&self, t: &TrackId, from: u32, to: u32, out: &mut Vec<u32>) {
         match t {
             TrackId::Attach(..) | TrackId::Prop(_) => out.extend(self.scene.obj_track_frames(t).into_iter().filter(|f| *f >= from && *f <= to)),
+            TrackId::FxParam(..) | TrackId::LightParam(..) => {
+                if let Some(v) = self.param_track_keys(t) {
+                    let a = v.partition_point(|k| k.frame < from);
+                    out.extend(v[a..].iter().map(|k| k.frame).take_while(|f| *f <= to));
+                }
+            }
             _ => {
                 if let Some(mo) = self.track_motion(t) {
                     out.extend(mo.key_frames(t).within(from, to).iter());
@@ -522,6 +545,20 @@ impl App {
                     for (t, l) in stage {
                         rows.push(Row::Track { id: t, label: l.into() });
                     }
+                }
+            }
+        }
+        // keyed effect and light settings: shown whenever there are keys (unless hidden)
+        let (fx, lights) = self.param_rows();
+        for (gid, label, tracks) in [("effects", "Effects", fx), ("lights", "Lights", lights)] {
+            if tracks.is_empty() || hidden(gid) {
+                continue;
+            }
+            rows.push(Row::Group { id: gid.into(), key: gid.into(), label: label.into(), tracks: tracks.clone(), model: None });
+            if !self.tl.collapsed.contains(gid) {
+                for t in tracks {
+                    let label = self.param_track_label(&t);
+                    rows.push(Row::Track { id: t, label });
                 }
             }
         }
@@ -629,7 +666,7 @@ impl App {
     fn track_motion(&self, t: &TrackId) -> Option<&crate::motion::Motion> {
         match t {
             TrackId::Camera | TrackId::Light | TrackId::Shadow => Some(&self.scene.camera_motion),
-            TrackId::Attach(..) | TrackId::Prop(_) => None,
+            TrackId::Attach(..) | TrackId::Prop(_) | TrackId::FxParam(..) | TrackId::LightParam(..) => None,
             _ => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).map(|m| &m.motion),
         }
     }
@@ -1112,6 +1149,8 @@ impl App {
                             TrackId::Camera | TrackId::Light | TrackId::Shadow => self.sel_camera,
                             TrackId::Morph(n) => self.sel_morph.and_then(|mo| self.scene.selected.map(|mi| self.scene.models[mi].data.morphs.get(mo).map(|m| &m.name == n).unwrap_or(false))).unwrap_or(false),
                             TrackId::Attach(..) | TrackId::Prop(_) => false,
+                            TrackId::FxParam(..) => false,
+                            TrackId::LightParam(id, _) => self.sel_light == Some(*id),
                         };
                         let kind = match id {
                             TrackId::Camera => crate::ui::icons::CAMERA,
@@ -1121,6 +1160,8 @@ impl App {
                             TrackId::Morph(_) => crate::ui::icons::MORPH,
                             TrackId::Attach(..) => crate::ui::icons::FOLLOW,
                             TrackId::Prop(_) => crate::ui::icons::STAGE,
+                            TrackId::FxParam(..) => crate::ui::icons::FX,
+                            TrackId::LightParam(..) => crate::ui::icons::LIGHT,
                         };
                         (label.as_str(), std::slice::from_ref(id), sel, kind, 14.0)
                     }
@@ -1588,6 +1629,8 @@ impl App {
                         self.sel_bone = None;
                     }
                 }
+                TrackId::LightParam(id, _) => self.select_light(id),
+                TrackId::FxParam(..) => {}
                 _ => {
                     self.sel_camera = true;
                     self.sel_audio = false;
@@ -1640,6 +1683,9 @@ impl App {
                 }
             }
             Some(MenuAct::ToLayer(li, keep)) => self.selected_keys_to_layer(li, keep),
+            Some(MenuAct::Interp(ip)) => {
+                self.set_selected_param_interp(ip);
+            }
             Some(MenuAct::SelectTrack(tracks)) => {
                 self.sel_keys = tracks.iter().flat_map(|t| self.track_frames(t).into_iter().map(move |f| (t.clone(), f))).collect();
                 self.set_status(format!("Selected {} key(s) on the row", self.sel_keys.len()));
@@ -1689,6 +1735,9 @@ impl App {
                         }
                         TrackId::Attach(..) | TrackId::Prop(_) => {
                             self.scene.obj_key_op(&t, f, Some(to), dup_drag);
+                        }
+                        TrackId::FxParam(..) | TrackId::LightParam(..) => {
+                            self.param_key_op(&t, f, Some(to), dup_drag);
                         }
                         _ => {
                             if let Some(mi) = self.scene.selected {

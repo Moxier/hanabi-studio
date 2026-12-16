@@ -579,6 +579,7 @@ impl App {
                         remap(&mut self.scene.models[i].prop_keys, |k| k.frame, |k, x| k.frame = x, &f);
                     }
                 }
+                TrackId::FxParam(..) | TrackId::LightParam(..) => self.param_keys_mut_each(t, |v| remap(v, |k| k.frame, |k, x| k.frame = x, &f)),
             }
         }
         let mut seen = std::collections::HashSet::new();

@@ -95,6 +95,18 @@ pub struct CurveDrag {
     pub checkpointed: bool,
 }
 
+/// An effect or light setting's key being dragged in Curves mode (value up/down, frame
+/// sideways).
+pub struct ParamDrag {
+    pub track: TrackId,
+    pub orig: crate::paramkeys::PKey,
+    pub start: egui::Pos2,
+    pub units_per_px: f32,
+    pub df: i32,
+    pub dv: f32,
+    pub checkpointed: bool,
+}
+
 /// A camera key being dragged in Curves mode (value up/down, frame sideways).
 pub struct CamDrag {
     /// 0..2 target X/Y/Z, 3..5 rotation X/Y/Z (degrees), 6 distance, 7 FOV.
@@ -195,6 +207,7 @@ pub struct TimelineState {
     pub curves: bool,
     pub curve_ch: [bool; 6],
     pub curve_drag: Option<CurveDrag>,
+    pub param_drag: Option<ParamDrag>,
     /// Value ranges held still while a key is dragged.
     pub curve_frozen: Option<Vec<(f32, f32)>>,
     pub curve_scrub: bool,
@@ -251,6 +264,7 @@ impl Default for TimelineState {
             curves: false,
             curve_ch: [true; 6],
             curve_drag: None,
+            param_drag: None,
             curve_frozen: None,
             curve_scrub: false,
             cam_ch: [true; 8],
@@ -1014,6 +1028,35 @@ impl App {
                     }
                 }
             }
+            // a light that blinks every 15 frames and a bloom burst at frame 60, with the
+            // timeline's Effects and Lights lanes (and, with "-curves", the bloom's curve)
+            Some(s @ ("light-keys" | "light-keys-curves")) => {
+                use crate::paramkeys::{set_key, Interp, KeyVal};
+                if let Some((_, rig)) = crate::material::builtin_light_rigs().into_iter().next() {
+                    app.set_lights(rig);
+                }
+                if let Some(l) = app.scene.lights.first_mut() {
+                    for i in 0..8u32 {
+                        set_key(&mut l.keys, "light.enabled", i * 15, KeyVal::B(i % 2 == 0), Some(Interp::Step));
+                    }
+                }
+                let bloom = match app.graph.nodes.iter().find(|n| n.kind == crate::effects::NodeKind::Bloom) {
+                    Some(n) => n.id,
+                    None => app.graph.add(crate::effects::NodeKind::Bloom, [0.0, 0.0]),
+                };
+                let t = app.graph.keys.entry(bloom).or_default();
+                for (f, v, ip) in [(0, 0.6, Interp::Linear), (52, 0.6, Interp::Ease), (60, 3.0, Interp::Ease), (80, 0.6, Interp::Linear)] {
+                    set_key(t, "fx.bloom.intensity", f, KeyVal::F(v), Some(ip));
+                }
+                app.tl.show_mode = crate::app::ShowMode::Everything;
+                app.tl.curves = s == "light-keys-curves";
+                if app.tl.curves {
+                    let k = (crate::motion::TrackId::FxParam(bloom, "fx.bloom.intensity".into()), 60);
+                    app.sel_keys = vec![k.clone()];
+                    app.active_key = Some(k);
+                }
+                app.apply_param_keys(true);
+            }
             // the "bake modifiers into the exported file?" question (for pictures)
             Some("vmd-bake") => app.vmd_ask = Some((std::env::temp_dir().join("hanabi-picture.vmd"), false)),
             Some("physics-parts") => {
@@ -1473,6 +1516,7 @@ impl App {
             TrackId::Bone(n) => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).and_then(|m| m.motion.bones.get(n)).is_some_and(|v| v.binary_search_by_key(&k.1, |x| x.frame).is_ok()),
             TrackId::Morph(n) => self.scene.selected.and_then(|mi| self.scene.models.get(mi)).and_then(|m| m.motion.morphs.get(n)).is_some_and(|v| v.iter().any(|x| x.frame == k.1)),
             TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_track_frames(&k.0).contains(&k.1),
+            TrackId::FxParam(..) | TrackId::LightParam(..) => self.param_track_frames(&k.0).contains(&k.1),
         }
     }
 

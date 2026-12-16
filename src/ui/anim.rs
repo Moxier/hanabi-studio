@@ -128,6 +128,7 @@ impl App {
             let removed = match t {
                 TrackId::Camera | TrackId::Light | TrackId::Shadow => self.scene.camera_motion.delete_key(t, *f),
                 TrackId::Attach(..) | TrackId::Prop(_) => self.scene.obj_key_op(t, *f, None, false),
+                TrackId::FxParam(..) | TrackId::LightParam(..) => self.param_key_op(t, *f, None, false),
                 _ => self.scene.selected.map(|mi| self.scene.models[mi].motion.delete_key(t, *f)).unwrap_or(false),
             };
             n += removed as usize;
@@ -149,7 +150,7 @@ impl App {
                     TrackId::Camera => self.scene.camera_motion.camera.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Camera),
                     TrackId::Light => self.scene.camera_motion.light.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Light),
                     // attach, prop and self-shadow keys move with the timeline but aren't copied
-                    TrackId::Attach(..) | TrackId::Prop(_) | TrackId::Shadow => None,
+                    TrackId::Attach(..) | TrackId::Prop(_) | TrackId::Shadow | TrackId::FxParam(..) | TrackId::LightParam(..) => None,
                 };
                 if let Some(it) = item {
                     clip.push((t.clone(), rel, it));
