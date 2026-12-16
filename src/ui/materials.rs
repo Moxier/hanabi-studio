@@ -121,6 +121,16 @@ pub fn ramp_editor(ui: &mut egui::Ui, id: egui::Id, ramp: &mut Vec<crate::materi
     changed
 }
 
+/// One foldable section of the material editor (its open/closed state is kept across parts).
+fn fold(ui: &mut egui::Ui, id: &str, title: &str, tip: &str, open: bool, add: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(RichText::new(title).strong().size(13.0))
+        .id_salt(("matfold", id))
+        .default_open(open)
+        .show(ui, |ui| theme::card(ui, add))
+        .header_response
+        .on_hover_text(tip);
+}
+
 fn short(p: &str) -> String {
     std::path::Path::new(p).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string())
 }
@@ -257,7 +267,10 @@ impl App {
         let md = MaterialFx::from_preset(fx.base, 0.55);
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let mut copy_kind = false;
-        theme::card(ui, |ui| {
+        let tip_special = fx.special != Special::None;
+        let has_glow = fx.emissive > 0.0 || fx.emit_light;
+        let has_pics = fx.normal_map.is_some() || fx.height_map.is_some() || fx.metal_map.is_some() || fx.rough_map.is_some() || fx.graph.is_some();
+        fold(ui, "look", "Look", "How this part is drawn: its own look, what it's made of, colour and surface", true, |ui| {
             let model_look = self.mat_sel.and_then(|(mi, _)| self.scene.models.get(mi)).and_then(|m| self.graph.model_looks.get(m.name()).copied());
             let same = format!("Same as the model ({})", model_look.map(|l| l.label()).unwrap_or("scene look"));
             egui::ComboBox::from_label("Look").selected_text(fx.look.map(|l| l.label().to_string()).unwrap_or(same.clone())).show_ui(ui, |ui| {
@@ -268,6 +281,36 @@ impl App {
             })
             .response
             .on_hover_text("This part's own look: e.g. realistic skin on a model dressed in toon, or a toon face on a realistic one");
+            egui::ComboBox::from_label("Made of").selected_text(fx.base.label()).show_ui(ui, |ui| {
+                for p in MatPreset::ALL {
+                    if ui.selectable_label(fx.base == p, p.label()).clicked() && fx.base != p {
+                        let keep = fx.clone();
+                        fx = MaterialFx { normal_map: keep.normal_map, height_map: keep.height_map, metal_map: keep.metal_map, rough_map: keep.rough_map, graph: keep.graph, special: keep.special, ..MaterialFx::from_preset(p, 0.55) };
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.color_edit_button_rgb(&mut fx.tint);
+                vlabel!(ui, fixes, "Colour tint", 0.0, fx.tint, md.tint, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.tint));
+            });
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut fx.rough, 0.02..=1.0));
+                vlabel!(ui, fixes, "Roughness", 0.0, fx.rough, md.rough, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.rough));
+            });
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut fx.metal, 0.0..=1.0));
+                vlabel!(ui, fixes, "Metallic", 0.0, fx.metal, md.metal, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.metal));
+            });
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut fx.spec, 0.0..=2.0));
+                vlabel!(ui, fixes, "Shine", 0.0, fx.spec, md.spec, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.spec));
+            });
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut fx.sss, 0.0..=1.0));
+                vlabel!(ui, fixes, "Skin scattering", 0.0, fx.sss, md.sss, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.sss));
+            });
+        });
+        fold(ui, "toon", "Toon & shadow", "Toon shading from light to shadow, face and hair shadows, and the sphere map / matcap shine", true, |ui| {
             egui::ComboBox::from_label("Toon ramp").selected_text(if fx.ramp_mode == 1 { "This part's ramp" } else { "The model's own" }).show_ui(ui, |ui| {
                 ui.selectable_value(&mut fx.ramp_mode, 0, "The model's own").on_hover_text("The toon texture that came with the model");
                 ui.selectable_value(&mut fx.ramp_mode, 1, "This part's ramp").on_hover_text("Draw how light turns to shadow on this part");
@@ -299,81 +342,8 @@ impl App {
             .on_hover_text("For eyes and brows: how much they show through the fringe (parts marked as hair) when the face is toward the camera");
             ui.checkbox(&mut fx.keep_colours, "Keep the model's colours")
                 .on_hover_text("Toon looks don't add their shadow tint, warm skin glow, rim light or colour boost here: the shadow colour comes from the model's own toon picture");
-            let kind = crate::material::ToonPart::guess(&name);
-            if ui
-                .button(format!("Use for every {} part", kind.label()))
-                .on_hover_text("Copy this part's toon settings (look, ramp, outline, sphere map, face shading, hair shadow, showing through hair, keep colours) to the model's other parts of the same kind")
-                .clicked()
-            {
-                copy_kind = true;
-            }
-            egui::ComboBox::from_label("Made of").selected_text(fx.base.label()).show_ui(ui, |ui| {
-                for p in MatPreset::ALL {
-                    if ui.selectable_label(fx.base == p, p.label()).clicked() && fx.base != p {
-                        let keep = fx.clone();
-                        fx = MaterialFx { normal_map: keep.normal_map, height_map: keep.height_map, metal_map: keep.metal_map, rough_map: keep.rough_map, graph: keep.graph, special: keep.special, ..MaterialFx::from_preset(p, 0.55) };
-                    }
-                }
-            });
-            egui::ComboBox::from_label("Special kind").selected_text(fx.special.label()).show_ui(ui, |ui| {
-                for s in Special::ALL {
-                    ui.selectable_value(&mut fx.special, s, s.label());
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.color_edit_button_rgb(&mut fx.tint);
-                vlabel!(ui, fixes, "Colour tint", 0.0, fx.tint, md.tint, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.tint));
-            });
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.rough, 0.02..=1.0));
-                vlabel!(ui, fixes, "Roughness", 0.0, fx.rough, md.rough, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.rough));
-            });
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.metal, 0.0..=1.0));
-                vlabel!(ui, fixes, "Metallic", 0.0, fx.metal, md.metal, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.metal));
-            });
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.spec, 0.0..=2.0));
-                vlabel!(ui, fixes, "Shine", 0.0, fx.spec, md.spec, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.spec));
-            });
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.sss, 0.0..=1.0));
-                vlabel!(ui, fixes, "Skin scattering", 0.0, fx.sss, md.sss, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.sss));
-            });
-        });
-
-        theme::section_tip(ui, "Outline", "This part's outline (the line round the model in toon looks) · the model's own settings unless you change them");
-        theme::card(ui, |ui| {
-            egui::ComboBox::from_label("Outline").selected_text(["As the model says", "On", "Off"][fx.edge_mode.min(2)]).show_ui(ui, |ui| {
-                for (i, l) in ["As the model says", "On", "Off"].iter().enumerate() {
-                    ui.selectable_value(&mut fx.edge_mode, i, *l);
-                }
-            });
-            if fx.edge_mode != 2 {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.edge_width, 0.0..=5.0));
-                    vlabel!(ui, fixes, "Width", 0.0, fx.edge_width, md.edge_width, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.edge_width));
-                })
-                .response
-                .on_hover_text("Times the model's own width");
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut fx.edge_own_colour, "Own colour").on_hover_text("Off: the colour the model's outline has");
-                    if fx.edge_own_colour {
-                        ui.color_edit_button_rgb(&mut fx.edge_colour);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.edge_far_thin, 0.0..=1.0));
-                    vlabel!(ui, fixes, "Thinner far away", 0.0, fx.edge_far_thin, md.edge_far_thin, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.edge_far_thin));
-                })
-                .response
-                .on_hover_text("0: the same width at any distance · 1: thinner in proportion as the part goes further than 40 units from the camera");
-                theme::hint(ui, "A part a morph hides loses its outline too.");
-            }
-        });
-
-        theme::section_tip(ui, "Sphere map / matcap", "A picture of a lit ball that gives the part its shine (toon looks): the model's own, none, or your own picture");
-        theme::card(ui, |ui| {
+            ui.separator();
+            ui.label(RichText::new("Sphere map / matcap").strong()).on_hover_text("A picture of a lit ball that gives the part its shine (toon looks): the model's own, none, or your own picture");
             egui::ComboBox::from_label("Sphere map").selected_text(["As the model says", "None", "Multiply", "Add"][fx.sphere_mode.min(3)]).show_ui(ui, |ui| {
                 for (i, l) in ["As the model says", "None", "Multiply", "Add"].iter().enumerate() {
                     ui.selectable_value(&mut fx.sphere_mode, i, *l);
@@ -401,10 +371,130 @@ impl App {
                     });
                 });
             }
+            ui.separator();
+            let kind = crate::material::ToonPart::guess(&name);
+            if ui
+                .button(format!("Use for every {} part", kind.label()))
+                .on_hover_text("Copy this part's toon settings (look, ramp, outline, sphere map, face shading, hair shadow, showing through hair, keep colours) to the model's other parts of the same kind")
+                .clicked()
+            {
+                copy_kind = true;
+            }
         });
-
-        theme::section_tip(ui, "Your texture maps", "Your own maps, laid out on the model's own texture layout (UVs)");
-        theme::card(ui, |ui| {
+        fold(ui, "outline", "Outline", "This part's outline (the line round the model in toon looks) · the model's own settings unless you change them", true, |ui| {
+            egui::ComboBox::from_label("Outline").selected_text(["As the model says", "On", "Off"][fx.edge_mode.min(2)]).show_ui(ui, |ui| {
+                for (i, l) in ["As the model says", "On", "Off"].iter().enumerate() {
+                    ui.selectable_value(&mut fx.edge_mode, i, *l);
+                }
+            });
+            if fx.edge_mode != 2 {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut fx.edge_width, 0.0..=5.0));
+                    vlabel!(ui, fixes, "Width", 0.0, fx.edge_width, md.edge_width, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.edge_width));
+                })
+                .response
+                .on_hover_text("Times the model's own width");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut fx.edge_own_colour, "Own colour").on_hover_text("Off: the colour the model's outline has");
+                    if fx.edge_own_colour {
+                        ui.color_edit_button_rgb(&mut fx.edge_colour);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut fx.edge_far_thin, 0.0..=1.0));
+                    vlabel!(ui, fixes, "Thinner far away", 0.0, fx.edge_far_thin, md.edge_far_thin, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.edge_far_thin));
+                })
+                .response
+                .on_hover_text("0: the same width at any distance · 1: thinner in proportion as the part goes further than 40 units from the camera");
+                theme::hint(ui, "A part a morph hides loses its outline too.");
+            }
+        });
+        fold(ui, "glow", "Glow", "A part that gives light · its glow spreads with Bloom (Camera & Screen)", has_glow, |ui| {
+            ui.horizontal(|ui| {
+                ui.color_edit_button_rgb(&mut fx.emissive_color);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut fx.emissive, 0.0..=10.0));
+                    vlabel!(ui, fixes, "Glow", 0.0, fx.emissive, md.emissive, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.emissive));
+                });
+            });
+            ui.checkbox(&mut fx.emit_light, "Light up the surroundings (becomes a light source)");
+            if fx.emit_light {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut fx.light_range, 2.0..=150.0));
+                    vlabel!(ui, fixes, "Light reach", 0.0, fx.light_range, md.light_range, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.light_range));
+                });
+            }
+            theme::hint(ui, "Bright glow spreads with a Bloom effect in Camera & Screen.");
+        });
+        fold(ui, "special", "Special", "Glass, water, wet, fur, grass or glow: special surfaces that work in every look", tip_special, |ui| {
+            egui::ComboBox::from_label("Special kind").selected_text(fx.special.label()).show_ui(ui, |ui| {
+                for s in Special::ALL {
+                    ui.selectable_value(&mut fx.special, s, s.label());
+                }
+            });
+            match fx.special {
+                Special::None => {}
+                Special::Glass => {
+                    ui.label(RichText::new("Glass").strong());
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.glass_opacity, 0.0..=1.0));
+                        vlabel!(ui, fixes, "Opacity", 0.0, fx.glass_opacity, md.glass_opacity, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.glass_opacity));
+                    });
+                }
+                Special::Water => {
+                    ui.label(RichText::new("Water").strong());
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.ripple_scale, 0.1..=5.0));
+                        vlabel!(ui, fixes, "Ripple size", 0.0, fx.ripple_scale, md.ripple_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_scale));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.ripple_speed, 0.0..=4.0));
+                        vlabel!(ui, fixes, "Ripple speed", 0.0, fx.ripple_speed, md.ripple_speed, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_speed));
+                    });
+                }
+                Special::Wet => {
+                    ui.label(RichText::new("Wet + rain").strong());
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.wet, 0.0..=1.0));
+                        vlabel!(ui, fixes, "Wetness", 0.0, fx.wet, md.wet, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.wet));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.rain, 0.0..=1.0));
+                        vlabel!(ui, fixes, "Rain drops", 0.0, fx.rain, md.rain, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.rain));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.ripple_scale, 0.1..=5.0));
+                        vlabel!(ui, fixes, "Drop size", 0.0, fx.ripple_scale, md.ripple_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_scale));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.ripple_speed, 0.0..=4.0));
+                        vlabel!(ui, fixes, "Drop speed", 0.0, fx.ripple_speed, md.ripple_speed, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_speed));
+                    });
+                }
+                Special::Fur | Special::Grass => {
+                    ui.label(RichText::new(if fx.special == Special::Fur { "Fur" } else { "Grass" }).strong());
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.fur_length, 0.02..=3.0));
+                        vlabel!(ui, fixes, "Length", 0.0, fx.fur_length, md.fur_length, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_length));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.fur_density, 10.0..=800.0).logarithmic(true));
+                        vlabel!(ui, fixes, "Density", 0.0, fx.fur_density, md.fur_density, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_density));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.fur_layers, 4..=48));
+                        vlabel!(ui, fixes, "Layers (quality)", 0.0, fx.fur_layers, md.fur_layers, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_layers));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Slider::new(&mut fx.fur_droop, 0.0..=1.0));
+                        vlabel!(ui, fixes, "Droop", 0.0, fx.fur_droop, md.fur_droop, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_droop));
+                    });
+                }
+                Special::Glow => {}
+            }
+        });
+        fold(ui, "pictures", "Pictures & nodes", "Your own texture maps (laid out on the model's own UVs) and a node editor to build the material yourself", has_pics, |ui| {
+            ui.label(RichText::new("Your texture maps").strong());
             let mut row = |ui: &mut egui::Ui, label: &str, tip: &str, slot: &mut Option<String>| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(label).strong()).on_hover_text(tip);
@@ -443,97 +533,8 @@ impl App {
                 vlabel!(ui, fixes, "Map tiling", 0.0, fx.uv_scale, md.uv_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.uv_scale));
             });
             theme::hint(ui, "Maps use the model's own texture layout (UVs).");
-        });
-
-        match fx.special {
-            Special::None => {}
-            Special::Glass => {
-                theme::section(ui, "Glass");
-                theme::card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.glass_opacity, 0.0..=1.0));
-                        vlabel!(ui, fixes, "Opacity", 0.0, fx.glass_opacity, md.glass_opacity, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.glass_opacity));
-                    });
-                });
-            }
-            Special::Water => {
-                theme::section(ui, "Water");
-                theme::card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.ripple_scale, 0.1..=5.0));
-                        vlabel!(ui, fixes, "Ripple size", 0.0, fx.ripple_scale, md.ripple_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_scale));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.ripple_speed, 0.0..=4.0));
-                        vlabel!(ui, fixes, "Ripple speed", 0.0, fx.ripple_speed, md.ripple_speed, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_speed));
-                    });
-                });
-            }
-            Special::Wet => {
-                theme::section(ui, "Wet + rain");
-                theme::card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.wet, 0.0..=1.0));
-                        vlabel!(ui, fixes, "Wetness", 0.0, fx.wet, md.wet, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.wet));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.rain, 0.0..=1.0));
-                        vlabel!(ui, fixes, "Rain drops", 0.0, fx.rain, md.rain, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.rain));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.ripple_scale, 0.1..=5.0));
-                        vlabel!(ui, fixes, "Drop size", 0.0, fx.ripple_scale, md.ripple_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_scale));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.ripple_speed, 0.0..=4.0));
-                        vlabel!(ui, fixes, "Drop speed", 0.0, fx.ripple_speed, md.ripple_speed, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_speed));
-                    });
-                });
-            }
-            Special::Fur | Special::Grass => {
-                theme::section(ui, if fx.special == Special::Fur { "Fur" } else { "Grass" });
-                theme::card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.fur_length, 0.02..=3.0));
-                        vlabel!(ui, fixes, "Length", 0.0, fx.fur_length, md.fur_length, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_length));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.fur_density, 10.0..=800.0).logarithmic(true));
-                        vlabel!(ui, fixes, "Density", 0.0, fx.fur_density, md.fur_density, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_density));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.fur_layers, 4..=48));
-                        vlabel!(ui, fixes, "Layers (quality)", 0.0, fx.fur_layers, md.fur_layers, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_layers));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.fur_droop, 0.0..=1.0));
-                        vlabel!(ui, fixes, "Droop", 0.0, fx.fur_droop, md.fur_droop, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_droop));
-                    });
-                });
-            }
-            Special::Glow => {}
-        }
-        theme::section_tip(ui, "Glow / luminous", "A part that gives light · its glow spreads with Bloom (Camera & Screen)");
-        theme::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.color_edit_button_rgb(&mut fx.emissive_color);
-                ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.emissive, 0.0..=10.0));
-                    vlabel!(ui, fixes, "Glow", 0.0, fx.emissive, md.emissive, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.emissive));
-                });
-            });
-            ui.checkbox(&mut fx.emit_light, "Light up the surroundings (becomes a light source)");
-            if fx.emit_light {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.light_range, 2.0..=150.0));
-                    vlabel!(ui, fixes, "Light reach", 0.0, fx.light_range, md.light_range, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.light_range));
-                });
-            }
-            theme::hint(ui, "Bright glow spreads with a Bloom effect in Camera & Screen.");
-        });
-
-        theme::section(ui, "Build it yourself");
-        theme::card(ui, |ui| {
+            ui.separator();
+            ui.label(RichText::new("Build it yourself").strong());
             if fx.graph.is_none() {
                 theme::hint(ui, "Open a node editor to wire textures, colours, noise and maths into this material.");
                 if ui.button("Open in node editor").on_hover_text("Wire textures, colours, noise and maths into this material").clicked() {
