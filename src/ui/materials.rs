@@ -18,6 +18,109 @@ fn pick_image() -> Option<String> {
         .map(|p| p.display().to_string())
 }
 
+/// A toon ramp's gradient bar with its stops: drag a stop sideways to move it, click to pick
+/// it (its colour below), double-click the bar to add one, right-click a stop to remove it.
+/// "Start from" fills it with a ready-made ramp. Returns true when the ramp changed.
+pub fn ramp_editor(ui: &mut egui::Ui, id: egui::Id, ramp: &mut Vec<crate::material::RampStop>) -> bool {
+    use crate::material::{ramp_at, RampStop, RAMP_MAX};
+    let mut changed = false;
+    if ramp.is_empty() {
+        *ramp = crate::material::builtin_ramps().remove(1).1;
+        changed = true;
+    }
+    let sel_id = id.with("sel");
+    let mut sel: usize = ui.data(|d| d.get_temp(sel_id)).unwrap_or(0).min(ramp.len() - 1);
+    let w = ui.available_width().min(320.0);
+    let (bar, bresp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
+    let p = ui.painter_at(bar.expand(1.0));
+    let to_c = |c: [f32; 3]| Color32::from_rgb((c[0] * 230.0).min(255.0) as u8, (c[1] * 230.0).min(255.0) as u8, (c[2] * 230.0).min(255.0) as u8);
+    // one smooth strip: a quad per gap between stops, coloured from one stop to the next
+    let mut mesh = egui::Mesh::default();
+    let mut edges: Vec<(f32, [f32; 3])> = vec![(0.0, ramp_at(ramp, 0.0))];
+    edges.extend(ramp.iter().map(|s| (s.at.clamp(0.0, 1.0), s.colour)));
+    edges.push((1.0, ramp_at(ramp, 1.0)));
+    for w in edges.windows(2) {
+        let (x0, x1) = (bar.left() + w[0].0 * bar.width(), bar.left() + w[1].0 * bar.width());
+        if x1 - x0 < 0.01 {
+            continue;
+        }
+        let i = mesh.vertices.len() as u32;
+        mesh.colored_vertex(pos2(x0, bar.top()), to_c(w[0].1));
+        mesh.colored_vertex(pos2(x1, bar.top()), to_c(w[1].1));
+        mesh.colored_vertex(pos2(x1, bar.bottom()), to_c(w[1].1));
+        mesh.colored_vertex(pos2(x0, bar.bottom()), to_c(w[0].1));
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i, i + 2, i + 3);
+    }
+    p.add(mesh);
+    p.rect_stroke(bar, 2.0, Stroke::new(1.0, theme::BG3), egui::StrokeKind::Outside);
+    let bresp = bresp.on_hover_text("Left: in shadow · right: facing the light · double-click to add a colour");
+    if bresp.double_clicked() && ramp.len() < RAMP_MAX {
+        if let Some(mp) = bresp.interact_pointer_pos() {
+            let at = ((mp.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+            ramp.push(RampStop { at, colour: ramp_at(ramp, at) });
+            ramp.sort_by(|a, b| a.at.total_cmp(&b.at));
+            sel = ramp.iter().position(|s| s.at == at).unwrap_or(0);
+            changed = true;
+        }
+    }
+    // the stops, as small handles under the bar
+    let (row, _) = ui.allocate_exact_size(vec2(w, 12.0), Sense::hover());
+    let mut remove = None;
+    for i in 0..ramp.len() {
+        let cx = bar.left() + ramp[i].at * bar.width();
+        let hr = Rect::from_center_size(pos2(cx, row.center().y), vec2(10.0, 12.0));
+        let r = ui.interact(hr, id.with(("stop", i)), Sense::click_and_drag());
+        let pts = vec![pos2(cx, row.top()), pos2(cx + 5.0, row.bottom()), pos2(cx - 5.0, row.bottom())];
+        let on = i == sel;
+        ui.painter().add(egui::Shape::convex_polygon(pts, to_c(ramp[i].colour), Stroke::new(if on { 2.0 } else { 1.0 }, if on { theme::ACCENT } else { theme::TEXT_DIM })));
+        if r.clicked() || r.drag_started() {
+            sel = i;
+        }
+        if r.dragged() {
+            if let Some(mp) = ui.input(|i| i.pointer.hover_pos()) {
+                ramp[i].at = ((mp.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+                changed = true;
+            }
+        }
+        if r.secondary_clicked() && ramp.len() > 2 {
+            remove = Some(i);
+        }
+        r.on_hover_text("Drag to move · click to pick its colour · right-click to remove");
+    }
+    if let Some(i) = remove {
+        ramp.remove(i);
+        sel = sel.min(ramp.len() - 1);
+        changed = true;
+    }
+    if changed {
+        // keep the stops in order (the picked one stays picked)
+        let picked = ramp[sel.min(ramp.len() - 1)];
+        ramp.sort_by(|a, b| a.at.total_cmp(&b.at));
+        sel = ramp.iter().position(|s| *s == picked).unwrap_or(0);
+    }
+    ui.horizontal(|ui| {
+        if let Some(s) = ramp.get_mut(sel) {
+            changed |= ui.color_edit_button_rgb(&mut s.colour).on_hover_text("This colour multiplies the part's own colour (white = unchanged)").changed();
+            ui.label(RichText::new(format!("at {:.0} %", s.at * 100.0)).size(theme::TEXT_SM).color(theme::TEXT_DIM));
+        }
+        ui.menu_button("Start from…", |ui| {
+            for (n, r) in crate::material::builtin_ramps() {
+                if ui.button(n).clicked() {
+                    *ramp = r;
+                    sel = 0;
+                    changed = true;
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Replace this ramp with a ready-made one");
+    });
+    ui.data_mut(|d| d.insert_temp(sel_id, sel));
+    changed
+}
+
 fn short(p: &str) -> String {
     std::path::Path::new(p).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string())
 }
@@ -121,6 +224,15 @@ impl App {
             })
             .response
             .on_hover_text("This part's own look: e.g. realistic skin on a model dressed in toon, or a toon face on a realistic one");
+            egui::ComboBox::from_label("Toon ramp").selected_text(if fx.ramp_mode == 1 { "This part's ramp" } else { "The model's own" }).show_ui(ui, |ui| {
+                ui.selectable_value(&mut fx.ramp_mode, 0, "The model's own").on_hover_text("The toon texture that came with the model");
+                ui.selectable_value(&mut fx.ramp_mode, 1, "This part's ramp").on_hover_text("Draw how light turns to shadow on this part");
+            })
+            .response
+            .on_hover_text("How the toon looks go from light to shadow on this part");
+            if fx.ramp_mode == 1 {
+                ramp_editor(ui, ui.make_persistent_id(("ramp", &name)), &mut fx.ramp);
+            }
             egui::ComboBox::from_label("Made of").selected_text(fx.base.label()).show_ui(ui, |ui| {
                 for p in MatPreset::ALL {
                     if ui.selectable_label(fx.base == p, p.label()).clicked() && fx.base != p {

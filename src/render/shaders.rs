@@ -74,6 +74,21 @@ uniform sampler2D u_sphere;
 uniform int u_sphere_mode;
 uniform sampler2D u_toon;
 uniform float u_toon_row;
+// a part's own toon ramp: u_ramp_n stops, each (at, r, g, b); 0 stops = the toon texture
+uniform int u_ramp_n;
+uniform vec4 u_ramp[8];
+vec3 ramp_at(float x) {
+    vec3 c = u_ramp[0].yzw;
+    if (x <= u_ramp[0].x) return c;
+    for (int i = 1; i < 8; i++) {
+        if (i >= u_ramp_n) break;
+        vec4 a = u_ramp[i - 1];
+        vec4 b = u_ramp[i];
+        if (x <= b.x) return mix(a.yzw, b.yzw, b.x - a.x > 1e-5 ? (x - a.x) / (b.x - a.x) : 1.0);
+        c = b.yzw;
+    }
+    return c;
+}
 uniform int u_has_toon;
 uniform vec3 u_light_dir;
 uniform vec3 u_light_color;
@@ -424,14 +439,15 @@ void main() {
         }
         if (u_style == 0) {
             vec3 toon = vec3(1.0);
-            if (u_has_toon == 1) toon = texture(u_toon, vec2(clamp(lit, 0.02, 0.98), u_toon_row)).rgb;
+            if (u_ramp_n > 0) toon = ramp_at(lit);
+            else if (u_has_toon == 1) toon = texture(u_toon, vec2(clamp(lit, 0.02, 0.98), u_toon_row)).rgb;
             col *= toon;
         } else {
             float soft = max(u_softness, 0.02) * 0.5;
             float shade = smoothstep(0.5 - soft, 0.5 + soft, lit);
             vec3 tint = u_shadow_tint;
             if (u_style == 3) tint = mix(tint, vec3(1.0), 0.35);
-            col *= mix(tint, vec3(1.0), shade);
+            col *= (u_ramp_n > 0) ? ramp_at(lit) : mix(tint, vec3(1.0), shade);
             col += u_skin * shade * (1.0 - shade) * 1.6 * vec3(0.9, 0.3, 0.2) * albedo.rgb;
             if (u_style == 3) col *= 1.08;
         }

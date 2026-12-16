@@ -1091,6 +1091,16 @@ impl App {
                     }
                 }
             }
+            // the selected material (Effects → Materials) customised with its own toon ramp
+            Some("mat-ramp") => {
+                let name = app.mat_sel.and_then(|(mi, k)| app.scene.models.get(mi).and_then(|m| m.data.materials.get(k)).map(|m| m.name.clone()));
+                if let Some(name) = name {
+                    let mut fx = crate::material::MaterialFx::from_preset(crate::effects::MatPreset::guess(&name), 0.55);
+                    fx.ramp_mode = 1;
+                    fx.ramp = crate::material::builtin_ramps().remove(4).1;
+                    app.graph.mat_fx.insert(name, fx);
+                }
+            }
             // the "bake modifiers into the exported file?" question (for pictures)
             Some("vmd-bake") => app.vmd_ask = Some((std::env::temp_dir().join("hanabi-picture.vmd"), false)),
             Some("physics-parts") => {

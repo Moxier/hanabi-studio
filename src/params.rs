@@ -225,6 +225,7 @@ fn material_defs() -> Vec<ParamDef> {
         f("ripple_scale", "Ripple size", 0.1, 5.0, d.ripple_scale),
         f("ripple_speed", "Ripple speed", 0.0, 4.0, d.ripple_speed),
         ("look", "Look", ParamType::Choice(part_looks), ParamValue::Choice(0)),
+        ("ramp_mode", "Toon ramp", ParamType::Choice(vec!["The model's own (toon texture)", "This part's ramp"]), ParamValue::Choice(0)),
     ];
     let mut v: Vec<ParamDef> = rows.into_iter().map(|(key, label, ty, default)| ParamDef { id: format!("mat.{key}"), label, ty, default, owner: Owner::Material, slot: Slot::Field(key) }).collect();
     // the Ray Lighting material type per material (the "Made of" list in Effects → Materials,
@@ -423,7 +424,8 @@ mod tests {
                 assert!(d.id.ends_with(match d.slot { Slot::Field(f) => f, _ => unreachable!() }));
             }
         }
-        check(Owner::Material, serde_json::to_value(crate::material::MaterialFx::default()).unwrap(), &["graph", "credit"]);
+        // (a ramp is edited as a whole in its gradient editor, not keyed)
+        check(Owner::Material, serde_json::to_value(crate::material::MaterialFx::default()).unwrap(), &["graph", "credit", "ramp"]);
         check(Owner::Light, serde_json::to_value(crate::material::SceneLight::new(LightKind::Point)).unwrap(), &["name"]);
         // material type and model look live in the effect graph's per-name tables
         let g = serde_json::to_value(crate::effects::EffectGraph::empty()).unwrap();

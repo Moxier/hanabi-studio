@@ -935,6 +935,13 @@ impl Renderer {
         p.i(gl, "u_sphere_mode", smode);
         p.tex(gl, "u_sphere", 1, Some(sph.unwrap_or(self.black)));
         p.f(gl, "u_toon_row", g.toon_rows.get(mi).copied().unwrap_or(10.5 / 64.0));
+        // the part's own toon ramp
+        let n = if fx.ramp_mode == 1 { fx.ramp.len().min(crate::material::RAMP_MAX) } else { 0 };
+        p.i(gl, "u_ramp_n", n as i32);
+        if n > 0 {
+            let r: Vec<f32> = fx.ramp.iter().take(n).flat_map(|s| [s.at, s.colour[0], s.colour[1], s.colour[2]]).collect();
+            p.v4_array(gl, "u_ramp", &r);
+        }
         // the part's own look, else the model's, else the scene's
         let style = fx.look.map(|l| l.style()).or_else(|| self.model_style.get(&m.id).copied()).unwrap_or(self.global_style);
         p.i(gl, "u_style", style);

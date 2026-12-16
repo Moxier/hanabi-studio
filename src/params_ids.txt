@@ -164,3 +164,4 @@ fx.particles.emit_from
 fx.particles.follow_model
 fx.particles.follow_bone
 mat.look
+mat.ramp_mode

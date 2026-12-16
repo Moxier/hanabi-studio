@@ -71,6 +71,46 @@ impl SceneLight {
 
 // ------------------------------------------------------------------ materials
 
+/// One colour of a toon ramp: at `at` (0 = the darkest side, 1 = facing the light) the lit
+/// colour is multiplied by `colour`. Two stops at the same place make a hard edge.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RampStop {
+    pub at: f32,
+    pub colour: [f32; 3],
+}
+
+/// Most stops a ramp can have (the shaders' array size).
+pub const RAMP_MAX: usize = 8;
+
+/// The ready-made toon ramps (original), from the darkest side to the lit side.
+pub fn builtin_ramps() -> Vec<(&'static str, Vec<RampStop>)> {
+    let s = |at: f32, c: [f32; 3]| RampStop { at, colour: c };
+    vec![
+        ("Hard two-tone", vec![s(0.0, [0.62, 0.58, 0.66]), s(0.5, [0.62, 0.58, 0.66]), s(0.5, [1.0, 1.0, 1.0]), s(1.0, [1.0, 1.0, 1.0])]),
+        ("Soft anime", vec![s(0.0, [0.66, 0.6, 0.7]), s(0.42, [0.7, 0.64, 0.74]), s(0.56, [1.0, 1.0, 1.0]), s(1.0, [1.0, 1.0, 1.0])]),
+        ("Warm skin", vec![s(0.0, [0.78, 0.55, 0.52]), s(0.45, [0.86, 0.66, 0.62]), s(0.52, [1.0, 0.95, 0.92]), s(1.0, [1.0, 1.0, 1.0])]),
+        ("Cool shade", vec![s(0.0, [0.48, 0.52, 0.7]), s(0.48, [0.55, 0.6, 0.78]), s(0.5, [1.0, 1.0, 1.0]), s(1.0, [1.0, 1.0, 1.0])]),
+        ("Three bands", vec![s(0.0, [0.5, 0.48, 0.56]), s(0.33, [0.5, 0.48, 0.56]), s(0.33, [0.78, 0.76, 0.82]), s(0.62, [0.78, 0.76, 0.82]), s(0.62, [1.0, 1.0, 1.0]), s(1.0, [1.0, 1.0, 1.0])]),
+        ("Painterly", vec![s(0.0, [0.45, 0.4, 0.55]), s(0.3, [0.62, 0.52, 0.6]), s(0.55, [0.92, 0.84, 0.82]), s(0.8, [1.0, 1.0, 0.97]), s(1.0, [1.05, 1.03, 1.0])]),
+    ]
+}
+
+/// The colour a ramp gives at `x` (0–1), blending between its stops.
+pub fn ramp_at(stops: &[RampStop], x: f32) -> [f32; 3] {
+    let Some(first) = stops.first() else { return [1.0; 3] };
+    if x <= first.at {
+        return first.colour;
+    }
+    for w in stops.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if x <= b.at {
+            let t = if b.at - a.at > 1e-5 { (x - a.at) / (b.at - a.at) } else { 1.0 };
+            return [0, 1, 2].map(|i| a.colour[i] + (b.colour[i] - a.colour[i]) * t);
+        }
+    }
+    stops.last().map(|s| s.colour).unwrap_or([1.0; 3])
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Special {
     None,
@@ -134,6 +174,10 @@ pub struct MaterialFx {
     pub ripple_speed: f32,
     /// This part's own look (e.g. realistic skin on a toon-dressed model); None = the model's.
     pub look: Option<crate::effects::ModelLook>,
+    /// Toon shading from light to shadow: 0 = the model's own toon texture, 1 = `ramp`.
+    pub ramp_mode: usize,
+    /// This part's toon ramp (stops in order, at most RAMP_MAX), used when `ramp_mode` is 1.
+    pub ramp: Vec<RampStop>,
     /// Built in the node editor; replaces parts of the settings above when present.
     pub graph: Option<MatGraph>,
     /// Who made this material setting (kept with saved material presets).
@@ -179,6 +223,8 @@ impl MaterialFx {
             ripple_scale: 1.0,
             ripple_speed: 1.0,
             look: None,
+            ramp_mode: 0,
+            ramp: builtin_ramps().remove(1).1,
             graph: None,
             credit: Default::default(),
         };
@@ -579,9 +625,26 @@ mod tests {
         // isn't saved.
         let old: MaterialFx = serde_json::from_str(r#"{"base":"Skin","rough":0.4}"#).unwrap();
         assert_eq!(old.look, None, "the part follows its model's look");
+        assert_eq!(old.ramp_mode, 0, "the model's own toon texture");
         let mut m = MaterialFx::from_preset(MatPreset::Skin, 0.55);
         m.look = Some(crate::effects::ModelLook::Realistic);
         let back: MaterialFx = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
         assert_eq!(back, m);
+    }
+
+    #[test]
+    fn a_toon_ramp_blends_between_stops_and_two_stops_in_one_place_make_a_hard_edge() {
+        // If this fails, a toon ramp shades parts with the wrong colours, or a "hard" ramp
+        // fades softly from shadow to light.
+        let (_, hard) = builtin_ramps().into_iter().next().unwrap();
+        assert_eq!(ramp_at(&hard, 0.49), [0.62, 0.58, 0.66]);
+        assert_eq!(ramp_at(&hard, 0.51), [1.0, 1.0, 1.0]);
+        let soft = [RampStop { at: 0.0, colour: [0.0; 3] }, RampStop { at: 1.0, colour: [1.0; 3] }];
+        assert_eq!(ramp_at(&soft, 0.25), [0.25; 3]);
+        assert_eq!(ramp_at(&soft, -1.0), [0.0; 3]);
+        assert_eq!(ramp_at(&soft, 2.0), [1.0; 3]);
+        for (n, r) in builtin_ramps() {
+            assert!(r.len() <= RAMP_MAX && r.windows(2).all(|w| w[0].at <= w[1].at), "{n}");
+        }
     }
 }
