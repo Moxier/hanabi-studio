@@ -20,6 +20,8 @@ pub enum InspCtx {
     Accessory,
     Camera,
     Song,
+    /// An extra light.
+    Light,
     /// Nothing selected.
     Scene,
 }
@@ -31,6 +33,7 @@ impl InspCtx {
             InspCtx::Accessory => "accessory",
             InspCtx::Camera => "camera",
             InspCtx::Song => "song",
+            InspCtx::Light => "extra_light",
             InspCtx::Scene => "scene",
         }
     }
@@ -153,6 +156,7 @@ pub fn tabs_for(c: InspCtx) -> &'static [InspTab] {
         InspCtx::Accessory => &[InspTab::Placement],
         InspCtx::Camera => &[InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Modifiers, InspTab::Tools],
         InspCtx::Song => &[InspTab::Song],
+        InspCtx::Light => &[InspTab::Light],
         InspCtx::Scene => &[InspTab::Scene],
     }
 }
@@ -165,6 +169,9 @@ impl App {
         }
         if self.sel_camera {
             return InspCtx::Camera;
+        }
+        if self.sel_light.is_some() {
+            return InspCtx::Light;
         }
         match self.scene.selected.filter(|&i| i < self.scene.models.len()) {
             Some(i) if self.scene.models[i].is_accessory() => InspCtx::Accessory,
@@ -368,6 +375,7 @@ impl App {
                 self.operations_card(ui, ModOwner::Camera);
             }
             (InspCtx::Song, _, _) => self.audio_props(ui),
+            (InspCtx::Light, _, _) => self.light_inspector(ui),
             _ => self.scene_tab(ui),
         });
     }

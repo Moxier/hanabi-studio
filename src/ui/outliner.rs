@@ -13,6 +13,7 @@ use glam::{Quat, Vec3};
 pub(crate) enum Drag {
     Object(u64),
     Group(u64),
+    Light(u64),
 }
 
 enum Op {
@@ -29,6 +30,11 @@ enum Op {
     DeleteGroup(u64),
     RenameDone,
     LoadAnimation,
+    SelectLight(u64),
+    /// "toggle", "rename", "duplicate", "delete", "save_rig"
+    Light(&'static str, u64),
+    MoveLight(u64, Option<u64>),
+    NewGroupWithLight(u64),
 }
 
 const MODEL_COLOR: Color32 = theme::KIND_MODEL;
@@ -36,6 +42,7 @@ const STAGE_COLOR: Color32 = theme::KIND_STAGE;
 const PROP_COLOR: Color32 = theme::KIND_PROP;
 const AUDIO_COLOR: Color32 = theme::KIND_AUDIO;
 const CAM_COLOR: Color32 = theme::KIND_CAMERA;
+const LIGHT_COLOR: Color32 = theme::KIND_LIGHT;
 
 /// Height of one Scene list row.
 pub const ROW_H: f32 = 26.0;
@@ -60,7 +67,7 @@ pub fn scene_list_height(rows: f32, total: f32, dragged: Option<f32>) -> f32 {
 }
 
 /// The Scene header's ⋯ menu, in order.
-pub const SCENE_MENU: [&str; 6] = ["New group", "Draw order…", "Load model (.pmx / .pmd)…", "Load prop / stage (.x)…", "Load motion or pose…", "Load song (.wav)…"];
+pub const SCENE_MENU: [&str; 8] = ["New group", "Add light", "Load light rig…", "Draw order…", "Load model (.pmx / .pmd)…", "Load prop / stage (.x)…", "Load motion or pose…", "Load song (.wav)…"];
 
 /// The rows pinned at the top of the Scene list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,6 +93,8 @@ pub const OBJECT_MENU: [&str; 7] = ["Load animation file…", "Rename", "Duplica
 pub const SONG_MENU: [&str; 2] = ["Replace with another song…", "Remove…"];
 /// The ⋯ menu of the Camera & Light row (also on right-click).
 pub const CAMERA_MENU: [&str; 1] = ["Load camera motion…"];
+/// The ⋯ menu of a light row (also on right-click).
+pub const LIGHT_MENU: [&str; 6] = ["Rename", "Duplicate", "Move to group", "New group with this", "Save lights as my rig…", "Delete…"];
 /// The ⋯ menu of a group row (also on right-click).
 pub const GROUP_MENU: [&str; 5] = ["Rename", "New group inside", "Move into", "Ungroup (keep objects)", "Delete group and its objects…"];
 
@@ -306,12 +315,27 @@ impl App {
                                 }
                                 continue;
                             }
+                            "Add light" => {
+                                ui.menu_button(item, |ui| {
+                                    for k in crate::material::LightKind::ALL {
+                                        if ui.button(k.label()).clicked() {
+                                            self.add_light(k);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                                continue;
+                            }
+                            "Load light rig…" => {
+                                ui.menu_button(item, |ui| self.light_rig_menu(ui));
+                                ui.separator();
+                                continue;
+                            }
                             "Draw order…" => {
                                 if ui.button(item).on_hover_text("The order models and props are drawn in: how see-through parts of one show over another").clicked() {
                                     self.show_draw_order = true;
                                     ui.close();
                                 }
-                                ui.separator();
                                 continue;
                             }
                             "Load model (.pmx / .pmd)…" => "model",
@@ -338,7 +362,7 @@ impl App {
                 let col = if hot { theme::TEXT_HI } else { theme::TEXT };
                 let chev = egui::Rect::from_min_size(r.left_top() + vec2(2.0, 0.0), vec2(14.0, r.height()));
                 icons::paint(ui, if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT }, chev, 13.0, col);
-                let n = self.scene.models.len() + usize::from(self.scene.audio.is_some());
+                let n = self.scene.models.len() + self.scene.lights.len() + usize::from(self.scene.audio.is_some());
                 let title = if open { "SCENE".to_string() } else { format!("SCENE  ({n})") };
                 ui.painter().text(egui::pos2(r.left() + 20.0, r.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(theme::TEXT_MD), col);
                 theme::focus_ring(ui, &resp);
@@ -367,7 +391,7 @@ impl App {
                 TopRow::Song => self.song_row(ui),
             }
         }
-        if self.scene.models.is_empty() && self.scene.groups.is_empty() && self.scene.audio.is_none() {
+        if self.scene.models.is_empty() && self.scene.lights.is_empty() && self.scene.groups.is_empty() && self.scene.audio.is_none() {
             if theme::empty_state(ui, icons::MODEL, "No models yet · drop files here", Some((icons::PLUS, "Add", "Add models, stages, props, dances, poses, cameras and songs · or drop files"))) {
                 self.open_dialog();
             }
@@ -388,6 +412,7 @@ impl App {
             match dropped.as_deref() {
                 Some(Drag::Object(id)) => ops.push(Op::MoveObject(*id, None)),
                 Some(Drag::Group(id)) => ops.push(Op::MoveGroup(*id, None)),
+                Some(Drag::Light(id)) => ops.push(Op::MoveLight(*id, None)),
                 None => {}
             }
         }
@@ -399,11 +424,13 @@ impl App {
     pub fn select_camera(&mut self) {
         self.sel_camera = true;
         self.sel_audio = false;
+        self.sel_light = None;
     }
 
     pub fn select_audio(&mut self) {
         self.sel_audio = true;
         self.sel_camera = false;
+        self.sel_light = None;
     }
 
     /// The Camera & Light menu (⋯ and right-click).
@@ -563,6 +590,109 @@ impl App {
         for i in ids {
             self.object_row(ui, i, choices, ops);
         }
+        let lights: Vec<u64> = self.scene.lights.iter().filter(|l| l.group == parent).map(|l| l.id).collect();
+        for id in lights {
+            self.light_row(ui, id, choices, ops);
+        }
+    }
+
+    /// A light's menu (⋯ and right-click).
+    fn light_menu(ui: &mut egui::Ui, id: u64, group: Option<u64>, choices: &[(u64, String)], ops: &mut Vec<Op>) {
+        for item in LIGHT_MENU {
+            match item {
+                "Move to group" => {
+                    ui.separator();
+                    ui.menu_button(item, |ui| {
+                        if ui.add_enabled(group.is_some(), egui::Button::new("No group")).on_disabled_hover_text("Not in a group").clicked() {
+                            ops.push(Op::MoveLight(id, None));
+                            ui.close();
+                        }
+                        for (gid, gname) in choices {
+                            if ui.add_enabled(group != Some(*gid), egui::Button::new(gname)).on_disabled_hover_text("Already in this group").clicked() {
+                                ops.push(Op::MoveLight(id, Some(*gid)));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+                "New group with this" => {
+                    if ui.button(item).clicked() {
+                        ops.push(Op::NewGroupWithLight(id));
+                        ui.close();
+                    }
+                }
+                "Delete…" => {
+                    ui.separator();
+                    if ui.button(RichText::new(item).color(theme::ERROR)).clicked() {
+                        ops.push(Op::Light("delete", id));
+                        ui.close();
+                    }
+                }
+                _ => {
+                    let what = match item {
+                        "Rename" => "rename",
+                        "Duplicate" => "duplicate",
+                        _ => "save_rig",
+                    };
+                    let tip = if what == "save_rig" { "Keep every extra light of the scene as a rig for other projects (Scene ⋯ → Load light rig…)" } else { "" };
+                    if ui.button(item).on_hover_text(tip).clicked() {
+                        ops.push(Op::Light(what, id));
+                        ui.close();
+                    }
+                }
+            }
+        }
+    }
+
+    fn light_row(&mut self, ui: &mut egui::Ui, id: u64, choices: &[(u64, String)], ops: &mut Vec<Op>) {
+        let Some(k) = self.scene.light_by_id(id) else { return };
+        let (on, shown, name, group, kind, color, follows) = {
+            let l = &self.scene.lights[k];
+            (l.light.enabled, l.shown(), l.light.name.clone(), l.group, l.light.kind, l.light.color, l.attach.is_some())
+        };
+        let sel = self.sel_light == Some(id);
+        let renaming = matches!(&self.renaming, Some((rid, _)) if *rid == id);
+        let mut rename_buf = self.renaming.as_ref().filter(|r| r.0 == id).map(|r| r.1.clone()).unwrap_or_default();
+        let did = ui.make_persistent_id(("drag_light", id));
+        let bg = scene_row(ui, Some(LIGHT_COLOR), sel, Some((did, Drag::Light(id))), |ui| {
+            kind_icon(ui, icons::LIGHT, LIGHT_COLOR);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                more_button(ui, more_id("light", id), "More: rename, duplicate, move to group, save as a rig, delete", |ui| Self::light_menu(ui, id, group, choices, ops));
+                if eye(ui, on, if on { "Turn this light off" } else { "Turn this light on" }) {
+                    ops.push(Op::Light("toggle", id));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if renaming {
+                        let r = ui.add(egui::TextEdit::singleline(&mut rename_buf).desired_width(ui.available_width()));
+                        r.request_focus();
+                        if r.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            ops.push(Op::RenameDone);
+                        }
+                    } else {
+                        // its colour, as a small dot
+                        let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                        let c = Color32::from_rgb((color[0].min(1.0) * 255.0) as u8, (color[1].min(1.0) * 255.0) as u8, (color[2].min(1.0) * 255.0) as u8);
+                        ui.painter().circle_filled(r.center(), 4.5, if shown { c } else { c.linear_multiply(0.35) });
+                        ui.add(egui::Label::new(RichText::new(&name).color(if shown { theme::TEXT_HI } else { theme::TEXT_DIM })).truncate());
+                    }
+                });
+            });
+        });
+        if renaming {
+            if let Some(r) = self.renaming.as_mut() {
+                r.1 = rename_buf;
+            }
+        }
+        bg.context_menu(|ui| Self::light_menu(ui, id, group, choices, ops));
+        let hidden = if on && !shown { " · off with its group" } else { "" };
+        let follow = if follows { " · follows a bone" } else { "" };
+        let bg = bg.on_hover_text(format!("{}{follow}{hidden}\nClick to select · double-click to rename · right-click for more", kind.label()));
+        if bg.double_clicked() {
+            ops.push(Op::SelectLight(id));
+            ops.push(Op::Light("rename", id));
+        } else if bg.clicked() {
+            ops.push(Op::SelectLight(id));
+        }
     }
 
     /// A group's menu (⋯ and right-click).
@@ -652,6 +782,7 @@ impl App {
                 match egui::DragAndDrop::take_payload::<Drag>(ui.ctx()).as_deref() {
                     Some(Drag::Object(id)) => ops.push(Op::MoveObject(*id, Some(gid))),
                     Some(Drag::Group(id)) if *id != gid => ops.push(Op::MoveGroup(*id, Some(gid))),
+                    Some(Drag::Light(id)) => ops.push(Op::MoveLight(*id, Some(gid))),
                     _ => {}
                 }
             }
@@ -721,7 +852,7 @@ impl App {
     }
 
     fn object_row(&mut self, ui: &mut egui::Ui, i: usize, choices: &[(u64, String)], ops: &mut Vec<Op>) {
-        let sel = self.scene.selected == Some(i) && !self.sel_camera && !self.sel_audio;
+        let sel = self.scene.selected == Some(i) && !self.sel_camera && !self.sel_audio && self.sel_light.is_none();
         let sum = object_summary(&self.scene.models[i]);
         let (id, vis, shown, name, group, can_move) = {
             let m = &self.scene.models[i];
@@ -780,6 +911,7 @@ impl App {
                     self.scene.selected = Some(i);
                     self.sel_camera = false;
                     self.sel_audio = false;
+                    self.sel_light = None;
                     if self.sel_bone.map(|b| b >= self.scene.models[i].data.bones.len()).unwrap_or(false) {
                         self.sel_bone = None;
                     }
@@ -793,6 +925,8 @@ impl App {
                             self.scene.groups[g].name = new;
                         } else if let Some(i) = self.scene.model_by_id(id) {
                             std::sync::Arc::make_mut(&mut self.scene.models[i].data).name = new;
+                        } else if let Some(k) = self.scene.light_by_id(id) {
+                            self.scene.lights[k].light.name = new;
                         }
                     }
                 }
@@ -862,6 +996,43 @@ impl App {
                         "Delete",
                         ConfirmAction::DeleteGroup(gid),
                     );
+                }
+            }
+            Op::SelectLight(id) => self.select_light(id),
+            Op::MoveLight(id, to) => {
+                if let Some(k) = self.scene.light_by_id(id) {
+                    self.scene.lights[k].group = to;
+                    if let Some(g) = to.and_then(|g| self.scene.group_index(g)) {
+                        self.scene.groups[g].open = true;
+                    }
+                    self.scene.sync_groups();
+                }
+            }
+            Op::NewGroupWithLight(id) => {
+                if let Some(k) = self.scene.light_by_id(id) {
+                    let parent = self.scene.lights[k].group;
+                    let n = self.scene.groups.len() + 1;
+                    let gid = self.scene.new_group(&format!("Group {n}"), parent);
+                    self.scene.lights[k].group = Some(gid);
+                    self.scene.sync_groups();
+                    self.renaming = Some((gid, format!("Group {n}")));
+                }
+            }
+            Op::Light(what, id) => {
+                let Some(k) = self.scene.light_by_id(id) else { return };
+                match what {
+                    "toggle" => {
+                        let l = &mut self.scene.lights[k].light;
+                        l.enabled = !l.enabled;
+                    }
+                    "rename" => self.renaming = Some((id, self.scene.lights[k].light.name.clone())),
+                    "duplicate" => self.duplicate_light(id),
+                    "save_rig" => self.show_save_rig = true,
+                    "delete" => {
+                        let name = self.scene.lights[k].light.name.clone();
+                        self.ask("Delete the light?", &format!("“{name}” will be removed from the project."), "Delete", ConfirmAction::DeleteLight(id));
+                    }
+                    _ => {}
                 }
             }
             Op::Object(what, id) => {
@@ -1003,6 +1174,22 @@ mod tests {
         let old: crate::uistate::UiState = crate::prefs::lenient(serde_json::json!({ "outliner_split": 0.55 }));
         assert!(!old.outliner_split_set);
         assert!(!crate::uistate::UiState::default().outliner_split_set);
+    }
+
+    #[test]
+    fn lights_are_added_loaded_and_managed_from_the_scene_list() {
+        // If this fails, extra lights can't be added, loaded as a rig, renamed, grouped or
+        // deleted from the Scene list (they would need the Effects page again), or selecting a
+        // light doesn't show its settings in the right panel.
+        assert!(SCENE_MENU.contains(&"Add light") && SCENE_MENU.contains(&"Load light rig…"));
+        for a in ["Rename", "Duplicate", "Move to group", "New group with this", "Delete…"] {
+            assert!(LIGHT_MENU.contains(&a), "light: {a}");
+        }
+        let me = include_str!("outliner.rs");
+        assert!(me.contains("self.light_row(ui, id, choices, ops)"), "light rows are drawn with the objects of each group");
+        let insp = include_str!("inspector.rs").replace("\r\n", "\n");
+        assert!(insp.contains("if self.sel_light.is_some() {\n            return InspCtx::Light;"));
+        assert!(insp.contains("(InspCtx::Light, _, _) => self.light_inspector(ui)"));
     }
 
     #[test]

@@ -513,6 +513,10 @@ pub struct App {
     pub show_credits: bool,
     /// The "Draw order" window (Scene ⋯ menu).
     pub show_draw_order: bool,
+    /// The "Save lights as my rig" window.
+    pub show_save_rig: bool,
+    /// What was selected when a light was selected: picking another model clears the light.
+    pub sel_light_from: Option<usize>,
     /// The bone pickers' eyedropper and recent bones.
     pub bone_pick: crate::ui::bonepick::BonePickState,
     /// Per model: which of its bones the Attach panel works on (None: the whole model).
@@ -824,6 +828,8 @@ impl App {
             autosave_busy: Default::default(),
             show_credits: false,
             show_draw_order: false,
+            show_save_rig: false,
+            sel_light_from: None,
             bone_pick: Default::default(),
             attach_which: Default::default(),
             show_physics: false,
@@ -992,6 +998,15 @@ impl App {
                 }
             }
             Some("camera") => app.sel_camera = true,
+            // the first built-in light rig, its first light selected (for pictures)
+            Some("lights") => {
+                if let Some((_, rig)) = crate::material::builtin_light_rigs().into_iter().next() {
+                    app.set_lights(rig);
+                    if let Some(id) = app.scene.lights.first().map(|l| l.id) {
+                        app.select_light(id);
+                    }
+                }
+            }
             // the "bake modifiers into the exported file?" question (for pictures)
             Some("vmd-bake") => app.vmd_ask = Some((std::env::temp_dir().join("hanabi-picture.vmd"), false)),
             Some("physics-parts") => {
@@ -2649,6 +2664,7 @@ impl App {
         self.missing_window(ctx);
         self.credits_window(ctx);
         self.draw_order_window(ctx);
+        self.save_rig_window(ctx);
         self.history_window(ctx);
         self.preferences_window(ctx);
         if self.show_help {
@@ -2767,6 +2783,10 @@ impl eframe::App for App {
         self.graph.upgrade();
         if crate::lightobj::take_old_lights(&mut self.scene, &mut self.graph) > 0 {
             self.scene.sync_groups();
+        }
+        // a light stays selected until something else is (the camera, the song, a model)
+        if self.sel_light.is_some() && (self.sel_camera || self.sel_audio || self.scene.selected != self.sel_light_from || self.sel_light.and_then(|id| self.scene.light_by_id(id)).is_none()) {
+            self.sel_light = None;
         }
         // one switch for every beginner hint in the panels (theme::hint)
         crate::ui::theme::HINTS.store(self.prefs.show_hints, std::sync::atomic::Ordering::Relaxed);

@@ -147,6 +147,7 @@ pub const KIND_STAGE: Color32 = Color32::from_rgb(70, 150, 160);
 pub const KIND_PROP: Color32 = Color32::from_rgb(200, 140, 60);
 pub const KIND_AUDIO: Color32 = Color32::from_rgb(196, 110, 200);
 pub const KIND_CAMERA: Color32 = Color32::from_rgb(90, 130, 220);
+pub const KIND_LIGHT: Color32 = Color32::from_rgb(222, 186, 70);
 
 /// Opacity of a disabled control (egui's own and ours).
 pub const DISABLED_ALPHA: f32 = 0.4;

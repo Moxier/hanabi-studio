@@ -94,6 +94,7 @@ pub enum ConfirmAction {
     DeletePose(PathBuf),
     ClearCameraMotion,
     SetLights(Vec<SceneLight>, String),
+    DeleteLight(u64),
 }
 
 #[derive(Clone)]
@@ -130,6 +131,15 @@ impl App {
                         self.set_status(format!("Deleted pose “{}”", e.name));
                     }
                     Err(x) => self.set_error(format!("Could not delete the pose: {x}")),
+                }
+            }
+            ConfirmAction::DeleteLight(id) => {
+                if let Some(k) = self.scene.light_by_id(id) {
+                    let name = self.scene.lights.remove(k).light.name;
+                    if self.sel_light == Some(id) {
+                        self.sel_light = None;
+                    }
+                    self.set_status(format!("Removed light “{name}”"));
                 }
             }
             ConfirmAction::DeleteModel(id) => {

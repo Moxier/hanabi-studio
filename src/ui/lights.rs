@@ -264,6 +264,7 @@ impl App {
     /// Select an extra light (its Scene row and its settings in the inspector).
     pub fn select_light(&mut self, id: u64) {
         self.sel_light = Some(id);
+        self.sel_light_from = self.scene.selected;
         self.sel_camera = false;
         self.sel_audio = false;
     }
