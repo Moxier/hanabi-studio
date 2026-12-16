@@ -194,6 +194,14 @@ pub struct MaterialFx {
     /// Face shading: 0 = from the surface like any part, 1 = flat (no shading), 2 = follows the
     /// head (light on the side of the face the light is on, drawn shapes instead of bumps).
     pub face_shadow: usize,
+    /// Hair and face: 0 = neither, 1 = hair (shadows the face, eyes can show through it),
+    /// 2 = face (gets the hair's shadow).
+    pub hair_role: usize,
+    /// Eyes and brows: how much they show through hair in front of them (0 = not at all).
+    pub through_hair: f32,
+    /// Keep the model's own colours: toon looks don't add their shadow tint, warm skin glow,
+    /// rim light, brightening or saturation, and the shadow colour is the model's toon picture.
+    pub keep_colours: bool,
     /// Built in the node editor; replaces parts of the settings above when present.
     pub graph: Option<MatGraph>,
     /// Who made this material setting (kept with saved material presets).
@@ -249,6 +257,9 @@ impl MaterialFx {
             sphere_mode: 0,
             sphere_map: None,
             face_shadow: 0,
+            hair_role: 0,
+            through_hair: 0.0,
+            keep_colours: false,
             graph: None,
             credit: Default::default(),
         };
@@ -275,6 +286,107 @@ impl MaterialFx {
         }
         v
     }
+
+    /// Take `src`'s toon settings (look, ramp, outline, sphere map, face shading, hair shadow,
+    /// showing through hair, keep colours); everything else (roughness, maps, glow…) stays.
+    pub fn copy_toon_from(&mut self, src: &MaterialFx) {
+        self.look = src.look;
+        self.ramp_mode = src.ramp_mode;
+        self.ramp = src.ramp.clone();
+        self.edge_mode = src.edge_mode;
+        self.edge_width = src.edge_width;
+        self.edge_own_colour = src.edge_own_colour;
+        self.edge_colour = src.edge_colour;
+        self.edge_far_thin = src.edge_far_thin;
+        self.sphere_mode = src.sphere_mode;
+        self.sphere_map = src.sphere_map.clone();
+        self.face_shadow = src.face_shadow;
+        self.hair_role = src.hair_role;
+        self.through_hair = src.through_hair;
+        self.keep_colours = src.keep_colours;
+    }
+}
+
+/// What a part is to the toon tools, guessed from its name: "use for every … part" copies to
+/// the parts of the same kind, and the Game toon setup gives each kind its settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToonPart {
+    Face,
+    Eyes,
+    Hair,
+    Skin,
+    /// Anything else, grouped by its usual material kind (cloth, metal…).
+    Other(MatPreset),
+}
+
+impl ToonPart {
+    pub fn guess(name: &str) -> ToonPart {
+        let n = name.to_lowercase();
+        let has = |keys: &[&str]| keys.iter().any(|k| n.contains(k));
+        // seams ("合わせ目", "縫い目") have 目 in them but aren't eyes
+        let seam = has(&["合わせ目", "縫い目", "継ぎ目"]);
+        if !seam && has(&["目", "瞳", "eye", "iris", "pupil", "ハイライト", "まつ", "睫", "眉", "brow", "lash"]) {
+            ToonPart::Eyes
+        } else if has(&["顔", "face", "kao", "頬", "cheek"]) {
+            ToonPart::Face
+        } else {
+            match MatPreset::guess(name) {
+                MatPreset::Hair => ToonPart::Hair,
+                MatPreset::Skin => ToonPart::Skin,
+                p => ToonPart::Other(p),
+            }
+        }
+    }
+    /// "every … part", for the button.
+    pub fn label(self) -> &'static str {
+        match self {
+            ToonPart::Face => "face",
+            ToonPart::Eyes => "eye and brow",
+            ToonPart::Hair => "hair",
+            ToonPart::Skin => "skin",
+            ToonPart::Other(MatPreset::Cloth) => "cloth",
+            ToonPart::Other(_) => "similar",
+        }
+    }
+}
+
+/// A game-style toon setup for one part: flat face shade that takes the hair's shadow, hair
+/// that throws it, eyes and brows showing through the hair, hard two-tone shading and clean
+/// outlines everywhere except the eyes. `base` is the part's current settings.
+pub fn game_toon(name: &str, base: &MaterialFx) -> MaterialFx {
+    let mut fx = base.clone();
+    let part = ToonPart::guess(name);
+    fx.ramp_mode = 1;
+    fx.ramp = builtin_ramps().remove(0).1;
+    fx.edge_mode = 1;
+    fx.edge_width = 1.0;
+    fx.edge_own_colour = true;
+    fx.edge_colour = [0.16, 0.11, 0.13];
+    fx.edge_far_thin = 0.5;
+    fx.face_shadow = 0;
+    fx.hair_role = 0;
+    fx.through_hair = 0.0;
+    match part {
+        ToonPart::Face => {
+            fx.face_shadow = 1;
+            fx.hair_role = 2;
+            fx.edge_width = 0.8;
+        }
+        ToonPart::Eyes => {
+            // the iris, lashes and brows show; a pale eye white through hair looks like a smudge
+            let n = name.to_lowercase();
+            let white = ["white", "白目", "しろめ"].iter().any(|k| n.contains(k));
+            fx.through_hair = if white { 0.0 } else { 0.6 };
+            fx.edge_mode = 2;
+        }
+        ToonPart::Hair => {
+            fx.hair_role = 1;
+            fx.edge_width = 1.2;
+            fx.edge_colour = [0.2, 0.1, 0.16];
+        }
+        _ => {}
+    }
+    fx
 }
 
 /// Built-in material looks to start from.
@@ -672,10 +784,38 @@ mod tests {
         assert_eq!((old.edge_mode, old.edge_width, old.edge_own_colour, old.edge_far_thin), (0, 1.0, false, 0.0), "the model's own outline");
         assert_eq!((old.sphere_mode, old.sphere_map.clone()), (0, None), "the model's own sphere map");
         assert_eq!(old.face_shadow, 0, "shaded like any part");
+        assert_eq!((old.hair_role, old.through_hair), (0, 0.0), "no hair shadow, nothing through hair");
+        assert!(!old.keep_colours, "the look's own colours");
         let mut m = MaterialFx::from_preset(MatPreset::Skin, 0.55);
         m.look = Some(crate::effects::ModelLook::Realistic);
         let back: MaterialFx = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
         assert_eq!(back, m);
+    }
+
+    #[test]
+    fn game_toon_marks_the_face_hair_and_eyes_by_name_and_copying_keeps_the_rest_of_the_part() {
+        // If this fails, the Game toon button gives the wrong part the face's flat shade or
+        // hair shadow, eyes don't show through the fringe (or eye whites smudge it), a seam named
+        // with 目 counts as an eye, or "Use for every … part" overwrites a part's roughness and maps.
+        use ToonPart as T;
+        for (n, k) in [("face1", T::Face), ("顔", T::Face), ("eyes", T::Eyes), ("eyelashes", T::Eyes), ("眉", T::Eyes), ("hair 3", T::Hair), ("前髪", T::Hair), ("肌", T::Skin), ("首", T::Skin)] {
+            assert_eq!(T::guess(n), k, "{n}");
+        }
+        assert_ne!(T::guess("tops合わせ目"), T::Eyes, "a seam isn't an eye");
+        let base = MaterialFx::default();
+        let face = game_toon("face1", &base);
+        assert_eq!((face.face_shadow, face.hair_role, face.edge_mode), (1, 2, 1));
+        let hair = game_toon("hair", &base);
+        assert_eq!((hair.hair_role, hair.ramp_mode, hair.edge_mode), (1, 1, 1));
+        let eyes = game_toon("eyes", &base);
+        assert!(eyes.through_hair > 0.0 && eyes.edge_mode == 2 && eyes.hair_role == 0);
+        assert_eq!(game_toon("eyeWhite", &base).through_hair, 0.0);
+        let cloth = game_toon("socks", &base);
+        assert_eq!((cloth.face_shadow, cloth.hair_role, cloth.through_hair), (0, 0, 0.0));
+        let mut other = MaterialFx { rough: 0.9, normal_map: Some("n.png".into()), ..MaterialFx::from_preset(MatPreset::Skin, 0.55) };
+        other.copy_toon_from(&MaterialFx { keep_colours: true, ..face.clone() });
+        assert_eq!((other.face_shadow, other.hair_role, other.keep_colours, other.ramp.clone()), (1, 2, true, face.ramp.clone()));
+        assert_eq!((other.rough, other.normal_map.as_deref(), other.base), (0.9, Some("n.png"), MatPreset::Skin));
     }
 
     #[test]

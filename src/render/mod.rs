@@ -166,6 +166,12 @@ pub struct Renderer {
     xshadow: Target,
     /// Each shadowed extra light's view and projection (its atlas tile is its place here).
     xshadow_vp: Vec<(Mat4, Mat4)>,
+    /// Hair depth from the camera (see the model shader's u_hairmask), one per render slot
+    /// (the viewport and a render can differ in size).
+    hairmask: [Option<Target>; 2],
+    /// The hair depth of `hair_slot` is ready for the main colour pass now.
+    hairmask_live: bool,
+    hair_slot: usize,
     models: HashMap<u64, GpuModel>,
     tex_cache: HashMap<PathBuf, Option<glow::Texture>>,
     /// The loaded colour LUT: (file, 3D texture, size, domain min, domain max).
@@ -375,6 +381,9 @@ impl Renderer {
                 shadow,
                 xshadow,
                 xshadow_vp: Vec::new(),
+                hairmask: [None, None],
+                hairmask_live: false,
+                hair_slot: 0,
                 models: HashMap::new(),
                 tex_cache: HashMap::new(),
                 lut_tex: None,
@@ -821,6 +830,10 @@ impl Renderer {
         p.m4(gl, "u_mirror", &c.mirror);
         p.v4(gl, "u_clip", c.clip);
         p.i(gl, "u_style", self.global_style);
+        // hair's shadow and eyes through hair: only in the main view
+        let hm = self.hairmask[self.hair_slot].as_ref().filter(|_| self.hairmask_live && c.mode == 0 && c.mirror == Mat4::IDENTITY);
+        p.i(gl, "u_hairmask_on", hm.is_some() as i32);
+        p.tex(gl, "u_hairmask", HAIRMASK_UNIT, Some(hm.map(|t| t.color).unwrap_or(self.white)));
         if let Some(r) = &self.ray {
             p.f(gl, "u_sun", r.sun);
             p.f(gl, "u_skylight", r.skylight);
@@ -937,6 +950,9 @@ impl Renderer {
         p.i(gl, "u_sphere_mode", smode);
         p.tex(gl, "u_sphere", 1, Some(sph.unwrap_or(self.black)));
         p.f(gl, "u_toon_row", g.toon_rows.get(mi).copied().unwrap_or(10.5 / 64.0));
+        p.i(gl, "u_hair_role", fx.hair_role.min(2) as i32);
+        p.f(gl, "u_through", fx.through_hair);
+        p.i(gl, "u_keep", fx.keep_colours as i32);
         // face shading, from the head bone
         p.i(gl, "u_face_mode", fx.face_shadow.min(2) as i32);
         if fx.face_shadow == 2 {
@@ -1092,12 +1108,130 @@ impl Renderer {
                 }
                 p.i(gl, "u_mode", 0);
             }
+            // eyes and brows over the hair in front of them (main view, the face toward us)
+            if mode == 0 && mirror.is_none() && self.hairmask_live {
+                let fxs = self.mat_table.get(&m.id);
+                let through: Vec<usize> = (0..d.materials.len()).filter(|&i| fxs.and_then(|v| v.get(i)).is_some_and(|f| f.through_hair > 0.0)).collect();
+                let head = m.bone_world(crate::focus::focus_bone(m, 0));
+                let facing = head.transform_vector3(Vec3::NEG_Z).normalize_or_zero().dot((eye - head.w_axis.truncate()).normalize_or_zero());
+                if !through.is_empty() && facing > 0.15 {
+                    let p = &self.model;
+                    p.use_(gl);
+                    self.set_model(gl, p, m, g, mode);
+                    unsafe {
+                        gl.disable(glow::DEPTH_TEST);
+                        gl.disable(glow::CULL_FACE);
+                        gl.depth_mask(false);
+                        gl.color_mask_draw_buffer(1, false, false, false, false);
+                    }
+                    let starts: Vec<u32> = d.materials.iter().scan(0u32, |acc, x| {
+                        let s = *acc;
+                        *acc += x.index_count;
+                        Some(s)
+                    }).collect();
+                    for mi in through {
+                        if m.materials[mi].diffuse.w <= 0.001 || d.materials[mi].index_count == 0 {
+                            continue;
+                        }
+                        self.set_material(gl, p, m, g, mi, use_shadow, None);
+                        p.i(gl, "u_mode", 5);
+                        unsafe {
+                            gl.draw_elements(glow::TRIANGLES, d.materials[mi].index_count as i32, glow::UNSIGNED_INT, (starts[mi] * 4) as i32);
+                        }
+                        calls += 1;
+                    }
+                    p.i(gl, "u_mode", 0);
+                    unsafe {
+                        gl.enable(glow::DEPTH_TEST);
+                        gl.depth_mask(true);
+                        gl.color_mask_draw_buffer(1, true, true, true, true);
+                    }
+                }
+            }
         }
         unsafe {
             gl.disable(glow::CULL_FACE);
         }
         self.stats.draw_calls += calls;
         self.stats.triangles += tris;
+    }
+
+    /// Hair depth from the camera into this slot's hair mask: the red channel with the hair
+    /// pushed `push` along the light (where its shadow falls), the green one where it is.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_hair_mask(&mut self, gl: &glow::Context, scene: &Scene, view: &Mat4, proj: &Mat4, eye: Vec3, vp: Vec2, style: &Node, w: i32, h: i32, push: Vec3) {
+        let slot = self.hair_slot;
+        if self.hairmask[slot].as_ref().is_some_and(|t| t.w != w || t.h != h) {
+            if let Some(t) = self.hairmask[slot].take() {
+                t.delete(gl);
+            }
+        }
+        if self.hairmask[slot].is_none() {
+            self.hairmask[slot] = Some(Target::new(gl, w, h, glow::RGBA16F, true));
+        }
+        let ctx = DrawCtx {
+            view: *view,
+            proj: *proj,
+            light_vp: Mat4::IDENTITY,
+            eye,
+            vp,
+            mirror: Mat4::IDENTITY,
+            clip: Vec4::new(0.0, 0.0, 0.0, 1.0),
+            style,
+            use_shadow: false,
+            mode: 0,
+            light_dir: scene.light.direction.normalize_or(Vec3::NEG_Y),
+            light_color: scene.light.color,
+        };
+        let t = self.hairmask[slot].as_ref().unwrap();
+        t.bind(gl);
+        unsafe {
+            gl.disable(glow::BLEND);
+            gl.disable(glow::CULL_FACE);
+            gl.enable(glow::DEPTH_TEST);
+            gl.depth_func(glow::LESS);
+            gl.color_mask(true, true, true, true);
+            gl.clear_color(1.0e4, 1.0e4, 0.0, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+        }
+        let p = &self.model;
+        self.set_common(gl, p, &ctx);
+        for (pass, offset) in [(0, push), (1, Vec3::ZERO)] {
+            unsafe {
+                if pass == 1 {
+                    gl.clear(glow::DEPTH_BUFFER_BIT);
+                }
+                gl.color_mask(pass == 0, pass == 1, false, false);
+            }
+            p.v3(gl, "u_hair_push", offset);
+            for m in scene.models.iter().filter(|m| m.shown()) {
+                let (Some(g), Some(fxs)) = (self.models.get(&m.id), self.mat_table.get(&m.id)) else { continue };
+                if !fxs.iter().any(|f| f.hair_role == 1) {
+                    continue;
+                }
+                unsafe {
+                    gl.bind_vertex_array(Some(g.vao));
+                }
+                self.set_model(gl, p, m, g, 0);
+                let mut start = 0u32;
+                for (mi, mat) in m.data.materials.iter().enumerate() {
+                    if fxs.get(mi).is_some_and(|f| f.hair_role == 1) && mat.index_count > 0 && m.materials[mi].diffuse.w > 0.001 {
+                        self.set_material(gl, p, m, g, mi, false, None);
+                        p.i(gl, "u_mode", 4);
+                        unsafe {
+                            gl.draw_elements(glow::TRIANGLES, mat.index_count as i32, glow::UNSIGNED_INT, (start * 4) as i32);
+                        }
+                        self.stats.draw_calls += 1;
+                    }
+                    start += mat.index_count;
+                }
+            }
+        }
+        p.v3(gl, "u_hair_push", Vec3::ZERO);
+        p.i(gl, "u_mode", 0);
+        unsafe {
+            gl.color_mask(true, true, true, true);
+        }
     }
 
     /// Onion skin: each ghost is drawn see-through in its own pose. A depth-only pass first keeps
@@ -1493,6 +1627,15 @@ impl Renderer {
             }
         }
 
+        // ---- hair depth, for hair's shadow on the face and eyes showing through hair
+        self.hair_slot = fp.slot.min(1);
+        let roles: Vec<&MaterialFx> = self.mat_table.values().flatten().collect();
+        let hair = roles.iter().any(|f| f.hair_role == 1) && roles.iter().any(|f| f.hair_role == 2 || f.through_hair > 0.0);
+        if hair {
+            let push = scene.light.direction.normalize_or(Vec3::NEG_Y) * 0.4;
+            self.draw_hair_mask(gl, scene, &view, &proj, eye, vp_size, &style, w, h, push);
+        }
+
         // ---- main scene
         match &self.ms {
             Some(ms) => ms.bind(gl),
@@ -1574,7 +1717,9 @@ impl Renderer {
             self.stats.draw_calls += 1;
         }
         // models
+        self.hairmask_live = hair;
         self.draw_models(gl, scene, &view, &proj, &light_vp, eye, vp_size, 0, None, &style, scene.stage.self_shadow);
+        self.hairmask_live = false;
         if let (0, Some((id, mask))) = (fp.slot, fp.pick_tint) {
             if let Some(m) = scene.models.iter().find(|m| m.id == id && m.shown()) {
                 let a = crate::ui::theme::ACCENT;
@@ -2050,6 +2195,7 @@ impl Renderer {
 /// Most extra lights with their own shadows, the size of each one's shadow map, and the
 /// texture unit the shaders read them from.
 pub const XSHADOW_MAX: usize = 4;
+const HAIRMASK_UNIT: u32 = 15;
 const XSHADOW_TILE: i32 = 1024;
 const XSHADOW_UNIT: u32 = 14;
 

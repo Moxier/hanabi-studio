@@ -131,6 +131,39 @@ impl App {
         self.scene.models.get(mi)?.data.materials.get(mat).map(|m| m.name.clone())
     }
 
+    /// A part's current settings: its own, or the automatic ones it's drawn with.
+    fn mat_fx_or_auto(&self, name: &str) -> MaterialFx {
+        self.graph.mat_fx.get(name).cloned().unwrap_or_else(|| MaterialFx::from_preset(self.auto_guess(name), 0.55))
+    }
+
+    /// Give part `from`'s toon settings to every other part of the same kind (face, eyes, hair,
+    /// skin, cloth…) on model `mi`. Returns how many parts changed.
+    pub fn copy_toon_to_kind(&mut self, mi: usize, from: &str) -> usize {
+        let src = self.mat_fx_or_auto(from);
+        let kind = crate::material::ToonPart::guess(from);
+        let names: Vec<String> = self.scene.models.get(mi).map(|m| m.data.materials.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
+        let mut n = 0;
+        for name in names {
+            if name == from || crate::material::ToonPart::guess(&name) != kind {
+                continue;
+            }
+            let mut fx = self.mat_fx_or_auto(&name);
+            fx.copy_toon_from(&src);
+            self.graph.mat_fx.insert(name, fx);
+            n += 1;
+        }
+        n
+    }
+
+    /// The Game toon setup on every part of model `mi` (see `material::game_toon`).
+    pub fn game_toon_model(&mut self, mi: usize) {
+        let names: Vec<String> = self.scene.models.get(mi).map(|m| m.data.materials.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
+        for name in names {
+            let fx = crate::material::game_toon(&name, &self.mat_fx_or_auto(&name));
+            self.graph.mat_fx.insert(name, fx);
+        }
+    }
+
     fn auto_guess(&self, name: &str) -> MatPreset {
         let auto = self.graph.fx_of(NodeKind::RayLighting).map(|n| n.b("Auto materials")).unwrap_or(true);
         self.graph.materials.get(name).copied().unwrap_or(if auto { MatPreset::guess(name) } else { MatPreset::Cloth })
@@ -153,6 +186,16 @@ impl App {
                         }
                     }
                 });
+                if ui
+                    .button("Game toon")
+                    .on_hover_text("Set up every part for a game-style toon look: a flat face that gets the fringe's shadow, eyes and brows showing through the hair, hard two-tone shading and clean outlines. The model file isn't changed; each part can be tuned after.")
+                    .clicked()
+                {
+                    if let Some(mi) = self.scene.models.iter().position(|m| !m.is_accessory() && m.name() == name.as_str()) {
+                        self.game_toon_model(mi);
+                        self.set_status(format!("Game toon set up on {name}'s parts"));
+                    }
+                }
             });
         }
         theme::hint(ui, "Materials matter most with the Realistic look; special kinds (glass, water, fur…) work in every look.");
@@ -213,6 +256,7 @@ impl App {
         // value labels reset to this material's base preset
         let md = MaterialFx::from_preset(fx.base, 0.55);
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+        let mut copy_kind = false;
         theme::card(ui, |ui| {
             let model_look = self.mat_sel.and_then(|(mi, _)| self.scene.models.get(mi)).and_then(|m| self.graph.model_looks.get(m.name()).copied());
             let same = format!("Same as the model ({})", model_look.map(|l| l.label()).unwrap_or("scene look"));
@@ -240,6 +284,29 @@ impl App {
             })
             .response
             .on_hover_text("For face parts in toon looks");
+            egui::ComboBox::from_label("Hair shadow").selected_text(["Neither", "This is hair", "This is the face"][fx.hair_role.min(2)]).show_ui(ui, |ui| {
+                ui.selectable_value(&mut fx.hair_role, 0, "Neither");
+                ui.selectable_value(&mut fx.hair_role, 1, "This is hair").on_hover_text("Throws a shadow on parts marked as the face, and eyes can show through it");
+                ui.selectable_value(&mut fx.hair_role, 2, "This is the face").on_hover_text("Gets the shadow of the fringe (parts marked as hair), falling away from the light");
+            })
+            .response
+            .on_hover_text("The fringe's shadow on the face (toon looks)");
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut fx.through_hair, 0.0..=1.0));
+                vlabel!(ui, fixes, "Shows through hair", 0.0, fx.through_hair, md.through_hair, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.through_hair));
+            })
+            .response
+            .on_hover_text("For eyes and brows: how much they show through the fringe (parts marked as hair) when the face is toward the camera");
+            ui.checkbox(&mut fx.keep_colours, "Keep the model's colours")
+                .on_hover_text("Toon looks don't add their shadow tint, warm skin glow, rim light or colour boost here: the shadow colour comes from the model's own toon picture");
+            let kind = crate::material::ToonPart::guess(&name);
+            if ui
+                .button(format!("Use for every {} part", kind.label()))
+                .on_hover_text("Copy this part's toon settings (look, ramp, outline, sphere map, face shading, hair shadow, showing through hair, keep colours) to the model's other parts of the same kind")
+                .clicked()
+            {
+                copy_kind = true;
+            }
             egui::ComboBox::from_label("Made of").selected_text(fx.base.label()).show_ui(ui, |ui| {
                 for p in MatPreset::ALL {
                     if ui.selectable_label(fx.base == p, p.label()).clicked() && fx.base != p {
@@ -557,8 +624,14 @@ impl App {
             );
         }
         if fx != before {
-            self.graph.mat_fx.insert(name, fx);
+            self.graph.mat_fx.insert(name.clone(), fx);
             self.apply_value_fixes(fixes);
+        }
+        if copy_kind {
+            if let Some((mi, _)) = self.mat_sel {
+                let n = self.copy_toon_to_kind(mi, &name);
+                self.set_status(format!("Toon settings copied to {n} more {} part(s)", crate::material::ToonPart::guess(&name).label()));
+            }
         }
     }
 

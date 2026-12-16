@@ -173,3 +173,6 @@ mat.edge_far_thin
 mat.sphere_mode
 mat.sphere_map
 mat.face_shadow
+mat.hair_role
+mat.through_hair
+mat.keep_colours

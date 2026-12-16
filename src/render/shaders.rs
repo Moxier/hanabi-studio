@@ -23,6 +23,8 @@ uniform mat4 u_mirror;
 uniform float u_shell;
 uniform float u_shell_len;
 uniform float u_shell_droop;
+// hair depth pass (u_mode 4): hair pushed along the light so its shadow falls on the face
+uniform vec3 u_hair_push;
 out float v_shell;
 out vec3 v_wpos;
 out vec3 v_normal;
@@ -41,6 +43,7 @@ void main() {
     if (u_shell > 0.0) {
         wp.xyz += n * u_shell_len * u_shell + vec3(0.0, -1.0, 0.0) * u_shell_droop * u_shell_len * u_shell * u_shell;
     }
+    if (u_mode == 4) wp.xyz += u_hair_push;
     v_shell = u_shell;
     v_wpos = wp.xyz;
     v_normal = n;
@@ -77,6 +80,14 @@ uniform sampler2D u_sphere;
 uniform int u_sphere_mode;
 uniform sampler2D u_toon;
 uniform float u_toon_row;
+// hair: u_hairmask holds, per pixel, the distance from the eye to the nearest hair, pushed
+// along the light (r: its shadow) and where it is (g: for eyes showing through it)
+uniform sampler2D u_hairmask;
+uniform int u_hairmask_on;
+uniform int u_hair_role;
+uniform int u_keep;
+uniform float u_through;
+vec2 hair_at() { return texture(u_hairmask, gl_FragCoord.xy / vec2(textureSize(u_hairmask, 0))).rg; }
 // face shading (0 like any part, 1 flat, 2 follows the head: u_head_inv takes world points into
 // the head bone's rest frame, where the face looks along -Z); see render::face_lit
 uniform int u_face_mode;
@@ -287,6 +298,12 @@ void main() {
     o_gbuf = vec4(0.0, 0.0, 0.0, 1.0);
     if (u_mode == 1) { o = u_edge_color; if (o.a < 0.01) discard; return; }
     if (u_mode == 2) { o = vec4(1.0); return; }
+    // eyes through hair: only where hair is just in front of them
+    if (u_mode == 5) {
+        float hg = hair_at().g;
+        float d = length(u_eye - v_wpos);
+        if (!(hg < d - 0.02 && d - hg < 3.0)) discard;
+    }
     if (u_mode == 3) {
         // onion-skin ghost: flat tint, clearer in the middle and stronger at the silhouette
         float ndv = abs(dot(normalize(v_normal), normalize(u_eye - v_wpos)));
@@ -323,6 +340,12 @@ void main() {
     if (u_special == 4 || u_special == 5) albedo.rgb *= mix(0.35, 1.05, v_shell);
     float alpha = u_diffuse.a * albedo.a * u_alpha_mul;
     if (alpha < 0.004) discard;
+    if (u_mode == 4) {
+        if (alpha < 0.5) discard;
+        float hd = length(u_eye - v_wpos);
+        o = vec4(hd, hd, 0.0, 1.0);
+        return;
+    }
     float m_rough = u_rough;
     float m_metal = u_metal;
     if (u_has_rmap == 1) m_rough = clamp(texture(u_rmap, muv).r, 0.02, 1.0);
@@ -381,6 +404,12 @@ void main() {
     float lit = min(ndl * 0.5 + 0.5, mix(0.5, 1.0, sh) * (ndl > 0.0 ? 1.0 : 0.5));
     if (u_face_mode == 1) lit = 0.85;
     else if (u_face_mode == 2) lit = face_lit(v_wpos, l);
+    // the face under the hair's shadow
+    if (u_hairmask_on == 1 && u_hair_role == 2) {
+        float hr = hair_at().r;
+        float d = length(u_eye - v_wpos);
+        if (hr < d - 0.02 && d - hr < 2.5) lit = min(lit, 0.2);
+    }
     if (u_style == 4 && u_mat_toon == 0) {
         // Ray Lighting: energy-based shading in linear light.
         vec3 base_col = to_lin(albedo.rgb * clamp(u_diffuse.rgb + u_ambient * 0.35, 0.0, 1.0));
@@ -467,15 +496,19 @@ void main() {
             float shade = smoothstep(0.5 - soft, 0.5 + soft, lit);
             vec3 tint = u_shadow_tint;
             if (u_style == 3) tint = mix(tint, vec3(1.0), 0.35);
+            // keeping the model's colours: its own toon picture gives the shadow colour
+            if (u_keep == 1) tint = texture(u_toon, vec2(0.02, u_toon_row)).rgb;
             col *= (u_ramp_n > 0) ? ramp_at(lit) : mix(tint, vec3(1.0), shade);
-            col += u_skin * shade * (1.0 - shade) * 1.6 * vec3(0.9, 0.3, 0.2) * albedo.rgb;
-            if (u_style == 3) col *= 1.08;
+            if (u_keep == 0) {
+                col += u_skin * shade * (1.0 - shade) * 1.6 * vec3(0.9, 0.3, 0.2) * albedo.rgb;
+                if (u_style == 3) col *= 1.08;
+            }
         }
         float sp = pow(max(dot(n, h), 0.0), max(u_spec_power, 1.0));
         if (u_style == 1 || u_style == 3) sp = smoothstep(0.45, 0.55, sp);
         spec = u_specular * u_light_color * sp * u_spec_boost * sh;
         col += spec;
-        if (u_style != 0) {
+        if (u_style != 0 && u_keep == 0) {
             float rim = pow(1.0 - ndv, 3.0) * smoothstep(-0.3, 0.6, ndl * 0.5 + 0.5);
             col += u_rim_color * rim * u_rim * (u_style == 3 ? 0.7 : 0.45);
         }
@@ -499,7 +532,8 @@ void main() {
         col += m_emis;
     }
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(vec3(luma), col, u_sat);
+    if (u_keep == 0) col = mix(vec3(luma), col, u_sat);
+    if (u_mode == 5) alpha *= u_through;
     o = vec4(col, alpha);
     // Surface info for screen-space reflections: normal and roughness (negative = metal).
     float gr = max(m_rough, 0.02) * (m_metal > 0.5 ? -1.0 : 1.0);

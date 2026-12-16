@@ -1106,6 +1106,15 @@ impl App {
                     app.graph.mat_fx.insert(name, fx);
                 }
             }
+            // the Game toon setup on the first model (the Phase 2 gate: flat face with the
+            // fringe's shadow, eyes through hair, outlines per part), its first face part picked
+            Some("game-toon") => {
+                if let Some(mi) = app.scene.models.iter().position(|m| !m.is_accessory()) {
+                    app.game_toon_model(mi);
+                    let face = app.scene.models[mi].data.materials.iter().position(|m| crate::material::ToonPart::guess(&m.name) == crate::material::ToonPart::Face);
+                    app.mat_sel = Some((mi, face.unwrap_or(0)));
+                }
+            }
             // the "bake modifiers into the exported file?" question (for pictures)
             Some("vmd-bake") => app.vmd_ask = Some((std::env::temp_dir().join("hanabi-picture.vmd"), false)),
             Some("physics-parts") => {
