@@ -1115,6 +1115,18 @@ impl App {
                     app.mat_sel = Some((mi, face.unwrap_or(0)));
                 }
             }
+            // "Apply to": a strong Posterize only on the first model ("apply-only") or on
+            // everything but it ("apply-except"), shown in Camera & Screen (for pictures)
+            Some(s @ ("apply-only" | "apply-except")) => {
+                let id = app.graph.append_before_output(crate::effects::NodeKind::Posterize);
+                let first = app.scene.models.iter().find(|m| !m.is_accessory()).map(|m| m.name().to_string());
+                if let Some(n) = app.graph.nodes.iter_mut().find(|n| n.id == id) {
+                    n.set("Levels", crate::effects::PVal::F(3.0));
+                    n.set("Mix", crate::effects::PVal::F(1.0));
+                    n.apply = crate::effects::ApplyTo { mode: if s == "apply-only" { 1 } else { 2 }, models: first.into_iter().collect() };
+                }
+                app.fx_tab = crate::app::FxTab::Screen;
+            }
             // the "bake modifiers into the exported file?" question (for pictures)
             Some("vmd-bake") => app.vmd_ask = Some((std::env::temp_dir().join("hanabi-picture.vmd"), false)),
             Some("physics-parts") => {

@@ -232,6 +232,53 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
 /// Sliders, colours, choices and toggles for one effect. Returns true when something changed.
 pub fn node_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::ValueFix>, ctx: &mut NodeCtx) -> bool {
     node.upgrade();
+    let mut changed = node_settings(ui, node, fixes, ctx);
+    if node.kind.is_picture_effect() {
+        changed |= apply_to_rows(ui, node, ctx);
+    }
+    changed
+}
+
+/// "Apply to" for a picture effect: the whole picture, only some models, or all but some.
+fn apply_to_rows(ui: &mut egui::Ui, node: &mut Node, ctx: &NodeCtx) -> bool {
+    use crate::effects::ApplyTo;
+    let mut changed = false;
+    let a = &mut node.apply;
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt((node.id, "apply_to")).selected_text(ApplyTo::LABELS[a.mode.min(2)]).width(150.0).show_ui(ui, |ui| {
+            for (i, l) in ApplyTo::LABELS.iter().enumerate() {
+                changed |= ui.selectable_value(&mut a.mode, i, *l).changed();
+            }
+        });
+        ui.label("Apply to");
+    })
+    .response
+    .on_hover_text("Which part of the picture this effect changes: everything, only the models you tick (e.g. glow on the singer only), or everything except them (e.g. blur the stage, keep the dancers sharp)");
+    if a.mode != 0 {
+        if ctx.models.is_empty() {
+            ui.label(RichText::new("No model in the scene").color(theme::TEXT_DIM));
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (name, _) in &ctx.models {
+                let mut on = a.models.iter().any(|m| m == name);
+                if ui.checkbox(&mut on, name).changed() {
+                    if on {
+                        a.models.push(name.clone());
+                    } else {
+                        a.models.retain(|m| m != name);
+                    }
+                    changed = true;
+                }
+            }
+        });
+        if a.mode == 1 && a.models.is_empty() {
+            theme::hint(ui, "Tick a model: with none ticked this effect changes nothing.");
+        }
+    }
+    changed
+}
+
+fn node_settings(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::ValueFix>, ctx: &mut NodeCtx) -> bool {
     if node.kind == NodeKind::DepthOfField {
         return dof_params(ui, node, fixes, ctx);
     }

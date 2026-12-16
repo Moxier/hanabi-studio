@@ -164,6 +164,12 @@ impl NodeKind {
         NodeKind::Mix,
     ];
 
+    /// Changes a picture (bloom, blur, outline…), so it can be limited to some models with
+    /// "Apply to"; scene looks, Scene Render and Output can't.
+    pub fn is_picture_effect(self) -> bool {
+        self != NodeKind::Output && self.info().inputs.first().is_some_and(|i| i.1 == Socket::Image)
+    }
+
     pub fn info(self) -> NodeInfo {
         use NodeKind::*;
         let img = || vec![("Image", Socket::Image)];
@@ -477,6 +483,52 @@ pub struct Node {
     pub pos: [f32; 2],
     pub values: Vec<PVal>,
     pub enabled: bool,
+    /// Picture effects: which part of the picture this changes (whole picture unless set).
+    #[serde(default, skip_serializing_if = "ApplyTo::is_whole")]
+    pub apply: ApplyTo,
+}
+
+/// Which part of the picture a picture effect (bloom, blur, outline…) changes: the whole
+/// picture, only the chosen models, or everything except them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ApplyTo {
+    /// 0 = the whole picture, 1 = only `models`, 2 = everything except `models`.
+    pub mode: usize,
+    /// Model names (as shown in the Scene list).
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+/// The most models the "Apply to" mask tells apart (the rest count as background).
+pub const APPLY_MAX_MODELS: usize = 128;
+
+impl ApplyTo {
+    pub const LABELS: [&'static str; 3] = ["Whole picture", "Only models…", "Except models…"];
+    pub fn is_whole(&self) -> bool {
+        self.mode == 0
+    }
+    /// For the renderer: which of the models (by their place in `names`, drawn into the mask
+    /// as place + 1) get the effect, as bits, and whether the background does.
+    pub fn mask(&self, names: &[&str]) -> ([i32; 4], bool) {
+        let mut bits = [0i32; 4];
+        let inside = self.mode == 2;
+        for (i, n) in names.iter().enumerate().take(APPLY_MAX_MODELS) {
+            if self.models.iter().any(|m| m == n) != inside {
+                bits[i / 32] |= 1 << (i % 32);
+            }
+        }
+        (bits, inside)
+    }
+    /// Short summary for a row ("Only Miku, Rin").
+    pub fn summary(&self) -> String {
+        match self.mode {
+            0 => Self::LABELS[0].into(),
+            m => {
+                let who = if self.models.is_empty() { "no model picked".to_string() } else { self.models.join(", ") };
+                format!("{} {who}", if m == 1 { "Only" } else { "Except" })
+            }
+        }
+    }
 }
 
 impl Node {
@@ -492,7 +544,7 @@ impl Node {
                 PKind::Toggle(b) => PVal::B(b),
             })
             .collect();
-        Self { id, kind, pos, values, enabled: true }
+        Self { id, kind, pos, values, enabled: true, apply: ApplyTo::default() }
     }
     fn idx(&self, name: &str) -> Option<usize> {
         self.kind.info().params.iter().position(|p| p.name == name)
@@ -1672,5 +1724,29 @@ mod socket_tests {
         let extra = g.add(NodeKind::Vignette, [0.0, 0.0]);
         g.connect(extra, bloom, 0);
         assert_eq!(g.links.iter().filter(|l| l.to == bloom && l.slot == 0).count(), 1, "a picture input holds one link");
+    }
+}
+
+#[cfg(test)]
+mod apply_to_tests {
+    use super::*;
+
+    #[test]
+    fn an_effect_limited_to_some_models_marks_just_those_and_older_effects_cover_the_whole_picture() {
+        // If this fails, "Apply to" puts an effect on the wrong models or the background, or an
+        // effect saved before "Apply to" existed opens limited to nothing.
+        let names = ["Stage", "Singer", "Dancer"];
+        let only = ApplyTo { mode: 1, models: vec!["Singer".into()] };
+        assert_eq!(only.mask(&names), ([0b010, 0, 0, 0], false), "only the singer, not the background");
+        let except = ApplyTo { mode: 2, models: vec!["Singer".into()] };
+        assert_eq!(except.mask(&names), ([0b101, 0, 0, 0], true), "everything but the singer");
+        let many: Vec<String> = (0..40).map(|i| format!("m{i}")).collect();
+        let refs: Vec<&str> = many.iter().map(|s| s.as_str()).collect();
+        assert_eq!(ApplyTo { mode: 1, models: vec!["m33".into()] }.mask(&refs).0, [0, 1 << 1, 0, 0], "the 34th model is bit 1 of the second word");
+        let old: Node = serde_json::from_str(r#"{"id":3,"kind":"Bloom","pos":[0,0],"values":[],"enabled":true}"#).unwrap();
+        assert!(old.apply.is_whole());
+        assert!(!serde_json::to_string(&old).unwrap().contains("apply"), "whole-picture effects save as before");
+        assert!(NodeKind::Bloom.is_picture_effect() && NodeKind::DepthOfField.is_picture_effect());
+        assert!(!NodeKind::Output.is_picture_effect() && !NodeKind::SceneRender.is_picture_effect() && !NodeKind::Particles.is_picture_effect());
     }
 }

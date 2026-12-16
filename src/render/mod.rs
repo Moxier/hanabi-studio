@@ -169,6 +169,9 @@ pub struct Renderer {
     /// Hair depth from the camera (see the model shader's u_hairmask), one per render slot
     /// (the viewport and a render can differ in size).
     hairmask: [Option<Target>; 2],
+    /// Which model covers each pixel (place in the scene + 1), for "Apply to".
+    objid: [Option<Target>; 2],
+    apply_mix: Program,
     /// The hair depth of `hair_slot` is ready for the main colour pass now.
     hairmask_live: bool,
     hair_slot: usize,
@@ -281,6 +284,7 @@ impl Renderer {
         let down = compile(gl, "down", FS_VS, DOWN_FS)?;
         let up = compile(gl, "up", FS_VS, UP_FS)?;
         let bloom_mix = compile(gl, "bloom_mix", FS_VS, BLOOM_MIX_FS)?;
+        let apply_mix = compile(gl, "apply_mix", FS_VS, APPLY_MIX_FS)?;
         let fx = compile(gl, "fx", FS_VS, FX_FS)?;
         let grade = compile(gl, "grade", FS_VS, GRADE_FS)?;
         let lum_prog = compile(gl, "lum", FS_VS, LUM_FS)?;
@@ -362,6 +366,7 @@ impl Renderer {
                 down,
                 up,
                 bloom_mix,
+                apply_mix,
                 fx,
                 grade,
                 empty_vao,
@@ -382,6 +387,7 @@ impl Renderer {
                 xshadow,
                 xshadow_vp: Vec::new(),
                 hairmask: [None, None],
+                objid: [None, None],
                 hairmask_live: false,
                 hair_slot: 0,
                 models: HashMap::new(),
@@ -1234,6 +1240,76 @@ impl Renderer {
         }
     }
 
+    /// Which model covers each pixel: model k of the scene writes (k + 1) / 255, the background
+    /// stays 0. Hidden parts and see-through edges (alpha under half) don't count.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_object_ids(&mut self, gl: &glow::Context, scene: &Scene, view: &Mat4, proj: &Mat4, eye: Vec3, vp: Vec2, style: &Node, w: i32, h: i32, slot: usize) {
+        if self.objid[slot].as_ref().is_some_and(|t| t.w != w || t.h != h) {
+            if let Some(t) = self.objid[slot].take() {
+                t.delete(gl);
+            }
+        }
+        if self.objid[slot].is_none() {
+            self.objid[slot] = Some(Target::new(gl, w, h, glow::RGBA8, true));
+        }
+        let ctx = DrawCtx {
+            view: *view,
+            proj: *proj,
+            light_vp: Mat4::IDENTITY,
+            eye,
+            vp,
+            mirror: Mat4::IDENTITY,
+            clip: Vec4::new(0.0, 0.0, 0.0, 1.0),
+            style,
+            use_shadow: false,
+            mode: 0,
+            light_dir: scene.light.direction.normalize_or(Vec3::NEG_Y),
+            light_color: scene.light.color,
+        };
+        let t = self.objid[slot].as_ref().unwrap();
+        t.bind(gl);
+        unsafe {
+            gl.disable(glow::BLEND);
+            gl.disable(glow::CULL_FACE);
+            gl.enable(glow::DEPTH_TEST);
+            gl.depth_func(glow::LESS);
+            gl.depth_mask(true);
+            gl.color_mask(true, true, true, true);
+            gl.clear_color(0.0, 0.0, 0.0, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+        }
+        let p = &self.model;
+        self.set_common(gl, p, &ctx);
+        p.v3(gl, "u_hair_push", Vec3::ZERO);
+        for (k, m) in scene.models.iter().enumerate().take(crate::effects::APPLY_MAX_MODELS) {
+            if !m.shown() {
+                continue;
+            }
+            let Some(g) = self.models.get(&m.id) else { continue };
+            unsafe {
+                gl.bind_vertex_array(Some(g.vao));
+            }
+            self.set_model(gl, p, m, g, 0);
+            p.f(gl, "u_obj_id", (k + 1) as f32 / 255.0);
+            let mut start = 0u32;
+            for (mi, mat) in m.data.materials.iter().enumerate() {
+                if mat.index_count > 0 && m.materials[mi].diffuse.w > 0.001 {
+                    self.set_material(gl, p, m, g, mi, false, None);
+                    p.i(gl, "u_mode", 6);
+                    unsafe {
+                        gl.draw_elements(glow::TRIANGLES, mat.index_count as i32, glow::UNSIGNED_INT, (start * 4) as i32);
+                    }
+                    self.stats.draw_calls += 1;
+                }
+                start += mat.index_count;
+            }
+        }
+        p.i(gl, "u_mode", 0);
+        unsafe {
+            gl.disable(glow::DEPTH_TEST);
+        }
+    }
+
     /// Onion skin: each ghost is drawn see-through in its own pose. A depth-only pass first keeps
     /// only the ghost's nearest surface, so it reads as one clean silhouette.
     #[allow(clippy::too_many_arguments)]
@@ -1831,6 +1907,13 @@ impl Renderer {
 
         // ---- post chain
         let passes = graph.plan();
+        // "Apply to": which model covers each pixel, when an effect is limited to some models
+        let id_slot = fp.slot.min(1);
+        let limited = passes.iter().any(|p| graph.nodes[p.node].kind.is_picture_effect() && !graph.nodes[p.node].apply.is_whole());
+        if limited {
+            self.draw_object_ids(gl, scene, &view, &proj, eye, vp_size, &style, w, h, id_slot);
+        }
+        let model_names: Vec<&str> = scene.models.iter().map(|m| m.name()).collect();
         let scene_color = self.scene_t.as_ref().unwrap().color;
         let depth = self.scene_t.as_ref().unwrap().depth;
         let mut results: Vec<glow::Texture> = Vec::new();
@@ -2010,6 +2093,26 @@ impl Renderer {
                 p.v4(gl, "u_p1", p1);
                 p.v4(gl, "u_p2", p2);
                 self.draw_fullscreen(gl);
+            }
+            // keep the effect only where "Apply to" says (the input picture elsewhere)
+            if node.kind.is_picture_effect() && !node.apply.is_whole() {
+                if let Some(ids) = self.objid[id_slot].as_ref().map(|t| t.color) {
+                    let (bits, bg) = node.apply.mask(&model_names);
+                    let spare = self.pool_target(gl, passes.len() + 1);
+                    let p = &self.apply_mix;
+                    self.pool[spare].bind(gl);
+                    p.use_(gl);
+                    p.tex(gl, "u_orig", 0, Some(src));
+                    p.tex(gl, "u_fx", 1, Some(self.pool[ti].color));
+                    p.tex(gl, "u_ids", 2, Some(ids));
+                    for (i, b) in bits.iter().enumerate() {
+                        p.i(gl, &format!("u_sel[{i}]"), *b);
+                    }
+                    p.i(gl, "u_bg", bg as i32);
+                    p.v2(gl, "u_texel", texel);
+                    self.draw_fullscreen(gl);
+                    self.pool.swap(ti, spare);
+                }
             }
             results.push(self.pool[ti].color);
         }

@@ -85,6 +85,7 @@ uniform float u_toon_row;
 uniform sampler2D u_hairmask;
 uniform int u_hairmask_on;
 uniform int u_hair_role;
+uniform float u_obj_id;
 uniform int u_keep;
 uniform float u_through;
 vec2 hair_at() { return texture(u_hairmask, gl_FragCoord.xy / vec2(textureSize(u_hairmask, 0))).rg; }
@@ -344,6 +345,12 @@ void main() {
         if (alpha < 0.5) discard;
         float hd = length(u_eye - v_wpos);
         o = vec4(hd, hd, 0.0, 1.0);
+        return;
+    }
+    // which model covers this pixel, for effects that apply only to some models
+    if (u_mode == 6) {
+        if (alpha < 0.5) discard;
+        o = vec4(u_obj_id, 0.0, 0.0, 1.0);
         return;
     }
     float m_rough = u_rough;
@@ -948,6 +955,32 @@ void main() {
     c += texture(u_tex, v_uv + vec2(t.x, t.y)).rgb;
     c += texture(u_tex, v_uv).rgb * 4.0;
     o = vec4(c / 16.0 + texture(u_base, v_uv).rgb, 1.0);
+}
+"#;
+
+/// "Apply to": keeps an effect's result only where the chosen models are (softened over 3×3
+/// pixels so the edge doesn't stair-step), the input picture elsewhere.
+pub const APPLY_MIX_FS: &str = r#"
+in vec2 v_uv;
+uniform sampler2D u_orig;
+uniform sampler2D u_fx;
+uniform sampler2D u_ids;
+uniform int u_sel[4];
+uniform int u_bg;
+uniform vec2 u_texel;
+out vec4 o;
+float picked(vec2 uv) {
+    int id = int(texture(u_ids, uv).r * 255.0 + 0.5) - 1;
+    if (id < 0 || id >= 128) return float(u_bg);
+    return float((u_sel[id / 32] >> (id % 32)) & 1);
+}
+void main() {
+    float k = 0.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++)
+            k += picked(v_uv + vec2(float(x), float(y)) * u_texel);
+    k /= 9.0;
+    o = mix(texture(u_orig, v_uv), texture(u_fx, v_uv), k);
 }
 "#;
 
