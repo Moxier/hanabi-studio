@@ -170,3 +170,5 @@ mat.edge_width
 mat.edge_own_colour
 mat.edge_colour
 mat.edge_far_thin
+mat.sphere_mode
+mat.sphere_map

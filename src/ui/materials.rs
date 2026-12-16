@@ -13,7 +13,7 @@ const MN_ROW: f32 = 20.0;
 
 fn pick_image() -> Option<String> {
     rfd::FileDialog::new()
-        .add_filter("Pictures", &["png", "jpg", "jpeg", "bmp", "tga", "dds"])
+        .add_filter("Pictures", &["png", "jpg", "jpeg", "bmp", "tga", "dds", "spa", "sph"])
         .pick_file()
         .map(|p| p.display().to_string())
 }
@@ -295,6 +295,37 @@ impl App {
                 .response
                 .on_hover_text("0: the same width at any distance · 1: thinner in proportion as the part goes further than 40 units from the camera");
                 theme::hint(ui, "A part a morph hides loses its outline too.");
+            }
+        });
+
+        theme::section_tip(ui, "Sphere map / matcap", "A picture of a lit ball that gives the part its shine (toon looks): the model's own, none, or your own picture");
+        theme::card(ui, |ui| {
+            egui::ComboBox::from_label("Sphere map").selected_text(["As the model says", "None", "Multiply", "Add"][fx.sphere_mode.min(3)]).show_ui(ui, |ui| {
+                for (i, l) in ["As the model says", "None", "Multiply", "Add"].iter().enumerate() {
+                    ui.selectable_value(&mut fx.sphere_mode, i, *l);
+                }
+            })
+            .response
+            .on_hover_text("Multiply: darkens like a matte matcap · Add: brightens like a shiny one");
+            if fx.sphere_mode != 1 {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Picture").strong());
+                    let text = fx.sphere_map.as_deref().map(short).unwrap_or_else(|| "the model's own".into());
+                    ui.label(RichText::new(text).size(11.0).color(if fx.sphere_map.is_some() { Color32::WHITE } else { theme::TEXT_DIM }));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if fx.sphere_map.is_some() && crate::ui::icons::icon_button(ui, crate::ui::icons::CLOSE, "Back to the model's own sphere map", false).clicked() {
+                            fx.sphere_map = None;
+                        }
+                        if ui.small_button("Pick…").on_hover_text("A sphere map or matcap picture (.png, .jpg, .bmp, .spa, .sph)").clicked() {
+                            if let Some(p) = pick_image() {
+                                fx.sphere_map = Some(p);
+                                if fx.sphere_mode == 0 {
+                                    fx.sphere_mode = 3;
+                                }
+                            }
+                        }
+                    });
+                });
             }
         });
 

@@ -926,10 +926,12 @@ impl Renderer {
         let tex = if mat.texture >= 0 { g.textures.get(mat.texture as usize).copied().flatten() } else { None };
         p.i(gl, "u_has_tex", tex.is_some() as i32);
         p.tex(gl, "u_tex", 0, Some(tex.unwrap_or(self.white)));
-        let sph = if mat.sphere >= 0 { g.textures.get(mat.sphere as usize).copied().flatten() } else { None };
-        let smode = match (sph, mat.sphere_mode) {
-            (Some(_), SphereMode::Multiply) => 1,
-            (Some(_), SphereMode::Add) => 2,
+        // the part's own sphere map / matcap picture, else the model's
+        let sph = self.map_tex(&fx.sphere_map).or_else(|| if mat.sphere >= 0 { g.textures.get(mat.sphere as usize).copied().flatten() } else { None });
+        let smode = match (sph, fx.sphere_mode, mat.sphere_mode) {
+            (None, ..) | (_, 1, _) => 0,
+            (Some(_), 2, _) | (Some(_), 0, SphereMode::Multiply) => 1,
+            (Some(_), 3, _) | (Some(_), 0, SphereMode::Add) => 2,
             _ => 0,
         };
         p.i(gl, "u_sphere_mode", smode);

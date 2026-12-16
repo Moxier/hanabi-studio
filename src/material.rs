@@ -187,6 +187,10 @@ pub struct MaterialFx {
     pub edge_colour: [f32; 3],
     /// How much thinner the outline gets far from the camera (0 = the same width everywhere).
     pub edge_far_thin: f32,
+    /// Sphere map / matcap: 0 = as the model says, 1 = none, 2 = multiply, 3 = add.
+    pub sphere_mode: usize,
+    /// A picture to use instead of the model's sphere map (None: the model's own).
+    pub sphere_map: Option<String>,
     /// Built in the node editor; replaces parts of the settings above when present.
     pub graph: Option<MatGraph>,
     /// Who made this material setting (kept with saved material presets).
@@ -239,6 +243,8 @@ impl MaterialFx {
             edge_own_colour: false,
             edge_colour: [0.12, 0.1, 0.14],
             edge_far_thin: 0.0,
+            sphere_mode: 0,
+            sphere_map: None,
             graph: None,
             credit: Default::default(),
         };
@@ -259,7 +265,7 @@ impl MaterialFx {
 
     /// Every texture file this material uses.
     pub fn texture_paths(&self) -> Vec<String> {
-        let mut v: Vec<String> = [&self.normal_map, &self.height_map, &self.metal_map, &self.rough_map].iter().filter_map(|x| (*x).clone()).collect();
+        let mut v: Vec<String> = [&self.normal_map, &self.height_map, &self.metal_map, &self.rough_map, &self.sphere_map].iter().filter_map(|x| (*x).clone()).collect();
         if let Some(g) = &self.graph {
             v.extend(g.texture_paths());
         }
@@ -660,6 +666,7 @@ mod tests {
         assert_eq!(old.look, None, "the part follows its model's look");
         assert_eq!(old.ramp_mode, 0, "the model's own toon texture");
         assert_eq!((old.edge_mode, old.edge_width, old.edge_own_colour, old.edge_far_thin), (0, 1.0, false, 0.0), "the model's own outline");
+        assert_eq!((old.sphere_mode, old.sphere_map.clone()), (0, None), "the model's own sphere map");
         let mut m = MaterialFx::from_preset(MatPreset::Skin, 0.55);
         m.look = Some(crate::effects::ModelLook::Realistic);
         let back: MaterialFx = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
