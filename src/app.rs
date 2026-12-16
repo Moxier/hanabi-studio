@@ -302,6 +302,8 @@ pub struct Snapshot {
     pub markers: Vec<crate::scene::Marker>,
     /// Beat grid (BPM, first-beat frame).
     pub beats: (f32, f32),
+    /// The extra lights (their settings and keys).
+    pub lights: Vec<crate::lightobj::LightObj>,
     /// For the history list: what the edit next to this state was (in the undo list: the edit
     /// made after it; in the redo list: the edit that produced it), the frame and the time.
     pub label: String,
@@ -1077,6 +1079,7 @@ impl App {
             objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone())).collect(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
+            lights: self.scene.lights.clone(),
             label: String::new(),
             frame: self.scene.frame.round().max(0.0) as u32,
             at: std::time::Instant::now(),
@@ -1122,6 +1125,8 @@ impl App {
         self.scene.camera_motion = s.camera;
         self.scene.markers = s.markers;
         (self.scene.bpm, self.scene.beat_offset) = s.beats;
+        self.scene.lights = s.lights;
+        self.scene.sync_groups();
     }
 
     fn current_snapshot(&self) -> Snapshot {
@@ -1132,6 +1137,7 @@ impl App {
             objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone())).collect(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
+            lights: self.scene.lights.clone(),
             label: String::new(),
             frame: self.scene.frame.round().max(0.0) as u32,
             at: std::time::Instant::now(),

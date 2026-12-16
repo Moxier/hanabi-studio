@@ -42,6 +42,7 @@ pub mod hands_ui;
 pub mod home;
 pub mod inspector;
 pub mod layers_ui;
+pub mod lightgizmo;
 pub mod lightinsp;
 pub mod lights;
 pub mod materials;

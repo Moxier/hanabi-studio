@@ -341,7 +341,8 @@ impl App {
             }
         }
         if tools && !phys_tool {
-            if !picking {
+            // extra lights: their handles, and the gizmo of the selected one
+            if !picking && !self.light_handles(ui, &resp, &proj, &painter) {
                 // On-mesh picking: what's under the cursor (not while orbiting, dragging the
                 // gizmo, in-betweening, or with the camera selected)
                 // (with Alt the gizmo is inert: Alt+click picks the parent bone even over a handle)
