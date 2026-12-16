@@ -3,7 +3,7 @@
 //! the window that saves the scene's lights as a rig.
 
 use crate::app::App;
-use crate::material::{builtin_light_rigs, LightKind};
+use crate::material::{builtin_light_rigs, LightKind, SceneLight};
 use crate::ui::{icons, theme};
 use egui::RichText;
 
@@ -221,5 +221,41 @@ impl App {
                 ui.add(egui::Slider::new(&mut l.softness, 0.0..=1.0));
             });
         }
+    }
+
+    /// Select an extra light (its Scene row and its settings in the inspector).
+    pub fn select_light(&mut self, id: u64) {
+        self.sel_light = Some(id);
+        self.sel_light_from = self.scene.selected;
+        self.sel_camera = false;
+        self.sel_audio = false;
+    }
+
+    /// Add a light of this kind to the scene and select it.
+    pub fn add_light(&mut self, kind: LightKind) -> u64 {
+        let l = crate::lightobj::LightObj::new(crate::lightobj::new_light(kind, self.scene.lights.len()));
+        let id = l.id;
+        self.scene.lights.push(l);
+        self.select_light(id);
+        id
+    }
+
+    /// A copy of a light, a little to the side, selected.
+    pub fn duplicate_light(&mut self, id: u64) {
+        let Some(k) = self.scene.light_by_id(id) else { return };
+        let mut l = self.scene.lights[k].clone();
+        l.id = crate::scene::new_object_id();
+        l.light.name.push_str(" copy");
+        l.light.position[0] += 4.0;
+        let nid = l.id;
+        self.scene.lights.insert(k + 1, l);
+        self.select_light(nid);
+    }
+
+    /// Replace every extra light with these (a light rig).
+    pub fn set_lights(&mut self, rig: Vec<SceneLight>) {
+        self.scene.lights = rig.into_iter().map(crate::lightobj::LightObj::new).collect();
+        self.sel_light = None;
+        self.scene.sync_groups();
     }
 }

@@ -196,8 +196,7 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 for (t, icon, l, tip) in [
-                    (FxTab::Lights, crate::ui::icons::LIGHT, "Lights", "Lighting style, sky and light sources"),
-                    (FxTab::Materials, crate::ui::icons::WS_COLOR, "Materials", "What each part of a model is made of"),
+                    (FxTab::Materials, crate::ui::icons::WS_COLOR, "Materials", "Lighting style and sky, then what each part of a model is made of · extra lights are in the Scene list (Animation page)"),
                     (FxTab::Stage, crate::ui::icons::WS_EFFECTS, "Stage", "Particles, beams, water, mirror floor"),
                     (FxTab::Screen, crate::ui::icons::CAMERA, "Camera & Screen", "Depth of field, bloom, colour and other effects on the picture"),
                 ] {
@@ -212,8 +211,10 @@ impl App {
             });
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| match self.fx_tab {
-                FxTab::Lights => self.lights_section(ui),
-                FxTab::Materials => self.materials_list(ui),
+                FxTab::Materials => {
+                    self.lighting_style(ui);
+                    self.materials_list(ui);
+                }
                 FxTab::Stage => self.fx_section(ui, FxTab::Stage),
                 FxTab::Screen => self.fx_section(ui, FxTab::Screen),
             });
@@ -236,9 +237,6 @@ impl App {
             });
             let vr = egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 30.0), rect.max);
             self.viewport(ui, frame, vr, false);
-            if self.fx_tab == FxTab::Lights {
-                self.light_overlay(ui);
-            }
         });
     }
 
@@ -278,7 +276,8 @@ impl App {
         }
     }
 
-    /// The scene-wide lighting style buttons and their fine-tuning rows (used by the Lights tab).
+    /// The scene-wide lighting style buttons and their fine-tuning rows (on top of the
+    /// Materials tab).
     pub fn lighting_style(&mut self, ui: &mut egui::Ui) {
         theme::section(ui, "Lighting style");
         let cur = self.scene_look();

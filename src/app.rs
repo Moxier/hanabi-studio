@@ -619,14 +619,14 @@ pub struct App {
     pub user_presets: crate::material::UserPresets,
     /// The extra light selected (its id): the Scene list row and the inspector.
     pub sel_light: Option<u64>,
-    pub light_drag: Option<u64>,
     pub preset_name_buf: String,
 }
 
 /// Sections of the Effects workspace.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FxTab {
-    Lights,
+    /// The lighting style on top, then what each part of a model is made of. (Extra lights
+    /// are in the Scene list since 2026-12; the Lights tab is gone.)
     Materials,
     Stage,
     Screen,
@@ -925,13 +925,12 @@ impl App {
             backdrop_rt: Default::default(),
             fx_simple: true,
             pg: Default::default(),
-            fx_tab: FxTab::Lights,
+            fx_tab: FxTab::Materials,
             mat_sel: None,
             mat_nodes_open: false,
             mnodes: MatNodeUi { zoom: 1.0, pan: egui::vec2(40.0, 30.0), ..Default::default() },
             user_presets: crate::material::UserPresets::load(),
             sel_light: None,
-            light_drag: None,
             preset_name_buf: String::new(),
         };
         for p in extra_presets {
@@ -955,7 +954,7 @@ impl App {
                 t if t.starts_with("mat") => FxTab::Materials,
                 t if t.starts_with("sta") => FxTab::Stage,
                 t if t.starts_with("cam") || t.starts_with("scr") => FxTab::Screen,
-                _ => FxTab::Lights,
+                _ => FxTab::Materials,
             };
             if app.fx_tab == FxTab::Materials && !app.scene.models.is_empty() {
                 app.mat_sel = Some((0, 3));
@@ -1315,7 +1314,6 @@ impl App {
             view_panel_open: true,
             fx_simple: self.fx_simple,
             fx_tab: match self.fx_tab {
-                FxTab::Lights => 0,
                 FxTab::Materials => 1,
                 FxTab::Stage => 2,
                 FxTab::Screen => 3,
@@ -1371,10 +1369,10 @@ impl App {
         self.track = u.track;
         self.fx_simple = u.fx_simple;
         self.fx_tab = match u.fx_tab {
-            1 => FxTab::Materials,
             2 => FxTab::Stage,
             3 => FxTab::Screen,
-            _ => FxTab::Lights,
+            // 0 was the Lights tab: its lighting style is on top of Materials now
+            _ => FxTab::Materials,
         };
         self.home_ui.list_view = u.home_list_view;
         self.home_ui.sort_by_name = u.home_sort_by_name;

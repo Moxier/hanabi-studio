@@ -105,7 +105,7 @@ pub fn controller_message(path: &Path, points: Option<usize>) -> Option<String> 
         Some(Suggest::Node(k)) => {
             let tab = match k {
                 NodeKind::Particles | NodeKind::LightBeams | NodeKind::Water | NodeKind::MirrorFloor => "Stage",
-                NodeKind::ShadingStyle | NodeKind::RayLighting | NodeKind::Sky => "Lights",
+                NodeKind::ShadingStyle | NodeKind::RayLighting | NodeKind::Sky => "Materials",
                 _ => "Camera & Screen",
             };
             format!("The built-in “{}” effect does a similar job: Effects page → {tab}.", k.info().title)

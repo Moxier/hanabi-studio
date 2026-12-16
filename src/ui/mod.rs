@@ -44,7 +44,6 @@ pub mod inspector;
 pub mod layers_ui;
 pub mod lightgizmo;
 pub mod lightinsp;
-pub mod lights;
 pub mod materials;
 pub mod meshpick_ui;
 pub mod missing_ui;
