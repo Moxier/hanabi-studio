@@ -1108,9 +1108,13 @@ impl App {
             }
             // the Game toon setup on the first model (the Phase 2 gate: flat face with the
             // fringe's shadow, eyes through hair, outlines per part), its first face part picked
-            Some("game-toon") => {
+            // ("game-toon-nothrough": the same without eyes showing through hair, to compare)
+            Some(s @ ("game-toon" | "game-toon-nothrough")) => {
                 if let Some(mi) = app.scene.models.iter().position(|m| !m.is_accessory()) {
                     app.game_toon_model(mi);
+                    if s == "game-toon-nothrough" {
+                        app.graph.mat_fx.values_mut().for_each(|f| f.through_hair = 0.0);
+                    }
                     let face = app.scene.models[mi].data.materials.iter().position(|m| crate::material::ToonPart::guess(&m.name) == crate::material::ToonPart::Face);
                     app.mat_sel = Some((mi, face.unwrap_or(0)));
                 }
