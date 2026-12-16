@@ -128,6 +128,63 @@ fn pidx(node: &Node, name: &str) -> usize {
     node.kind.info().params.iter().position(|p| p.name == name).unwrap_or(usize::MAX)
 }
 
+/// A model and one of its bones, chosen from the scene (settings `model_p` and `bone_p`: the
+/// model's place among those that aren't props; the bone + 1, 0 = automatic).
+fn model_bone_rows(ui: &mut egui::Ui, node: &mut Node, model_p: &str, bone_p: &str, ctx: &mut NodeCtx) -> bool {
+    let mut changed = false;
+    let id = node.id;
+    let (mi, bi) = (pidx(node, model_p), pidx(node, bone_p));
+    let cur_model = node.i(model_p).min(ctx.models.len().saturating_sub(1));
+    ui.horizontal(|ui| {
+        key_mark(ui, ctx, mi);
+        if let Some(PVal::I(m)) = node.values.get_mut(mi) {
+            let name = ctx.models.get(*m).or(ctx.models.first()).map(|x| x.0.clone()).unwrap_or_else(|| "No model".into());
+            egui::ComboBox::from_id_salt((id, model_p)).selected_text(name).width(150.0).show_ui(ui, |ui| {
+                for (k, (n, _)) in ctx.models.iter().enumerate() {
+                    changed |= ui.selectable_value(m, k, n).changed();
+                }
+            });
+        }
+        ui.label("Model");
+    });
+    ui.horizontal(|ui| {
+        key_mark(ui, ctx, bi);
+        if let Some(PVal::I(b)) = node.values.get_mut(bi) {
+            let bones = ctx.models.get(cur_model).map(|x| x.1.as_slice()).unwrap_or(&[]);
+            let auto = ["頭", "首", "センター", "head", "neck", "center"].iter().find(|n| bones.iter().any(|b| b == *n)).copied().unwrap_or("first bone");
+            if let Some((data, mid)) = ctx.datas.get(cur_model).cloned() {
+                let cur = (*b > 0 && *b - 1 < data.bones.len()).then(|| *b - 1);
+                let pid = egui::Id::NULL.with((bone_p, id));
+                if let Some(c) = crate::ui::theme::bone_picker(ui, pid, &data, mid, cur, Some(&format!("Auto ({auto})")), 190.0, &mut ctx.bone_pick) {
+                    *b = c.map_or(0, |k| k + 1);
+                    changed = true;
+                }
+            }
+        }
+        ui.label("Bone");
+    });
+    changed
+}
+
+/// Particles: its settings, and with "Emit from: A bone" which model's bone.
+fn particle_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::ValueFix>, ctx: &mut NodeCtx) -> bool {
+    let mut changed = false;
+    for (pi, p) in node.kind.info().params.iter().enumerate() {
+        if !matches!(p.name, "Follow model" | "Follow bone") {
+            changed |= param_row(ui, node, pi, fixes, ctx);
+        }
+    }
+    if node.i("Emit from") == 1 {
+        if ctx.models.is_empty() {
+            theme::hint(ui, "Load a model to let particles come from one of its bones");
+        } else {
+            changed |= model_bone_rows(ui, node, "Follow model", "Follow bone", ctx);
+            theme::hint(ui, "Area and Height are the size of the box round the bone the particles start in");
+        }
+    }
+    changed
+}
+
 /// Depth of Field, laid out by what it does: what stays sharp, then the lens.
 fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::ValueFix>, ctx: &mut NodeCtx) -> bool {
     let mut changed = false;
@@ -148,36 +205,7 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
         }
     });
     if node.i("Focus on") == 0 {
-        let (mi, bi) = (pidx(node, "Focus model"), pidx(node, "Focus bone"));
-        let cur_model = node.i("Focus model").min(ctx.models.len().saturating_sub(1));
-        ui.horizontal(|ui| {
-            key_mark(ui, ctx, mi);
-            if let Some(PVal::I(m)) = node.values.get_mut(mi) {
-                let name = ctx.models.get(*m).or(ctx.models.first()).map(|x| x.0.clone()).unwrap_or_else(|| "No model".into());
-                egui::ComboBox::from_id_salt((id, "focus_model")).selected_text(name).width(150.0).show_ui(ui, |ui| {
-                    for (k, (n, _)) in ctx.models.iter().enumerate() {
-                        changed |= ui.selectable_value(m, k, n).changed();
-                    }
-                });
-            }
-            ui.label("Model");
-        });
-        ui.horizontal(|ui| {
-            key_mark(ui, ctx, bi);
-            if let Some(PVal::I(b)) = node.values.get_mut(bi) {
-                let bones = ctx.models.get(cur_model).map(|x| x.1.as_slice()).unwrap_or(&[]);
-                let auto = ["頭", "首", "センター", "head", "neck", "center"].iter().find(|n| bones.iter().any(|b| b == *n)).copied().unwrap_or("first bone");
-                if let Some((data, mid)) = ctx.datas.get(cur_model).cloned() {
-                    let cur = (*b > 0 && *b - 1 < data.bones.len()).then(|| *b - 1);
-                    let pid = egui::Id::NULL.with(("focus_bone", id));
-                    if let Some(c) = crate::ui::theme::bone_picker(ui, pid, &data, mid, cur, Some(&format!("Auto ({auto})")), 190.0, &mut ctx.bone_pick) {
-                        *b = c.map_or(0, |k| k + 1);
-                        changed = true;
-                    }
-                }
-            }
-            ui.label("Bone");
-        });
+        changed |= model_bone_rows(ui, node, "Focus model", "Focus bone", ctx);
     }
     if node.i("Focus on") == 2 {
         changed |= param_row(ui, node, pidx(node, "Focus distance"), fixes, ctx);
@@ -206,6 +234,9 @@ pub fn node_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::ap
     node.upgrade();
     if node.kind == NodeKind::DepthOfField {
         return dof_params(ui, node, fixes, ctx);
+    }
+    if node.kind == NodeKind::Particles {
+        return particle_params(ui, node, fixes, ctx);
     }
     let info = node.kind.info();
     let mut changed = false;

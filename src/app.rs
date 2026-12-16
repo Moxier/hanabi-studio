@@ -1072,6 +1072,21 @@ impl App {
                     app.select_light(id);
                 }
             }
+            // sparkles coming from the first model's right wrist (for pictures)
+            Some("particles-hand") => {
+                use crate::effects::{NodeKind, PVal};
+                let id = match app.graph.nodes.iter().find(|n| n.kind == NodeKind::Particles) {
+                    Some(n) => n.id,
+                    None => app.graph.add(NodeKind::Particles, [0.0, 0.0]),
+                };
+                let wrist = app.scene.models.first().and_then(|m| m.data.bone_index("wrist_R")).map_or(0, |b| b + 1);
+                if let Some(n) = app.graph.nodes.iter_mut().find(|n| n.id == id) {
+                    n.upgrade();
+                    for (k, v) in [("Kind", PVal::I(0)), ("Amount", PVal::F(600.0)), ("Size", PVal::F(0.3)), ("Area", PVal::F(1.5)), ("Height", PVal::F(1.5)), ("Emit from", PVal::I(1)), ("Follow model", PVal::I(0)), ("Follow bone", PVal::I(wrist))] {
+                        n.set(k, v);
+                    }
+                }
+            }
             // the "bake modifiers into the exported file?" question (for pictures)
             Some("vmd-bake") => app.vmd_ask = Some((std::env::temp_dir().join("hanabi-picture.vmd"), false)),
             Some("physics-parts") => {

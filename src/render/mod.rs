@@ -1626,7 +1626,7 @@ impl Renderer {
                 }
                 NodeKind::Particles => {
                     let sim = self.particles.entry(node.id).or_insert_with(ParticleSim::new);
-                    sim.update(node, fp.dt.clamp(0.0, 0.1));
+                    sim.update(node, fp.dt.clamp(0.0, 0.1), crate::effects::particle_origin(scene, node));
                     let kind = node.i("Kind");
                     let n = sim.instances.len();
                     self.stats.particles += n;

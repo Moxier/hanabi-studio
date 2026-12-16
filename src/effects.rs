@@ -263,6 +263,10 @@ impl NodeKind {
                     col("colour", "Colour", [1.0, 0.85, 0.55], ""),
                     fl("glow", "Glow", 0.0, 6.0, 1.2, "Brightness (feeds Bloom)"),
                     fl("wind", "Wind", -4.0, 4.0, 0.3, ""),
+                    // added 2026-12 (older nodes get the defaults: the stage area)
+                    ch("emit_from", "Emit from", &["Stage area", "A bone"], 0, "Stage area: all over the stage · A bone: from a bone of a model (a hand, the head…); the particles stay where they were let go, so a moving bone leaves a trail"),
+                    ch("follow_model", "Follow model", &[], 0, "The model whose bone the particles come from"),
+                    ch("follow_bone", "Follow bone", &[], 0, "The bone the particles come from (Auto: head, neck or centre)"),
                 ],
             ),
             LightBeams => (
@@ -1484,6 +1488,17 @@ fn hash(mut x: u64) -> f32 {
     (x >> 40) as f32 / (1u64 << 24) as f32
 }
 
+/// Where a Particles effect set to "Emit from: A bone" lets its particles go now (that bone's
+/// place in the world). None: the stage area, or no model to follow.
+pub fn particle_origin(scene: &crate::scene::Scene, node: &Node) -> Option<Vec3> {
+    if node.kind != NodeKind::Particles || node.i("Emit from") != 1 {
+        return None;
+    }
+    let m = crate::focus::focus_model(scene, node.i("Follow model"))?;
+    let b = crate::focus::focus_bone(m, node.i("Follow bone"));
+    Some(m.bone_world(b).w_axis.truncate())
+}
+
 impl ParticleSim {
     pub fn new() -> Self {
         Self { particles: Vec::new(), instances: Vec::new(), rng: 12345, time: 0.0 }
@@ -1494,7 +1509,7 @@ impl ParticleSim {
         hash(self.rng)
     }
 
-    fn spawn(&mut self, kind: usize, area: f32, height: f32, speed: f32, fresh: bool) -> Particle {
+    fn spawn(&mut self, kind: usize, area: f32, height: f32, speed: f32, fresh: bool, origin: Option<Vec3>) -> Particle {
         let x = (self.rand() - 0.5) * area;
         let z = (self.rand() - 0.5) * area;
         let seed = self.rand();
@@ -1509,11 +1524,17 @@ impl ParticleSim {
             _ => (self.rand() * height, Vec3::new(0.0, 0.6 * speed, 0.0), 2.0 + self.rand() * 4.0),
         };
         let life = life.max(0.5);
-        Particle { pos: Vec3::new(x, y, z), vel, life: if fresh { self.rand() * life } else { 0.0 }, max_life: life, seed }
+        // from a bone: the Area × Height box is centred on it
+        let pos = match origin {
+            Some(o) => o + Vec3::new(x, y - height * 0.5, z),
+            None => Vec3::new(x, y, z),
+        };
+        Particle { pos, vel, life: if fresh { self.rand() * life } else { 0.0 }, max_life: life, seed }
     }
 
     /// Advance the simulation. `time` is the scene time so playback scrubbing stays consistent.
-    pub fn update(&mut self, node: &crate::effects::Node, dt: f32) {
+    /// `origin`: where the bone the particles come from is now (None: the stage area).
+    pub fn update(&mut self, node: &crate::effects::Node, dt: f32, origin: Option<Vec3>) {
         let kind = node.i("Kind");
         let count = node.f("Amount") as usize;
         let area = node.f("Area");
@@ -1528,13 +1549,13 @@ impl ParticleSim {
             self.particles.truncate(count);
         }
         while self.particles.len() < count {
-            let p = self.spawn(kind, area, height, speed, true);
+            let p = self.spawn(kind, area, height, speed, true, origin);
             self.particles.push(p);
         }
         // Respawn dead particles (serial for the RNG), then integrate in parallel.
         for i in 0..self.particles.len() {
             if self.particles[i].life >= self.particles[i].max_life || self.particles[i].pos.y < -2.0 {
-                self.particles[i] = self.spawn(kind, area, height, speed, false);
+                self.particles[i] = self.spawn(kind, area, height, speed, false, origin);
             }
         }
         let t = self.time;
@@ -1582,6 +1603,39 @@ impl ParticleSim {
             };
             ParticleInstance { pos: p.pos.to_array(), size: sz, color: Vec4::new(c.x, c.y, c.z, a).to_array() }
         }));
+    }
+}
+
+#[cfg(test)]
+mod particle_tests {
+    use super::*;
+
+    #[test]
+    fn particles_from_a_bone_start_round_it_and_stay_where_they_were_let_go() {
+        // If this fails, a Particles effect set to come from a bone (a hand, the head) starts
+        // them somewhere else, drags old particles along with the bone instead of leaving a
+        // trail, or an older project's particles (no "Emit from") stop filling the stage.
+        let mut n = Node::new(1, NodeKind::Particles, [0.0, 0.0]);
+        n.set("Amount", PVal::F(200.0));
+        n.set("Area", PVal::F(2.0));
+        n.set("Height", PVal::F(2.0));
+        n.set("Kind", PVal::I(0));
+        let hand = Vec3::new(30.0, 15.0, -4.0);
+        let mut sim = ParticleSim::new();
+        sim.update(&n, 0.0, Some(hand));
+        assert!(sim.particles.iter().all(|p| (p.pos - hand).abs().max_element() <= 1.01), "every particle starts in the 2×2×2 box round the bone");
+        let before: Vec<Vec3> = sim.particles.iter().map(|p| p.pos).collect();
+        sim.update(&n, 0.01, Some(hand + Vec3::new(10.0, 0.0, 0.0)));
+        let stayed = sim.particles.iter().zip(&before).filter(|(p, b)| (p.pos - **b).length() < 0.5).count();
+        assert!(stayed > 150, "particles already let go don't jump with the bone ({stayed})");
+        // the stage area, as before
+        let mut old = Node::new(2, NodeKind::Particles, [0.0, 0.0]);
+        old.values.truncate(9);
+        assert_eq!(old.i("Emit from"), 0, "an older node reads as the stage area");
+        let mut sim = ParticleSim::new();
+        sim.update(&old, 0.0, None);
+        let area = old.f("Area");
+        assert!(sim.particles.iter().all(|p| p.pos.x.abs() <= area * 0.5 + 0.01 && p.pos.z.abs() <= area * 0.5 + 0.01));
     }
 }
 

@@ -160,3 +160,6 @@ light.yaw
 light.range
 light.cone
 light.softness
+fx.particles.emit_from
+fx.particles.follow_model
+fx.particles.follow_bone
