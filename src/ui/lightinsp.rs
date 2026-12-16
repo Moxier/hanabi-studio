@@ -97,6 +97,12 @@ impl App {
             });
         }
         self.apply_value_fixes(fixes);
+        if self.fold(ui, "light.follows", "Follows", None, true) {
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.light_follow_rows(ui, k);
+            });
+        }
         ui.horizontal(|ui| {
             if icons::icon_text_button(ui, icons::COPY, "Duplicate", "A copy of this light, a little to the side").clicked() {
                 self.duplicate_light(id);
@@ -106,6 +112,58 @@ impl App {
                 self.ask("Delete the light?", &format!("“{name}” will be removed from the project."), "Delete", crate::ui::home::ConfirmAction::DeleteLight(id));
             }
         });
+    }
+
+    /// "Follows": nothing (stays where it is) or a model's bone (a hand, the head…). Changing it
+    /// keeps the light where it is now; from then on it moves and turns with the bone.
+    pub fn light_follow_rows(&mut self, ui: &mut egui::Ui, k: usize) {
+        let id = self.scene.lights[k].id;
+        let cur = self.scene.lights[k].attach;
+        let models: Vec<(u64, String)> = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| (m.id, m.name().to_string())).collect();
+        let mut set: Option<Option<(u64, usize)>> = None;
+        ui.horizontal(|ui| {
+            ui.add_sized([theme::LABEL_COL, 18.0], egui::Label::new(RichText::new("Model").size(theme::TEXT_SM).color(theme::TEXT_DIM)));
+            let name = cur.and_then(|(mid, _)| models.iter().find(|m| m.0 == mid)).map(|m| m.1.clone()).unwrap_or_else(|| "Nothing (stays put)".into());
+            egui::ComboBox::from_id_salt(("light_follow", id)).selected_text(name).width(170.0).show_ui(ui, |ui| {
+                if ui.selectable_label(cur.is_none(), "Nothing (stays put)").clicked() && cur.is_some() {
+                    set = Some(None);
+                }
+                for (mid, mname) in &models {
+                    if ui.selectable_label(cur.is_some_and(|c| c.0 == *mid), mname).clicked() && cur.map(|c| c.0) != Some(*mid) {
+                        // a new model: its head to start with (or its first bone)
+                        let d = &self.scene.models[self.scene.model_by_id(*mid).unwrap_or(0)].data;
+                        let b = crate::ui::bonepick::common_bones(d).iter().find(|c| c.0 == "Head").map(|c| c.1).unwrap_or(0);
+                        set = Some(Some((*mid, b)));
+                    }
+                }
+            });
+        });
+        if let Some((mid, bi)) = cur {
+            if let Some(mi) = self.scene.model_by_id(mid) {
+                let data = self.scene.models[mi].data.clone();
+                ui.horizontal(|ui| {
+                    ui.add_sized([theme::LABEL_COL, 18.0], egui::Label::new(RichText::new("Bone").size(theme::TEXT_SM).color(theme::TEXT_DIM)));
+                    let w = (ui.available_width() - 4.0).max(120.0);
+                    if let Some(Some(b)) = theme::bone_picker(ui, egui::Id::NULL.with(("light_bone", id)), &data, mid, Some(bi), None, w, &mut self.bone_pick) {
+                        set = Some(Some((mid, b)));
+                    }
+                });
+                theme::hint(ui, "Its position is now relative to the bone, and it turns with it.");
+            }
+        } else if self.scene.lights[k].attach_missing.is_some() {
+            theme::hint(ui, "It follows a bone of a model whose file wasn't found.");
+        }
+        if let Some(to) = set {
+            self.checkpoint();
+            let scene = &self.scene;
+            let mut l = scene.lights[k].clone();
+            l.attach_to(scene, to);
+            self.scene.lights[k] = l;
+            self.set_status(match to {
+                Some(t) => format!("The light follows {}", self.attach_name(Some(t))),
+                None => "The light stays where it is".to_string(),
+            });
+        }
     }
 
     /// One light's settings (the light at `k` in `scene.lights`): on, kind, colour, intensity,
