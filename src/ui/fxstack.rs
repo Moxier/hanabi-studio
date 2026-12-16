@@ -31,13 +31,38 @@ pub struct NodeCtx {
     pub bone_pick: crate::ui::bonepick::BonePickState,
     pub fov: f32,
     pub pick: bool,
+    /// Each setting's ◆ state and the interpolation of its key at the playhead, by its place
+    /// in the node (empty: no ◆ buttons).
+    pub marks: Vec<(crate::paramkeys::Mark, Option<crate::paramkeys::Interp>)>,
+    /// The ◆ clicks made while drawing (setting place, what was asked).
+    pub key_clicks: Vec<(usize, crate::paramkeys::KeyClick)>,
 }
 
 impl App {
     pub fn node_ctx(&self) -> NodeCtx {
         let models = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| (m.name().to_string(), m.data.bones.iter().map(|b| b.name.clone()).collect())).collect();
         let datas = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| (m.data.clone(), m.id)).collect();
-        NodeCtx { models, datas, bone_pick: self.bone_pick.clone(), fov: self.scene.camera.fov, pick: false }
+        NodeCtx { models, datas, bone_pick: self.bone_pick.clone(), fov: self.scene.camera.fov, pick: false, marks: Vec::new(), key_clicks: Vec::new() }
+    }
+
+    /// `node_ctx` with the ◆ states of effect `id`'s settings.
+    pub fn node_ctx_keyed(&self, id: u32) -> NodeCtx {
+        let mut c = self.node_ctx();
+        if let Some(n) = self.graph.node(id) {
+            let owner = crate::ui::keying::KeyOwner::Fx(id);
+            c.marks = (0..n.kind.info().params.len()).map(|i| crate::params::fx_id(n.kind, i).map(|pid| self.param_mark(owner, &pid)).unwrap_or_default()).collect();
+        }
+        c
+    }
+
+    /// The ◆ clicks made in effect `id`'s settings.
+    pub fn apply_key_clicks(&mut self, ctx: &mut NodeCtx, id: u32) {
+        let Some(kind) = self.graph.node(id).map(|n| n.kind) else { return };
+        for (pi, click) in std::mem::take(&mut ctx.key_clicks) {
+            if let Some(pid) = crate::params::fx_id(kind, pi) {
+                self.param_key(crate::ui::keying::KeyOwner::Fx(id), &pid, click);
+            }
+        }
     }
 
     /// After an effect's settings were drawn: the eyedropper starts picking a focus point.
@@ -54,33 +79,45 @@ impl App {
 }
 
 /// One setting's row: slider, colour, choice or toggle with its name (double-click resets).
-fn param_row(ui: &mut egui::Ui, node: &mut Node, pi: usize, fixes: &mut Vec<crate::app::ValueFix>) -> bool {
+/// The ◆ of setting `pi` (when the settings are drawn with them).
+fn key_mark(ui: &mut egui::Ui, ctx: &mut NodeCtx, pi: usize) {
+    if let Some(&(m, here)) = ctx.marks.get(pi) {
+        if let Some(c) = crate::paramkeys::diamond(ui, m, here) {
+            ctx.key_clicks.push((pi, c));
+        }
+    }
+}
+
+fn param_row(ui: &mut egui::Ui, node: &mut Node, pi: usize, fixes: &mut Vec<crate::app::ValueFix>, ctx: &mut NodeCtx) -> bool {
     let info = node.kind.info();
     let Some(spec) = info.params.get(pi) else { return false };
     let id = node.id;
     let mut changed = false;
     let Some(v) = node.values.get_mut(pi) else { return false };
-    ui.horizontal(|ui| match (&spec.kind, v) {
-        (PKind::Float(min, max, d), PVal::F(x)) => {
-            changed |= ui.add(egui::Slider::new(x, *min..=*max).logarithmic(*max / min.max(0.001) > 200.0 && *min > 0.0)).changed();
-            changed |= vlabel!(ui, fixes, spec.name, 0.0, *x, *d, [] |a| param_f(a, id, pi));
+    ui.horizontal(|ui| {
+        key_mark(ui, ctx, pi);
+        match (&spec.kind, v) {
+            (PKind::Float(min, max, d), PVal::F(x)) => {
+                changed |= ui.add(egui::Slider::new(x, *min..=*max).logarithmic(*max / min.max(0.001) > 200.0 && *min > 0.0)).changed();
+                changed |= vlabel!(ui, fixes, spec.name, 0.0, *x, *d, [] |a| param_f(a, id, pi));
+            }
+            (PKind::Color(d), PVal::C(c)) => {
+                changed |= ui.color_edit_button_rgb(c).changed();
+                changed |= vlabel!(ui, fixes, spec.name, 0.0, *c, *d, [] |a| param_c(a, id, pi));
+            }
+            (PKind::Choice(opts, _), PVal::I(i)) => {
+                egui::ComboBox::from_id_salt((id, pi)).selected_text(opts.get(*i).copied().unwrap_or("?")).show_ui(ui, |ui| {
+                    for (k, o) in opts.iter().enumerate() {
+                        changed |= ui.selectable_value(i, k, *o).changed();
+                    }
+                });
+                ui.label(spec.name);
+            }
+            (PKind::Toggle(_), PVal::B(b)) => {
+                changed |= ui.checkbox(b, spec.name).changed();
+            }
+            _ => {}
         }
-        (PKind::Color(d), PVal::C(c)) => {
-            changed |= ui.color_edit_button_rgb(c).changed();
-            changed |= vlabel!(ui, fixes, spec.name, 0.0, *c, *d, [] |a| param_c(a, id, pi));
-        }
-        (PKind::Choice(opts, _), PVal::I(i)) => {
-            egui::ComboBox::from_id_salt((id, pi)).selected_text(opts.get(*i).copied().unwrap_or("?")).show_ui(ui, |ui| {
-                for (k, o) in opts.iter().enumerate() {
-                    changed |= ui.selectable_value(i, k, *o).changed();
-                }
-            });
-            ui.label(spec.name);
-        }
-        (PKind::Toggle(_), PVal::B(b)) => {
-            changed |= ui.checkbox(b, spec.name).changed();
-        }
-        _ => {}
     })
     .response
     .on_hover_text(theme::one_line(spec.help));
@@ -97,6 +134,7 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
     let id = node.id;
     let mode_i = pidx(node, "Focus on");
     ui.horizontal(|ui| {
+        key_mark(ui, ctx, mode_i);
         if let Some(PVal::I(m)) = node.values.get_mut(mode_i) {
             egui::ComboBox::from_id_salt((id, "focus_on")).selected_text(crate::effects::FOCUS_MODES.get(*m).copied().unwrap_or("?")).show_ui(ui, |ui| {
                 for (k, o) in crate::effects::FOCUS_MODES.iter().enumerate() {
@@ -113,6 +151,7 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
         let (mi, bi) = (pidx(node, "Focus model"), pidx(node, "Focus bone"));
         let cur_model = node.i("Focus model").min(ctx.models.len().saturating_sub(1));
         ui.horizontal(|ui| {
+            key_mark(ui, ctx, mi);
             if let Some(PVal::I(m)) = node.values.get_mut(mi) {
                 let name = ctx.models.get(*m).or(ctx.models.first()).map(|x| x.0.clone()).unwrap_or_else(|| "No model".into());
                 egui::ComboBox::from_id_salt((id, "focus_model")).selected_text(name).width(150.0).show_ui(ui, |ui| {
@@ -124,6 +163,7 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
             ui.label("Model");
         });
         ui.horizontal(|ui| {
+            key_mark(ui, ctx, bi);
             if let Some(PVal::I(b)) = node.values.get_mut(bi) {
                 let bones = ctx.models.get(cur_model).map(|x| x.1.as_slice()).unwrap_or(&[]);
                 let auto = ["頭", "首", "センター", "head", "neck", "center"].iter().find(|n| bones.iter().any(|b| b == *n)).copied().unwrap_or("first bone");
@@ -140,23 +180,23 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
         });
     }
     if node.i("Focus on") == 2 {
-        changed |= param_row(ui, node, pidx(node, "Focus distance"), fixes);
+        changed |= param_row(ui, node, pidx(node, "Focus distance"), fixes, ctx);
     }
-    changed |= param_row(ui, node, pidx(node, "Focus offset"), fixes);
-    changed |= param_row(ui, node, pidx(node, "Sharp zone"), fixes);
-    changed |= param_row(ui, node, pidx(node, "Focus pull"), fixes);
-    changed |= param_row(ui, node, pidx(node, "F-stop"), fixes);
+    changed |= param_row(ui, node, pidx(node, "Focus offset"), fixes, ctx);
+    changed |= param_row(ui, node, pidx(node, "Sharp zone"), fixes, ctx);
+    changed |= param_row(ui, node, pidx(node, "Focus pull"), fixes, ctx);
+    changed |= param_row(ui, node, pidx(node, "F-stop"), fixes, ctx);
     ui.horizontal(|ui| {
-        changed |= param_row(ui, node, pidx(node, "Lens"), fixes);
+        changed |= param_row(ui, node, pidx(node, "Lens"), fixes, ctx);
         if node.i("Lens") == 0 {
             ui.label(RichText::new(format!("≈ {:.0} mm", crate::focus::focal_from_fov(ctx.fov))).size(11.0).color(theme::TEXT_DIM)).on_hover_text("Focal length from the camera's field of view (24 mm sensor)");
         }
     });
     if node.i("Lens") == 1 {
-        changed |= param_row(ui, node, pidx(node, "Lens (mm)"), fixes);
+        changed |= param_row(ui, node, pidx(node, "Lens (mm)"), fixes, ctx);
     }
     for name in ["Bokeh shape", "Bokeh brightness", "Max blur", "Show focus"] {
-        changed |= param_row(ui, node, pidx(node, name), fixes);
+        changed |= param_row(ui, node, pidx(node, name), fixes, ctx);
     }
     changed
 }
@@ -170,7 +210,7 @@ pub fn node_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::ap
     let info = node.kind.info();
     let mut changed = false;
     for pi in 0..info.params.len() {
-        changed |= param_row(ui, node, pi, fixes);
+        changed |= param_row(ui, node, pi, fixes, ctx);
     }
     if info.params.is_empty() {
         ui.label(RichText::new("No settings.").color(theme::TEXT_DIM));
@@ -358,7 +398,7 @@ impl App {
     fn fx_row(&mut self, ui: &mut egui::Ui, id: u32, pos: Option<(usize, usize)>) -> Option<FxAction> {
         let mut action = None;
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
-        let mut nctx = self.node_ctx();
+        let mut nctx = self.node_ctx_keyed(id);
         let Some(node) = self.graph.node_mut(id) else { return None };
         let info = node.kind.info();
         let open_id = ui.make_persistent_id(("fxrow", id));
@@ -402,6 +442,7 @@ impl App {
             });
         state.store(ui.ctx());
         self.after_node_params(&nctx, id);
+        self.apply_key_clicks(&mut nctx, id);
         if !fixes.is_empty() {
             self.apply_value_fixes(fixes);
             action = action.or(Some(FxAction::Edited));

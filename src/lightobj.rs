@@ -24,11 +24,13 @@ pub struct LightObj {
     /// Attached to a bone of a model whose file wasn't found: (its place in the project's
     /// model list, bone name), kept so saving writes it back.
     pub attach_missing: Option<(usize, String)>,
+    /// Keyframes of its settings, by setting ID (`light.*`).
+    pub keys: crate::paramkeys::Tracks,
 }
 
 impl LightObj {
     pub fn new(light: SceneLight) -> Self {
-        Self { id: crate::scene::new_object_id(), light, group: None, group_hidden: false, shadows: false, attach: None, attach_missing: None }
+        Self { id: crate::scene::new_object_id(), light, group: None, group_hidden: false, shadows: false, attach: None, attach_missing: None, keys: Default::default() }
     }
 
     /// On (its eye) and not hidden by a group.
@@ -89,6 +91,43 @@ pub fn set_direction(l: &mut SceneLight, dir: Vec3) {
     }
 }
 
+/// A light setting's value, by its setting ID (`light.intensity`…; see src/params.rs).
+pub fn light_get(l: &SceneLight, id: &str) -> Option<crate::paramkeys::KeyVal> {
+    use crate::paramkeys::KeyVal;
+    Some(match id {
+        "light.kind" => KeyVal::I(LightKind::ALL.iter().position(|k| *k == l.kind).unwrap_or(0)),
+        "light.enabled" => KeyVal::B(l.enabled),
+        "light.color" => KeyVal::C(l.color),
+        "light.intensity" => KeyVal::F(l.intensity),
+        "light.position" => KeyVal::C(l.position),
+        "light.pitch" => KeyVal::F(l.pitch),
+        "light.yaw" => KeyVal::F(l.yaw),
+        "light.range" => KeyVal::F(l.range),
+        "light.cone" => KeyVal::F(l.cone),
+        "light.softness" => KeyVal::F(l.softness),
+        _ => return None,
+    })
+}
+
+/// Set a light setting by its ID; false when the ID or the kind of value doesn't fit.
+pub fn light_set(l: &mut SceneLight, id: &str, v: &crate::paramkeys::KeyVal) -> bool {
+    use crate::paramkeys::KeyVal;
+    match (id, v) {
+        ("light.kind", KeyVal::I(i)) => l.kind = LightKind::ALL.get(*i).copied().unwrap_or(l.kind),
+        ("light.enabled", KeyVal::B(b)) => l.enabled = *b,
+        ("light.color", KeyVal::C(c)) => l.color = *c,
+        ("light.intensity", KeyVal::F(x)) => l.intensity = *x,
+        ("light.position", KeyVal::C(c)) => l.position = *c,
+        ("light.pitch", KeyVal::F(x)) => l.pitch = *x,
+        ("light.yaw", KeyVal::F(x)) => l.yaw = *x,
+        ("light.range", KeyVal::F(x)) => l.range = *x,
+        ("light.cone", KeyVal::F(x)) => l.cone = *x,
+        ("light.softness", KeyVal::F(x)) => l.softness = *x,
+        _ => return false,
+    }
+    true
+}
+
 /// A light as saved in a project.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjLight {
@@ -102,6 +141,8 @@ pub struct ProjLight {
     /// (place in the project's model list, bone name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attach: Option<(usize, String)>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub keys: crate::paramkeys::Tracks,
 }
 
 /// Lights saved inside an older effect graph (`EffectGraph::lights`), moved into the scene.
@@ -148,6 +189,30 @@ mod tests {
         l.attach_to(&scene, None);
         let (p3, d3) = l.world(&scene);
         assert!(p3.distance(p2) < 1e-3 && d3.distance(d2) < 1e-3, "detaching leaves it where it is");
+    }
+
+    #[test]
+    fn every_light_setting_can_be_read_and_keyed_by_its_id() {
+        // If this fails, a light setting in the Parameter Registry can't be keyed (its ◆ would
+        // do nothing) or keying one changes another.
+        let ids: Vec<String> = crate::params::all().into_iter().filter(|p| p.owner == crate::params::Owner::Light).map(|p| p.id).collect();
+        assert!(ids.len() >= 10);
+        for id in &ids {
+            let mut l = SceneLight::new(LightKind::Spot);
+            let v = light_get(&l, id).unwrap_or_else(|| panic!("{id} can't be read"));
+            let other = match v {
+                crate::paramkeys::KeyVal::F(x) => crate::paramkeys::KeyVal::F(x + 1.0),
+                crate::paramkeys::KeyVal::C(c) => crate::paramkeys::KeyVal::C([c[0] + 0.5, c[1], c[2]]),
+                crate::paramkeys::KeyVal::I(i) => crate::paramkeys::KeyVal::I((i + 1) % 3),
+                crate::paramkeys::KeyVal::B(b) => crate::paramkeys::KeyVal::B(!b),
+            };
+            let before = l.clone();
+            assert!(light_set(&mut l, id, &other), "{id} can't be set");
+            assert_eq!(light_get(&l, id), Some(other), "{id}");
+            for o in ids.iter().filter(|o| *o != id) {
+                assert_eq!(light_get(&l, o), light_get(&before, o), "setting {id} changed {o}");
+            }
+        }
     }
 
     #[test]

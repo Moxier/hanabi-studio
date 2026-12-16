@@ -807,7 +807,7 @@ impl App {
                 }
             }
             PgKind::Fx(id) | PgKind::Effect(id) => {
-                let mut nctx = self.node_ctx();
+                let mut nctx = self.node_ctx_keyed(id);
                 if let Some(node) = self.graph.node_mut(id) {
                     let info = node.kind.info();
                     theme::hint(ui, info.about);
@@ -817,6 +817,7 @@ impl App {
                     }
                 }
                 self.after_node_params(&nctx, id);
+                self.apply_key_clicks(&mut nctx, id);
                 if ui.button("Remove").clicked() {
                     self.pg_delete(&key);
                 }

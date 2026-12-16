@@ -19,6 +19,7 @@ mod commands;
 mod commands2;
 mod demo;
 mod effects;
+mod paramkeys;
 mod params;
 mod export;
 mod findfile;

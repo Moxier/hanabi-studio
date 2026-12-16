@@ -519,7 +519,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
                 (None, Some((slot, bone))) => scene.missing_models.iter().find(|mm| mm.slot == *slot).and_then(|mm| index_of(AttachTarget::Missing(mm.id))).map(|i| (i, bone.clone())),
                 _ => None,
             };
-            crate::lightobj::ProjLight { light: l.light.clone(), shadows: l.shadows, group: l.group.and_then(|g| scene.group_index(g)), attach }
+            crate::lightobj::ProjLight { light: l.light.clone(), shadows: l.shadows, group: l.group.and_then(|g| scene.group_index(g)), attach, keys: l.keys.clone() }
         })
         .collect();
     let mut p = Project {
@@ -615,7 +615,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         tweaks: Vec<&'a crate::phystune::PhysicsTweaks>,
         markers: &'a [crate::scene::Marker],
         credit: &'a crate::effects::Credit,
-        lights: Vec<(&'a crate::material::SceneLight, bool, Option<u64>, Option<(u64, usize)>)>,
+        lights: Vec<(&'a crate::material::SceneLight, bool, Option<u64>, Option<(u64, usize)>, &'a crate::paramkeys::Tracks)>,
         beats: (f32, f32),
         modifiers: Vec<&'a [crate::modifiers::Modifier]>,
         layers: Vec<(String, crate::layers::Blend, f32, bool, bool, bool)>,
@@ -645,7 +645,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         tweaks: scene.models.iter().map(|m| &m.phys_tweaks).collect(),
         markers: &scene.markers,
         credit: &scene.credit,
-        lights: scene.lights.iter().map(|l| (&l.light, l.shadows, l.group, l.attach)).collect(),
+        lights: scene.lights.iter().map(|l| (&l.light, l.shadows, l.group, l.attach, &l.keys)).collect(),
         beats: (scene.bpm, scene.beat_offset),
         modifiers: scene.models.iter().flat_map(|m| (0..m.layers.len()).map(move |i| m.layer_motion(i).modifiers.as_slice())).chain([scene.camera_motion.modifiers.as_slice()]).collect(),
         layers: scene.models.iter().flat_map(|m| m.layers.iter().map(|l| (l.name.clone(), l.blend, l.weight, l.mute, l.solo, l.lock))).collect(),
@@ -882,6 +882,7 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     for pl in &p.lights {
         let mut l = crate::lightobj::LightObj::new(pl.light.clone());
         l.shadows = pl.shadows;
+        l.keys = pl.keys.clone();
         l.group = pl.group.and_then(|gi| gids.get(gi).copied());
         if let Some((slot, bone)) = &pl.attach {
             match targets.get(*slot) {
@@ -1554,6 +1555,7 @@ mod tests {
         spot.group = Some(g);
         spot.attach_to(&scene, Some((mid, bone)));
         let at = spot.world(&scene);
+        crate::paramkeys::set_key(&mut spot.keys, "light.enabled", 12, crate::paramkeys::KeyVal::B(false), Some(crate::paramkeys::Interp::Step));
         let point = LightObj::new(SceneLight { name: "Fill".into(), enabled: false, ..SceneLight::new(LightKind::Point) });
         scene.lights = vec![spot, point];
         scene.sync_groups();
@@ -1570,6 +1572,7 @@ mod tests {
         let now = a.world(&back);
         assert!(now.0.distance(at.0) < 1e-3, "at the same place: {} {}", now.0, at.0);
         assert!(!b.light.enabled && !b.shown() && b.group.is_none());
+        assert_eq!(a.keys, scene.lights[0].keys, "its keys come back");
 
         // an older project: its lights in "effects.lights" become scene lights
         let mut old = v.clone();

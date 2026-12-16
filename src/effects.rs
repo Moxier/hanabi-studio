@@ -633,6 +633,9 @@ pub struct EffectGraph {
     /// Who made this look (a saved screen stack or a shared look).
     #[serde(default, skip_serializing_if = "Credit::is_empty")]
     pub credit: Credit,
+    /// Keyframes of the effects' settings: by node id, then by setting ID (`fx.*`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub keys: std::collections::BTreeMap<u32, crate::paramkeys::Tracks>,
 }
 
 /// How one model is shaded, overriding the scene look (assigned per object, like effect assignment).
@@ -804,7 +807,7 @@ impl EffectGraph {
     }
 
     pub fn empty() -> Self {
-        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: "Custom".into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new(), credit: Credit::default() };
+        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: "Custom".into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new(), credit: Credit::default(), keys: Default::default() };
         let s = g.add(NodeKind::SceneRender, [40.0, 160.0]);
         let o = g.add(NodeKind::Output, [720.0, 160.0]);
         g.connect(s, o, 0);
@@ -872,6 +875,7 @@ impl EffectGraph {
                 return;
             }
         }
+        self.keys.remove(&id);
         // Reconnect around a removed image node so the chain keeps working.
         let src = self.links.iter().find(|l| l.to == id && l.slot == 0).map(|l| l.from);
         let outs: Vec<(u32, usize)> = self.links.iter().filter(|l| l.from == id).map(|l| (l.to, l.slot)).collect();
@@ -1186,7 +1190,7 @@ impl EffectGraph {
 
     /// Lay nodes out left-to-right in chain order (used by presets).
     pub fn chain(kinds: &[NodeKind], fx: &[NodeKind], name: &str) -> Self {
-        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: name.into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new(), credit: Credit::default() };
+        let mut g = Self { version: GRAPH_VERSION, nodes: vec![], links: vec![], next_id: 1, preset_name: name.into(), groups: vec![], materials: Default::default(), model_looks: Default::default(), mat_fx: Default::default(), lights: Vec::new(), credit: Credit::default(), keys: Default::default() };
         let scene = g.add(NodeKind::SceneRender, [40.0, 120.0]);
         for (i, k) in fx.iter().enumerate() {
             let id = g.add(*k, [-230.0 + 0.0 * i as f32, 30.0 + 120.0 * i as f32]);

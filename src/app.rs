@@ -304,6 +304,8 @@ pub struct Snapshot {
     pub beats: (f32, f32),
     /// The extra lights (their settings and keys).
     pub lights: Vec<crate::lightobj::LightObj>,
+    /// The effects' keys.
+    pub fx_keys: std::collections::BTreeMap<u32, crate::paramkeys::Tracks>,
     /// For the history list: what the edit next to this state was (in the undo list: the edit
     /// made after it; in the redo list: the edit that produced it), the frame and the time.
     pub label: String,
@@ -517,6 +519,9 @@ pub struct App {
     pub show_draw_order: bool,
     /// The "Save lights as my rig" window.
     pub show_save_rig: bool,
+    /// The frame whose keyed effect and light values were last put on them (see
+    /// `apply_param_keys`).
+    pub param_keys_frame: f32,
     /// What was selected when a light was selected: picking another model clears the light.
     pub sel_light_from: Option<usize>,
     /// The bone pickers' eyedropper and recent bones.
@@ -831,6 +836,7 @@ impl App {
             show_credits: false,
             show_draw_order: false,
             show_save_rig: false,
+            param_keys_frame: -1.0,
             sel_light_from: None,
             bone_pick: Default::default(),
             attach_which: Default::default(),
@@ -1079,6 +1085,7 @@ impl App {
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
             lights: self.scene.lights.clone(),
+            fx_keys: self.graph.keys.clone(),
             label: String::new(),
             frame: self.scene.frame.round().max(0.0) as u32,
             at: std::time::Instant::now(),
@@ -1126,6 +1133,8 @@ impl App {
         (self.scene.bpm, self.scene.beat_offset) = s.beats;
         self.scene.lights = s.lights;
         self.scene.sync_groups();
+        self.graph.keys = s.fx_keys;
+        self.param_keys_frame = -1.0;
     }
 
     fn current_snapshot(&self) -> Snapshot {
@@ -1137,6 +1146,7 @@ impl App {
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
             lights: self.scene.lights.clone(),
+            fx_keys: self.graph.keys.clone(),
             label: String::new(),
             frame: self.scene.frame.round().max(0.0) as u32,
             at: std::time::Instant::now(),
@@ -2064,6 +2074,8 @@ impl App {
 
     /// Render the current frame offline (separate buffers) and return RGBA pixels.
     pub fn render_offline(&mut self, gl: &Arc<glow::Context>, w: u32, h: u32, dt: f32, msaa: bool) -> Option<(u32, u32, Vec<u8>)> {
+        // the keyed effect and light values of this frame (a video frame, a still)
+        self.apply_param_keys(false);
         let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, true, self.scene.frame, self.scene.fps);
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
@@ -2824,6 +2836,7 @@ impl eframe::App for App {
             self.scene.view_free = self.track_applies() && !self.track;
             let was_playing = self.scene.playing;
             self.scene.update(dt);
+            self.apply_param_keys(false);
             self.apply_view_follow();
             if was_playing && !self.scene.playing {
                 self.audio.stop();

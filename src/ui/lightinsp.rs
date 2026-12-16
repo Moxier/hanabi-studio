@@ -169,11 +169,26 @@ impl App {
     /// One light's settings (the light at `k` in `scene.lights`): on, kind, colour, intensity,
     /// position, reach, direction, spot angle and edge softness.
     pub fn light_settings(&mut self, ui: &mut egui::Ui, k: usize, fixes: &mut Vec<crate::app::ValueFix>) {
+        // each setting's ◆: its state first, the clicks done after (they need the whole app)
+        let owner = crate::ui::keying::KeyOwner::Light(self.scene.lights[k].id);
+        let ids = ["light.enabled", "light.kind", "light.color", "light.intensity", "light.position", "light.range", "light.pitch", "light.yaw", "light.cone", "light.softness"];
+        let marks: Vec<(&str, (crate::paramkeys::Mark, Option<crate::paramkeys::Interp>))> = ids.iter().map(|id| (*id, self.param_mark(owner, id))).collect();
+        let mut clicks: Vec<(&str, crate::paramkeys::KeyClick)> = Vec::new();
+        let dia = |ui: &mut egui::Ui, pid: &'static str, clicks: &mut Vec<(&str, crate::paramkeys::KeyClick)>| {
+            let (m, here) = marks.iter().find(|x| x.0 == pid).map(|x| x.1).unwrap_or_default();
+            if let Some(c) = crate::paramkeys::diamond(ui, m, here) {
+                clicks.push((pid, c));
+            }
+        };
         let l = &mut self.scene.lights[k].light;
         let ld = crate::material::SceneLight::new(l.kind);
         let w = theme::LABEL_COL;
-        ui.checkbox(&mut l.enabled, "On").on_hover_text("Off: the light gives no light (its row's eye does the same)");
         ui.horizontal(|ui| {
+            dia(ui, "light.enabled", &mut clicks);
+            ui.checkbox(&mut l.enabled, "On").on_hover_text("Off: the light gives no light (its row's eye does the same) · key it to switch lights on and off in time");
+        });
+        ui.horizontal(|ui| {
+            dia(ui, "light.kind", &mut clicks);
             ui.add_sized([w, 18.0], egui::Label::new(RichText::new("Kind").size(theme::TEXT_SM).color(theme::TEXT_DIM)));
             egui::ComboBox::from_id_salt(("light_kind", k)).selected_text(l.kind.label()).show_ui(ui, |ui| {
                 for kind in LightKind::ALL {
@@ -182,44 +197,55 @@ impl App {
             });
         });
         ui.horizontal(|ui| {
+            dia(ui, "light.color", &mut clicks);
             vlabel!(ui, fixes, "Colour", w, l.color, ld.color, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.color));
             ui.color_edit_button_rgb(&mut l.color);
         });
         ui.horizontal(|ui| {
+            dia(ui, "light.intensity", &mut clicks);
             vlabel!(ui, fixes, "Intensity", w, l.intensity, ld.intensity, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.intensity));
             ui.add(egui::Slider::new(&mut l.intensity, 0.0..=20.0));
         });
         if l.kind != LightKind::Directional {
             ui.horizontal(|ui| {
+                dia(ui, "light.position", &mut clicks);
                 vlabel!(ui, fixes, "Position", w, l.position, ld.position, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.position));
                 for v in l.position.iter_mut() {
                     theme::num(ui, egui::DragValue::new(v).speed(0.1));
                 }
             });
             ui.horizontal(|ui| {
+                dia(ui, "light.range", &mut clicks);
                 vlabel!(ui, fixes, "Reach", w, l.range, ld.range, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.range));
                 ui.add(egui::Slider::new(&mut l.range, 2.0..=300.0));
             });
         }
         if l.kind != LightKind::Point {
             ui.horizontal(|ui| {
+                dia(ui, "light.pitch", &mut clicks);
                 vlabel!(ui, fixes, "Tilt (°)", w, l.pitch, ld.pitch, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.pitch));
                 ui.add(egui::Slider::new(&mut l.pitch, -90.0..=90.0));
             });
             ui.horizontal(|ui| {
+                dia(ui, "light.yaw", &mut clicks);
                 vlabel!(ui, fixes, "Turn (°)", w, l.yaw, ld.yaw, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.yaw));
                 ui.add(egui::Slider::new(&mut l.yaw, -180.0..=180.0));
             });
         }
         if l.kind == LightKind::Spot {
             ui.horizontal(|ui| {
+                dia(ui, "light.cone", &mut clicks);
                 vlabel!(ui, fixes, "Spot angle (°)", w, l.cone, ld.cone, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.cone));
                 ui.add(egui::Slider::new(&mut l.cone, 2.0..=80.0));
             });
             ui.horizontal(|ui| {
+                dia(ui, "light.softness", &mut clicks);
                 vlabel!(ui, fixes, "Edge softness", w, l.softness, ld.softness, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.softness));
                 ui.add(egui::Slider::new(&mut l.softness, 0.0..=1.0));
             });
+        }
+        for (pid, c) in clicks {
+            self.param_key(owner, pid, c);
         }
     }
 
