@@ -233,6 +233,13 @@ impl App {
             if fx.ramp_mode == 1 {
                 ramp_editor(ui, ui.make_persistent_id(("ramp", &name)), &mut fx.ramp);
             }
+            egui::ComboBox::from_label("Face shading").selected_text(["Like any part", "Flat", "Follows the head"][fx.face_shadow.min(2)]).show_ui(ui, |ui| {
+                ui.selectable_value(&mut fx.face_shadow, 0, "Like any part").on_hover_text("Shaded from the surface's shape, like everything else");
+                ui.selectable_value(&mut fx.face_shadow, 1, "Flat").on_hover_text("No shading at all: the clean, evenly lit face of game and anime toon looks");
+                ui.selectable_value(&mut fx.face_shadow, 2, "Follows the head").on_hover_text("Light on the side of the face the light is on, with a clean edge that turns with the head (no blotches from the nose and cheeks)");
+            })
+            .response
+            .on_hover_text("For face parts in toon looks");
             egui::ComboBox::from_label("Made of").selected_text(fx.base.label()).show_ui(ui, |ui| {
                 for p in MatPreset::ALL {
                     if ui.selectable_label(fx.base == p, p.label()).clicked() && fx.base != p {

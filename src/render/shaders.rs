@@ -77,6 +77,21 @@ uniform sampler2D u_sphere;
 uniform int u_sphere_mode;
 uniform sampler2D u_toon;
 uniform float u_toon_row;
+// face shading (0 like any part, 1 flat, 2 follows the head: u_head_inv takes world points into
+// the head bone's rest frame, where the face looks along -Z); see render::face_lit
+uniform int u_face_mode;
+uniform mat4 u_head_inv;
+float face_lit(vec3 p, vec3 l) {
+    vec3 q = (u_head_inv * vec4(p, 1.0)).xyz;
+    vec3 lh = mat3(u_head_inv) * l;
+    vec2 hz = vec2(lh.x, -lh.z);
+    float len = length(hz);
+    if (len < 1e-4) return 0.85;
+    hz /= len;
+    float t = clamp(q.x / 1.1, -1.0, 1.0);
+    float k = t * sign(hz.x) + hz.y;
+    return mix(0.2, 0.85, smoothstep(-0.04, 0.04, k));
+}
 // a part's own toon ramp: u_ramp_n stops, each (at, r, g, b); 0 stops = the toon texture
 uniform int u_ramp_n;
 uniform vec4 u_ramp[8];
@@ -364,6 +379,8 @@ void main() {
     vec3 col;
     vec3 spec = vec3(0.0);
     float lit = min(ndl * 0.5 + 0.5, mix(0.5, 1.0, sh) * (ndl > 0.0 ? 1.0 : 0.5));
+    if (u_face_mode == 1) lit = 0.85;
+    else if (u_face_mode == 2) lit = face_lit(v_wpos, l);
     if (u_style == 4 && u_mat_toon == 0) {
         // Ray Lighting: energy-based shading in linear light.
         vec3 base_col = to_lin(albedo.rgb * clamp(u_diffuse.rgb + u_ambient * 0.35, 0.0, 1.0));

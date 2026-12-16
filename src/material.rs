@@ -191,6 +191,9 @@ pub struct MaterialFx {
     pub sphere_mode: usize,
     /// A picture to use instead of the model's sphere map (None: the model's own).
     pub sphere_map: Option<String>,
+    /// Face shading: 0 = from the surface like any part, 1 = flat (no shading), 2 = follows the
+    /// head (light on the side of the face the light is on, drawn shapes instead of bumps).
+    pub face_shadow: usize,
     /// Built in the node editor; replaces parts of the settings above when present.
     pub graph: Option<MatGraph>,
     /// Who made this material setting (kept with saved material presets).
@@ -245,6 +248,7 @@ impl MaterialFx {
             edge_far_thin: 0.0,
             sphere_mode: 0,
             sphere_map: None,
+            face_shadow: 0,
             graph: None,
             credit: Default::default(),
         };
@@ -667,6 +671,7 @@ mod tests {
         assert_eq!(old.ramp_mode, 0, "the model's own toon texture");
         assert_eq!((old.edge_mode, old.edge_width, old.edge_own_colour, old.edge_far_thin), (0, 1.0, false, 0.0), "the model's own outline");
         assert_eq!((old.sphere_mode, old.sphere_map.clone()), (0, None), "the model's own sphere map");
+        assert_eq!(old.face_shadow, 0, "shaded like any part");
         let mut m = MaterialFx::from_preset(MatPreset::Skin, 0.55);
         m.look = Some(crate::effects::ModelLook::Realistic);
         let back: MaterialFx = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();

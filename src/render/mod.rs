@@ -937,6 +937,11 @@ impl Renderer {
         p.i(gl, "u_sphere_mode", smode);
         p.tex(gl, "u_sphere", 1, Some(sph.unwrap_or(self.black)));
         p.f(gl, "u_toon_row", g.toon_rows.get(mi).copied().unwrap_or(10.5 / 64.0));
+        // face shading, from the head bone
+        p.i(gl, "u_face_mode", fx.face_shadow.min(2) as i32);
+        if fx.face_shadow == 2 {
+            p.m4(gl, "u_head_inv", &m.bone_world(crate::focus::focus_bone(m, 0)).inverse());
+        }
         // the part's own toon ramp
         let n = if fx.ramp_mode == 1 { fx.ramp.len().min(crate::material::RAMP_MAX) } else { 0 };
         p.i(gl, "u_ramp_n", n as i32);
@@ -2071,6 +2076,26 @@ pub fn light_shadow_view_proj(kind: LightKind, pos: Vec3, dir: Vec3, cone: f32, 
     }
 }
 
+/// How lit (0.2 shadow – 0.85 light, the toon ramp's positions) a point `p` of a face that
+/// follows the head is, with `head` the head bone's world matrix and `l` the direction toward
+/// the light. The face looks along the head's −Z; the light side of the face is lit, and the
+/// line between moves across it as the light goes from in front (all lit) through the side
+/// (half) to behind (all in shadow). The model shader's `face_lit` does the same.
+pub fn face_lit(head: Mat4, p: Vec3, l: Vec3) -> f32 {
+    let inv = head.inverse();
+    let q = inv.transform_point3(p);
+    let lh = inv.transform_vector3(l);
+    let hz = Vec2::new(lh.x, -lh.z);
+    if hz.length() < 1e-4 {
+        return 0.85;
+    }
+    let hz = hz.normalize();
+    let t = (q.x / 1.1).clamp(-1.0, 1.0);
+    let k = t * hz.x.signum() + hz.y;
+    let s = ((k + 0.04) / 0.08).clamp(0.0, 1.0);
+    0.2 + (0.85 - 0.2) * s * s * (3.0 - 2.0 * s)
+}
+
 pub const NEAR: f32 = 0.5;
 pub const FAR: f32 = 4000.0;
 
@@ -2123,5 +2148,26 @@ mod tests {
         }
         // shadowed lights each get a tile of the atlas
         assert_eq!(XSHADOW_MAX, 4, "the shaders' u_xshadow_vp[4] and the 2×2 atlas expect 4");
+    }
+
+    #[test]
+    fn a_face_that_follows_the_head_is_lit_on_the_lights_side_and_turns_with_the_head() {
+        // If this fails, "Face shading: follows the head" lights the wrong side of the face,
+        // doesn't light it all with the light in front / shade it all from behind, or ignores
+        // the head turning.
+        let head = Mat4::from_translation(Vec3::new(0.0, 16.0, 0.0));
+        let (left, right) = (Vec3::new(-0.8, 17.0, -0.8), Vec3::new(0.8, 17.0, -0.8));
+        let front = Vec3::new(0.0, 0.3, -1.0).normalize();
+        assert!(face_lit(head, left, front) > 0.8 && face_lit(head, right, front) > 0.8, "light in front: all lit");
+        let behind = Vec3::new(0.0, 0.3, 1.0).normalize();
+        assert!(face_lit(head, left, behind) < 0.25 && face_lit(head, right, behind) < 0.25, "light behind: all shade");
+        let from_right = Vec3::new(1.0, 0.2, -0.2).normalize();
+        assert!(face_lit(head, right, from_right) > 0.8 && face_lit(head, left, from_right) < 0.25, "light from +X: that half");
+        // the head turned 180°: the face's own +X side (which moved with it to world −X) is
+        // now away from the light
+        let turned = head * Mat4::from_rotation_y(std::f32::consts::PI);
+        let its_right = turned.transform_point3(Vec3::new(0.8, 1.0, -0.8));
+        assert!(its_right.x < 0.0);
+        assert!(face_lit(turned, its_right, from_right) < 0.25, "turns with the head");
     }
 }

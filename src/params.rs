@@ -233,6 +233,7 @@ fn material_defs() -> Vec<ParamDef> {
         f("edge_far_thin", "Thinner far away", 0.0, 1.0, d.edge_far_thin),
         ("sphere_mode", "Sphere map / matcap", ParamType::Choice(vec!["As the model says", "None", "Multiply", "Add"]), ParamValue::Choice(0)),
         file("sphere_map", "Sphere map picture", &d.sphere_map),
+        ("face_shadow", "Face shading", ParamType::Choice(vec!["Like any part", "Flat", "Follows the head"]), ParamValue::Choice(0)),
     ];
     let mut v: Vec<ParamDef> = rows.into_iter().map(|(key, label, ty, default)| ParamDef { id: format!("mat.{key}"), label, ty, default, owner: Owner::Material, slot: Slot::Field(key) }).collect();
     // the Ray Lighting material type per material (the "Made of" list in Effects → Materials,
