@@ -1057,6 +1057,21 @@ impl App {
                 }
                 app.apply_param_keys(true);
             }
+            // the concert spots throwing their own shadows; the main light's shadows off so
+            // only theirs show ("light-shadows-off": the same lights without shadows)
+            Some(s @ ("light-shadows" | "light-shadows-off")) => {
+                if let Some((_, rig)) = crate::material::builtin_light_rigs().into_iter().nth(1) {
+                    app.set_lights(rig);
+                }
+                for l in &mut app.scene.lights {
+                    l.shadows = s == "light-shadows";
+                }
+                app.scene.stage.self_shadow = false;
+                app.scene.stage.ground_shadow = false;
+                if let Some(id) = app.scene.lights.first().map(|l| l.id) {
+                    app.select_light(id);
+                }
+            }
             // the "bake modifiers into the exported file?" question (for pictures)
             Some("vmd-bake") => app.vmd_ask = Some((std::env::temp_dir().join("hanabi-picture.vmd"), false)),
             Some("physics-parts") => {

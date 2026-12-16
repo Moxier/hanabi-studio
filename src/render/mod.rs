@@ -162,6 +162,10 @@ pub struct Renderer {
     toon_rows_used: usize,
     toon_lookup: HashMap<PathBuf, f32>,
     shadow: Target,
+    /// Shadow maps of extra lights with shadows on: a 2×2 atlas, one tile per light.
+    xshadow: Target,
+    /// Each shadowed extra light's view and projection (its atlas tile is its place here).
+    xshadow_vp: Vec<(Mat4, Mat4)>,
     models: HashMap<u64, GpuModel>,
     tex_cache: HashMap<PathBuf, Option<glow::Texture>>,
     /// The loaded colour LUT: (file, 3D texture, size, domain min, domain max).
@@ -337,6 +341,7 @@ impl Renderer {
                 shadow.delete(gl);
                 Target::new(gl, 2048, 2048, glow::R8, true)
             };
+            let xshadow = Target::new(gl, 2 * XSHADOW_TILE, 2 * XSHADOW_TILE, glow::R8, true);
             Ok(Self {
                 model,
                 floor,
@@ -368,6 +373,8 @@ impl Renderer {
                 toon_rows_used: 11,
                 toon_lookup: HashMap::new(),
                 shadow,
+                xshadow,
+                xshadow_vp: Vec::new(),
                 models: HashMap::new(),
                 tex_cache: HashMap::new(),
                 lut_tex: None,
@@ -840,6 +847,20 @@ impl Renderer {
         p.v4_array(gl, "u_ldir", &self.light_u[1]);
         p.v4_array(gl, "u_lcol", &self.light_u[2]);
         p.v4_array(gl, "u_lcone", &self.light_u[3]);
+        if c.mode == 2 {
+            // drawing a shadow map: never read one at the same time
+            p.tex(gl, "u_xshadow", XSHADOW_UNIT, Some(self.white));
+        } else {
+            self.set_xshadow(gl, p);
+        }
+    }
+
+    /// The extra lights' shadow atlas and matrices, for a program that lights with them.
+    fn set_xshadow(&self, gl: &glow::Context, p: &Program) {
+        p.tex(gl, "u_xshadow", XSHADOW_UNIT, self.xshadow.depth);
+        for (i, (v, pr)) in self.xshadow_vp.iter().enumerate() {
+            p.m4(gl, &format!("u_xshadow_vp[{i}]"), &(*pr * *v));
+        }
     }
 
     fn set_model(&self, gl: &glow::Context, p: &Program, m: &ModelInstance, g: &GpuModel, mode: i32) {
@@ -1209,12 +1230,19 @@ impl Renderer {
         let mut ld = Vec::new();
         let mut lc = Vec::new();
         let mut lk = Vec::new();
+        self.xshadow_vp.clear();
         for o in scene.lights.iter().filter(|l| l.shown()) {
             if lp.len() >= 32 {
                 break;
             }
             let l = &o.light;
             let (pos, dir) = o.world(scene);
+            // its shadow map's tile, if it casts shadows (-1: none)
+            let mut slot = -1.0;
+            if o.shadows && l.enabled && self.xshadow_vp.len() < XSHADOW_MAX {
+                slot = self.xshadow_vp.len() as f32;
+                self.xshadow_vp.push(light_shadow_view_proj(l.kind, pos, dir, l.cone, l.range, scene.camera.target, scene.stage.shadow_distance.max(10.0)));
+            }
             let ty = match l.kind {
                 LightKind::Point => 0.0,
                 LightKind::Spot => 1.0,
@@ -1226,7 +1254,7 @@ impl Renderer {
             lp.extend_from_slice(&[pos.x, pos.y, pos.z, ty]);
             ld.extend_from_slice(&[dir.x, dir.y, dir.z, l.range]);
             lc.extend_from_slice(&[c.x, c.y, c.z, outer.cos()]);
-            lk.extend_from_slice(&[inner.cos(), 0.0, 0.0, 0.0]);
+            lk.extend_from_slice(&[inner.cos(), slot, 0.0, 0.0]);
         }
         for m in &scene.models {
             let (Some(g), Some(fxs)) = (self.models.get(&m.id), self.mat_table.get(&m.id)) else { continue };
@@ -1241,7 +1269,7 @@ impl Renderer {
                 lp.extend_from_slice(&[pos.x, pos.y, pos.z, 0.0]);
                 ld.extend_from_slice(&[0.0, -1.0, 0.0, fx.light_range]);
                 lc.extend_from_slice(&[c.x, c.y, c.z, 0.0]);
-                lk.extend_from_slice(&[1.0, 0.0, 0.0, 0.0]);
+                lk.extend_from_slice(&[1.0, -1.0, 0.0, 0.0]);
             }
         }
         self.n_lights = (lp.len() / 4) as i32;
@@ -1390,6 +1418,27 @@ impl Renderer {
                 gl.disable(glow::POLYGON_OFFSET_FILL);
             }
         }
+        // ---- extra lights' shadow maps (one atlas tile each)
+        if !self.xshadow_vp.is_empty() {
+            self.xshadow.bind(gl);
+            unsafe {
+                gl.enable(glow::DEPTH_TEST);
+                gl.depth_func(glow::LESS);
+                gl.clear_color(1.0, 1.0, 1.0, 1.0);
+                gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+                gl.enable(glow::POLYGON_OFFSET_FILL);
+                gl.polygon_offset(1.5, 3.0);
+            }
+            for (i, (v, pr)) in self.xshadow_vp.clone().into_iter().enumerate() {
+                unsafe {
+                    gl.viewport((i as i32 % 2) * XSHADOW_TILE, (i as i32 / 2) * XSHADOW_TILE, XSHADOW_TILE, XSHADOW_TILE);
+                }
+                self.draw_models(gl, scene, &v, &pr, &(pr * v), eye, vp_size, 2, None, &style, false);
+            }
+            unsafe {
+                gl.disable(glow::POLYGON_OFFSET_FILL);
+            }
+        }
 
         let water = graph.fx_of(NodeKind::Water).cloned();
         let mirror_floor = graph.fx_of(NodeKind::MirrorFloor).cloned();
@@ -1487,6 +1536,7 @@ impl Renderer {
             f.v4_array(gl, "u_ldir", &self.light_u[1]);
             f.v4_array(gl, "u_lcol", &self.light_u[2]);
             f.v4_array(gl, "u_lcone", &self.light_u[3]);
+            self.set_xshadow(gl, f);
             f.tex(gl, "u_reflect", 5, self.reflect.as_ref().map(|r| r.color));
             match &mirror_floor {
                 Some(mf) => {
@@ -1978,6 +2028,35 @@ impl Renderer {
 }
 
 /// Near and far planes of every camera projection (see CameraState::proj).
+/// Most extra lights with their own shadows, the size of each one's shadow map, and the
+/// texture unit the shaders read them from.
+pub const XSHADOW_MAX: usize = 4;
+const XSHADOW_TILE: i32 = 1024;
+const XSHADOW_UNIT: u32 = 14;
+
+/// The view and projection an extra light's shadow map is drawn with. A spot looks along its
+/// beam (a little wider than its cone); a directional light covers the area round `target` like
+/// the main light; a point light (which shines every way) looks at `target`, so the shadows
+/// it throws on and around the performers are right.
+pub fn light_shadow_view_proj(kind: LightKind, pos: Vec3, dir: Vec3, cone: f32, range: f32, target: Vec3, ext: f32) -> (Mat4, Mat4) {
+    let up_for = |d: Vec3| if d.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
+    match kind {
+        LightKind::Directional => {
+            let d = dir.normalize_or(Vec3::NEG_Y);
+            let c = Vec3::new(target.x, 8.0, target.z);
+            (Mat4::look_at_rh(c - d * 300.0, c, up_for(d)), Mat4::orthographic_rh_gl(-ext, ext, -ext, ext, 1.0, 700.0))
+        }
+        LightKind::Spot | LightKind::Point => {
+            let (d, fov) = match kind {
+                LightKind::Spot => (dir.normalize_or(Vec3::NEG_Y), (cone.clamp(1.0, 89.0) * 2.0 + 8.0).min(170.0)),
+                _ => ((target - pos).normalize_or(Vec3::NEG_Y), 120.0),
+            };
+            let far = (range * 1.5).clamp(10.0, 1000.0);
+            (Mat4::look_at_rh(pos, pos + d, up_for(d)), Mat4::perspective_rh_gl(fov.to_radians(), 1.0, 0.5, far))
+        }
+    }
+}
+
 pub const NEAR: f32 = 0.5;
 pub const FAR: f32 = 4000.0;
 
@@ -1988,5 +2067,47 @@ pub fn lin_depth(d01: f32, ortho: bool) -> f32 {
     } else {
         let z = d01 * 2.0 - 1.0;
         2.0 * NEAR * FAR / (FAR + NEAR - z * (FAR - NEAR))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a world point lands in a light's shadow map (x, y in 0–1 inside it), or None.
+    fn in_map(vp: (Mat4, Mat4), p: Vec3) -> Option<Vec2> {
+        let c = vp.1 * vp.0 * p.extend(1.0);
+        if c.w <= 0.0 {
+            return None;
+        }
+        let q = c.truncate() / c.w * 0.5 + Vec3::splat(0.5);
+        (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 && q.z < 1.0).then_some(q.truncate())
+    }
+
+    #[test]
+    fn each_kind_of_extra_light_sees_what_it_lights_in_its_shadow_map() {
+        // If this fails, an extra light with Shadows on throws no shadows (or shadows in the
+        // wrong place): its shadow map doesn't look where the light shines.
+        let target = Vec3::new(0.0, 10.0, 0.0);
+        let pos = Vec3::new(0.0, 30.0, -20.0);
+        let dir = (target - pos).normalize();
+        // a spot sees the middle of its beam in the middle of its map, and nothing behind it
+        let spot = light_shadow_view_proj(LightKind::Spot, pos, dir, 20.0, 60.0, target, 50.0);
+        let c = in_map(spot, target).expect("the spot sees what it points at");
+        assert!((c - Vec2::splat(0.5)).length() < 0.01, "{c}");
+        assert!(in_map(spot, pos - dir * 10.0).is_none(), "nothing behind the spot");
+        // a narrow spot doesn't see far outside its cone
+        assert!(in_map(spot, target + Vec3::new(30.0, 0.0, 0.0)).is_none());
+        // a point light looks at the performers whatever its own direction says
+        let point = light_shadow_view_proj(LightKind::Point, pos, Vec3::X, 30.0, 60.0, target, 50.0);
+        assert!(in_map(point, target).is_some_and(|c| (c - Vec2::splat(0.5)).length() < 0.01));
+        assert!(in_map(point, target + Vec3::new(15.0, 0.0, 5.0)).is_some(), "a wide view round them");
+        // a directional light covers the stage round the target, from far off
+        let sun = light_shadow_view_proj(LightKind::Directional, pos, dir, 30.0, 60.0, target, 50.0);
+        for p in [target, Vec3::new(30.0, 0.0, 20.0), Vec3::new(-30.0, 20.0, -20.0)] {
+            assert!(in_map(sun, p).is_some(), "{p}");
+        }
+        // shadowed lights each get a tile of the atlas
+        assert_eq!(XSHADOW_MAX, 4, "the shaders' u_xshadow_vp[4] and the 2×2 atlas expect 4");
     }
 }

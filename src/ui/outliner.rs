@@ -94,7 +94,7 @@ pub const SONG_MENU: [&str; 2] = ["Replace with another song…", "Remove…"];
 /// The ⋯ menu of the Camera & Light row (also on right-click).
 pub const CAMERA_MENU: [&str; 1] = ["Load camera motion…"];
 /// The ⋯ menu of a light row (also on right-click).
-pub const LIGHT_MENU: [&str; 6] = ["Rename", "Duplicate", "Move to group", "New group with this", "Save lights as my rig…", "Delete…"];
+pub const LIGHT_MENU: [&str; 7] = ["Rename", "Duplicate", "Shadows", "Move to group", "New group with this", "Save lights as my rig…", "Delete…"];
 /// The ⋯ menu of a group row (also on right-click).
 pub const GROUP_MENU: [&str; 5] = ["Rename", "New group inside", "Move into", "Ungroup (keep objects)", "Delete group and its objects…"];
 
@@ -597,9 +597,15 @@ impl App {
     }
 
     /// A light's menu (⋯ and right-click).
-    fn light_menu(ui: &mut egui::Ui, id: u64, group: Option<u64>, choices: &[(u64, String)], ops: &mut Vec<Op>) {
+    fn light_menu(ui: &mut egui::Ui, id: u64, group: Option<u64>, shadows: bool, choices: &[(u64, String)], ops: &mut Vec<Op>) {
         for item in LIGHT_MENU {
             match item {
+                "Shadows" => {
+                    if ui.add(egui::Button::selectable(shadows, "Shadows")).on_hover_text("This light's objects throw shadows (on or off for each light)").clicked() {
+                        ops.push(Op::Light("shadows", id));
+                        ui.close();
+                    }
+                }
                 "Move to group" => {
                     ui.separator();
                     ui.menu_button(item, |ui| {
@@ -646,9 +652,9 @@ impl App {
 
     fn light_row(&mut self, ui: &mut egui::Ui, id: u64, choices: &[(u64, String)], ops: &mut Vec<Op>) {
         let Some(k) = self.scene.light_by_id(id) else { return };
-        let (on, shown, name, group, kind, color, follows) = {
+        let (on, shown, name, group, kind, color, follows, shadows) = {
             let l = &self.scene.lights[k];
-            (l.light.enabled, l.shown(), l.light.name.clone(), l.group, l.light.kind, l.light.color, l.attach.is_some())
+            (l.light.enabled, l.shown(), l.light.name.clone(), l.group, l.light.kind, l.light.color, l.attach.is_some(), l.shadows)
         };
         let sel = self.sel_light == Some(id);
         let renaming = matches!(&self.renaming, Some((rid, _)) if *rid == id);
@@ -657,7 +663,7 @@ impl App {
         let bg = scene_row(ui, Some(LIGHT_COLOR), sel, Some((did, Drag::Light(id))), |ui| {
             kind_icon(ui, icons::LIGHT, LIGHT_COLOR);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                more_button(ui, more_id("light", id), "More: rename, duplicate, move to group, save as a rig, delete", |ui| Self::light_menu(ui, id, group, choices, ops));
+                more_button(ui, more_id("light", id), "More: rename, duplicate, move to group, save as a rig, delete", |ui| Self::light_menu(ui, id, group, shadows, choices, ops));
                 if eye(ui, on, if on { "Turn this light off" } else { "Turn this light on" }) {
                     ops.push(Op::Light("toggle", id));
                 }
@@ -683,10 +689,11 @@ impl App {
                 r.1 = rename_buf;
             }
         }
-        bg.context_menu(|ui| Self::light_menu(ui, id, group, choices, ops));
+        bg.context_menu(|ui| Self::light_menu(ui, id, group, shadows, choices, ops));
         let hidden = if on && !shown { " · off with its group" } else { "" };
         let follow = if follows { " · follows a bone" } else { "" };
-        let bg = bg.on_hover_text(format!("{}{follow}{hidden}\nClick to select · double-click to rename · right-click for more", kind.label()));
+        let shade = if shadows { " · throws shadows" } else { "" };
+        let bg = bg.on_hover_text(format!("{}{follow}{shade}{hidden}\nClick to select · double-click to rename · right-click for more", kind.label()));
         if bg.double_clicked() {
             ops.push(Op::SelectLight(id));
             ops.push(Op::Light("rename", id));
@@ -1026,6 +1033,13 @@ impl App {
                         l.enabled = !l.enabled;
                     }
                     "rename" => self.renaming = Some((id, self.scene.lights[k].light.name.clone())),
+                    "shadows" => {
+                        self.checkpoint();
+                        let o = &mut self.scene.lights[k];
+                        o.shadows = !o.shadows;
+                        let (n, on) = (o.light.name.clone(), o.shadows);
+                        self.set_status(format!("{n}: shadows {}", if on { "on" } else { "off" }));
+                    }
                     "duplicate" => self.duplicate_light(id),
                     "save_rig" => self.show_save_rig = true,
                     "delete" => {

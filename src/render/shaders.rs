@@ -172,6 +172,27 @@ float ripple_h(vec2 q, float t) {
 float waves_h(vec2 q, float t) {
     return sin(q.x * 1.3 + t * 1.7) * 0.5 + sin(q.y * 1.9 - t * 1.3) * 0.35 + sin((q.x + q.y) * 2.7 + t * 2.3) * 0.2;
 }
+uniform sampler2D u_xshadow;
+uniform mat4 u_xshadow_vp[4];
+// How much of extra light slot `sl` reaches p (1: all; sl < 0: the light has no shadows). Each
+// shadowed light has a quarter of the u_xshadow atlas.
+float xshadow(float sl, vec3 p) {
+    if (sl < -0.5) return 1.0;
+    int s = int(sl + 0.5);
+    vec4 c = u_xshadow_vp[s] * vec4(p, 1.0);
+    if (c.w <= 0.0) return 1.0;
+    vec3 q = c.xyz / c.w * 0.5 + 0.5;
+    if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return 1.0;
+    vec2 tile = vec2(float(s - (s / 2) * 2), float(s / 2)) * 0.5;
+    vec2 ts = 1.0 / vec2(textureSize(u_xshadow, 0));
+    float sum = 0.0;
+    for (int x = -1; x <= 1; x++)
+        for (int y = -1; y <= 1; y++) {
+            vec2 uv = clamp(q.xy * 0.5 + vec2(x, y) * ts * 1.5, ts, vec2(0.5) - ts);
+            sum += (q.z - 0.0008 > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
+        }
+    return sum / 9.0;
+}
 // Light energy arriving from extra light i (colour x falloff), and its direction.
 vec3 extra_light(int i, vec3 p, out vec3 L) {
     vec4 lp = u_lpos[i];
@@ -180,7 +201,7 @@ vec3 extra_light(int i, vec3 p, out vec3 L) {
     int ty = int(lp.w + 0.5);
     if (ty == 2) {
         L = normalize(-ld.xyz);
-        return lc.rgb;
+        return lc.rgb * xshadow(u_lcone[i].y, p);
     }
     vec3 dv = lp.xyz - p;
     float dist = length(dv);
@@ -191,7 +212,8 @@ vec3 extra_light(int i, vec3 p, out vec3 L) {
         float cd = dot(-L, normalize(ld.xyz));
         att *= smoothstep(lc.w, u_lcone[i].x, cd);
     }
-    return lc.rgb * att;
+    if (att <= 0.0) return vec3(0.0);
+    return lc.rgb * att * xshadow(u_lcone[i].y, p);
 }
 
 // Sky light seen along direction d, blurred toward its average as surfaces get rougher.
@@ -493,19 +515,41 @@ uniform vec4 u_lpos[8];
 uniform vec4 u_ldir[8];
 uniform vec4 u_lcol[8];
 uniform vec4 u_lcone[8];
+uniform sampler2D u_xshadow;
+uniform mat4 u_xshadow_vp[4];
+// How much of extra light slot `sl` reaches p (1: all; sl < 0: the light has no shadows). Each
+// shadowed light has a quarter of the u_xshadow atlas.
+float xshadow(float sl, vec3 p) {
+    if (sl < -0.5) return 1.0;
+    int s = int(sl + 0.5);
+    vec4 c = u_xshadow_vp[s] * vec4(p, 1.0);
+    if (c.w <= 0.0) return 1.0;
+    vec3 q = c.xyz / c.w * 0.5 + 0.5;
+    if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return 1.0;
+    vec2 tile = vec2(float(s - (s / 2) * 2), float(s / 2)) * 0.5;
+    vec2 ts = 1.0 / vec2(textureSize(u_xshadow, 0));
+    float sum = 0.0;
+    for (int x = -1; x <= 1; x++)
+        for (int y = -1; y <= 1; y++) {
+            vec2 uv = clamp(q.xy * 0.5 + vec2(x, y) * ts * 1.5, ts, vec2(0.5) - ts);
+            sum += (q.z - 0.0008 > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
+        }
+    return sum / 9.0;
+}
 vec3 extra_light(int i, vec3 p, out vec3 L) {
     vec4 lp = u_lpos[i];
     vec4 ld = u_ldir[i];
     vec4 lc = u_lcol[i];
     int ty = int(lp.w + 0.5);
-    if (ty == 2) { L = normalize(-ld.xyz); return lc.rgb; }
+    if (ty == 2) { L = normalize(-ld.xyz); return lc.rgb * xshadow(u_lcone[i].y, p); }
     vec3 dv = lp.xyz - p;
     float dist = length(dv);
     L = dv / max(dist, 1e-4);
     float range = max(ld.w, 0.1);
     float att = pow(clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0), 2.0) / (1.0 + dist * dist * 0.02);
     if (ty == 1) att *= smoothstep(lc.w, u_lcone[i].x, dot(-L, normalize(ld.xyz)));
-    return lc.rgb * att;
+    if (att <= 0.0) return vec3(0.0);
+    return lc.rgb * att * xshadow(u_lcone[i].y, p);
 }
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 o_gbuf;
