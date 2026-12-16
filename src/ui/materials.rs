@@ -268,6 +268,36 @@ impl App {
             });
         });
 
+        theme::section_tip(ui, "Outline", "This part's outline (the line round the model in toon looks) · the model's own settings unless you change them");
+        theme::card(ui, |ui| {
+            egui::ComboBox::from_label("Outline").selected_text(["As the model says", "On", "Off"][fx.edge_mode.min(2)]).show_ui(ui, |ui| {
+                for (i, l) in ["As the model says", "On", "Off"].iter().enumerate() {
+                    ui.selectable_value(&mut fx.edge_mode, i, *l);
+                }
+            });
+            if fx.edge_mode != 2 {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut fx.edge_width, 0.0..=5.0));
+                    vlabel!(ui, fixes, "Width", 0.0, fx.edge_width, md.edge_width, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.edge_width));
+                })
+                .response
+                .on_hover_text("Times the model's own width");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut fx.edge_own_colour, "Own colour").on_hover_text("Off: the colour the model's outline has");
+                    if fx.edge_own_colour {
+                        ui.color_edit_button_rgb(&mut fx.edge_colour);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut fx.edge_far_thin, 0.0..=1.0));
+                    vlabel!(ui, fixes, "Thinner far away", 0.0, fx.edge_far_thin, md.edge_far_thin, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.edge_far_thin));
+                })
+                .response
+                .on_hover_text("0: the same width at any distance · 1: thinner in proportion as the part goes further than 40 units from the camera");
+                theme::hint(ui, "A part a morph hides loses its outline too.");
+            }
+        });
+
         theme::section_tip(ui, "Your texture maps", "Your own maps, laid out on the model's own texture layout (UVs)");
         theme::card(ui, |ui| {
             let mut row = |ui: &mut egui::Ui, label: &str, tip: &str, slot: &mut Option<String>| {

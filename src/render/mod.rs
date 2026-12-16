@@ -1067,10 +1067,12 @@ impl Renderer {
                 let mut offset = 0u32;
                 for (mi, mat) in d.materials.iter().enumerate() {
                     let ms = &m.materials[mi];
-                    let glassy = self.mat_table.get(&m.id).and_then(|v| v.get(mi)).map(|f| matches!(f.special, Special::Glass | Special::Water)).unwrap_or(false);
-                    if mat.edge && !glassy && mat.index_count > 0 && ms.diffuse.w > 0.001 && ms.edge_size > 0.0 {
-                        p.v4(gl, "u_edge_color", ms.edge_color);
-                        p.f(gl, "u_edge_px", ms.edge_size * m.edge_width * (vp.y / 720.0).max(0.5) * 1.7);
+                    let fx = self.mat_table.get(&m.id).and_then(|v| v.get(mi)).cloned().unwrap_or_default();
+                    let outline = crate::material::part_outline(mat.edge, ms.edge_size, ms.edge_color.to_array(), ms.diffuse.w, &fx);
+                    if let Some((size, colour)) = outline.filter(|_| mat.index_count > 0) {
+                        p.v4(gl, "u_edge_color", Vec4::from(colour));
+                        p.f(gl, "u_edge_far", fx.edge_far_thin);
+                        p.f(gl, "u_edge_px", size * m.edge_width * (vp.y / 720.0).max(0.5) * 1.7);
                         unsafe {
                             gl.draw_elements(glow::TRIANGLES, mat.index_count as i32, glow::UNSIGNED_INT, (offset * 4) as i32);
                         }

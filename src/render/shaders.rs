@@ -16,6 +16,8 @@ uniform mat4 u_proj;
 uniform mat4 u_light_vp;
 uniform int u_mode;
 uniform float u_edge_px;
+// 0-1: how much thinner the outline gets with distance (1: in proportion past 40 units)
+uniform float u_edge_far;
 uniform vec2 u_viewport;
 uniform mat4 u_mirror;
 uniform float u_shell;
@@ -51,7 +53,8 @@ void main() {
         vec2 d = cn.xy;
         float l = length(d);
         if (l > 1e-5) d /= l;
-        cp.xy += d * u_edge_px * a_edge * 2.0 / u_viewport * cp.w;
+        float far = mix(1.0, clamp(40.0 / max(cp.w, 1.0), 0.0, 1.0), u_edge_far);
+        cp.xy += d * u_edge_px * far * a_edge * 2.0 / u_viewport * cp.w;
     }
     gl_Position = (u_mode == 2) ? u_light_vp * wp : cp;
 }

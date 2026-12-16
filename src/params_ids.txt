@@ -165,3 +165,8 @@ fx.particles.follow_model
 fx.particles.follow_bone
 mat.look
 mat.ramp_mode
+mat.edge_mode
+mat.edge_width
+mat.edge_own_colour
+mat.edge_colour
+mat.edge_far_thin

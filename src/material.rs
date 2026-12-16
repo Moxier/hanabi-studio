@@ -178,6 +178,15 @@ pub struct MaterialFx {
     pub ramp_mode: usize,
     /// This part's toon ramp (stops in order, at most RAMP_MAX), used when `ramp_mode` is 1.
     pub ramp: Vec<RampStop>,
+    /// Outline: 0 = as the model says, 1 = on, 2 = off.
+    pub edge_mode: usize,
+    /// Outline width, times the model's own (or 1 where the model has none).
+    pub edge_width: f32,
+    /// Use `edge_colour` instead of the model's outline colour.
+    pub edge_own_colour: bool,
+    pub edge_colour: [f32; 3],
+    /// How much thinner the outline gets far from the camera (0 = the same width everywhere).
+    pub edge_far_thin: f32,
     /// Built in the node editor; replaces parts of the settings above when present.
     pub graph: Option<MatGraph>,
     /// Who made this material setting (kept with saved material presets).
@@ -225,6 +234,11 @@ impl MaterialFx {
             look: None,
             ramp_mode: 0,
             ramp: builtin_ramps().remove(1).1,
+            edge_mode: 0,
+            edge_width: 1.0,
+            edge_own_colour: false,
+            edge_colour: [0.12, 0.1, 0.14],
+            edge_far_thin: 0.0,
             graph: None,
             credit: Default::default(),
         };
@@ -614,6 +628,25 @@ pub fn builtin_light_rigs() -> Vec<(&'static str, Vec<SceneLight>)> {
     ]
 }
 
+/// A part's outline: (width in the model's units, colour) or None for no outline. `pmx_on`,
+/// `pmx_size` and `pmx_colour` are the model's own (after morphs); `alpha` is the part's
+/// opacity now, so a part a morph hides loses its outline too.
+pub fn part_outline(pmx_on: bool, pmx_size: f32, pmx_colour: [f32; 4], alpha: f32, fx: &MaterialFx) -> Option<(f32, [f32; 4])> {
+    if alpha <= 0.001 || matches!(fx.special, Special::Glass | Special::Water) {
+        return None;
+    }
+    let size = match fx.edge_mode {
+        0 if pmx_on && pmx_size > 0.0 => pmx_size,
+        1 => if pmx_size > 0.0 { pmx_size } else { 1.0 },
+        _ => return None,
+    } * fx.edge_width;
+    if size <= 0.0 {
+        return None;
+    }
+    let c = if fx.edge_own_colour { [fx.edge_colour[0], fx.edge_colour[1], fx.edge_colour[2], 1.0] } else { pmx_colour };
+    Some((size, c))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,6 +659,7 @@ mod tests {
         let old: MaterialFx = serde_json::from_str(r#"{"base":"Skin","rough":0.4}"#).unwrap();
         assert_eq!(old.look, None, "the part follows its model's look");
         assert_eq!(old.ramp_mode, 0, "the model's own toon texture");
+        assert_eq!((old.edge_mode, old.edge_width, old.edge_own_colour, old.edge_far_thin), (0, 1.0, false, 0.0), "the model's own outline");
         let mut m = MaterialFx::from_preset(MatPreset::Skin, 0.55);
         m.look = Some(crate::effects::ModelLook::Realistic);
         let back: MaterialFx = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
@@ -646,5 +680,26 @@ mod tests {
         for (n, r) in builtin_ramps() {
             assert!(r.len() <= RAMP_MAX && r.windows(2).all(|w| w[0].at <= w[1].at), "{n}");
         }
+    }
+
+    #[test]
+    fn each_part_can_have_its_own_outline_and_a_part_a_morph_hides_has_none() {
+        // If this fails, a part's outline ignores its own on/off, width or colour, an outline
+        // turned on where the model had none is invisible, or a part hidden by a morph (or
+        // glass) still draws its outline.
+        let mut fx = MaterialFx::default();
+        let pmx = [0.0, 0.0, 0.0, 1.0];
+        assert_eq!(part_outline(true, 0.8, pmx, 1.0, &fx), Some((0.8, pmx)), "as the model says");
+        assert_eq!(part_outline(false, 0.8, pmx, 1.0, &fx), None);
+        fx.edge_mode = 2;
+        assert_eq!(part_outline(true, 0.8, pmx, 1.0, &fx), None, "turned off");
+        fx.edge_mode = 1;
+        fx.edge_width = 2.0;
+        fx.edge_own_colour = true;
+        fx.edge_colour = [1.0, 0.0, 0.0];
+        assert_eq!(part_outline(false, 0.0, pmx, 1.0, &fx), Some((2.0, [1.0, 0.0, 0.0, 1.0])), "on where the model had none");
+        assert_eq!(part_outline(true, 0.8, pmx, 0.0, &fx), None, "hidden by a morph");
+        fx.special = Special::Glass;
+        assert_eq!(part_outline(true, 0.8, pmx, 1.0, &fx), None);
     }
 }

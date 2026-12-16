@@ -1091,13 +1091,18 @@ impl App {
                     }
                 }
             }
-            // the selected material (Effects → Materials) customised with its own toon ramp
-            Some("mat-ramp") => {
+            // the selected material (Effects → Materials) customised with its own toon ramp and
+            // a thick red outline
+            Some("mat-toon") => {
                 let name = app.mat_sel.and_then(|(mi, k)| app.scene.models.get(mi).and_then(|m| m.data.materials.get(k)).map(|m| m.name.clone()));
                 if let Some(name) = name {
                     let mut fx = crate::material::MaterialFx::from_preset(crate::effects::MatPreset::guess(&name), 0.55);
                     fx.ramp_mode = 1;
                     fx.ramp = crate::material::builtin_ramps().remove(4).1;
+                    fx.edge_mode = 1;
+                    fx.edge_width = 3.0;
+                    fx.edge_own_colour = true;
+                    fx.edge_colour = [0.9, 0.1, 0.2];
                     app.graph.mat_fx.insert(name, fx);
                 }
             }

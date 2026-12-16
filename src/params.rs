@@ -226,6 +226,11 @@ fn material_defs() -> Vec<ParamDef> {
         f("ripple_speed", "Ripple speed", 0.0, 4.0, d.ripple_speed),
         ("look", "Look", ParamType::Choice(part_looks), ParamValue::Choice(0)),
         ("ramp_mode", "Toon ramp", ParamType::Choice(vec!["The model's own (toon texture)", "This part's ramp"]), ParamValue::Choice(0)),
+        ("edge_mode", "Outline", ParamType::Choice(vec!["As the model says", "On", "Off"]), ParamValue::Choice(0)),
+        f("edge_width", "Outline width", 0.0, 5.0, d.edge_width),
+        ("edge_own_colour", "Own outline colour", ParamType::Toggle, ParamValue::Toggle(d.edge_own_colour)),
+        c("edge_colour", "Outline colour", d.edge_colour),
+        f("edge_far_thin", "Thinner far away", 0.0, 1.0, d.edge_far_thin),
     ];
     let mut v: Vec<ParamDef> = rows.into_iter().map(|(key, label, ty, default)| ParamDef { id: format!("mat.{key}"), label, ty, default, owner: Owner::Material, slot: Slot::Field(key) }).collect();
     // the Ray Lighting material type per material (the "Made of" list in Effects → Materials,
