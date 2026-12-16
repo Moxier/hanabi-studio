@@ -111,6 +111,16 @@ impl App {
         let md = MaterialFx::from_preset(fx.base, 0.55);
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         theme::card(ui, |ui| {
+            let model_look = self.mat_sel.and_then(|(mi, _)| self.scene.models.get(mi)).and_then(|m| self.graph.model_looks.get(m.name()).copied());
+            let same = format!("Same as the model ({})", model_look.map(|l| l.label()).unwrap_or("scene look"));
+            egui::ComboBox::from_label("Look").selected_text(fx.look.map(|l| l.label().to_string()).unwrap_or(same.clone())).show_ui(ui, |ui| {
+                ui.selectable_value(&mut fx.look, None, same);
+                for l in ModelLook::ALL {
+                    ui.selectable_value(&mut fx.look, Some(l), l.label());
+                }
+            })
+            .response
+            .on_hover_text("This part's own look: e.g. realistic skin on a model dressed in toon, or a toon face on a realistic one");
             egui::ComboBox::from_label("Made of").selected_text(fx.base.label()).show_ui(ui, |ui| {
                 for p in MatPreset::ALL {
                     if ui.selectable_label(fx.base == p, p.label()).clicked() && fx.base != p {

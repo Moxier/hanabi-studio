@@ -194,6 +194,8 @@ fn material_defs() -> Vec<ParamDef> {
     let file = |key: &'static str, label: &'static str, val: &Option<String>| (key, label, ParamType::File, ParamValue::File(val.clone()));
     let made_of: Vec<&'static str> = MatPreset::ALL.iter().map(|p| p.label()).collect();
     let special: Vec<&'static str> = Special::ALL.iter().map(|s| s.label()).collect();
+    let mut part_looks: Vec<&'static str> = vec!["Same as the model"];
+    part_looks.extend(ModelLook::ALL.iter().map(|l| l.label()));
     let rows = vec![
         ("base", "Made of", ParamType::Choice(made_of), ParamValue::Choice(MatPreset::ALL.iter().position(|p| *p == d.base).unwrap_or(0))),
         ("special", "Special kind", ParamType::Choice(special), ParamValue::Choice(Special::ALL.iter().position(|s| *s == d.special).unwrap_or(0))),
@@ -222,6 +224,7 @@ fn material_defs() -> Vec<ParamDef> {
         f("glass_opacity", "Glass opacity", 0.0, 1.0, d.glass_opacity),
         f("ripple_scale", "Ripple size", 0.1, 5.0, d.ripple_scale),
         f("ripple_speed", "Ripple speed", 0.0, 4.0, d.ripple_speed),
+        ("look", "Look", ParamType::Choice(part_looks), ParamValue::Choice(0)),
     ];
     let mut v: Vec<ParamDef> = rows.into_iter().map(|(key, label, ty, default)| ParamDef { id: format!("mat.{key}"), label, ty, default, owner: Owner::Material, slot: Slot::Field(key) }).collect();
     // the Ray Lighting material type per material (the "Made of" list in Effects → Materials,

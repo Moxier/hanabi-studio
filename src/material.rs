@@ -132,6 +132,8 @@ pub struct MaterialFx {
     pub glass_opacity: f32,
     pub ripple_scale: f32,
     pub ripple_speed: f32,
+    /// This part's own look (e.g. realistic skin on a toon-dressed model); None = the model's.
+    pub look: Option<crate::effects::ModelLook>,
     /// Built in the node editor; replaces parts of the settings above when present.
     pub graph: Option<MatGraph>,
     /// Who made this material setting (kept with saved material presets).
@@ -176,6 +178,7 @@ impl MaterialFx {
             glass_opacity: 0.25,
             ripple_scale: 1.0,
             ripple_speed: 1.0,
+            look: None,
             graph: None,
             credit: Default::default(),
         };
@@ -563,4 +566,22 @@ pub fn builtin_light_rigs() -> Vec<(&'static str, Vec<SceneLight>)> {
             ],
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_material_settings_open_with_the_new_toon_settings_left_as_the_model_has_them() {
+        // If this fails, a project saved before per-part looks, ramps, outlines and face
+        // settings existed changes how its materials look when opened, or a part's own look
+        // isn't saved.
+        let old: MaterialFx = serde_json::from_str(r#"{"base":"Skin","rough":0.4}"#).unwrap();
+        assert_eq!(old.look, None, "the part follows its model's look");
+        let mut m = MaterialFx::from_preset(MatPreset::Skin, 0.55);
+        m.look = Some(crate::effects::ModelLook::Realistic);
+        let back: MaterialFx = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+    }
 }

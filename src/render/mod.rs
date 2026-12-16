@@ -935,6 +935,9 @@ impl Renderer {
         p.i(gl, "u_sphere_mode", smode);
         p.tex(gl, "u_sphere", 1, Some(sph.unwrap_or(self.black)));
         p.f(gl, "u_toon_row", g.toon_rows.get(mi).copied().unwrap_or(10.5 / 64.0));
+        // the part's own look, else the model's, else the scene's
+        let style = fx.look.map(|l| l.style()).or_else(|| self.model_style.get(&m.id).copied()).unwrap_or(self.global_style);
+        p.i(gl, "u_style", style);
         p.i(gl, "u_use_shadow", (use_shadow && mat.receive_shadow) as i32);
     }
 
@@ -1373,7 +1376,7 @@ impl Renderer {
             }
         }
         // A model can be "Realistic" even without a Ray Lighting node: use its default settings.
-        let any_pbr = self.global_style == 4 || self.model_style.values().any(|&s| s == 4);
+        let any_pbr = self.global_style == 4 || self.model_style.values().any(|&s| s == 4) || graph.mat_fx.values().any(|f| f.look == Some(crate::effects::ModelLook::Realistic));
         let ray_src = ray_node.clone().or_else(|| any_pbr.then(|| Node::new(0, NodeKind::RayLighting, [0.0, 0.0])));
         self.ray = ray_src.as_ref().map(|r| {
             let (top, hor, ground) = match &sky_node {
