@@ -1192,11 +1192,11 @@ mod tests {
 
     #[test]
     fn lights_are_added_loaded_and_managed_from_the_scene_list() {
-        // If this fails, extra lights can't be added, loaded as a rig, renamed, grouped or
-        // deleted from the Scene list (they would need the Effects page again), or selecting a
-        // light doesn't show its settings in the right panel.
+        // If this fails, extra lights can't be added, loaded as a rig, renamed, grouped, given
+        // shadows or deleted from the Scene list (they would need the Effects page again), or
+        // selecting a light doesn't show its settings in the right panel.
         assert!(SCENE_MENU.contains(&"Add light") && SCENE_MENU.contains(&"Load light rig…"));
-        for a in ["Rename", "Duplicate", "Move to group", "New group with this", "Delete…"] {
+        for a in ["Rename", "Duplicate", "Shadows", "Move to group", "New group with this", "Delete…"] {
             assert!(LIGHT_MENU.contains(&a), "light: {a}");
         }
         let me = include_str!("outliner.rs");

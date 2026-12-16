@@ -1028,16 +1028,20 @@ impl App {
                     }
                 }
             }
-            // a light that blinks every 15 frames and a bloom burst at frame 60, with the
-            // timeline's Effects and Lights lanes (and, with "-curves", the bloom's curve)
+            // the Phase 1 gate scene: two concert spots blinking in turn on every beat (15
+            // frames = 120 BPM at 30 fps, Step keys), shadows on, and a bloom burst at frame 60
+            // (the "chorus"); the timeline shows the Effects and Lights lanes (with "-curves",
+            // the bloom's curve)
             Some(s @ ("light-keys" | "light-keys-curves")) => {
                 use crate::paramkeys::{set_key, Interp, KeyVal};
-                if let Some((_, rig)) = crate::material::builtin_light_rigs().into_iter().next() {
+                if let Some((_, rig)) = crate::material::builtin_light_rigs().into_iter().nth(1) {
                     app.set_lights(rig);
                 }
-                if let Some(l) = app.scene.lights.first_mut() {
+                for (li, l) in app.scene.lights.iter_mut().enumerate().take(2) {
+                    l.shadows = true;
+                    l.light.intensity = 20.0;
                     for i in 0..8u32 {
-                        set_key(&mut l.keys, "light.enabled", i * 15, KeyVal::B(i % 2 == 0), Some(Interp::Step));
+                        set_key(&mut l.keys, "light.enabled", i * 15, KeyVal::B((i as usize + li) % 2 == 0), Some(Interp::Step));
                     }
                 }
                 let bloom = match app.graph.nodes.iter().find(|n| n.kind == crate::effects::NodeKind::Bloom) {
