@@ -176,6 +176,11 @@ pub struct Renderer {
     shadow_q: crate::quality::Shadows,
     /// GPU time of the view's frames, per part (for the effects' heaviness labels).
     pub timer: timing::GpuTimer,
+    /// The graphics card's name (GL_RENDERER), and whether the driver reports its memory
+    /// (NVIDIA's GL_NVX_gpu_memory_info; AMD and Intel on Linux report it elsewhere, see sysmon).
+    pub gl_renderer: String,
+    gl_vendor: String,
+    nvx_memory: bool,
     /// Hair depth from the camera (see the model shader's u_hairmask), one per render slot
     /// (the viewport and a render can differ in size).
     hairmask: [Option<Target>; 2],
@@ -403,6 +408,9 @@ impl Renderer {
                 xshadow_layout: (grid0.0, grid0.1, XSHADOW_TILE),
                 shadow_q: crate::quality::shadows(&Default::default(), Default::default()),
                 timer: timing::GpuTimer::new(),
+                gl_renderer: gl.get_parameter_string(glow::RENDERER),
+                gl_vendor: gl.get_parameter_string(glow::VENDOR),
+                nvx_memory: gl.supported_extensions().contains("GL_NVX_gpu_memory_info"),
                 hairmask: [None, None],
                 objid: [None, None],
                 hairmask_live: false,
@@ -722,6 +730,21 @@ impl Renderer {
         std::mem::swap(&mut self.bloom, &mut self.spare.bloom);
         std::mem::swap(&mut self.output, &mut self.spare.output);
         self.slot = slot;
+    }
+
+    /// The graphics card's own memory and how much of it is free (bytes), where the driver
+    /// reports them through OpenGL (GL_NVX_gpu_memory_info). Only NVIDIA's free figure is the
+    /// card's own memory (Mesa counts shared system memory in it), so elsewhere only the size.
+    pub fn gl_vram(&self, gl: &glow::Context) -> (Option<u64>, Option<u64>) {
+        if !self.nvx_memory {
+            return (None, None);
+        }
+        // SAFETY: plain state queries, only made when the driver lists the extension
+        // (GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX and _CURRENT_AVAILABLE_VIDMEM_NVX, in KiB).
+        let (total, free) = unsafe { (gl.get_parameter_i32(0x9047).max(0) as u64 * 1024, gl.get_parameter_i32(0x9049).max(0) as u64 * 1024) };
+        let total = (total > 0).then_some(total);
+        let nvidia = self.gl_vendor.to_ascii_uppercase().contains("NVIDIA");
+        (total, total.filter(|_| nvidia).map(|t| free.min(t)))
     }
 
     /// The view × projection the slot's last frame was drawn with (for picking and overlays on

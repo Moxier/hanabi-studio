@@ -66,6 +66,7 @@ mod selftest_playback;
 mod selftest_view;
 mod selftest_physparts;
 mod skeleton;
+mod sysmon;
 mod tools;
 mod ui;
 

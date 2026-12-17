@@ -521,6 +521,10 @@ pub struct App {
     pub hist_tick: u32,
     pub show_help: bool,
     pub show_mcp: bool,
+    /// The resource bar's details window.
+    pub show_resources: bool,
+    /// This computer's resources (top bar), read once a second.
+    pub sysmon: crate::sysmon::SysMon,
     pub show_video_help: bool,
     /// Playhead jumps the song has caught up with, and when the last one happened.
     audio_seek_rev: u64,
@@ -843,6 +847,8 @@ impl App {
             scene_rows_h: 3.0 * crate::ui::outliner::ROW_H,
             inspector_full: false,
             show_mcp: false,
+            show_resources: false,
+            sysmon: crate::sysmon::SysMon::new(),
             show_video_help: false,
             audio_seek_rev: 0,
             audio_seek_at: None,
@@ -1027,6 +1033,11 @@ impl App {
             Some("frame-only") => app.frame_mode = FrameMode::Only,
             Some("frame-guide") => app.frame_mode = FrameMode::Guide,
             Some("frame-full") => app.frame_mode = FrameMode::Full,
+            // the resource bar's details window, after a few readings (they come once a second)
+            Some("resources") => {
+                app.show_resources = true;
+                app.test_input_end = 500;
+            }
             // an effect's Quality box, open on Custom (Light Shafts), beside one on Overall
             // (Ambient Occlusion): with --workspace effects:screen
             Some("fx-quality") => {
@@ -2194,6 +2205,9 @@ impl App {
             quality: self.prefs.view_quality,
         };
         let tex = r.render(&gl, &fp);
+        if self.sysmon.due() {
+            self.sysmon.gl_vram = r.gl_vram(&gl);
+        }
         for m in &mut self.scene.models {
             m.morph_dirty = false;
         }
@@ -2604,7 +2618,7 @@ impl App {
                         if resp.on_hover_text(tip).clicked() {
                             self.show_mcp = true;
                         }
-                        ui.label(RichText::new(format!("{:.0} fps", self.fps)).size(theme::TEXT_SM).color(theme::TEXT_DIM).monospace());
+                        self.fps_label(ui);
                         crate::ui::render_ws::quality_combo(ui, "view_quality", "View", &mut self.prefs.view_quality, "Picture quality in the view (renders have their own level: Render → Picture). Lower is faster on a slow computer");
                         // the GPU line only when it fits (narrow windows keep the tabs clear)
                         if let Some(r) = self.renderer.as_ref().filter(|_| self.prefs.show_timings && ui.available_width() > 250.0) {
@@ -2811,6 +2825,7 @@ impl App {
                             parts,
                             self.graph.preset_name
                         )).size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                        self.resource_strip(ui);
                     });
                 });
             });
@@ -2841,6 +2856,7 @@ impl App {
             });
             self.show_help = open;
         }
+        self.resource_window(ctx);
         if self.show_mcp {
             let mut open = true;
             let port = self.mcp.as_ref().and_then(|m| m.port);

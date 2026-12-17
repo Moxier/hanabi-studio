@@ -60,6 +60,7 @@ pub mod physcoll_ui;
 pub mod phystest_ui;
 pub mod projgraph;
 pub mod render_ws;
+pub mod resources;
 pub mod theme;
 pub mod timeline;
 pub mod viewport;
