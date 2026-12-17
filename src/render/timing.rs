@@ -1,6 +1,6 @@
 //! GPU time per part of a frame (the whole frame, shadows, the mirror reflection, each effect),
 //! measured with timestamp queries and read back a few frames later, so measuring never waits
-//! for the GPU. Only the view's frames are measured (renders run as fast as they can anyway).
+//! for the GPU. The renderer keeps one for the view's frames and one for rendered frames.
 
 use glow::HasContext;
 use std::collections::{HashMap, VecDeque};

@@ -174,8 +174,10 @@ pub struct Renderer {
     xshadow_layout: (i32, i32, i32),
     /// This frame's shadow sizes and filters (Stage → Shadow quality and the overall level).
     shadow_q: crate::quality::Shadows,
-    /// GPU time of the view's frames, per part (for the effects' heaviness labels).
+    /// GPU time of the view's frames, per part (for the effects' heaviness labels), and of
+    /// rendered frames (pictures and videos, kept apart so the labels stay the view's).
     pub timer: timing::GpuTimer,
+    pub render_timer: timing::GpuTimer,
     /// The graphics card's name (GL_RENDERER), and whether the driver reports its memory
     /// (NVIDIA's GL_NVX_gpu_memory_info; AMD and Intel on Linux report it elsewhere, see sysmon).
     pub gl_renderer: String,
@@ -408,6 +410,7 @@ impl Renderer {
                 xshadow_layout: (grid0.0, grid0.1, XSHADOW_TILE),
                 shadow_q: crate::quality::shadows(&Default::default(), Default::default()),
                 timer: timing::GpuTimer::new(),
+                render_timer: timing::GpuTimer::new(),
                 gl_renderer: gl.get_parameter_string(glow::RENDERER),
                 gl_vendor: gl.get_parameter_string(glow::VENDOR),
                 nvx_memory: gl.supported_extensions().contains("GL_NVX_gpu_memory_info"),
@@ -745,6 +748,12 @@ impl Renderer {
         let total = (total > 0).then_some(total);
         let nvidia = self.gl_vendor.to_ascii_uppercase().contains("NVIDIA");
         (total, total.filter(|_| nvidia).map(|t| free.min(t)))
+    }
+
+    /// The size in pixels of the slot's last picture.
+    pub fn shown_size(&self, slot: usize) -> Option<[i32; 2]> {
+        let t = if slot.min(1) == self.slot { self.output.as_ref() } else { self.spare.output.as_ref() };
+        t.map(|t| [t.w, t.h])
     }
 
     /// The view × projection the slot's last frame was drawn with (for picking and overlays on
@@ -1619,7 +1628,11 @@ impl Renderer {
         self.stats = RenderStats::default();
         let (w, h) = (fp.width.max(16), fp.height.max(16));
         self.select_slot(fp.slot);
-        self.timer.begin_frame(gl, fp.slot == 0);
+        // a render's frame is timed apart from the view's (swapped back at the end)
+        if fp.slot == 1 {
+            std::mem::swap(&mut self.timer, &mut self.render_timer);
+        }
+        self.timer.begin_frame(gl, true);
         if fp.slot == 1 {
             self.export_used = Some(std::time::Instant::now());
         }
@@ -2320,6 +2333,9 @@ impl Renderer {
         self.particles.retain(|k, _| live.contains(k));
         self.stats.gpu_ms = t0.elapsed().as_secs_f32() * 1000.0;
         self.timer.end_frame(gl);
+        if fp.slot == 1 {
+            std::mem::swap(&mut self.timer, &mut self.render_timer);
+        }
         self.output.as_ref().unwrap().color
     }
 

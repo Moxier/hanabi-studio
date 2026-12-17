@@ -31,7 +31,7 @@ pub fn tools_more() -> Vec<Value> {
     let tool = |name: &str, desc: &str, props: Value, req: &[&str]| json!({"name": name, "description": desc, "inputSchema": {"type": "object", "properties": props, "required": req}});
     vec![
         // ── App and project
-        tool("get_status", "What the app is doing: workspace, status message, unsaved changes, project file, undo steps (animation and physics), ffmpeg (video export) and sound output.", json!({}), &[]),
+        tool("get_status", "What the app is doing: workspace, status message, unsaved changes, project file, undo steps (animation and physics), ffmpeg (video export), sound output, and performance (view fps, GPU ms per frame, quality levels, CPU / GPU % and memory, the struggling note if any).", json!({}), &[]),
         tool("set_workspace", "Switch workspace: animation | effects | color | render | graph | home (welcome screen).", json!({"name": s("workspace")}), &["name"]),
         tool("new_project", "Start an empty project. Refuses when there are unsaved changes unless discard_unsaved=true.", json!({"discard_unsaved": b("throw away unsaved changes")}), &[]),
         tool("get_credits", "Credits list of every loaded model, stage, motion and song (text for a video description), plus the readme / terms files found next to each.", json!({}), &[]),
@@ -162,6 +162,34 @@ impl App {
                 "auto_key": self.auto_key,
                 "selected_bones": self.anim_model().map(|mi| self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect::<Vec<_>>()).unwrap_or_default(),
                 "camera_selected": self.sel_camera,
+                "performance": {
+                    "view_fps": self.fps,
+                    "gpu_ms_per_frame": self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Frame)),
+                    "render_gpu_ms_per_frame": self.renderer.as_ref().and_then(|r| r.render_timer.ms(crate::render::timing::Part::Frame)),
+                    "view_quality": self.prefs.view_quality.label(),
+                    "render_quality": self.render_settings.render_quality.label(),
+                    "cpu_percent": self.sysmon.now.cpu,
+                    "gpu_busy_percent": self.sysmon.now.gpu_busy,
+                    "ram_app_bytes": self.sysmon.now.ram_app,
+                    "vram_app_bytes": self.sysmon.now.vram_app,
+                    "note": self.struggle.note(),
+                    "gpu_ms_parts": self.renderer.as_ref().map(|r| {
+                        use crate::render::timing::Part;
+                        let mut m = serde_json::Map::new();
+                        for (k, p) in [("shadows", Part::Shadows), ("reflection", Part::Reflection)] {
+                            if let Some(t) = r.timer.ms(p) {
+                                m.insert(k.into(), json!(t));
+                            }
+                        }
+                        for n in &self.graph.nodes {
+                            if let Some(t) = r.timer.ms(Part::Node(n.id)) {
+                                m.insert(format!("{} #{}", n.kind.info().title, n.id), json!(t));
+                            }
+                        }
+                        m
+                    }),
+                    "view_size": self.renderer.as_ref().and_then(|r| r.shown_size(0)),
+                },
             })),
             "set_workspace" => {
                 let w = s("name").unwrap_or_default().to_lowercase();
