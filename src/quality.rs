@@ -1,0 +1,261 @@
+//! Picture quality: Low / Medium / High / Ultra, one level for the view (in the preferences:
+//! it depends on the computer) and one for renders (in the project). Each level is a set of
+//! numbers the renderer uses: shadow map sizes, how many samples blur and ray effects take, and
+//! how many particles are drawn. High is the look the app had before levels existed, so
+//! projects keep their look unless someone picks another level.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Tier {
+    Low,
+    Medium,
+    #[default]
+    High,
+    Ultra,
+}
+
+impl Tier {
+    pub const ALL: [Tier; 4] = [Tier::Low, Tier::Medium, Tier::High, Tier::Ultra];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tier::Low => "Low",
+            Tier::Medium => "Medium",
+            Tier::High => "High",
+            Tier::Ultra => "Ultra",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Tier::Low => "Fastest: smaller shadow maps, fewer samples (a little grain or banding), fewer particles drawn",
+            Tier::Medium => "Faster: fewer samples than High, the same shadow sizes",
+            Tier::High => "The usual look",
+            Tier::Ultra => "Slowest: sharper, smoother shadows and more samples in blur, ambient occlusion and reflections",
+        }
+    }
+}
+
+/// The numbers the renderer uses for one level.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Budget {
+    /// The main light's shadow map size (pixels per side).
+    pub shadow_map: i32,
+    /// Shadow edge filter radius on models in taps (0: 1 sample, 1: 3×3, 2: 5×5, 3: 7×7); the floor
+    /// uses one more.
+    pub shadow_taps: i32,
+    /// Extra lights: shadow map size per light, and their filter radius.
+    pub light_tile: i32,
+    pub light_taps: i32,
+    /// Bloom blur levels (each half the size of the one before).
+    pub bloom_levels: usize,
+    /// Light Shafts: steps along each ray, and whether the start is jittered (grain instead of
+    /// banding when there are few steps).
+    pub shaft_steps: i32,
+    pub shaft_jitter: bool,
+    /// Ambient Occlusion samples per pixel.
+    pub ao_samples: i32,
+    /// Depth of Field samples per pixel.
+    pub dof_samples: i32,
+    /// Screen Reflections: steps along each ray.
+    pub ssr_steps: i32,
+    /// Motion Blur: most samples (the node's own Samples, at most this).
+    pub blur_samples: i32,
+    /// Share of the particles drawn (1: all).
+    pub particle_share: f32,
+}
+
+pub fn budget(t: Tier) -> Budget {
+    match t {
+        Tier::Low => Budget {
+            shadow_map: 1024,
+            shadow_taps: 1,
+            light_tile: 512,
+            light_taps: 1,
+            bloom_levels: 3,
+            shaft_steps: 16,
+            shaft_jitter: true,
+            ao_samples: 4,
+            dof_samples: 16,
+            ssr_steps: 12,
+            blur_samples: 6,
+            particle_share: 0.25,
+        },
+        Tier::Medium => Budget {
+            shadow_map: 2048,
+            shadow_taps: 1,
+            light_tile: 1024,
+            light_taps: 1,
+            bloom_levels: 4,
+            shaft_steps: 32,
+            shaft_jitter: true,
+            ao_samples: 8,
+            dof_samples: 32,
+            ssr_steps: 24,
+            blur_samples: 12,
+            particle_share: 0.5,
+        },
+        // what the renderer drew before there were levels
+        Tier::High => Budget {
+            shadow_map: 2048,
+            shadow_taps: 1,
+            light_tile: 1024,
+            light_taps: 1,
+            bloom_levels: 6,
+            shaft_steps: 48,
+            shaft_jitter: false,
+            ao_samples: 12,
+            dof_samples: 64,
+            ssr_steps: 40,
+            blur_samples: 24,
+            particle_share: 1.0,
+        },
+        Tier::Ultra => Budget {
+            shadow_map: 4096,
+            shadow_taps: 2,
+            light_tile: 2048,
+            light_taps: 2,
+            bloom_levels: 6,
+            shaft_steps: 96,
+            shaft_jitter: false,
+            ao_samples: 24,
+            dof_samples: 128,
+            ssr_steps: 80,
+            blur_samples: 24,
+            particle_share: 1.0,
+        },
+    }
+}
+
+/// Most bloom levels any setting can ask for (the renderer keeps this many).
+pub const BLOOM_MAX_LEVELS: usize = 8;
+
+/// Shadow map sizes offered for Custom.
+pub const SHADOW_SIZES: [i32; 3] = [1024, 2048, 4096];
+pub const SHADOW_SIZE_LABELS: &[&str] = &["1024", "2048", "4096"];
+/// Sample counts offered for Custom (filter radius 0–3).
+pub const SHADOW_SAMPLE_LABELS: &[&str] = &["1 (hard)", "9", "25", "49"];
+
+/// Stage → Shadow quality: follow the overall level, pick one, or set each number.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShadowQuality {
+    /// 0 = the overall level, 1–4 = Low…Ultra, 5 = Custom.
+    pub mode: usize,
+    /// Custom: index into SHADOW_SIZES.
+    pub size: usize,
+    /// Custom: filter radius (index into SHADOW_SAMPLE_LABELS).
+    pub samples: usize,
+    /// Edge softness, 0–1 (0.5: the usual edge). Applies at every level.
+    pub softness: f32,
+}
+
+impl Default for ShadowQuality {
+    fn default() -> Self {
+        Self { mode: 0, size: 1, samples: 1, softness: 0.5 }
+    }
+}
+
+/// The level choices a setting that can follow the overall level offers.
+pub const MODES: &[&str] = &["Overall", "Low", "Medium", "High", "Ultra", "Custom"];
+
+/// The level a 0–5 mode picks: None for Custom, the overall level for 0.
+pub fn mode_tier(mode: usize, overall: Tier) -> Option<Tier> {
+    match mode {
+        0 => Some(overall),
+        1..=4 => Some(Tier::ALL[mode - 1]),
+        _ => None,
+    }
+}
+
+/// The shadow numbers the renderer uses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadows {
+    pub map: i32,
+    pub taps: i32,
+    /// Filter spacing in shadow-map pixels (wider maps get a wider spacing so the edge keeps its
+    /// width in the scene).
+    pub spread: f32,
+    pub light_tile: i32,
+    pub light_taps: i32,
+    pub light_spread: f32,
+}
+
+pub fn shadows(q: &ShadowQuality, overall: Tier) -> Shadows {
+    let (map, taps, tile, ltaps) = match mode_tier(q.mode, overall) {
+        Some(t) => {
+            let b = budget(t);
+            (b.shadow_map, b.shadow_taps, b.light_tile, b.light_taps)
+        }
+        None => {
+            let map = SHADOW_SIZES[q.size.min(SHADOW_SIZES.len() - 1)];
+            let taps = q.samples.min(3) as i32;
+            (map, taps, map / 2, taps)
+        }
+    };
+    // softness 0.5 = 1.5 pixels of a 2048 map (the usual edge); never below a quarter pixel
+    let s = q.softness.clamp(0.0, 1.0) * 3.0;
+    Shadows {
+        map,
+        taps,
+        spread: (s * map as f32 / 2048.0).max(0.25),
+        light_tile: tile,
+        light_taps: ltaps,
+        light_spread: (s * tile as f32 / 1024.0).max(0.25),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_quality_is_the_look_the_app_had_before_quality_levels() {
+        // If this fails, projects change their look when they open: High (the default) must draw
+        // what the renderer drew before (2048 shadow map, 3×3 filter 1.5 pixels apart, 1024 light
+        // tiles, 6 bloom levels, 48 shaft steps, 12 AO / 64 DoF samples, 40 reflection steps).
+        assert_eq!(Tier::default(), Tier::High);
+        let s = shadows(&ShadowQuality::default(), Tier::High);
+        assert_eq!((s.map, s.taps, s.light_tile, s.light_taps), (2048, 1, 1024, 1));
+        assert!((s.spread - 1.5).abs() < 1e-6 && (s.light_spread - 1.5).abs() < 1e-6);
+        let b = budget(Tier::High);
+        assert_eq!((b.bloom_levels, b.shaft_steps, b.shaft_jitter, b.ao_samples, b.dof_samples, b.ssr_steps), (6, 48, false, 12, 64, 40));
+        assert_eq!((b.blur_samples, b.particle_share), (24, 1.0));
+    }
+
+    #[test]
+    fn each_level_up_costs_at_least_as_much_as_the_one_below() {
+        // If this fails, a higher level is cheaper somewhere than a lower one (a level setting
+        // that doesn't mean what it says).
+        for w in Tier::ALL.windows(2) {
+            let (a, b) = (budget(w[0]), budget(w[1]));
+            assert!(a.shadow_map <= b.shadow_map && a.shadow_taps <= b.shadow_taps && a.light_tile <= b.light_tile);
+            assert!(a.bloom_levels <= b.bloom_levels && a.shaft_steps <= b.shaft_steps && a.ao_samples <= b.ao_samples);
+            assert!(a.dof_samples <= b.dof_samples && a.ssr_steps <= b.ssr_steps && a.blur_samples <= b.blur_samples);
+            assert!(a.particle_share <= b.particle_share);
+            assert!(b.bloom_levels <= BLOOM_MAX_LEVELS);
+        }
+        let (lo, ul) = (budget(Tier::Low), budget(Tier::Ultra));
+        assert!(lo.shadow_map * 4 == ul.shadow_map && lo.dof_samples * 8 == ul.dof_samples, "Low and Ultra far apart");
+    }
+
+    #[test]
+    fn shadow_quality_follows_the_overall_level_unless_set() {
+        // If this fails, Stage → Shadow quality ignores its own setting or the overall level.
+        let mut q = ShadowQuality::default();
+        assert_eq!(shadows(&q, Tier::Low).map, 1024, "Overall follows the level");
+        assert_eq!(shadows(&q, Tier::Ultra).map, 4096);
+        q.mode = 4;
+        assert_eq!(shadows(&q, Tier::Low).map, 4096, "Ultra whatever the overall level");
+        q.mode = 5;
+        q.size = 0;
+        q.samples = 3;
+        let s = shadows(&q, Tier::Ultra);
+        assert_eq!((s.map, s.taps, s.light_tile, s.light_taps), (1024, 3, 512, 3), "Custom uses its own numbers");
+        // the edge keeps its width in the scene whatever the map size
+        assert!((s.spread / s.map as f32 - shadows(&ShadowQuality::default(), Tier::Ultra).spread / 4096.0).abs() < 1e-6);
+        q.softness = 0.0;
+        assert_eq!(shadows(&q, Tier::High).spread, 0.25, "softness 0 is a hard edge, not a broken filter");
+    }
+}

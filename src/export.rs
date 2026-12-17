@@ -54,6 +54,8 @@ pub struct RenderSettings {
     pub include_audio: bool,
     pub msaa: bool,
     pub path: PathBuf,
+    /// Picture quality of renders (Low…Ultra; the view has its own level in the preferences).
+    pub render_quality: crate::quality::Tier,
 }
 
 impl RenderSettings {
@@ -81,6 +83,7 @@ impl Default for RenderSettings {
             include_audio: true,
             msaa: true,
             path: dirs_home().join("hanabi_render.mp4"),
+            render_quality: crate::quality::Tier::High,
         }
     }
 }

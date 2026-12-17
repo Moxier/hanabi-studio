@@ -234,18 +234,18 @@ pub struct Picture {
     pub shadow_distance: f32,
     pub edges: bool,
     pub msaa: bool,
+    pub shadow_quality: crate::quality::ShadowQuality,
 }
 
 impl Default for Picture {
     fn default() -> Self {
-        let s = crate::scene::StageSettings::default();
-        Self { self_shadow: s.self_shadow, ground_shadow: s.ground_shadow, shadow_distance: s.shadow_distance, edges: s.edges, msaa: s.msaa }
+        Self::of(&crate::scene::StageSettings::default())
     }
 }
 
 impl Picture {
     pub fn of(s: &crate::scene::StageSettings) -> Self {
-        Self { self_shadow: s.self_shadow, ground_shadow: s.ground_shadow, shadow_distance: s.shadow_distance, edges: s.edges, msaa: s.msaa }
+        Self { self_shadow: s.self_shadow, ground_shadow: s.ground_shadow, shadow_distance: s.shadow_distance, edges: s.edges, msaa: s.msaa, shadow_quality: s.shadow_quality.clone() }
     }
     pub fn apply(&self, s: &mut crate::scene::StageSettings) {
         s.self_shadow = self.self_shadow;
@@ -253,6 +253,10 @@ impl Picture {
         s.shadow_distance = if self.shadow_distance.is_finite() { self.shadow_distance.clamp(10.0, 300.0) } else { 60.0 };
         s.edges = self.edges;
         s.msaa = self.msaa;
+        let mut q = self.shadow_quality.clone();
+        q.mode = q.mode.min(crate::quality::MODES.len() - 1);
+        q.softness = if q.softness.is_finite() { q.softness.clamp(0.0, 1.0) } else { 0.5 };
+        s.shadow_quality = q;
     }
 }
 

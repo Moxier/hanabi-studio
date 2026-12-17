@@ -2175,6 +2175,7 @@ impl App {
             ghosts: if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts },
             backdrop,
             frame_area: self.view_area,
+            quality: self.prefs.view_quality,
         };
         let tex = r.render(&gl, &fp);
         for m in &mut self.scene.models {
@@ -2220,6 +2221,7 @@ impl App {
             pick_tint: None,
             backdrop,
             frame_area: glam::Vec2::ONE,
+            quality: self.render_settings.render_quality,
         };
         r.render(gl, &fp);
         for m in &mut self.scene.models {
@@ -2587,6 +2589,7 @@ impl App {
                             self.show_mcp = true;
                         }
                         ui.label(RichText::new(format!("{:.0} fps", self.fps)).size(theme::TEXT_SM).color(theme::TEXT_DIM).monospace());
+                        crate::ui::render_ws::quality_combo(ui, "view_quality", "View", &mut self.prefs.view_quality, "Picture quality in the view (renders have their own level: Render → Picture). Lower is faster on a slow computer");
                         // the GPU line only when it fits (narrow windows keep the tabs clear)
                         if let Some(r) = self.renderer.as_ref().filter(|_| self.prefs.show_timings && ui.available_width() > 250.0) {
                             ui.label(RichText::new(format!("{:.1} ms GPU · {} draws · {}k tris", r.stats.gpu_ms, r.stats.draw_calls, r.stats.triangles / 1000)).size(theme::TEXT_SM).color(theme::TEXT_DIM));

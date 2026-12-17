@@ -49,6 +49,7 @@ mod prefs;
 mod uistate;
 mod viewpreset;
 mod project;
+mod quality;
 mod render;
 mod scene;
 mod selftest;

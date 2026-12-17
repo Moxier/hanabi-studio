@@ -902,6 +902,8 @@ pub struct StageSettings {
     pub ground_shadow: bool,
     pub self_shadow: bool,
     pub shadow_distance: f32,
+    /// Stage → Shadow quality (follows the overall level unless set).
+    pub shadow_quality: crate::quality::ShadowQuality,
     pub show_bones: bool,
     pub show_rigid: bool,
     /// Draw physics joints in the view.
@@ -924,6 +926,7 @@ impl Default for StageSettings {
             ground_shadow: true,
             self_shadow: true,
             shadow_distance: 60.0,
+            shadow_quality: Default::default(),
             show_bones: true,
             show_rigid: false,
             show_joints: false,

@@ -98,8 +98,8 @@ pub fn tools_more() -> Vec<Value> {
             json!({"view": s("front | back | top | bottom | btm | left | right | camera"), "track": b("follow the camera keys while a model is selected"), "follow_model": b("centre on the model's master bone"), "follow_bone": b("centre on the selected bone")}), &[]),
         // ── Render
         tool("get_render_settings", "Current render settings (size, video frame rate vs animation frame rate, range, format, quality, song, path) and whether ffmpeg is available.", json!({}), &[]),
-        tool("set_render_settings", "Change render settings without starting: width, height, fps (video frame rate; the animation keeps its own rate), start, end, format (mp4|webm|mov|png), quality (12..32, lower = better; Best 14, High 18, Balanced 23, Small 28), include_audio, msaa, open_when_done, path.",
-            json!({"width": n("px"), "height": n("px"), "fps": n("video fps"), "start": n("frame"), "end": n("frame"), "format": s("mp4 | webm | mov | png"), "quality": n("12..32"), "include_audio": b("song"), "msaa": b("smooth edges"), "open_when_done": b("open folder"), "path": s("output file or folder")}), &[]),
+        tool("set_render_settings", "Change render settings without starting: width, height, fps (video frame rate; the animation keeps its own rate), start, end, format (mp4|webm|mov|png), quality (12..32, lower = better; Best 14, High 18, Balanced 23, Small 28), include_audio, msaa, open_when_done, path, picture_quality (low|medium|high|ultra: the render's picture level), view_quality (the same for the view, kept in the preferences).",
+            json!({"width": n("px"), "height": n("px"), "fps": n("video fps"), "start": n("frame"), "end": n("frame"), "format": s("mp4 | webm | mov | png"), "quality": n("12..32"), "include_audio": b("song"), "msaa": b("smooth edges"), "open_when_done": b("open folder"), "path": s("output file or folder"), "picture_quality": s("low | medium | high | ultra"), "view_quality": s("low | medium | high | ultra")}), &[]),
         tool("cancel_render", "Stop the running render.", json!({}), &[]),
     ]
 }
@@ -1123,6 +1123,9 @@ impl App {
                 if let Some(v) = ob("include_audio") { r.include_audio = v; }
                 if let Some(v) = ob("msaa") { r.msaa = v; }
                 if let Some(v) = ob("open_when_done") { r.open_when_done = v; }
+                let tier = |v: String| crate::quality::Tier::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(&v)).ok_or(format!("unknown level {v} (low, medium, high or ultra)"));
+                if let Some(v) = s("picture_quality") { r.render_quality = tier(v)?; }
+                if let Some(v) = s("view_quality") { self.prefs.view_quality = tier(v)?; }
                 if let Some(p) = s("path") {
                     let pb = std::path::PathBuf::from(p);
                     if !pb.is_absolute() {
@@ -1141,7 +1144,8 @@ impl App {
                     };
                     r.path = if r.format.ext().is_empty() { r.path.with_extension("") } else { r.path.with_extension(r.format.ext()) };
                 }
-                Ok(json!(format!("{}×{} · {} fps · frames {}–{} · {:?} → {}", r.width, r.height, r.fps, r.start, r.end, r.format, r.path.display())))
+                let r = &self.render_settings;
+                Ok(json!(format!("{}×{} · {} fps · frames {}–{} · {:?} → {} · picture {} · view {}", r.width, r.height, r.fps, r.start, r.end, r.format, r.path.display(), r.render_quality.label(), self.prefs.view_quality.label())))
             })(),
             "cancel_render" => {
                 let msg = self.job.as_mut().map(|j| j.cancel());

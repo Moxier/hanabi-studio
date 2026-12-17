@@ -109,6 +109,8 @@ pub struct FrameParams<'a> {
     /// it shows the render area inside a wider view (so the background sits where the render
     /// will have it).
     pub frame_area: Vec2,
+    /// Picture quality: the view's level or the render's (Low…Ultra).
+    pub quality: crate::quality::Tier,
 }
 
 /// A background picture or video frame to draw (see backdrop.rs).
@@ -169,6 +171,8 @@ pub struct Renderer {
     xshadow_vp: Vec<(Mat4, Mat4)>,
     /// The atlas's columns, rows and tile size (pixels) as allocated.
     xshadow_layout: (i32, i32, i32),
+    /// This frame's shadow sizes and filters (Stage → Shadow quality and the overall level).
+    shadow_q: crate::quality::Shadows,
     /// Hair depth from the camera (see the model shader's u_hairmask), one per render slot
     /// (the viewport and a render can differ in size).
     hairmask: [Option<Target>; 2],
@@ -394,6 +398,7 @@ impl Renderer {
                 xshadow,
                 xshadow_vp: Vec::new(),
                 xshadow_layout: (grid0.0, grid0.1, XSHADOW_TILE),
+                shadow_q: crate::quality::shadows(&Default::default(), Default::default()),
                 hairmask: [None, None],
                 objid: [None, None],
                 hairmask_live: false,
@@ -759,7 +764,7 @@ impl Renderer {
             None => self.output = Some(Target::new(gl, w, h, glow::RGBA8, false)),
         }
         let (mut bw, mut bh) = (w / 2, h / 2);
-        for _ in 0..6 {
+        for _ in 0..crate::quality::BLOOM_MAX_LEVELS {
             if bw < 4 || bh < 4 {
                 break;
             }
@@ -873,6 +878,8 @@ impl Renderer {
         p.f(gl, "u_ambient_k", st.f("Ambient light"));
         p.tex(gl, "u_toon", 2, Some(self.toon_atlas));
         p.tex(gl, "u_shadow", 3, self.shadow.depth);
+        p.i(gl, "u_shadow_r", self.shadow_q.taps);
+        p.f(gl, "u_shadow_spread", self.shadow_q.spread);
         p.i(gl, "u_use_shadow", c.use_shadow as i32);
         p.i(gl, "u_has_toon", 1);
         p.f(gl, "u_time", self.frame_time);
@@ -893,6 +900,8 @@ impl Renderer {
     fn set_xshadow(&self, gl: &glow::Context, p: &Program) {
         p.tex(gl, "u_xshadow", XSHADOW_UNIT, self.xshadow.depth);
         p.v2(gl, "u_xshadow_grid", Vec2::new(self.xshadow_layout.0 as f32, self.xshadow_layout.1 as f32));
+        p.i(gl, "u_xshadow_r", self.shadow_q.light_taps);
+        p.f(gl, "u_xshadow_spread", self.shadow_q.light_spread);
         for (i, (v, pr)) in self.xshadow_vp.iter().enumerate() {
             p.m4(gl, &format!("u_xshadow_vp[{i}]"), &(*pr * *v));
         }
@@ -1596,6 +1605,8 @@ impl Renderer {
         }
         let scene = fp.scene;
         let graph = fp.graph;
+        let budget = crate::quality::budget(fp.quality);
+        self.shadow_q = crate::quality::shadows(&scene.stage.shadow_quality, fp.quality);
         // the camera's own aspect: the render area's when Guide mode squeezes it into the view
         let aspect = camera_aspect(w as f32, h as f32, fp.frame_scale);
         let view = scene.camera.view();
@@ -1681,6 +1692,11 @@ impl Renderer {
         let light_vp = light_proj * light_view;
         let use_shadow = scene.stage.self_shadow || scene.stage.ground_shadow;
         if use_shadow {
+            let size = self.shadow_q.map;
+            if self.shadow.w != size {
+                self.shadow.delete(gl);
+                self.shadow = Target::new(gl, size, size, glow::R8, true);
+            }
             self.shadow.bind(gl);
             unsafe {
                 gl.enable(glow::DEPTH_TEST);
@@ -1698,7 +1714,7 @@ impl Renderer {
         // ---- extra lights' shadow maps (one atlas tile each)
         if !self.xshadow_vp.is_empty() {
             let (cols, rows) = xshadow_grid(self.xshadow_vp.len());
-            let tile = XSHADOW_TILE;
+            let tile = self.shadow_q.light_tile;
             if self.xshadow_layout != (cols, rows, tile) {
                 self.xshadow.delete(gl);
                 self.xshadow = Target::new(gl, cols * tile, rows * tile, glow::R8, true);
@@ -1817,6 +1833,9 @@ impl Renderer {
             f.v3(gl, "u_color", floor_col);
             f.v3(gl, "u_eye", eye);
             f.tex(gl, "u_shadow", 3, self.shadow.depth);
+            // the floor's shadow edge takes one ring more than the models' (as it always has)
+            f.i(gl, "u_shadow_r", (self.shadow_q.taps + 1).min(4));
+            f.f(gl, "u_shadow_spread", self.shadow_q.spread);
             f.i(gl, "u_use_shadow", scene.stage.ground_shadow as i32);
             f.f(gl, "u_shadow_dark", 0.55);
             let floor_rough = match &mirror_floor {
@@ -1931,9 +1950,10 @@ impl Renderer {
                     let sim = self.particles.entry(node.id).or_insert_with(ParticleSim::new);
                     sim.update(node, fp.dt.clamp(0.0, 0.1), crate::effects::particle_origin(scene, node));
                     let kind = node.i("Kind");
-                    let n = sim.instances.len();
+                    // lower levels draw a share of them (the first ones: spread all over)
+                    let n = ((sim.instances.len() as f32 * budget.particle_share).ceil() as usize).min(sim.instances.len());
                     self.stats.particles += n;
-                    let inst: &[ParticleInstance] = &sim.instances;
+                    let inst: &[ParticleInstance] = &sim.instances[..n];
                     let p = &self.particle;
                     p.use_(gl);
                     p.m4(gl, "u_view", &view);
@@ -2030,7 +2050,7 @@ impl Renderer {
             }
             if node.kind == NodeKind::Bloom {
                 // threshold -> downsample chain -> upsample -> combine
-                let nb = self.bloom.len();
+                let nb = self.bloom.len().min(budget.bloom_levels);
                 if nb > 0 {
                     let b0 = &self.bloom[0];
                     b0.bind(gl);
@@ -2143,7 +2163,7 @@ impl Renderer {
                     NodeKind::Posterize => (13, Vec4::new(node.f("Levels"), node.f("Mix"), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
                     NodeKind::Mix => (14, Vec4::new(node.i("Mode") as f32, node.f("Factor"), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
                     NodeKind::AutoExposure => (15, Vec4::new(node.f("Target brightness"), node.f("Min exposure"), node.f("Max exposure"), 0.0), Vec4::ZERO, Vec4::ZERO),
-                    NodeKind::MotionBlur => (16, Vec4::new(node.f("Shutter"), node.f("Samples"), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
+                    NodeKind::MotionBlur => (16, Vec4::new(node.f("Shutter"), node.f("Samples").min(budget.blur_samples as f32), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
                     NodeKind::ScreenReflections => (
                         17,
                         Vec4::new(node.f("Strength"), node.f("Max distance"), node.f("Thickness"), node.f("Roughness cut-off")),
@@ -2152,6 +2172,14 @@ impl Renderer {
                     ),
                     _ => (0, Vec4::ZERO, Vec4::ZERO, Vec4::ZERO),
                 };
+                let q = match node.kind {
+                    NodeKind::DepthOfField => Vec4::new(budget.dof_samples as f32, 0.0, 0.0, 0.0),
+                    NodeKind::Ssao => Vec4::new(budget.ao_samples as f32, 0.0, 0.0, 0.0),
+                    NodeKind::LightShafts => Vec4::new(budget.shaft_steps as f32, budget.shaft_jitter as i32 as f32, 0.0, 0.0),
+                    NodeKind::ScreenReflections => Vec4::new(budget.ssr_steps as f32, 0.0, 0.0, 0.0),
+                    _ => Vec4::ZERO,
+                };
+                p.v4(gl, "u_q", q);
                 p.i(gl, "u_kind", kind);
                 p.v4(gl, "u_p0", p0);
                 p.v4(gl, "u_p1", p1);
