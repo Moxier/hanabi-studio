@@ -1591,7 +1591,8 @@ impl Renderer {
         }
         let scene = fp.scene;
         let graph = fp.graph;
-        let aspect = w as f32 / h as f32;
+        // the camera's own aspect: the render area's when Guide mode squeezes it into the view
+        let aspect = camera_aspect(w as f32, h as f32, fp.frame_scale);
         let view = scene.camera.view();
         // near and far planes fitted to what's in view (models, props, ghosts, and their mirror
         // images when the floor or water reflects), so far-away telephoto shots keep fine depth
@@ -2377,6 +2378,15 @@ pub fn light_shadow_view_proj(kind: LightKind, pos: Vec3, dir: Vec3, cone: f32, 
     }
 }
 
+/// The aspect the camera projects with in a `w` × `h` picture: the picture's own, or, when
+/// `frame_scale` shows the render area squeezed inside a wider view (Guide mode), the render
+/// area's (its share of the picture, `scale`, times the picture), so the framing inside it
+/// matches a render.
+pub fn camera_aspect(w: f32, h: f32, frame_scale: Option<Vec2>) -> f32 {
+    let s = frame_scale.unwrap_or(Vec2::ONE);
+    (w * s.x) / (h * s.y).max(1e-6)
+}
+
 /// How lit (0.2 shadow – 0.85 light, the toon ramp's positions) a point `p` of a face that
 /// follows the head is, with `head` the head bone's world matrix and `l` the direction toward
 /// the light. The face looks along the head's −Z; the light side of the face is lit, and the
@@ -2400,6 +2410,33 @@ pub fn face_lit(head: Mat4, p: Vec3, l: Vec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_render_area_guide_frames_the_scene_like_a_render() {
+        // If this fails, "Show render area" stretches the picture inside the frame (it uses the
+        // wide viewport's shape instead of the render's), so it no longer matches a render.
+        let cam = crate::scene::CameraState { rot: Vec3::new(0.2, 0.7, 0.0), ..Default::default() };
+        let (vw, vh) = (2000.0f32, 900.0f32);
+        let out_aspect = 16.0 / 9.0;
+        // the frame rect: 1600 x 900 inside the 2000 x 900 viewport
+        let scale = Vec2::new(1600.0 / vw, 1.0);
+        assert!((camera_aspect(vw, vh, Some(scale)) - out_aspect).abs() < 1e-5);
+        assert!((camera_aspect(vw, vh, None) - vw / vh).abs() < 1e-5);
+        // also a tall viewport (frame rect narrower in height)
+        let tall = Vec2::new(1.0, (800.0 / out_aspect) / 1200.0);
+        assert!((camera_aspect(800.0, 1200.0, Some(tall)) - out_aspect).abs() < 1e-4);
+        let r = crate::depthfit::DepthRange { near: 2.0, far: 200.0 };
+        let guide = Mat4::from_scale(scale.extend(1.0)) * cam.proj_range(camera_aspect(vw, vh, Some(scale)), r) * cam.view();
+        let render = cam.proj_range(out_aspect, r) * cam.view();
+        for p in [Vec3::new(0.0, 10.0, 0.0), Vec3::new(5.0, 18.0, -3.0), Vec3::new(-7.0, 2.0, 4.0)] {
+            let g = guide * p.extend(1.0);
+            let o = render * p.extend(1.0);
+            // where the point lands inside the frame rect (frame-relative) = where a render puts it
+            let in_frame = Vec2::new(g.x / g.w / scale.x, g.y / g.w / scale.y);
+            let in_render = Vec2::new(o.x / o.w, o.y / o.w);
+            assert!((in_frame - in_render).length() < 1e-4, "{p}: {in_frame} vs {in_render}");
+        }
+    }
 
     /// Where a world point lands in a light's shadow map (x, y in 0–1 inside it), or None.
     fn in_map(vp: (Mat4, Mat4), p: Vec3) -> Option<Vec2> {

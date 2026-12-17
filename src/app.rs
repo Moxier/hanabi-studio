@@ -1019,6 +1019,11 @@ impl App {
                 }
             }
             Some("camera") => app.sel_camera = true,
+            // the viewport's frame modes (for comparing pictures): only the render area, the
+            // render area marked inside the whole view, or the whole view without the guide
+            Some("frame-only") => app.frame_mode = FrameMode::Only,
+            Some("frame-guide") => app.frame_mode = FrameMode::Guide,
+            Some("frame-full") => app.frame_mode = FrameMode::Full,
             // the first built-in light rig, its first light selected (for pictures)
             Some("lights") => {
                 if let Some((_, rig)) = crate::material::builtin_light_rigs().into_iter().next() {

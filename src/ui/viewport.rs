@@ -215,12 +215,12 @@ impl App {
             self.scene.camera_edited = true;
         }
 
-        let aspect = rect.width() / rect.height().max(1.0);
         // the picture on screen as it was drawn (its planes and camera), so clicks and overlays
         // match it even if the camera has moved since
         let vp = self.renderer.as_ref().and_then(|r| r.shown_view_proj(0)).unwrap_or_else(|| {
             let squeeze = Mat4::from_scale(self.view_scale.unwrap_or(glam::Vec2::ONE).extend(1.0));
-            squeeze * self.scene.camera.proj(aspect) * self.scene.camera.view()
+            let cam_aspect = crate::render::camera_aspect(rect.width(), rect.height().max(1.0), self.view_scale);
+            squeeze * self.scene.camera.proj(cam_aspect) * self.scene.camera.view()
         });
         let proj = Projector { vp, rect };
         // Bone picker eyedropper: the next click on a bone of that model picks it (its bones
