@@ -102,12 +102,12 @@ impl App {
         let mode = if in_render_ws { crate::app::FrameMode::Only } else { self.frame_mode };
         let rect = if mode == crate::app::FrameMode::Only { frame_rect } else { full_rect };
         self.view_area = glam::Vec2::ONE;
-        self.view_proj = if mode == crate::app::FrameMode::Guide {
+        self.view_scale = if mode == crate::app::FrameMode::Guide {
             // The output camera maps the frame rect to the full picture; scale it into the viewport.
             let fx = frame_rect.width() / full_rect.width().max(1.0);
             let fy = frame_rect.height() / full_rect.height().max(1.0);
             self.view_area = glam::Vec2::new(fx, fy);
-            Some(Mat4::from_scale(Vec3::new(fx, fy, 1.0)) * self.scene.camera.proj(out_aspect))
+            Some(glam::Vec2::new(fx, fy))
         } else {
             None
         };
@@ -176,9 +176,8 @@ impl App {
             } else if resp.clicked() {
                 self.dof_pick = None;
                 let at = resp.interact_pointer_pos().map(|p| ((p.x - rect.left()) / rect.width(), (p.y - rect.top()) / rect.height()));
-                let ortho = self.scene.camera.ortho;
                 let depth = match (at, frame.gl().cloned(), self.renderer.as_ref()) {
-                    (Some((u, v)), Some(gl), Some(r)) => r.depth_at(&gl, u, v, ortho),
+                    (Some((u, v)), Some(gl), Some(r)) => r.depth_at(&gl, u, v),
                     _ => None,
                 };
                 match depth {
@@ -217,8 +216,13 @@ impl App {
         }
 
         let aspect = rect.width() / rect.height().max(1.0);
-        let pm = self.view_proj.unwrap_or_else(|| self.scene.camera.proj(aspect));
-        let proj = Projector { vp: pm * self.scene.camera.view(), rect };
+        // the picture on screen as it was drawn (its planes and camera), so clicks and overlays
+        // match it even if the camera has moved since
+        let vp = self.renderer.as_ref().and_then(|r| r.shown_view_proj(0)).unwrap_or_else(|| {
+            let squeeze = Mat4::from_scale(self.view_scale.unwrap_or(glam::Vec2::ONE).extend(1.0));
+            squeeze * self.scene.camera.proj(aspect) * self.scene.camera.view()
+        });
+        let proj = Projector { vp, rect };
         // Bone picker eyedropper: the next click on a bone of that model picks it (its bones
         // show as dots; on the posed model the mesh under the cursor works too)
         if let Some((pid, model_id)) = self.bone_pick.request {

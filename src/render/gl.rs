@@ -137,6 +137,7 @@ impl Target {
             let (fmt, ty) = match format {
                 glow::RGBA8 => (glow::RGBA, glow::UNSIGNED_BYTE),
                 glow::R8 => (glow::RED, glow::UNSIGNED_BYTE),
+                glow::RGBA32F => (glow::RGBA, glow::FLOAT),
                 _ => (glow::RGBA, glow::HALF_FLOAT),
             };
             gl.tex_image_2d(glow::TEXTURE_2D, 0, format as i32, w, h, 0, fmt, ty, glow::PixelUnpackData::Slice(None));

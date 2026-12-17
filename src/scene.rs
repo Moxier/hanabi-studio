@@ -62,6 +62,8 @@ pub struct ModelInstance {
     pub morph_dirty: bool,
     pub materials: Vec<MaterialState>,
     pub skin: Vec<Mat4>,
+    /// What bounds the mesh in any pose (for fitting the camera's near and far planes).
+    pub depth_bounds: Arc<crate::depthfit::DepthBounds>,
     /// What the whole object follows at the current frame: parent model id + bone (worked out
     /// from `attach_tracks` each frame; set it with `set_attach`).
     pub attach: Option<(u64, usize)>,
@@ -150,6 +152,7 @@ impl ModelInstance {
             morph_dirty: true,
             materials,
             skin: Vec::new(),
+            depth_bounds: Arc::new(crate::depthfit::DepthBounds::build(&data)),
             attach: None,
             attach_tracks: Vec::new(),
             prop_keys: Vec::new(),
@@ -846,12 +849,18 @@ impl CameraState {
         Mat4::look_at_rh(eye * Vec3::new(1.0, 1.0, -1.0), self.target * Vec3::new(1.0, 1.0, -1.0), up * Vec3::new(1.0, 1.0, -1.0))
             * Mat4::from_scale(Vec3::new(1.0, 1.0, -1.0))
     }
+    /// The projection with the fallback planes (0.5 / 4000): for framing only (where things
+    /// land across the picture), never for depth. The frame's own planes: `proj_range`.
     pub fn proj(&self, aspect: f32) -> Mat4 {
+        self.proj_range(aspect, crate::depthfit::DepthRange::default())
+    }
+    /// The projection with this frame's near and far planes (see `depthfit`).
+    pub fn proj_range(&self, aspect: f32, r: crate::depthfit::DepthRange) -> Mat4 {
         if self.ortho {
             let h = self.distance.abs() * (self.fov.to_radians() * 0.5).tan();
-            Mat4::orthographic_rh_gl(-h * aspect, h * aspect, -h, h, 0.5, 4000.0)
+            Mat4::orthographic_rh_gl(-h * aspect, h * aspect, -h, h, r.near, r.far)
         } else {
-            Mat4::perspective_rh_gl(self.fov.to_radians().clamp(0.02, 3.0), aspect, 0.5, 4000.0)
+            Mat4::perspective_rh_gl(self.fov.to_radians().clamp(0.02, 3.0), aspect, r.near, r.far)
         }
     }
     pub fn to_key(&self, frame: u32, curves: [Curve; 6]) -> CameraKey {

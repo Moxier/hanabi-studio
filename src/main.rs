@@ -18,6 +18,7 @@ mod backdrop;
 mod commands;
 mod commands2;
 mod demo;
+mod depthfit;
 mod effects;
 mod paramkeys;
 mod params;

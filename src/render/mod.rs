@@ -96,8 +96,9 @@ pub struct FrameParams<'a> {
     pub grid_strength: f32,
     /// 0 = interactive viewport, 1 = offline render (separate buffers).
     pub slot: usize,
-    /// Projection to use instead of the camera's own (render-area guide in the viewport).
-    pub proj: Option<Mat4>,
+    /// Squeeze of the camera's framing (render-area guide in the viewport): the frame shown
+    /// smaller inside a wider view. None: the camera's own framing.
+    pub frame_scale: Option<Vec2>,
     /// Onion-skin ghosts (viewport only).
     pub ghosts: &'a [Ghost],
     /// On-mesh picking: tint this model's surface driven by the masked bones (viewport only).
@@ -200,6 +201,9 @@ pub struct Renderer {
     adapt: [Option<(Target, Target)>; 2],
     adapt_first: [bool; 2],
     prev_vp: [Option<Mat4>; 2],
+    /// What each slot's last frame was drawn with (view × projection, near/far planes, ortho):
+    /// picking and depth reads use these, never a camera that may have moved since.
+    shown: [Option<(Mat4, crate::depthfit::DepthRange, bool)>; 2],
     ray: Option<RayUniforms>,
     mat_table: HashMap<u64, Vec<MaterialFx>>,
     /// Compiled material node graphs (key = hash of generated code) and their texture files.
@@ -412,6 +416,7 @@ impl Renderer {
                 adapt: [None, None],
                 adapt_first: [true, true],
                 prev_vp: [None, None],
+                shown: [None, None],
                 ray: None,
                 mat_table: HashMap::new(),
                 variants: HashMap::new(),
@@ -704,6 +709,12 @@ impl Renderer {
         std::mem::swap(&mut self.bloom, &mut self.spare.bloom);
         std::mem::swap(&mut self.output, &mut self.spare.output);
         self.slot = slot;
+    }
+
+    /// The view × projection the slot's last frame was drawn with (for picking and overlays on
+    /// the picture as it is on screen).
+    pub fn shown_view_proj(&self, slot: usize) -> Option<Mat4> {
+        self.shown[slot.min(1)].map(|s| s.0)
     }
 
     /// The viewport's output texture (stable across resizes).
@@ -1173,7 +1184,9 @@ impl Renderer {
             }
         }
         if self.hairmask[slot].is_none() {
-            self.hairmask[slot] = Some(Target::new(gl, w, h, glow::RGBA16F, true));
+            // camera distances: 32-bit so they stay exact far from the camera (half floats are
+            // about 1 unit apart at 1,300)
+            self.hairmask[slot] = Some(Target::new(gl, w, h, glow::RGBA32F, true));
         }
         let ctx = DrawCtx {
             view: *view,
@@ -1580,7 +1593,36 @@ impl Renderer {
         let graph = fp.graph;
         let aspect = w as f32 / h as f32;
         let view = scene.camera.view();
-        let proj = fp.proj.unwrap_or_else(|| scene.camera.proj(aspect));
+        // near and far planes fitted to what's in view (models, props, ghosts, and their mirror
+        // images when the floor or water reflects), so far-away telephoto shots keep fine depth
+        let frame_m = Mat4::from_scale(fp.frame_scale.unwrap_or(Vec2::ONE).extend(1.0));
+        let reflects = graph.fx_of(NodeKind::Water).is_some_and(|w| w.f("Reflection") > 0.0) || graph.fx_of(NodeKind::MirrorFloor).is_some_and(|m| m.f("Reflection") > 0.0);
+        let fit_t0 = std::time::Instant::now();
+        let range = {
+            let mut items: Vec<crate::depthfit::Item> = scene.models.iter().filter(|m| m.shown()).map(|m| crate::depthfit::Item { world: m.world, skin: &m.skin, bounds: &m.depth_bounds }).collect();
+            for g in fp.ghosts.iter() {
+                if let Some(m) = scene.models.iter().find(|m| m.id == g.model_id) {
+                    items.push(crate::depthfit::Item { world: m.world, skin: &g.skin, bounds: &m.depth_bounds });
+                }
+            }
+            let ph = graph.fx_of(NodeKind::Water).map(|w| w.f("Level")).unwrap_or(0.0);
+            let mut copies = vec![Mat4::IDENTITY];
+            if reflects {
+                copies.push(Mat4::from_translation(Vec3::new(0.0, ph, 0.0)) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * Mat4::from_translation(Vec3::new(0.0, -ph, 0.0)));
+            }
+            // research: HANABI_DEPTH_FIXED=1 draws with the old fixed 0.5 / 4000 planes (to compare)
+            if std::env::var_os("HANABI_DEPTH_FIXED").is_some() {
+                crate::depthfit::DepthRange::default()
+            } else {
+                crate::depthfit::fit(&items, &copies, view, frame_m * scene.camera.proj(aspect))
+            }
+        };
+        let proj = frame_m * scene.camera.proj_range(aspect, range);
+        self.shown[fp.slot.min(1)] = Some((proj * view, range, scene.camera.ortho));
+        // research: HANABI_DEPTH_LOG=1 prints each render's planes (the depth-precision checks)
+        if fp.slot == 1 && std::env::var_os("HANABI_DEPTH_LOG").is_some() {
+            eprintln!("depth-range frame {} near {:.2} far {:.2} fit {} us", scene.frame, range.near, range.far, fit_t0.elapsed().as_micros());
+        }
         let eye = scene.camera.eye();
         let vp_size = Vec2::new(w as f32, h as f32);
         let default_style = Node::new(0, NodeKind::ShadingStyle, [0.0, 0.0]);
@@ -1785,10 +1827,13 @@ impl Renderer {
                 None => f.f(gl, "u_reflect_k", 0.0),
             }
             unsafe {
+                // the floor reaches past the fitted near/far planes: clamp instead of cutting it
+                gl.enable(glow::DEPTH_CLAMP);
                 gl.depth_mask(false);
                 gl.bind_vertex_array(Some(self.plane_vao));
                 gl.draw_arrays(glow::TRIANGLES, 0, 6);
                 gl.depth_mask(true);
+                gl.disable(glow::DEPTH_CLAMP);
             }
             self.stats.draw_calls += 1;
         }
@@ -1834,8 +1879,11 @@ impl Renderer {
             p.v3(gl, "u_sky", sky_hor);
             p.tex(gl, "u_reflect", 5, self.reflect.as_ref().map(|r| r.color));
             unsafe {
+                // like the floor: clamped to the fitted planes, never cut
+                gl.enable(glow::DEPTH_CLAMP);
                 gl.bind_vertex_array(Some(self.plane_vao));
                 gl.draw_arrays(glow::TRIANGLES, 0, 6);
+                gl.disable(glow::DEPTH_CLAMP);
             }
             self.stats.draw_calls += 1;
         }
@@ -1845,6 +1893,8 @@ impl Renderer {
         unsafe {
             gl.depth_mask(false);
             gl.color_mask_draw_buffer(1, false, false, false, false);
+            // beams and particles don't count for the fitted planes: clamp rather than cut
+            gl.enable(glow::DEPTH_CLAMP);
         }
         for node in graph.active_fx() {
             match node.kind {
@@ -1895,6 +1945,7 @@ impl Renderer {
             }
         }
         unsafe {
+            gl.disable(glow::DEPTH_CLAMP);
             gl.depth_mask(true);
             gl.color_mask_draw_buffer(1, true, true, true, true);
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
@@ -2027,8 +2078,8 @@ impl Renderer {
                 p.tex(gl, "u_depth", 2, depth);
                 p.v2(gl, "u_texel", texel);
                 p.f(gl, "u_time", fp.time);
-                p.f(gl, "u_near", NEAR);
-                p.f(gl, "u_far", FAR);
+                p.f(gl, "u_near", range.near);
+                p.f(gl, "u_far", range.far);
                 p.i(gl, "u_ortho", scene.camera.ortho as i32);
                 p.m4(gl, "u_inv_proj", &inv_proj);
                 p.m4(gl, "u_proj", &proj);
@@ -2231,7 +2282,9 @@ impl Renderer {
     /// Read back the last output (top row first), RGBA8.
     /// View-space depth (scene units from the camera) at a point of the last viewport picture,
     /// given as 0..1 across and down. None over the sky.
-    pub fn depth_at(&self, gl: &glow::Context, u: f32, v: f32, ortho: bool) -> Option<f32> {
+    pub fn depth_at(&self, gl: &glow::Context, u: f32, v: f32) -> Option<f32> {
+        // the planes this very picture was drawn with
+        let (_, range, ortho) = self.shown[self.slot.min(1)]?;
         let t = self.scene_t.as_ref()?;
         let x = ((u * t.w as f32) as i32).clamp(0, t.w - 1);
         let y = (((1.0 - v) * t.h as f32) as i32).clamp(0, t.h - 1);
@@ -2245,7 +2298,7 @@ impl Renderer {
         if !d.is_finite() || d >= 0.99999 {
             return None;
         }
-        Some(lin_depth(d, ortho))
+        Some(range.lin_depth(d, ortho))
     }
 
     pub fn read_output(&self, gl: &glow::Context) -> (u32, u32, Vec<u8>) {
@@ -2294,7 +2347,6 @@ impl Renderer {
     }
 }
 
-/// Near and far planes of every camera projection (see CameraState::proj).
 /// Most extra lights with their own shadows, the size of each one's shadow map, and the
 /// texture unit the shaders read them from.
 pub const XSHADOW_MAX: usize = 4;
@@ -2343,19 +2395,6 @@ pub fn face_lit(head: Mat4, p: Vec3, l: Vec3) -> f32 {
     let k = t * hz.x.signum() + hz.y;
     let s = ((k + 0.04) / 0.08).clamp(0.0, 1.0);
     0.2 + (0.85 - 0.2) * s * s * (3.0 - 2.0 * s)
-}
-
-pub const NEAR: f32 = 0.5;
-pub const FAR: f32 = 4000.0;
-
-/// A depth-buffer value (0..1) as view-space depth, like the shaders' lin_depth().
-pub fn lin_depth(d01: f32, ortho: bool) -> f32 {
-    if ortho {
-        NEAR + d01 * (FAR - NEAR)
-    } else {
-        let z = d01 * 2.0 - 1.0;
-        2.0 * NEAR * FAR / (FAR + NEAR - z * (FAR - NEAR))
-    }
 }
 
 #[cfg(test)]
