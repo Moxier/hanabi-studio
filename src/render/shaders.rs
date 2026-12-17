@@ -218,9 +218,11 @@ float waves_h(vec2 q, float t) {
     return sin(q.x * 1.3 + t * 1.7) * 0.5 + sin(q.y * 1.9 - t * 1.3) * 0.35 + sin((q.x + q.y) * 2.7 + t * 2.3) * 0.2;
 }
 uniform sampler2D u_xshadow;
-uniform mat4 u_xshadow_vp[4];
+uniform mat4 u_xshadow_vp[8];
+// the atlas's columns and rows of tiles
+uniform vec2 u_xshadow_grid;
 // How much of extra light slot `sl` reaches p (1: all; sl < 0: the light has no shadows). Each
-// shadowed light has a quarter of the u_xshadow atlas.
+// shadowed light has one tile of the u_xshadow atlas.
 float xshadow(float sl, vec3 p) {
     if (sl < -0.5) return 1.0;
     int s = int(sl + 0.5);
@@ -228,12 +230,14 @@ float xshadow(float sl, vec3 p) {
     if (c.w <= 0.0) return 1.0;
     vec3 q = c.xyz / c.w * 0.5 + 0.5;
     if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return 1.0;
-    vec2 tile = vec2(float(s - (s / 2) * 2), float(s / 2)) * 0.5;
+    int cols = int(u_xshadow_grid.x + 0.5);
+    vec2 cell = 1.0 / max(u_xshadow_grid, vec2(1.0));
+    vec2 tile = vec2(float(s - (s / cols) * cols), float(s / cols)) * cell;
     vec2 ts = 1.0 / vec2(textureSize(u_xshadow, 0));
     float sum = 0.0;
     for (int x = -1; x <= 1; x++)
         for (int y = -1; y <= 1; y++) {
-            vec2 uv = clamp(q.xy * 0.5 + vec2(x, y) * ts * 1.5, ts, vec2(0.5) - ts);
+            vec2 uv = clamp(q.xy * cell + vec2(x, y) * ts * 1.5, ts, cell - ts);
             sum += (q.z - 0.0008 > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
         }
     return sum / 9.0;
@@ -593,9 +597,11 @@ uniform vec4 u_ldir[8];
 uniform vec4 u_lcol[8];
 uniform vec4 u_lcone[8];
 uniform sampler2D u_xshadow;
-uniform mat4 u_xshadow_vp[4];
+uniform mat4 u_xshadow_vp[8];
+// the atlas's columns and rows of tiles
+uniform vec2 u_xshadow_grid;
 // How much of extra light slot `sl` reaches p (1: all; sl < 0: the light has no shadows). Each
-// shadowed light has a quarter of the u_xshadow atlas.
+// shadowed light has one tile of the u_xshadow atlas.
 float xshadow(float sl, vec3 p) {
     if (sl < -0.5) return 1.0;
     int s = int(sl + 0.5);
@@ -603,12 +609,14 @@ float xshadow(float sl, vec3 p) {
     if (c.w <= 0.0) return 1.0;
     vec3 q = c.xyz / c.w * 0.5 + 0.5;
     if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0 || q.z >= 1.0) return 1.0;
-    vec2 tile = vec2(float(s - (s / 2) * 2), float(s / 2)) * 0.5;
+    int cols = int(u_xshadow_grid.x + 0.5);
+    vec2 cell = 1.0 / max(u_xshadow_grid, vec2(1.0));
+    vec2 tile = vec2(float(s - (s / cols) * cols), float(s / cols)) * cell;
     vec2 ts = 1.0 / vec2(textureSize(u_xshadow, 0));
     float sum = 0.0;
     for (int x = -1; x <= 1; x++)
         for (int y = -1; y <= 1; y++) {
-            vec2 uv = clamp(q.xy * 0.5 + vec2(x, y) * ts * 1.5, ts, vec2(0.5) - ts);
+            vec2 uv = clamp(q.xy * cell + vec2(x, y) * ts * 1.5, ts, cell - ts);
             sum += (q.z - 0.0008 > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
         }
     return sum / 9.0;

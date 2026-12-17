@@ -180,8 +180,6 @@ impl App {
                 clicks.push((pid, c));
             }
         };
-        // shadows: only the first few lights that ask get them (each costs a shadow map)
-        let shadow_place = self.scene.lights[..k].iter().filter(|o| o.shadows && o.shown() && o.light.enabled).count();
         let o = &mut self.scene.lights[k];
         let l = &mut o.light;
         let ld = crate::material::SceneLight::new(l.kind);
@@ -194,11 +192,8 @@ impl App {
                 LightKind::Point => "This light's objects throw shadows. A point light's shadows fall away from it toward the camera's target (where the performers are)",
                 _ => "This light's objects throw shadows (in the view, pictures and videos alike)",
             };
-            ui.checkbox(&mut o.shadows, "Shadows").on_hover_text(format!("{tip} · up to {} lights at once", crate::render::XSHADOW_MAX));
+            ui.checkbox(&mut o.shadows, "Shadows").on_hover_text(tip);
         });
-        if o.shadows && shadow_place >= crate::render::XSHADOW_MAX {
-            theme::hint(ui, &format!("Only the first {} lights with Shadows on throw them; turn it off on another light", crate::render::XSHADOW_MAX));
-        }
         ui.horizontal(|ui| {
             dia(ui, "light.kind", &mut clicks);
             ui.add_sized([w, 18.0], egui::Label::new(RichText::new("Kind").size(theme::TEXT_SM).color(theme::TEXT_DIM)));

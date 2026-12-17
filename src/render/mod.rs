@@ -167,6 +167,8 @@ pub struct Renderer {
     xshadow: Target,
     /// Each shadowed extra light's view and projection (its atlas tile is its place here).
     xshadow_vp: Vec<(Mat4, Mat4)>,
+    /// The atlas's columns, rows and tile size (pixels) as allocated.
+    xshadow_layout: (i32, i32, i32),
     /// Hair depth from the camera (see the model shader's u_hairmask), one per render slot
     /// (the viewport and a render can differ in size).
     hairmask: [Option<Target>; 2],
@@ -355,7 +357,8 @@ impl Renderer {
                 shadow.delete(gl);
                 Target::new(gl, 2048, 2048, glow::R8, true)
             };
-            let xshadow = Target::new(gl, 2 * XSHADOW_TILE, 2 * XSHADOW_TILE, glow::R8, true);
+            let grid0 = xshadow_grid(1);
+            let xshadow = Target::new(gl, grid0.0 * XSHADOW_TILE, grid0.1 * XSHADOW_TILE, glow::R8, true);
             Ok(Self {
                 model,
                 floor,
@@ -390,6 +393,7 @@ impl Renderer {
                 shadow,
                 xshadow,
                 xshadow_vp: Vec::new(),
+                xshadow_layout: (grid0.0, grid0.1, XSHADOW_TILE),
                 hairmask: [None, None],
                 objid: [None, None],
                 hairmask_live: false,
@@ -888,6 +892,7 @@ impl Renderer {
     /// The extra lights' shadow atlas and matrices, for a program that lights with them.
     fn set_xshadow(&self, gl: &glow::Context, p: &Program) {
         p.tex(gl, "u_xshadow", XSHADOW_UNIT, self.xshadow.depth);
+        p.v2(gl, "u_xshadow_grid", Vec2::new(self.xshadow_layout.0 as f32, self.xshadow_layout.1 as f32));
         for (i, (v, pr)) in self.xshadow_vp.iter().enumerate() {
             p.m4(gl, &format!("u_xshadow_vp[{i}]"), &(*pr * *v));
         }
@@ -1692,6 +1697,13 @@ impl Renderer {
         }
         // ---- extra lights' shadow maps (one atlas tile each)
         if !self.xshadow_vp.is_empty() {
+            let (cols, rows) = xshadow_grid(self.xshadow_vp.len());
+            let tile = XSHADOW_TILE;
+            if self.xshadow_layout != (cols, rows, tile) {
+                self.xshadow.delete(gl);
+                self.xshadow = Target::new(gl, cols * tile, rows * tile, glow::R8, true);
+                self.xshadow_layout = (cols, rows, tile);
+            }
             self.xshadow.bind(gl);
             unsafe {
                 gl.enable(glow::DEPTH_TEST);
@@ -1703,7 +1715,7 @@ impl Renderer {
             }
             for (i, (v, pr)) in self.xshadow_vp.clone().into_iter().enumerate() {
                 unsafe {
-                    gl.viewport((i as i32 % 2) * XSHADOW_TILE, (i as i32 / 2) * XSHADOW_TILE, XSHADOW_TILE, XSHADOW_TILE);
+                    gl.viewport((i as i32 % cols) * tile, (i as i32 / cols) * tile, tile, tile);
                 }
                 self.draw_models(gl, scene, &v, &pr, &(pr * v), eye, vp_size, 2, None, &style, false);
             }
@@ -2348,12 +2360,18 @@ impl Renderer {
     }
 }
 
-/// Most extra lights with their own shadows, the size of each one's shadow map, and the
-/// texture unit the shaders read them from.
-pub const XSHADOW_MAX: usize = 4;
+/// Most extra lights with their own shadows (every light the shaders light: u_lpos[8]), the
+/// size of each one's shadow map, and the texture unit the shaders read them from.
+pub const XSHADOW_MAX: usize = 8;
 const HAIRMASK_UNIT: u32 = 15;
 const XSHADOW_TILE: i32 = 1024;
 const XSHADOW_UNIT: u32 = 14;
+
+/// The shadow atlas's columns and rows for `n` shadowed lights: 2×2 up to four (as before), 4×2
+/// for up to eight.
+fn xshadow_grid(n: usize) -> (i32, i32) {
+    if n <= 4 { (2, 2) } else { (4, 2) }
+}
 
 /// The view and projection an extra light's shadow map is drawn with. A spot looks along its
 /// beam (a little wider than its cone); a directional light covers the area round `target` like
@@ -2471,8 +2489,22 @@ mod tests {
         for p in [target, Vec3::new(30.0, 0.0, 20.0), Vec3::new(-30.0, 20.0, -20.0)] {
             assert!(in_map(sun, p).is_some(), "{p}");
         }
-        // shadowed lights each get a tile of the atlas
-        assert_eq!(XSHADOW_MAX, 4, "the shaders' u_xshadow_vp[4] and the 2×2 atlas expect 4");
+    }
+
+    #[test]
+    fn every_light_the_shaders_light_can_throw_its_own_shadow() {
+        // If this fails, some lights with Shadows on throw none (the shaders light 8 extra lights,
+        // and each shadowed one needs a matrix and a tile of the shadow atlas).
+        let src = [shaders::MODEL_FS, shaders::FLOOR_FS];
+        for s in src {
+            assert!(s.contains("uniform vec4 u_lpos[8];") && s.contains("uniform mat4 u_xshadow_vp[8];"));
+        }
+        assert_eq!(XSHADOW_MAX, 8);
+        for n in 1..=XSHADOW_MAX {
+            let (c, r) = xshadow_grid(n);
+            assert!((c * r) as usize >= n, "{n} lights need {n} tiles");
+        }
+        assert_eq!(xshadow_grid(4), (2, 2), "up to four keep the old atlas");
     }
 
     #[test]

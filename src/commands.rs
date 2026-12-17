@@ -535,7 +535,9 @@ impl App {
                     l.range = v;
                 }
                 l.name = format!("{} {}", kind.label(), self.scene.lights.len() + 1);
-                self.scene.lights.push(crate::lightobj::LightObj::new(l));
+                let mut o = crate::lightobj::LightObj::new(l);
+                o.shadows = b("shadows");
+                self.scene.lights.push(o);
                 Ok(json!(format!("{} lights in the scene", self.scene.lights.len())))
             }
             "set_material" => {
