@@ -525,6 +525,8 @@ pub struct App {
     pub show_resources: bool,
     /// This computer's resources (top bar), read once a second.
     pub sysmon: crate::sysmon::SysMon,
+    /// Whether the computer is really struggling (a gentle note in the status bar).
+    pub struggle: crate::sysmon::Struggle,
     pub show_video_help: bool,
     /// Playhead jumps the song has caught up with, and when the last one happened.
     audio_seek_rev: u64,
@@ -849,6 +851,7 @@ impl App {
             show_mcp: false,
             show_resources: false,
             sysmon: crate::sysmon::SysMon::new(),
+            struggle: Default::default(),
             show_video_help: false,
             audio_seek_rev: 0,
             audio_seek_at: None,
@@ -1034,6 +1037,10 @@ impl App {
             Some("frame-guide") => app.frame_mode = FrameMode::Guide,
             Some("frame-full") => app.frame_mode = FrameMode::Full,
             // the resource bar's details window, after a few readings (they come once a second)
+            Some("struggle") => {
+                app.show_resources = true;
+                app.struggle.example();
+            }
             Some("resources") => {
                 app.show_resources = true;
                 app.test_input_end = 500;
@@ -2205,7 +2212,7 @@ impl App {
             quality: self.prefs.view_quality,
         };
         let tex = r.render(&gl, &fp);
-        if self.sysmon.due() {
+        if self.sysmon.gl_due() {
             self.sysmon.gl_vram = r.gl_vram(&gl);
         }
         for m in &mut self.scene.models {

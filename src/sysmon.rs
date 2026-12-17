@@ -39,18 +39,30 @@ pub struct SysMon {
     gpu_prev: Option<(Instant, DrmUse)>,
     cores: usize,
     /// The graphics driver's numbers from OpenGL (the card's memory, and free), filled in by
-    /// the renderer.
+    /// the renderer once a second (`gl_due`).
     pub gl_vram: (Option<u64>, Option<u64>),
+    gl_last: Option<Instant>,
+    /// Readings taken (rates such as CPU % need two).
+    pub readings: u32,
 }
 
 impl SysMon {
     pub fn new() -> Self {
-        Self { now: Sample::default(), last: None, cpu_prev: None, gpu_prev: None, cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1), gl_vram: (None, None) }
+        Self { now: Sample::default(), last: None, cpu_prev: None, gpu_prev: None, cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1), gl_vram: (None, None), gl_last: None, readings: 0 }
     }
 
     /// A new reading is due (once a second).
     pub fn due(&self) -> bool {
         self.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+    }
+
+    /// Time for the renderer to ask the driver for its memory figures again (once a second).
+    pub fn gl_due(&mut self) -> bool {
+        let due = self.gl_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
+        if due {
+            self.gl_last = Some(Instant::now());
+        }
+        due
     }
 
     /// Read the system again if a second has passed. Returns whether it did.
@@ -86,7 +98,102 @@ impl SysMon {
             s.vram_free = free;
         }
         self.now = s;
+        self.readings += 1;
         true
+    }
+}
+
+/// When the computer is really struggling, for a gentle note (never in advance, never for how
+/// many effects or lights there are): the view playing well below the project's frame rate for
+/// several seconds, or memory / graphics memory nearly full for a few seconds.
+#[derive(Clone, Debug, Default)]
+pub struct Struggle {
+    slow_since: Option<Instant>,
+    fine_since: Option<Instant>,
+    /// Showing `example` (readings don't change it).
+    example: bool,
+    tight_since: Option<Instant>,
+    /// The view can't keep up with playback.
+    pub slow: bool,
+    /// Memory (machine) or graphics memory nearly full.
+    pub ram: bool,
+    pub vram: bool,
+    /// The last readings, for the note.
+    fps: f32,
+    target: f32,
+    ram_left: Option<u64>,
+    vram_left: Option<u64>,
+}
+
+/// Seconds below the frame rate before the note, and back up before it goes.
+const SLOW_AFTER: f32 = 4.0;
+const FINE_AFTER: f32 = 3.0;
+/// Seconds memory must stay nearly full.
+const TIGHT_AFTER: f32 = 3.0;
+
+impl Struggle {
+    /// Called every frame with the view's fps (only while playing does it count: a still view
+    /// redraws only when something changes) and the project's.
+    pub fn update(&mut self, now: Instant, playing: bool, fps: f32, target: f32, s: &Sample) {
+        if self.example {
+            return;
+        }
+        self.fps = fps;
+        self.target = target;
+        let behind = playing && target > 0.0 && fps < target * 0.85;
+        let held = |since: Option<Instant>, secs: f32| since.is_some_and(|t| now.duration_since(t).as_secs_f32() >= secs);
+        if behind {
+            self.fine_since = None;
+            self.slow_since.get_or_insert(now);
+            if held(self.slow_since, SLOW_AFTER) {
+                self.slow = true;
+            }
+        } else {
+            self.slow_since = None;
+            self.fine_since.get_or_insert(now);
+            if held(self.fine_since, FINE_AFTER) {
+                self.slow = false;
+            }
+        }
+        let (ram, vram) = (s.ram_tight(), s.vram_tight());
+        if ram || vram {
+            self.tight_since.get_or_insert(now);
+        } else {
+            self.tight_since = None;
+        }
+        let tight = held(self.tight_since, TIGHT_AFTER);
+        self.ram = tight && ram;
+        self.vram = tight && vram;
+        self.ram_left = s.ram_avail;
+        self.vram_left = s.vram_free;
+    }
+
+    /// The note as it looks when playback can't keep up (for pictures: --show struggle).
+    pub fn example(&mut self) {
+        self.example = true;
+        self.slow = true;
+        self.fps = 21.0;
+        self.target = 30.0;
+    }
+
+    #[cfg(test)]
+    fn any(&self) -> bool {
+        self.slow || self.ram || self.vram
+    }
+
+    /// The note, in plain words with what helps (None: all is well).
+    pub fn note(&self) -> Option<String> {
+        let mut v = Vec::new();
+        if self.slow {
+            v.push(format!("The view plays at {:.0} of the project's {:.0} fps. A lower View quality (top bar) or a lower Quality on a heavy effect helps it keep up; renders are not affected.", self.fps, self.target));
+        }
+        if self.vram {
+            v.push(format!("Graphics memory is nearly full ({} left). A lower View quality or shadow resolution frees some.", self.vram_left.map(bytes).unwrap_or_default()));
+        }
+        if self.ram {
+            v.push(format!("The computer's memory is nearly full ({} left). Closing other programs helps.", self.ram_left.map(bytes).unwrap_or_default()));
+        }
+        (!v.is_empty()).then(|| v.join("\n"))
     }
 }
 
@@ -357,6 +464,45 @@ mod tests {
         assert!(s.ram_tight() && !Sample { ram_total: Some(100), ram_avail: Some(30), ..Default::default() }.ram_tight());
         assert_eq!(bytes(350 * 1024 * 1024), "350 MB");
         assert_eq!(bytes(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+    }
+
+    #[test]
+    fn the_struggle_note_comes_only_when_the_view_really_cant_keep_up_or_memory_is_nearly_full() {
+        // If this fails, the gentle note shows when nothing is wrong (a still view, a short dip,
+        // plenty of memory) or never shows when playback stays slow or memory stays nearly full.
+        let t0 = Instant::now();
+        let at = |s: f32| t0 + Duration::from_secs_f32(s);
+        let ok = Sample { ram_total: Some(100), ram_avail: Some(50), ..Default::default() };
+        let mut g = Struggle::default();
+        // a still view redraws rarely: low fps but not playing
+        for i in 0..100 {
+            g.update(at(i as f32 * 0.1), false, 4.0, 30.0, &ok);
+        }
+        assert!(!g.any() && g.note().is_none());
+        // a two-second dip while playing: no note
+        for i in 0..20 {
+            g.update(at(10.0 + i as f32 * 0.1), true, 20.0, 30.0, &ok);
+        }
+        g.update(at(12.1), true, 30.0, 30.0, &ok);
+        assert!(!g.slow);
+        // slow for five seconds: the note
+        for i in 0..50 {
+            g.update(at(20.0 + i as f32 * 0.1), true, 20.0, 30.0, &ok);
+        }
+        assert!(g.slow && g.note().unwrap().contains("20 of the project's 30 fps"));
+        // back up to speed: it goes after a few seconds, not at once
+        g.update(at(26.0), true, 30.0, 30.0, &ok);
+        assert!(g.slow, "stays a moment");
+        g.update(at(29.5), true, 30.0, 30.0, &ok);
+        assert!(!g.slow);
+        // memory nearly full for a few seconds
+        let full = Sample { ram_total: Some(100), ram_avail: Some(3), ..Default::default() };
+        g.update(at(40.0), false, 60.0, 30.0, &full);
+        assert!(!g.ram, "not for a moment");
+        g.update(at(43.5), false, 60.0, 30.0, &full);
+        assert!(g.ram && g.note().unwrap().contains("memory is nearly full"));
+        g.update(at(44.0), false, 60.0, 30.0, &ok);
+        assert!(!g.any());
     }
 
     #[test]

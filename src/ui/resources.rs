@@ -1,5 +1,6 @@
 //! The resource bar in the top bar (CPU, GPU, RAM, graphics memory and fps, always shown) and its
-//! details window: numbers to look at, not warnings.
+//! details window: numbers to look at. The only note is a gentle one while the computer is really
+//! struggling (sysmon::Struggle), never in advance.
 
 use crate::app::App;
 use crate::render::timing::Part;
@@ -34,7 +35,9 @@ impl App {
 
     /// The top bar's fps (click for this computer's resources).
     pub fn fps_label(&mut self, ui: &mut egui::Ui) {
-        let r = ui.add(egui::Label::new(RichText::new(format!("{:.0} fps", self.fps)).size(theme::TEXT_SM).color(theme::TEXT_DIM).monospace()).sense(egui::Sense::click()));
+        // the accent colour only while playback really can't keep up
+        let col = if self.struggle.slow { theme::ACCENT_TEXT } else { theme::TEXT_DIM };
+        let r = ui.add(egui::Label::new(RichText::new(format!("{:.0} fps", self.fps)).size(theme::TEXT_SM).color(col).monospace()).sense(egui::Sense::click()));
         if r.on_hover_text("Frames drawn per second in the view · click for this computer's resources").clicked() {
             self.show_resources = !self.show_resources;
         }
@@ -44,19 +47,26 @@ impl App {
     /// always shown when it fits (in a narrow window the first two). Click for details.
     pub fn resource_strip(&mut self, ui: &mut egui::Ui) {
         self.sysmon.tick();
+        self.struggle.update(std::time::Instant::now(), self.scene.playing, self.fps, self.scene.fps, &self.sysmon.now);
         let parts = self.resource_parts();
-        if parts.is_empty() {
-            return;
-        }
         let tip = parts.iter().map(|p| format!("{}: {}", p.0, p.1)).collect::<Vec<_>>().join("\n");
-        let fits = |t: &str, ui: &egui::Ui| ui.available_width() > t.chars().count() as f32 * 6.6 + 24.0;
+        let fits = |t: &str, ui: &egui::Ui| !t.is_empty() && ui.available_width() > t.chars().count() as f32 * 6.6 + 24.0;
         let all = parts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" · ");
         let two = parts.iter().take(2).map(|p| p.0.as_str()).collect::<Vec<_>>().join(" · ");
-        let Some(text) = [all, two].into_iter().find(|t| fits(t, ui)) else { return };
-        ui.label(RichText::new("·").size(theme::TEXT_SM).color(theme::TEXT_DIM));
-        let r = ui.add(egui::Label::new(RichText::new(text).size(theme::TEXT_SM).color(theme::TEXT_DIM).monospace()).sense(egui::Sense::click()));
-        if r.on_hover_text(format!("{tip}\nClick for details")).clicked() {
-            self.show_resources = !self.show_resources;
+        if let Some(text) = [all, two].into_iter().find(|t| fits(t, ui)) {
+            ui.label(RichText::new("·").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+            let r = ui.add(egui::Label::new(RichText::new(text).size(theme::TEXT_SM).color(theme::TEXT_DIM).monospace()).sense(egui::Sense::click()));
+            if r.on_hover_text(format!("{tip}\nClick for details")).clicked() {
+                self.show_resources = !self.show_resources;
+            }
+        }
+        // a gentle note while the computer is really struggling (not a pop-up)
+        if let Some(n) = self.struggle.note() {
+            let short = if self.struggle.slow { "Can't keep up" } else { "Memory nearly full" };
+            ui.label(RichText::new("·").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+            if ui.add(egui::Label::new(RichText::new(short).size(theme::TEXT_SM).color(theme::ACCENT_TEXT)).sense(egui::Sense::click())).on_hover_text(format!("{n}\nClick for details")).clicked() {
+                self.show_resources = true;
+            }
         }
     }
 
@@ -74,8 +84,12 @@ impl App {
         let fx_ms: f32 = self.graph.nodes.iter().filter_map(|n| self.renderer.as_ref().and_then(|r| r.timer.ms(Part::Node(n.id)))).sum();
         let fps = self.fps;
         let proj_fps = self.scene.fps;
+        let note = self.struggle.note();
+        let readings = self.sysmon.readings;
         egui::Window::new("This computer").open(&mut open).collapsible(false).default_width(420.0).show(ctx, |ui| {
-            let na = |ui: &mut egui::Ui| ui.label(RichText::new("not reported here").color(theme::TEXT_DIM));
+            // rates need two readings a second apart
+            let first = readings < 2;
+            let na = |ui: &mut egui::Ui| ui.label(RichText::new(if first { "measuring…" } else { "not reported here" }).color(theme::TEXT_DIM));
             egui::Grid::new("res_grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
                 ui.label("Frame rate");
                 ui.label(format!("{fps:.0} fps in the view (the project plays at {proj_fps:.0} fps)"));
@@ -87,7 +101,7 @@ impl App {
                     }
                     match s.gpu_busy {
                         Some(b) => ui.label(format!("{b:.0}% busy with this app")),
-                        None => ui.label(RichText::new("busy %: not reported here").color(theme::TEXT_DIM)),
+                        None => ui.label(RichText::new(if first { "busy %: measuring…" } else { "busy %: not reported here" }).color(theme::TEXT_DIM)),
                     };
                     if let Some((frame, shadows, refl)) = timer {
                         if let Some(f) = frame {
@@ -127,12 +141,12 @@ impl App {
                 ui.vertical(|ui| {
                     match s.vram_app {
                         Some(a) => ui.label(format!("This app: {}", bytes(a))),
-                        None => ui.label(RichText::new("This app: not reported by this graphics driver").color(theme::TEXT_DIM)),
+                        None => ui.label(RichText::new(if first { "This app: measuring…" } else { "This app: not reported by this graphics driver" }).color(theme::TEXT_DIM)),
                     };
                     match (s.vram_total, s.vram_free) {
                         (Some(t), Some(f)) => ui.label(format!("Card: {} free of {}", bytes(f), bytes(t))),
                         (Some(t), None) => ui.label(format!("Card: {} (how much is free: not reported by this driver)", bytes(t))),
-                        _ => ui.label(RichText::new("Card total: not reported by this graphics driver").color(theme::TEXT_DIM)),
+                        _ => ui.label(RichText::new(if first { "Card total: measuring…" } else { "Card total: not reported by this graphics driver" }).color(theme::TEXT_DIM)),
                     };
                 });
                 ui.end_row();
@@ -144,6 +158,10 @@ impl App {
                 });
                 ui.end_row();
             });
+            if let Some(n) = &note {
+                ui.separator();
+                ui.label(RichText::new(n).color(theme::ACCENT_TEXT));
+            }
             ui.separator();
             ui.label(RichText::new("Read once a second. Each effect's own time is on its row (Effects workspace).").size(theme::TEXT_SM).color(theme::TEXT_DIM));
         });
