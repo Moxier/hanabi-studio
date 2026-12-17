@@ -36,13 +36,16 @@ pub struct NodeCtx {
     pub marks: Vec<(crate::paramkeys::Mark, Option<crate::paramkeys::Interp>)>,
     /// The ◆ clicks made while drawing (setting place, what was asked).
     pub key_clicks: Vec<(usize, crate::paramkeys::KeyClick)>,
+    /// The view's and the render's picture levels (for what an effect's Quality box gives).
+    pub view_quality: crate::quality::Tier,
+    pub render_quality: crate::quality::Tier,
 }
 
 impl App {
     pub fn node_ctx(&self) -> NodeCtx {
         let models = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| (m.name().to_string(), m.data.bones.iter().map(|b| b.name.clone()).collect())).collect();
         let datas = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| (m.data.clone(), m.id)).collect();
-        NodeCtx { models, datas, bone_pick: self.bone_pick.clone(), fov: self.scene.camera.fov, pick: false, marks: Vec::new(), key_clicks: Vec::new() }
+        NodeCtx { models, datas, bone_pick: self.bone_pick.clone(), fov: self.scene.camera.fov, pick: false, marks: Vec::new(), key_clicks: Vec::new(), view_quality: self.prefs.view_quality, render_quality: self.render_settings.render_quality }
     }
 
     /// `node_ctx` with the ◆ states of effect `id`'s settings.
@@ -170,7 +173,7 @@ fn model_bone_rows(ui: &mut egui::Ui, node: &mut Node, model_p: &str, bone_p: &s
 fn particle_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::ValueFix>, ctx: &mut NodeCtx) -> bool {
     let mut changed = false;
     for (pi, p) in node.kind.info().params.iter().enumerate() {
-        if !matches!(p.name, "Follow model" | "Follow bone") {
+        if !p.quality && !matches!(p.name, "Follow model" | "Follow bone") {
             changed |= param_row(ui, node, pi, fixes, ctx);
         }
     }
@@ -279,20 +282,44 @@ fn apply_to_rows(ui: &mut egui::Ui, node: &mut Node, ctx: &NodeCtx) -> bool {
 }
 
 fn node_settings(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::ValueFix>, ctx: &mut NodeCtx) -> bool {
-    if node.kind == NodeKind::DepthOfField {
-        return dof_params(ui, node, fixes, ctx);
-    }
-    if node.kind == NodeKind::Particles {
-        return particle_params(ui, node, fixes, ctx);
-    }
-    let info = node.kind.info();
     let mut changed = false;
-    for pi in 0..info.params.len() {
-        changed |= param_row(ui, node, pi, fixes, ctx);
+    if node.kind == NodeKind::DepthOfField {
+        changed |= dof_params(ui, node, fixes, ctx);
+    } else if node.kind == NodeKind::Particles {
+        changed |= particle_params(ui, node, fixes, ctx);
+    } else {
+        let info = node.kind.info();
+        for (pi, p) in info.params.iter().enumerate() {
+            if !p.quality {
+                changed |= param_row(ui, node, pi, fixes, ctx);
+            }
+        }
+        if info.params.is_empty() {
+            ui.label(RichText::new("No settings.").color(theme::TEXT_DIM));
+        }
     }
-    if info.params.is_empty() {
-        ui.label(RichText::new("No settings.").color(theme::TEXT_DIM));
-    }
+    changed | quality_box(ui, node, fixes, ctx)
+}
+
+/// A heavy effect's Quality box: its level (Overall / Low…Ultra / Custom), what that gives in
+/// the view and in renders, and with Custom its own numbers.
+fn quality_box(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::ValueFix>, ctx: &mut NodeCtx) -> bool {
+    let info = node.kind.info();
+    let Some(first) = info.params.iter().position(|p| p.quality) else { return false };
+    let mut changed = false;
+    let mode = node.i("Quality");
+    let head = format!("Quality · {}", crate::quality::MODES.get(mode).copied().unwrap_or("?"));
+    egui::CollapsingHeader::new(RichText::new(head).size(theme::TEXT_SM)).id_salt(("fx_quality", node.id)).default_open(mode != 0).show(ui, |ui| {
+        changed |= param_row(ui, node, first, fixes, ctx);
+        if node.i("Quality") == 5 {
+            for pi in first + 1..info.params.len() {
+                changed |= param_row(ui, node, pi, fixes, ctx);
+            }
+        }
+        let (v, r) = (crate::quality::node_summary(node, ctx.view_quality), crate::quality::node_summary(node, ctx.render_quality));
+        let line = if v == r { format!("View and render: {v}") } else { format!("View: {v} · Render: {r}") };
+        ui.label(RichText::new(line).size(theme::TEXT_SM).color(theme::TEXT_DIM));
+    });
     changed
 }
 
@@ -481,6 +508,11 @@ impl App {
         let info = node.kind.info();
         let open_id = ui.make_persistent_id(("fxrow", id));
         let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), open_id, false);
+        if let Some(i) = self.fx_unfold.iter().position(|u| *u == id) {
+            self.fx_unfold.swap_remove(i);
+            state.set_open(true);
+        }
+        let Some(node) = self.graph.node_mut(id) else { return None };
         egui::Frame::new()
             .fill(if node.enabled { theme::BG2 } else { theme::BG1 })
             .stroke(egui::Stroke::new(1.0, theme::BG3))

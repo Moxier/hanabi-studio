@@ -62,8 +62,9 @@ pub struct Budget {
     pub ssr_steps: i32,
     /// Motion Blur: most samples (the node's own Samples, at most this).
     pub blur_samples: i32,
-    /// Share of the particles drawn (1: all).
+    /// Share of the particles drawn (1: all), and the most drawn.
     pub particle_share: f32,
+    pub particle_cap: usize,
 }
 
 pub fn budget(t: Tier) -> Budget {
@@ -81,6 +82,7 @@ pub fn budget(t: Tier) -> Budget {
             ssr_steps: 12,
             blur_samples: 6,
             particle_share: 0.25,
+            particle_cap: usize::MAX,
         },
         Tier::Medium => Budget {
             shadow_map: 2048,
@@ -95,6 +97,7 @@ pub fn budget(t: Tier) -> Budget {
             ssr_steps: 24,
             blur_samples: 12,
             particle_share: 0.5,
+            particle_cap: usize::MAX,
         },
         // what the renderer drew before there were levels
         Tier::High => Budget {
@@ -110,6 +113,7 @@ pub fn budget(t: Tier) -> Budget {
             ssr_steps: 40,
             blur_samples: 24,
             particle_share: 1.0,
+            particle_cap: usize::MAX,
         },
         Tier::Ultra => Budget {
             shadow_map: 4096,
@@ -124,6 +128,7 @@ pub fn budget(t: Tier) -> Budget {
             ssr_steps: 80,
             blur_samples: 24,
             particle_share: 1.0,
+            particle_cap: usize::MAX,
         },
     }
 }
@@ -166,6 +171,64 @@ pub fn mode_tier(mode: usize, overall: Tier) -> Option<Tier> {
         0 => Some(overall),
         1..=4 => Some(Tier::ALL[mode - 1]),
         _ => None,
+    }
+}
+
+/// The numbers one effect uses: its Quality box's level (Overall: `overall`, the view's or the
+/// render's), or its own numbers when Custom.
+pub fn node_budget(node: &crate::effects::Node, overall: Tier) -> Budget {
+    use crate::effects::NodeKind as K;
+    if let Some(t) = mode_tier(node.i("Quality"), overall) {
+        return budget(t);
+    }
+    let mut b = budget(overall);
+    let n = |name: &str, lo: f32, hi: f32| node.f(name).round().clamp(lo, hi);
+    match node.kind {
+        K::Bloom => b.bloom_levels = n("Blur levels", 2.0, BLOOM_MAX_LEVELS as f32) as usize,
+        K::LightShafts => {
+            b.shaft_steps = n("Steps", 8.0, 128.0) as i32;
+            b.shaft_jitter = node.b("Jitter");
+        }
+        K::Ssao => b.ao_samples = n("Samples", 4.0, 32.0) as i32,
+        K::DepthOfField => b.dof_samples = n("Samples", 16.0, 128.0) as i32,
+        K::ScreenReflections => b.ssr_steps = n("Ray steps", 8.0, 160.0) as i32,
+        // its own Samples setting, uncapped
+        K::MotionBlur => b.blur_samples = 24,
+        K::Particles => {
+            b.particle_share = 1.0;
+            b.particle_cap = n("Max drawn", 0.0, 1e7) as usize;
+        }
+        _ => {}
+    }
+    b
+}
+
+/// The effects with a Quality box.
+pub fn has_quality_box(kind: crate::effects::NodeKind) -> bool {
+    kind.info().params.iter().any(|p| p.quality)
+}
+
+/// What a Quality box's level gives, in a few words ("48 steps"), for the line under it.
+pub fn node_summary(node: &crate::effects::Node, overall: Tier) -> String {
+    use crate::effects::NodeKind as K;
+    let b = node_budget(node, overall);
+    match node.kind {
+        K::Bloom => format!("{} blur levels", b.bloom_levels),
+        K::LightShafts => format!("{} steps{}", b.shaft_steps, if b.shaft_jitter { ", jittered" } else { "" }),
+        K::Ssao => format!("{} samples", b.ao_samples),
+        K::DepthOfField => format!("{} samples", b.dof_samples),
+        K::ScreenReflections => format!("{} ray steps", b.ssr_steps),
+        K::MotionBlur => format!("{} samples", (node.f("Samples") as i32).min(b.blur_samples)),
+        K::Particles => {
+            if b.particle_cap < usize::MAX {
+                format!("at most {} drawn", b.particle_cap)
+            } else if b.particle_share < 1.0 {
+                format!("{:.0}% drawn", b.particle_share * 100.0)
+            } else {
+                "all drawn".into()
+            }
+        }
+        _ => String::new(),
     }
 }
 
@@ -238,6 +301,37 @@ mod tests {
         }
         let (lo, ul) = (budget(Tier::Low), budget(Tier::Ultra));
         assert!(lo.shadow_map * 4 == ul.shadow_map && lo.dof_samples * 8 == ul.dof_samples, "Low and Ultra far apart");
+    }
+
+    #[test]
+    fn an_effects_quality_box_overrides_the_overall_level_and_custom_uses_its_own_numbers() {
+        // If this fails, an effect's Quality box is ignored: Overall must follow the view's or
+        // render's level, a level must hold whatever the overall one, Custom must use the box's
+        // numbers, and every heavy effect must have the box.
+        use crate::effects::{Node, NodeKind, PVal};
+        for k in [NodeKind::Bloom, NodeKind::LightShafts, NodeKind::Ssao, NodeKind::DepthOfField, NodeKind::ScreenReflections, NodeKind::MotionBlur, NodeKind::Particles] {
+            assert!(has_quality_box(k), "{k:?} has a Quality box");
+            let info = k.info();
+            let first_q = info.params.iter().position(|p| p.quality).unwrap();
+            assert_eq!(info.params[first_q].name, "Quality", "{k:?}: the level comes first in the box");
+            assert!(info.params[first_q..].iter().all(|p| p.quality), "{k:?}: the box's settings come last (values are stored by position)");
+        }
+        assert!(!has_quality_box(NodeKind::Vignette), "light effects have no box");
+        let mut n = Node::new(1, NodeKind::LightShafts, [0.0, 0.0]);
+        assert_eq!(node_budget(&n, Tier::Low).shaft_steps, 16, "Overall follows the level");
+        assert_eq!(node_budget(&n, Tier::Ultra).shaft_steps, 96);
+        n.set("Quality", PVal::I(1));
+        assert_eq!(node_budget(&n, Tier::Ultra).shaft_steps, 16, "Low whatever the overall level");
+        n.set("Quality", PVal::I(5));
+        n.set("Steps", PVal::F(100.0));
+        n.set("Jitter", PVal::B(true));
+        let b = node_budget(&n, Tier::Low);
+        assert_eq!((b.shaft_steps, b.shaft_jitter), (100, true), "Custom uses the box's numbers");
+        assert_eq!(node_summary(&n, Tier::Low), "100 steps, jittered");
+        let mut p = Node::new(2, NodeKind::Particles, [0.0, 0.0]);
+        p.set("Quality", PVal::I(5));
+        p.set("Max drawn", PVal::F(500.0));
+        assert_eq!((node_budget(&p, Tier::Low).particle_cap, node_budget(&p, Tier::Low).particle_share), (500, 1.0));
     }
 
     #[test]

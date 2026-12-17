@@ -101,19 +101,29 @@ pub struct ParamSpec {
     pub name: &'static str,
     pub kind: PKind,
     pub help: &'static str,
+    /// Part of the node's Quality box (shown apart from its look settings).
+    pub quality: bool,
 }
 
 const fn fl(key: &'static str, name: &'static str, min: f32, max: f32, d: f32, help: &'static str) -> ParamSpec {
-    ParamSpec { key, name, kind: PKind::Float(min, max, d), help }
+    ParamSpec { key, name, kind: PKind::Float(min, max, d), help, quality: false }
 }
 const fn col(key: &'static str, name: &'static str, c: [f32; 3], help: &'static str) -> ParamSpec {
-    ParamSpec { key, name, kind: PKind::Color(c), help }
+    ParamSpec { key, name, kind: PKind::Color(c), help, quality: false }
 }
 const fn ch(key: &'static str, name: &'static str, o: &'static [&'static str], d: usize, help: &'static str) -> ParamSpec {
-    ParamSpec { key, name, kind: PKind::Choice(o, d), help }
+    ParamSpec { key, name, kind: PKind::Choice(o, d), help, quality: false }
+}
+/// A setting of the node's Quality box.
+const fn q(p: ParamSpec) -> ParamSpec {
+    ParamSpec { quality: true, ..p }
+}
+/// The Quality box's level choice (Overall / Low…Ultra / Custom), first in every heavy node's box.
+const fn q_level() -> ParamSpec {
+    q(ch("quality", "Quality", crate::quality::MODES, 0, "Overall: the view's level (top bar) in the view and the render's (Render → Picture) in renders · Low…Ultra: this effect always at that level · Custom: set its numbers below"))
 }
 const fn tg(key: &'static str, name: &'static str, d: bool, help: &'static str) -> ParamSpec {
-    ParamSpec { key, name, kind: PKind::Toggle(d), help }
+    ParamSpec { key, name, kind: PKind::Toggle(d), help, quality: false }
 }
 
 pub const STYLES: &[&str] = &["Classic toon", "Polished toon", "Realistic light", "Bright anime"];
@@ -230,6 +240,8 @@ impl NodeKind {
                     fl("max_distance", "Max distance", 5.0, 300.0, 80.0, "How far rays travel"),
                     fl("thickness", "Thickness", 0.1, 10.0, 1.5, "How thick objects are assumed to be"),
                     fl("roughness_cut_off", "Roughness cut-off", 0.1, 1.0, 0.7, "Surfaces rougher than this reflect nothing"),
+                    q_level(),
+                    q(fl("ray_steps", "Ray steps", 8.0, 160.0, 40.0, "Steps along each reflected ray: more finds thin things and reaches cleanly")),
                 ],
             ),
             AutoExposure => (
@@ -251,7 +263,7 @@ impl NodeKind {
                 "Blur from camera movement, like a real shutter.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("shutter", "Shutter", 0.0, 2.0, 0.5, "Amount of blur"), fl("samples", "Samples", 4.0, 24.0, 12.0, "")],
+                vec![fl("shutter", "Shutter", 0.0, 2.0, 0.5, "Amount of blur"), fl("samples", "Samples", 4.0, 24.0, 12.0, "More is smoother (lower quality levels use at most 6 or 12)"), q_level()],
             ),
             Particles => (
                 "Particles",
@@ -273,6 +285,8 @@ impl NodeKind {
                     ch("emit_from", "Emit from", &["Stage area", "A bone"], 0, "Stage area: all over the stage · A bone: from a bone of a model (a hand, the head…); the particles stay where they were let go, so a moving bone leaves a trail"),
                     ch("follow_model", "Follow model", &[], 0, "The model whose bone the particles come from"),
                     ch("follow_bone", "Follow bone", &[], 0, "The bone the particles come from (Auto: head, neck or centre)"),
+                    q_level(),
+                    q(fl("max_drawn", "Max drawn", 100.0, 60000.0, 60000.0, "Most particles drawn (Overall: Low draws a quarter of them, Medium half)")),
                 ],
             ),
             LightBeams => (
@@ -339,7 +353,13 @@ impl NodeKind {
                 "Soft glow around bright areas.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("threshold", "Threshold", 0.0, 2.0, 0.8, ""), fl("intensity", "Intensity", 0.0, 4.0, 0.8, ""), fl("radius", "Radius", 0.2, 2.0, 1.0, "")],
+                vec![
+                    fl("threshold", "Threshold", 0.0, 2.0, 0.8, ""),
+                    fl("intensity", "Intensity", 0.0, 4.0, 0.8, ""),
+                    fl("radius", "Radius", 0.2, 2.0, 1.0, ""),
+                    q_level(),
+                    q(fl("blur_levels", "Blur levels", 2.0, 8.0, 6.0, "Blur layers, each half the size of the last: more reach further and softer")),
+                ],
             ),
             Tonemap => (
                 "Tone Map",
@@ -355,7 +375,12 @@ impl NodeKind {
                 "Contact shadows in creases and where objects meet.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("radius", "Radius", 0.1, 6.0, 1.5, ""), fl("strength", "Strength", 0.0, 3.0, 1.0, "")],
+                vec![
+                    fl("radius", "Radius", 0.1, 6.0, 1.5, ""),
+                    fl("strength", "Strength", 0.0, 3.0, 1.0, ""),
+                    q_level(),
+                    q(fl("samples", "Samples", 4.0, 32.0, 12.0, "Samples per pixel: more is smoother (less grain) and slower")),
+                ],
             ),
             DepthOfField => (
                 "Depth of Field",
@@ -380,6 +405,8 @@ impl NodeKind {
                     fl("sharp_zone", "Sharp zone", 0.0, 30.0, 4.0, "Depth around the focus that stays fully sharp"),
                     fl("focus_pull", "Focus pull", 0.0, 20.0, 0.0, "Frames the focus takes to follow (snaps at camera cuts)"),
                     tg("show_focus", "Show focus", false, "View only: sharp parts green, blur in front red, behind blue"),
+                    q_level(),
+                    q(fl("samples", "Samples", 16.0, 128.0, 64.0, "Samples per pixel: more makes smooth bokeh, fewer leaves it spotty")),
                 ],
             ),
             LightShafts => (
@@ -395,6 +422,9 @@ impl NodeKind {
                     col("colour", "Colour", [1.0, 0.95, 0.85], ""),
                     fl("source_x", "Source X", 0.0, 1.0, 0.5, ""),
                     fl("source_y", "Source Y", 0.0, 1.0, 0.92, ""),
+                    q_level(),
+                    q(fl("steps", "Steps", 8.0, 128.0, 48.0, "Steps along each ray: more is smoother (fewer bands) and slower")),
+                    q(tg("jitter", "Jitter", false, "Start each pixel's ray a little apart: grain instead of bands when there are few steps")),
                 ],
             ),
             Fog => (

@@ -176,3 +176,17 @@ mat.face_shadow
 mat.hair_role
 mat.through_hair
 mat.keep_colours
+fx.motion_blur.quality
+fx.screen_reflections.quality
+fx.screen_reflections.ray_steps
+fx.particles.quality
+fx.particles.max_drawn
+fx.bloom.quality
+fx.bloom.blur_levels
+fx.ssao.quality
+fx.ssao.samples
+fx.depth_of_field.quality
+fx.depth_of_field.samples
+fx.light_shafts.quality
+fx.light_shafts.steps
+fx.light_shafts.jitter

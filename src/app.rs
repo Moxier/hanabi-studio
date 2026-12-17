@@ -630,6 +630,8 @@ pub struct App {
     /// Effects workspace: simple stack (true) or node graph (false).
     pub fx_simple: bool,
     pub fx_tab: FxTab,
+    /// Effect rows to unfold the next time they are drawn (for pictures).
+    pub fx_unfold: Vec<u32>,
     pub pg: crate::ui::projgraph::ProjGraphUi,
     /// Material being edited: (model index, material index).
     pub mat_sel: Option<(usize, usize)>,
@@ -946,6 +948,7 @@ impl App {
             fx_simple: true,
             pg: Default::default(),
             fx_tab: FxTab::Materials,
+            fx_unfold: Vec::new(),
             mat_sel: None,
             mat_nodes_open: false,
             mnodes: MatNodeUi { zoom: 1.0, pan: egui::vec2(40.0, 30.0), ..Default::default() },
@@ -1024,6 +1027,19 @@ impl App {
             Some("frame-only") => app.frame_mode = FrameMode::Only,
             Some("frame-guide") => app.frame_mode = FrameMode::Guide,
             Some("frame-full") => app.frame_mode = FrameMode::Full,
+            // an effect's Quality box, open on Custom (Light Shafts), beside one on Overall
+            // (Ambient Occlusion): with --workspace effects:screen
+            Some("fx-quality") => {
+                use crate::effects::{NodeKind, PVal};
+                let ao = app.graph.append_before_output(NodeKind::Ssao);
+                let id = app.graph.append_before_output(NodeKind::LightShafts);
+                app.fx_unfold = vec![ao, id];
+                if let Some(n) = app.graph.node_mut(id) {
+                    n.set("Quality", PVal::I(5));
+                    n.set("Steps", PVal::F(24.0));
+                    n.set("Jitter", PVal::B(true));
+                }
+            }
             // the first built-in light rig, its first light selected (for pictures)
             Some("lights") => {
                 if let Some((_, rig)) = crate::material::builtin_light_rigs().into_iter().next() {

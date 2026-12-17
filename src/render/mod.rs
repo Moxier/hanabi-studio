@@ -1605,7 +1605,6 @@ impl Renderer {
         }
         let scene = fp.scene;
         let graph = fp.graph;
-        let budget = crate::quality::budget(fp.quality);
         self.shadow_q = crate::quality::shadows(&scene.stage.shadow_quality, fp.quality);
         // the camera's own aspect: the render area's when Guide mode squeezes it into the view
         let aspect = camera_aspect(w as f32, h as f32, fp.frame_scale);
@@ -1951,7 +1950,8 @@ impl Renderer {
                     sim.update(node, fp.dt.clamp(0.0, 0.1), crate::effects::particle_origin(scene, node));
                     let kind = node.i("Kind");
                     // lower levels draw a share of them (the first ones: spread all over)
-                    let n = ((sim.instances.len() as f32 * budget.particle_share).ceil() as usize).min(sim.instances.len());
+                    let nbud = crate::quality::node_budget(node, fp.quality);
+                    let n = ((sim.instances.len() as f32 * nbud.particle_share).ceil() as usize).min(sim.instances.len()).min(nbud.particle_cap);
                     self.stats.particles += n;
                     let inst: &[ParticleInstance] = &sim.instances[..n];
                     let p = &self.particle;
@@ -2050,7 +2050,7 @@ impl Renderer {
             }
             if node.kind == NodeKind::Bloom {
                 // threshold -> downsample chain -> upsample -> combine
-                let nb = self.bloom.len().min(budget.bloom_levels);
+                let nb = self.bloom.len().min(crate::quality::node_budget(node, fp.quality).bloom_levels);
                 if nb > 0 {
                     let b0 = &self.bloom[0];
                     b0.bind(gl);
@@ -2163,7 +2163,7 @@ impl Renderer {
                     NodeKind::Posterize => (13, Vec4::new(node.f("Levels"), node.f("Mix"), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
                     NodeKind::Mix => (14, Vec4::new(node.i("Mode") as f32, node.f("Factor"), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
                     NodeKind::AutoExposure => (15, Vec4::new(node.f("Target brightness"), node.f("Min exposure"), node.f("Max exposure"), 0.0), Vec4::ZERO, Vec4::ZERO),
-                    NodeKind::MotionBlur => (16, Vec4::new(node.f("Shutter"), node.f("Samples").min(budget.blur_samples as f32), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
+                    NodeKind::MotionBlur => (16, Vec4::new(node.f("Shutter"), node.f("Samples").min(crate::quality::node_budget(node, fp.quality).blur_samples as f32), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
                     NodeKind::ScreenReflections => (
                         17,
                         Vec4::new(node.f("Strength"), node.f("Max distance"), node.f("Thickness"), node.f("Roughness cut-off")),
@@ -2172,6 +2172,7 @@ impl Renderer {
                     ),
                     _ => (0, Vec4::ZERO, Vec4::ZERO, Vec4::ZERO),
                 };
+                let budget = crate::quality::node_budget(node, fp.quality);
                 let q = match node.kind {
                     NodeKind::DepthOfField => Vec4::new(budget.dof_samples as f32, 0.0, 0.0, 0.0),
                     NodeKind::Ssao => Vec4::new(budget.ao_samples as f32, 0.0, 0.0, 0.0),
