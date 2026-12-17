@@ -1261,7 +1261,8 @@ impl App {
         });
         let view_q = self.prefs.view_quality;
         let render_q = self.render_settings.render_quality;
-        crate::ui::render_ws::shadow_quality_box(ui, &mut self.scene.stage.shadow_quality, view_q, render_q);
+        let shadow_ms = self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Shadows));
+        crate::ui::render_ws::shadow_quality_box(ui, &mut self.scene.stage.shadow_quality, view_q, render_q, shadow_ms);
         self.apply_value_fixes(fixes);
         // self-shadow keys, like the light's
         let kf = self.key_frame();

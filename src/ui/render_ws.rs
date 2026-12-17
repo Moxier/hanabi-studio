@@ -424,9 +424,14 @@ pub fn quality_combo(ui: &mut egui::Ui, id: &str, what: &str, t: &mut crate::qua
 
 /// Stage → Shadow quality: follow the overall level, pick a level, or set the map size and
 /// samples; the edge softness at every level. Shows what the view and the render get.
-pub fn shadow_quality_box(ui: &mut egui::Ui, q: &mut crate::quality::ShadowQuality, view: crate::quality::Tier, render: crate::quality::Tier) {
+pub fn shadow_quality_box(ui: &mut egui::Ui, q: &mut crate::quality::ShadowQuality, view: crate::quality::Tier, render: crate::quality::Tier, shadow_ms: Option<f32>) {
     use crate::quality::{shadows, MODES, SHADOW_SAMPLE_LABELS, SHADOW_SIZE_LABELS};
-    egui::CollapsingHeader::new(RichText::new("Shadow quality").size(theme::TEXT_SM)).id_salt("shadow_quality").default_open(false).show(ui, |ui| {
+    // the shadow maps' measured time in the view (information, like the effects' labels)
+    let head = match shadow_ms {
+        Some(t) => format!("Shadow quality · {} · {t:.1} ms", crate::render::timing::Cost::of_ms(t).label()),
+        None => "Shadow quality".into(),
+    };
+    egui::CollapsingHeader::new(RichText::new(head).size(theme::TEXT_SM)).id_salt("shadow_quality").default_open(false).show(ui, |ui| {
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {

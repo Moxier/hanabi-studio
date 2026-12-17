@@ -4,6 +4,7 @@
 pub mod gl;
 pub mod pick;
 pub mod shaders;
+pub mod timing;
 
 use crate::effects::{EffectGraph, MatPreset, Node, NodeKind, ParticleInstance, ParticleSim, SCENE};
 use crate::material::{LightKind, MaterialFx, Special};
@@ -173,6 +174,8 @@ pub struct Renderer {
     xshadow_layout: (i32, i32, i32),
     /// This frame's shadow sizes and filters (Stage → Shadow quality and the overall level).
     shadow_q: crate::quality::Shadows,
+    /// GPU time of the view's frames, per part (for the effects' heaviness labels).
+    pub timer: timing::GpuTimer,
     /// Hair depth from the camera (see the model shader's u_hairmask), one per render slot
     /// (the viewport and a render can differ in size).
     hairmask: [Option<Target>; 2],
@@ -399,6 +402,7 @@ impl Renderer {
                 xshadow_vp: Vec::new(),
                 xshadow_layout: (grid0.0, grid0.1, XSHADOW_TILE),
                 shadow_q: crate::quality::shadows(&Default::default(), Default::default()),
+                timer: timing::GpuTimer::new(),
                 hairmask: [None, None],
                 objid: [None, None],
                 hairmask_live: false,
@@ -1592,6 +1596,7 @@ impl Renderer {
         self.stats = RenderStats::default();
         let (w, h) = (fp.width.max(16), fp.height.max(16));
         self.select_slot(fp.slot);
+        self.timer.begin_frame(gl, fp.slot == 0);
         if fp.slot == 1 {
             self.export_used = Some(std::time::Instant::now());
         }
@@ -1682,6 +1687,7 @@ impl Renderer {
         }
 
         // ---- shadow map
+        self.timer.start(gl, timing::Part::Shadows);
         let ldir = scene.light.direction.normalize_or(Vec3::NEG_Y);
         let center = Vec3::new(scene.camera.target.x, 8.0, scene.camera.target.z);
         let ext = scene.stage.shadow_distance.max(10.0);
@@ -1738,6 +1744,7 @@ impl Renderer {
                 gl.disable(glow::POLYGON_OFFSET_FILL);
             }
         }
+        self.timer.stop(gl, timing::Part::Shadows);
 
         let water = graph.fx_of(NodeKind::Water).cloned();
         let mirror_floor = graph.fx_of(NodeKind::MirrorFloor).cloned();
@@ -1754,6 +1761,7 @@ impl Renderer {
         let want_reflect = water.as_ref().map(|w| w.f("Reflection") > 0.0).unwrap_or(false)
             || mirror_floor.as_ref().map(|m| m.f("Reflection") > 0.0).unwrap_or(false);
         if want_reflect {
+            self.timer.start(gl, timing::Part::Reflection);
             let r = self.reflect.as_ref().unwrap();
             r.bind(gl);
             unsafe {
@@ -1771,6 +1779,7 @@ impl Renderer {
             unsafe {
                 gl.disable(glow::BLEND);
             }
+            self.timer.stop(gl, timing::Part::Reflection);
         }
 
         // ---- hair depth, for hair's shadow on the face and eyes showing through hair
@@ -1928,6 +1937,7 @@ impl Renderer {
             gl.enable(glow::DEPTH_CLAMP);
         }
         for node in graph.active_fx() {
+            self.timer.start(gl, timing::Part::Node(node.id));
             match node.kind {
                 NodeKind::LightBeams => {
                     let inst = Self::beam_instances(node, fp.time);
@@ -1976,6 +1986,7 @@ impl Renderer {
                 }
                 _ => {}
             }
+            self.timer.stop(gl, timing::Part::Node(node.id));
         }
         unsafe {
             gl.disable(glow::DEPTH_CLAMP);
@@ -2009,6 +2020,7 @@ impl Renderer {
         self.prev_vp[self.slot] = Some(cur_vp);
         for (pi, pass) in passes.iter().enumerate() {
             let node = &graph.nodes[pass.node];
+            self.timer.start(gl, timing::Part::Node(node.id));
             let input = |k: usize, results: &Vec<glow::Texture>| -> glow::Texture {
                 match pass.inputs.get(k).copied().unwrap_or(SCENE) {
                     SCENE => scene_color,
@@ -2207,6 +2219,7 @@ impl Renderer {
                     self.pool.swap(ti, spare);
                 }
             }
+            self.timer.stop(gl, timing::Part::Node(node.id));
             results.push(self.pool[ti].color);
         }
         let final_hdr = results.last().copied().unwrap_or(scene_color);
@@ -2283,6 +2296,7 @@ impl Renderer {
         let live: Vec<u32> = graph.nodes.iter().filter(|n| n.kind == NodeKind::Particles).map(|n| n.id).collect();
         self.particles.retain(|k, _| live.contains(k));
         self.stats.gpu_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        self.timer.end_frame(gl);
         self.output.as_ref().unwrap().color
     }
 

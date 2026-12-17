@@ -500,7 +500,33 @@ impl App {
         g.preset_name = "Custom".into();
     }
 
+    /// An effect row's heaviness: light / medium / heavy, the GPU time measured in the view (None:
+    /// not measured, an estimate), and a tip. None when switched off. Information to look at,
+    /// not a warning.
+    pub fn fx_cost(&self, id: u32) -> Option<(crate::render::timing::Cost, Option<f32>, String)> {
+        use crate::render::timing::{Cost, Part};
+        let node = self.graph.node(id).filter(|n| n.enabled)?;
+        let measured = self.renderer.as_ref().and_then(|r| {
+            let t = r.timer.ms(Part::Node(id))?;
+            // a mirror floor or water also draws the models again for the reflection
+            let refl = if matches!(node.kind, NodeKind::MirrorFloor | NodeKind::Water) { r.timer.ms(Part::Reflection).unwrap_or(0.0) } else { 0.0 };
+            Some(t + refl)
+        });
+        Some(match measured {
+            Some(t) => {
+                let fps = self.scene.fps.max(1.0);
+                let c = Cost::of_ms(t);
+                (c, Some(t), format!("{}: {t:.2} ms of graphics card time each frame in the view (at {fps:.0} fps a frame has {:.1} ms for everything) · information only: lower its Quality if the view gets slow", cap(c.label()), 1000.0 / fps))
+            }
+            None => {
+                let c = crate::quality::estimate(node, self.prefs.view_quality);
+                (c, None, format!("{} (estimated from what the effect does and its quality level; measured once it is drawn in the view)", cap(c.label())))
+            }
+        })
+    }
+
     fn fx_row(&mut self, ui: &mut egui::Ui, id: u32, pos: Option<(usize, usize)>) -> Option<FxAction> {
+        let cost = self.fx_cost(id);
         let mut action = None;
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let mut nctx = self.node_ctx_keyed(id);
@@ -526,7 +552,10 @@ impl App {
                     }
                     ui.checkbox(&mut node.enabled, "");
                     let title = RichText::new(info.title).strong().color(if node.enabled { Color32::WHITE } else { theme::TEXT_DIM });
-                    if ui.add(egui::Label::new(title).sense(egui::Sense::click())).on_hover_text(theme::one_line(info.about)).clicked() {
+                    // the name gives way (…) to the buttons and the heaviness label on the right
+                    let room = (ui.available_width() - 172.0).max(40.0);
+                    let name = ui.allocate_ui(egui::vec2(room, 18.0), |ui| ui.add(egui::Label::new(title).truncate().sense(egui::Sense::click()))).inner;
+                    if name.on_hover_text(theme::one_line(info.about)).clicked() {
                         state.toggle(ui);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -540,6 +569,19 @@ impl App {
                             if ui.add_enabled(i > 0, egui::Button::new("▲").small()).on_hover_text("Earlier in the chain").clicked() {
                                 action = Some(FxAction::Up(i));
                             }
+                        }
+                        if let Some((c, ms, tip)) = &cost {
+                            let ui_ms = |ui: &mut egui::Ui, t: f32| {
+                                let s = if t < 0.1 { "<0.1 ms".to_string() } else { format!("{t:.1} ms") };
+                                ui.label(RichText::new(s).size(theme::TEXT_SM).color(theme::TEXT_DIM).monospace())
+                            };
+                            let r = ms.map(|t| ui_ms(ui, t));
+                            let b = cost_bars(ui, *c, ms.is_some());
+                            let r = match r {
+                                Some(r) => r.union(b),
+                                None => b,
+                            };
+                            r.on_hover_text(tip.as_str());
                         }
                     });
                 });
@@ -754,4 +796,23 @@ pub enum FxAction {
     Up(usize),
     Down(usize),
     Edited,
+}
+
+fn cap(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// Three small bars, one to three filled: light, medium, heavy (dimmer when only estimated).
+pub fn cost_bars(ui: &mut egui::Ui, c: crate::render::timing::Cost, measured: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(14.0, 12.0), egui::Sense::hover());
+    let n = c as usize + 1;
+    let on = if measured { theme::TEXT } else { theme::TEXT_DIM };
+    for i in 0..3 {
+        let h = 4.0 + i as f32 * 3.5;
+        let x = r.left() + 1.0 + i as f32 * 4.5;
+        let bar = egui::Rect::from_min_max(egui::pos2(x, r.bottom() - h), egui::pos2(x + 3.0, r.bottom()));
+        ui.painter().rect_filled(bar, 1.0, if i < n { on } else { theme::BG3 });
+    }
+    resp
 }

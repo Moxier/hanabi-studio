@@ -203,11 +203,6 @@ pub fn node_budget(node: &crate::effects::Node, overall: Tier) -> Budget {
     b
 }
 
-/// The effects with a Quality box.
-pub fn has_quality_box(kind: crate::effects::NodeKind) -> bool {
-    kind.info().params.iter().any(|p| p.quality)
-}
-
 /// What a Quality box's level gives, in a few words ("48 steps"), for the line under it.
 pub fn node_summary(node: &crate::effects::Node, overall: Tier) -> String {
     use crate::effects::NodeKind as K;
@@ -229,6 +224,27 @@ pub fn node_summary(node: &crate::effects::Node, overall: Tier) -> String {
             }
         }
         _ => String::new(),
+    }
+}
+
+/// How heavy an effect probably is, before it has been measured: by what it does, a step lighter
+/// at Low or Medium and a step heavier at Ultra.
+pub fn estimate(node: &crate::effects::Node, overall: Tier) -> crate::render::timing::Cost {
+    use crate::effects::NodeKind as K;
+    use crate::render::timing::Cost;
+    let base = match node.kind {
+        K::DepthOfField | K::ScreenReflections => Cost::Heavy,
+        K::Particles if node.f("Amount") > 20000.0 => Cost::Heavy,
+        K::Bloom | K::LightShafts | K::Ssao | K::MotionBlur | K::MirrorFloor | K::Water | K::Particles => Cost::Medium,
+        _ => return Cost::Light,
+    };
+    match mode_tier(node.i("Quality"), overall) {
+        Some(Tier::Low) | Some(Tier::Medium) => match base {
+            Cost::Heavy => Cost::Medium,
+            _ => Cost::Light,
+        },
+        Some(Tier::Ultra) => Cost::Heavy,
+        _ => base,
     }
 }
 
@@ -309,6 +325,7 @@ mod tests {
         // render's level, a level must hold whatever the overall one, Custom must use the box's
         // numbers, and every heavy effect must have the box.
         use crate::effects::{Node, NodeKind, PVal};
+        let has_quality_box = |k: NodeKind| k.info().params.iter().any(|p| p.quality);
         for k in [NodeKind::Bloom, NodeKind::LightShafts, NodeKind::Ssao, NodeKind::DepthOfField, NodeKind::ScreenReflections, NodeKind::MotionBlur, NodeKind::Particles] {
             assert!(has_quality_box(k), "{k:?} has a Quality box");
             let info = k.info();
