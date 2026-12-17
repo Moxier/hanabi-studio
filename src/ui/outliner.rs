@@ -1206,7 +1206,7 @@ mod tests {
         assert!(insp.contains("(InspCtx::Light, _, _) => self.light_inspector(ui)"));
         // the Effects page has no Lights tab (nor its main-light card): the lighting style
         // sits on top of Materials
-        let fx = include_str!("fxstack.rs");
+        let fx = include_str!("fxstack.rs").replace("\r\n", "\n");
         assert!(!fx.contains("FxTab::Lights") && !fx.contains("lights_section") && !fx.contains("light_overlay"));
         assert!(fx.contains("FxTab::Materials => {\n                    self.lighting_style(ui);"));
     }
