@@ -37,7 +37,7 @@ impl App {
     pub fn fps_label(&mut self, ui: &mut egui::Ui) {
         // the accent colour only while playback really can't keep up
         let col = if self.struggle.slow { theme::ACCENT_TEXT } else { theme::TEXT_DIM };
-        let r = ui.add(egui::Label::new(RichText::new(format!("{:.0} fps", self.fps)).size(theme::TEXT_SM).color(col).monospace()).sense(egui::Sense::click()));
+        let r = ui.add(egui::Label::new(RichText::new(fps_text(self.fps)).size(theme::TEXT_SM).color(col).monospace()).sense(egui::Sense::click()));
         if r.on_hover_text("Frames drawn per second in the view · click for this computer's resources").clicked() {
             self.show_resources = !self.show_resources;
         }
@@ -166,5 +166,20 @@ impl App {
             ui.label(RichText::new("Read once a second. Each effect's own time is on its row (Effects workspace).").size(theme::TEXT_SM).color(theme::TEXT_DIM));
         });
         self.show_resources = open;
+    }
+}
+
+/// The fps reading padded to three digits ("  82 fps"), so its width never changes (monospace).
+pub fn fps_text(fps: f32) -> String {
+    format!("{:>3.0} fps", fps.clamp(0.0, 999.0))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_fps_reading_keeps_one_width_whatever_the_number() {
+        // If this fails, the top bar's fps text changes width and nudges what sits beside it.
+        let w: Vec<usize> = [4.0, 82.4, 165.0, 2400.0].iter().map(|f| super::fps_text(*f).chars().count()).collect();
+        assert!(w.iter().all(|x| *x == w[0]), "{w:?}");
     }
 }

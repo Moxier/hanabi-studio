@@ -2625,8 +2625,9 @@ impl App {
                         if resp.on_hover_text(tip).clicked() {
                             self.show_mcp = true;
                         }
-                        self.fps_label(ui);
+                        // the quality control first, so it keeps its place whatever the fps text says
                         crate::ui::render_ws::quality_combo(ui, "view_quality", "View", &mut self.prefs.view_quality, "Picture quality in the view (renders have their own level: Render → Picture). Lower is faster on a slow computer");
+                        self.fps_label(ui);
                         // the GPU line only when it fits (narrow windows keep the tabs clear)
                         if let Some(r) = self.renderer.as_ref().filter(|_| self.prefs.show_timings && ui.available_width() > 250.0) {
                             ui.label(RichText::new(format!("{:.1} ms GPU · {} draws · {}k tris", r.stats.gpu_ms, r.stats.draw_calls, r.stats.triangles / 1000)).size(theme::TEXT_SM).color(theme::TEXT_DIM));
