@@ -127,6 +127,9 @@ uniform sampler2D u_shadow;
 // shadow filter: radius in taps and spacing in shadow-map pixels (Shadow quality)
 uniform int u_shadow_r;
 uniform float u_shadow_spread;
+// refinement: this sample's offset of the whole filter (-0.5..0.5 taps), so the average of all
+// samples is a smooth edge instead of the filter's steps
+uniform vec2 u_shadow_jit;
 uniform int u_use_shadow;
 uniform int u_mode;
 uniform vec4 u_edge_color;
@@ -243,7 +246,7 @@ float xshadow(float sl, vec3 p) {
     int r = u_xshadow_r;
     for (int x = -r; x <= r; x++)
         for (int y = -r; y <= r; y++) {
-            vec2 uv = clamp(q.xy * cell + vec2(x, y) * ts * u_xshadow_spread, ts, cell - ts);
+            vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * u_xshadow_spread, ts, cell - ts);
             sum += (q.z - 0.0008 > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
         }
     return sum / float((2 * r + 1) * (2 * r + 1));
@@ -299,7 +302,7 @@ float shadow_factor(vec3 n, vec3 l) {
     int r = u_shadow_r;
     for (int x = -r; x <= r; x++)
         for (int y = -r; y <= r; y++) {
-            float d = texture(u_shadow, p.xy + vec2(x, y) * ts * u_shadow_spread).r;
+            float d = texture(u_shadow, p.xy + (vec2(x, y) + u_shadow_jit) * ts * u_shadow_spread).r;
             s += (p.z - bias > d) ? 0.0 : 1.0;
         }
     return s / float((2 * r + 1) * (2 * r + 1));
@@ -586,6 +589,9 @@ uniform sampler2D u_shadow;
 // shadow filter: radius in taps and spacing in shadow-map pixels (Shadow quality)
 uniform int u_shadow_r;
 uniform float u_shadow_spread;
+// refinement: this sample's offset of the whole filter (-0.5..0.5 taps), so the average of all
+// samples is a smooth edge instead of the filter's steps
+uniform vec2 u_shadow_jit;
 uniform int u_use_shadow;
 uniform int u_grid;
 // grid line strength (0-2, 1 = the usual look) and the background picture's average brightness
@@ -629,7 +635,7 @@ float xshadow(float sl, vec3 p) {
     int r = u_xshadow_r;
     for (int x = -r; x <= r; x++)
         for (int y = -r; y <= r; y++) {
-            vec2 uv = clamp(q.xy * cell + vec2(x, y) * ts * u_xshadow_spread, ts, cell - ts);
+            vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * u_xshadow_spread, ts, cell - ts);
             sum += (q.z - 0.0008 > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
         }
     return sum / float((2 * r + 1) * (2 * r + 1));
@@ -707,7 +713,7 @@ void main() {
             int r = u_shadow_r;
             for (int x = -r; x <= r; x++)
                 for (int y = -r; y <= r; y++)
-                    s += (p.z - 0.0015 > texture(u_shadow, p.xy + vec2(x, y) * ts * u_shadow_spread).r) ? 0.0 : 1.0;
+                    s += (p.z - 0.0015 > texture(u_shadow, p.xy + (vec2(x, y) + u_shadow_jit) * ts * u_shadow_spread).r) ? 0.0 : 1.0;
             s /= float((2 * r + 1) * (2 * r + 1));
             c *= mix(1.0 - u_shadow_dark, 1.0, s);
             shade = u_shadow_dark * (1.0 - s);
@@ -1028,6 +1034,9 @@ uniform vec4 u_p1;
 uniform vec4 u_p2;
 // quality: x = samples or steps, y = jitter (Light Shafts)
 uniform vec4 u_q;
+// refinement: this sample's random seed (0 for the plain frame); each sample turns the AO, DoF
+// and ray patterns differently so the average is smooth
+uniform float u_seed;
 uniform vec2 u_texel;
 uniform float u_time;
 uniform float u_near;
@@ -1126,7 +1135,7 @@ void main() {
         for (int i = 0; i < 128; i++) {
             if (i >= ns) break;
             float fi = float(i) + 0.5;
-            float a = fi * 2.39996;
+            float a = fi * 2.39996 + u_seed * 6.2831;
             float rr = sqrt(fi / float(ns));
             // bladed aperture: pull the disc in between the blades
             if (blades > 2.5) {
@@ -1162,7 +1171,7 @@ void main() {
             vec4 gbn = texture(u_gbuf, v_uv);
             if (u_has_gbuf == 1 && dot(gbn.xyz, gbn.xyz) > 0.5) n = normalize(mat3(u_view) * gbn.xyz);
             float occ = 0.0;
-            float rnd = hash(v_uv / u_texel) * 6.2831;
+            float rnd = (hash(v_uv / u_texel) + u_seed) * 6.2831;
             int ns = int(u_q.x);
             for (int i = 0; i < 32; i++) {
                 if (i >= ns) break;
@@ -1186,7 +1195,7 @@ void main() {
         float fn = float(ns);
         vec2 delta = (v_uv - src2) * u_p0.y / fn;
         // jitter: start each pixel's ray a random part of a step along (grain instead of bands)
-        vec2 uv = v_uv + (u_q.y > 0.5 ? delta * (hash(v_uv / u_texel) - 0.5) : vec2(0.0));
+        vec2 uv = v_uv + ((u_q.y > 0.5 || u_seed > 0.0) ? delta * (fract(hash(v_uv / u_texel) + u_seed) - 0.5) : vec2(0.0));
         vec3 acc = vec3(0.0);
         float decay = 1.0;
         // the same fade over the whole ray whatever the step count (0.96 per step at 48)
@@ -1260,7 +1269,7 @@ void main() {
             float stepLen = u_p0.y / float(ns);
             // each step a little longer, reaching as far with fewer or more steps
             float grow = pow(1.05, k40);
-            vec3 pos = P + N * 0.05 + R * stepLen * hash(v_uv / u_texel);
+            vec3 pos = P + N * 0.05 + R * stepLen * fract(hash(v_uv / u_texel) + u_seed);
             vec2 hit = vec2(-1.0);
             for (int i = 0; i < 160; i++) {
                 if (i >= ns) break;

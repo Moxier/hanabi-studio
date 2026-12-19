@@ -2276,9 +2276,25 @@ impl App {
     }
 
     /// Render the current frame offline (separate buffers) and return RGBA pixels.
+    /// Render the current frame offline with every refinement sample of the render's quality
+    /// level (the same picture a fully refined view shows) and return RGBA pixels.
     pub fn render_offline(&mut self, gl: &Arc<glow::Context>, w: u32, h: u32, dt: f32, msaa: bool) -> Option<(u32, u32, Vec<u8>)> {
+        // shortcut: a still draws all its samples at once (the interface waits ~1 s at Ultra);
+        // move stills to the job queue if Custom counts in the hundreds get common
+        let n = crate::quality::budget(self.render_settings.render_quality).samples;
+        for k in 0..n.saturating_sub(1) {
+            self.render_offline_sample(gl, w, h, if k == 0 { dt } else { 0.0 }, msaa, k, false);
+        }
+        self.render_offline_sample(gl, w, h, if n <= 1 { dt } else { 0.0 }, msaa, n.max(1) - 1, true)
+    }
+
+    /// Draw refinement sample k (0 starts the frame) of the current frame offline; with `read`,
+    /// return the picture so far as RGBA pixels.
+    pub fn render_offline_sample(&mut self, gl: &Arc<glow::Context>, w: u32, h: u32, dt: f32, msaa: bool, k: u32, read: bool) -> Option<(u32, u32, Vec<u8>)> {
         // the keyed effect and light values of this frame (a video frame, a still)
-        self.apply_param_keys(false);
+        if k == 0 {
+            self.apply_param_keys(false);
+        }
         let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, true, self.scene.frame, self.scene.fps);
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
@@ -2301,13 +2317,13 @@ impl App {
             backdrop,
             frame_area: glam::Vec2::ONE,
             quality: self.render_settings.render_quality,
-            sample: None,
+            sample: Some(k),
         };
         r.render(gl, &fp);
         for m in &mut self.scene.models {
             m.morph_dirty = false;
         }
-        Some(r.read_output(gl))
+        read.then(|| r.read_output(gl))
     }
 
     pub fn start_render_job(&mut self) {
@@ -2358,8 +2374,33 @@ impl App {
             let f = job.next;
             let tl = job.timeline_frame(f);
             let (w, h, msaa, fps) = (job.settings.width, job.settings.height, job.settings.msaa, job.settings.fps);
-            self.scene.frame = tl;
-            self.scene.evaluate();
+            // each video frame takes every refinement sample of the render's level, a few per
+            // update of the interface so it never waits long
+            let n = crate::quality::budget(job.settings.render_quality).samples.max(1);
+            let k = job.sample;
+            if k > 0 && k + 1 < n {
+                self.render_offline_sample(&gl, w, h, 0.0, msaa, k, false);
+                self.job.as_mut().unwrap().sample = k + 1;
+                if t0.elapsed().as_millis() > 45 {
+                    break;
+                }
+                continue;
+            }
+            if k == 0 {
+                self.scene.frame = tl;
+                self.scene.evaluate();
+            }
+            if k == 0 && n > 1 {
+                let ft = Instant::now();
+                self.render_offline_sample(&gl, w, h, 1.0 / fps, msaa, 0, false);
+                let job = self.job.as_mut().unwrap();
+                job.sample = 1;
+                job.last_frame_ms = ft.elapsed().as_secs_f32() * 1000.0;
+                if t0.elapsed().as_millis() > 45 {
+                    break;
+                }
+                continue;
+            }
             if let Some(log) = self.render_stretch_log.as_mut() {
                 use std::io::Write;
                 for (mi, m) in self.scene.models.iter().enumerate().filter(|(_, m)| m.visible && m.physics.is_some()) {
@@ -2371,7 +2412,9 @@ impl App {
                 }
             }
             let ft = Instant::now();
-            let px = self.render_offline(&gl, w, h, 1.0 / fps, msaa);
+            // the last sample (or the only one) reads the finished picture
+            self.job.as_mut().unwrap().sample = 0;
+            let px = self.render_offline_sample(&gl, w, h, if n > 1 { 0.0 } else { 1.0 / fps }, msaa, n - 1, true);
             let job = self.job.as_mut().unwrap();
             job.last_frame_ms = ft.elapsed().as_secs_f32() * 1000.0;
             if let Some((w, h, px)) = px {

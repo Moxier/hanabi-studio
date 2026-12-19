@@ -928,6 +928,7 @@ impl Renderer {
         p.tex(gl, "u_shadow", 3, self.shadow.depth);
         p.i(gl, "u_shadow_r", self.shadow_q.taps);
         p.f(gl, "u_shadow_spread", self.shadow_q.spread);
+        p.v2(gl, "u_shadow_jit", shadow_jitter(self.sample_k));
         p.i(gl, "u_use_shadow", c.use_shadow as i32);
         p.i(gl, "u_has_toon", 1);
         p.f(gl, "u_time", self.frame_time);
@@ -1897,6 +1898,7 @@ impl Renderer {
             // the floor's shadow edge takes one ring more than the models' (as it always has)
             f.i(gl, "u_shadow_r", (self.shadow_q.taps + 1).min(4));
             f.f(gl, "u_shadow_spread", self.shadow_q.spread);
+            f.v2(gl, "u_shadow_jit", shadow_jitter(self.sample_k));
             f.i(gl, "u_use_shadow", scene.stage.ground_shadow as i32);
             f.f(gl, "u_shadow_dark", 0.55);
             let floor_rough = match &mirror_floor {
@@ -2253,6 +2255,7 @@ impl Renderer {
                     _ => Vec4::ZERO,
                 };
                 p.v4(gl, "u_q", q);
+                p.f(gl, "u_seed", sample_seed(self.sample_k));
                 p.i(gl, "u_kind", kind);
                 p.v4(gl, "u_p0", p0);
                 p.v4(gl, "u_p1", p1);
@@ -2508,16 +2511,33 @@ pub fn sample_jitter(k: u32) -> Vec2 {
     if k == 0 {
         return Vec2::ZERO;
     }
-    let halton = |mut i: u32, b: u32| {
-        let (mut f, mut r) = (1.0f32, 0.0f32);
-        while i > 0 {
-            f /= b as f32;
-            r += f * (i % b) as f32;
-            i /= b;
-        }
-        r
-    };
     Vec2::new(halton(k, 2), halton(k, 3)) - Vec2::splat(0.5)
+}
+
+/// Sample k's offset of the shadow filter in taps (-0.5..0.5; none for the plain frame), from
+/// other bases than the pixel offset so the two don't line up.
+pub fn shadow_jitter(k: u32) -> Vec2 {
+    if k == 0 {
+        return Vec2::ZERO;
+    }
+    Vec2::new(halton(k, 5), halton(k, 7)) - Vec2::splat(0.5)
+}
+
+/// Sample k's seed for the effects' random patterns (0 for the plain frame, then the golden
+/// ratio sequence, which spreads evenly over 0..1).
+pub fn sample_seed(k: u32) -> f32 {
+    (k as f32 * 0.618_034).fract()
+}
+
+/// The radical inverse of i in base b (Halton sequence).
+fn halton(mut i: u32, b: u32) -> f32 {
+    let (mut f, mut r) = (1.0f32, 0.0f32);
+    while i > 0 {
+        f /= b as f32;
+        r += f * (i % b) as f32;
+        i /= b;
+    }
+    r
 }
 
 /// The shadow atlas's columns and rows for `n` shadowed lights: 2×2 up to four (as before), 4×2

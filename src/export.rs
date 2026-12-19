@@ -189,6 +189,8 @@ pub struct RenderJob {
     pub error: Option<String>,
     pub done: bool,
     pub last_frame_ms: f32,
+    /// Refinement samples of the current frame drawn so far (the frame is saved when all are).
+    pub sample: u32,
 }
 
 impl RenderJob {
@@ -249,7 +251,7 @@ impl RenderJob {
                 Sink::Video { tx: Some(tx), writer: Some(writer), child }
             }
         };
-        Ok(Self { next: 0, settings: s, started: Instant::now(), sink, error: None, done: false, last_frame_ms: 0.0 })
+        Ok(Self { next: 0, settings: s, started: Instant::now(), sink, error: None, done: false, last_frame_ms: 0.0, sample: 0 })
     }
 
     /// Number of video frames: the range's length in seconds times the video frame rate.
