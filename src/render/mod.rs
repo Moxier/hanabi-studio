@@ -177,6 +177,9 @@ pub struct Renderer {
     xshadow_layout: (i32, i32, i32),
     /// This frame's shadow sizes and filters (Stage → Shadow quality and the overall level).
     shadow_q: crate::quality::Shadows,
+    /// The corners of the part of the view this frame shows (near to far plane, world space):
+    /// shadow maps are fitted to it.
+    seen_corners: Option<[Vec3; 8]>,
     /// GPU time of the view's frames, per part (for the effects' heaviness labels), and of
     /// rendered frames (pictures and videos, kept apart so the labels stay the view's).
     pub timer: timing::GpuTimer,
@@ -185,6 +188,8 @@ pub struct Renderer {
     /// (NVIDIA's GL_NVX_gpu_memory_info; AMD and Intel on Linux report it elsewhere, see sysmon).
     pub gl_renderer: String,
     gl_vendor: String,
+    /// The largest texture the graphics card takes (shadow maps stop there).
+    pub max_texture: i32,
     nvx_memory: bool,
     /// Hair depth from the camera (see the model shader's u_hairmask), one per render slot
     /// (the viewport and a render can differ in size).
@@ -418,10 +423,12 @@ impl Renderer {
                 xshadow_vp: Vec::new(),
                 xshadow_layout: (grid0.0, grid0.1, XSHADOW_TILE),
                 shadow_q: crate::quality::shadows(&Default::default(), Default::default()),
+                seen_corners: None,
                 timer: timing::GpuTimer::new(),
                 render_timer: timing::GpuTimer::new(),
                 gl_renderer: gl.get_parameter_string(glow::RENDERER),
                 gl_vendor: gl.get_parameter_string(glow::VENDOR),
+                max_texture: gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE).max(2048),
                 nvx_memory: gl.supported_extensions().contains("GL_NVX_gpu_memory_info"),
                 hairmask: [None, None],
                 objid: [None, None],
@@ -1546,7 +1553,8 @@ impl Renderer {
             let mut slot = -1.0;
             if o.shadows && l.enabled && self.xshadow_vp.len() < XSHADOW_MAX {
                 slot = self.xshadow_vp.len() as f32;
-                self.xshadow_vp.push(light_shadow_view_proj(l.kind, pos, dir, l.cone, l.range, scene.camera.target, scene.stage.shadow_distance.max(10.0)));
+                let (seen, tile) = (self.seen_corners, self.shadow_q.light_tile);
+                self.xshadow_vp.push(light_shadow_view_proj(l.kind, pos, dir, l.cone, l.range, scene.camera.target, scene.stage.shadow_distance.max(10.0), seen.as_ref(), tile));
             }
             let ty = match l.kind {
                 LightKind::Point => 0.0,
@@ -1660,6 +1668,9 @@ impl Renderer {
         let scene = fp.scene;
         let graph = fp.graph;
         self.shadow_q = crate::quality::shadows(&scene.stage.shadow_quality, fp.quality);
+        // never past what the card takes (the extra lights' atlas is 4 tiles wide)
+        self.shadow_q.map = self.shadow_q.map.min(self.max_texture);
+        self.shadow_q.light_tile = self.shadow_q.light_tile.min(self.max_texture / 4);
         // the camera's own aspect: the render area's when Guide mode squeezes it into the view
         let aspect = camera_aspect(w as f32, h as f32, fp.frame_scale);
         let view = scene.camera.view();
@@ -1688,6 +1699,7 @@ impl Renderer {
             }
         };
         let proj_plain = frame_m * scene.camera.proj_range(aspect, range);
+        self.seen_corners = Some(view_corners(proj_plain * view));
         self.shown[fp.slot.min(1)] = Some((proj_plain * view, range, scene.camera.ortho));
         // a refinement sample moves the whole picture by less than a pixel (smooth edges)
         self.sample_k = fp.sample.unwrap_or(0);
@@ -1747,7 +1759,9 @@ impl Renderer {
         let ext = scene.stage.shadow_distance.max(10.0);
         let lup = if ldir.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
         let light_view = Mat4::look_at_rh(center - ldir * 300.0, center, lup);
-        let light_proj = Mat4::orthographic_rh_gl(-ext, ext, -ext, ext, 1.0, 700.0);
+        // the map covers what the camera sees (a close-up gets nearly all its pixels), at most
+        // ±Shadow range round the camera's target as before
+        let light_proj = fit_shadow_ortho(light_view, self.seen_corners.as_ref(), ext, self.shadow_q.map);
         let light_vp = light_proj * light_view;
         let use_shadow = scene.stage.self_shadow || scene.stage.ground_shadow;
         if use_shadow {
@@ -2550,23 +2564,61 @@ fn xshadow_grid(n: usize) -> (i32, i32) {
 /// beam (a little wider than its cone); a directional light covers the area round `target` like
 /// the main light; a point light (which shines every way) looks at `target`, so the shadows
 /// it throws on and around the performers are right.
-pub fn light_shadow_view_proj(kind: LightKind, pos: Vec3, dir: Vec3, cone: f32, range: f32, target: Vec3, ext: f32) -> (Mat4, Mat4) {
+pub fn light_shadow_view_proj(kind: LightKind, pos: Vec3, dir: Vec3, cone: f32, range: f32, target: Vec3, ext: f32, seen: Option<&[Vec3; 8]>, map: i32) -> (Mat4, Mat4) {
     let up_for = |d: Vec3| if d.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
     match kind {
         LightKind::Directional => {
             let d = dir.normalize_or(Vec3::NEG_Y);
             let c = Vec3::new(target.x, 8.0, target.z);
-            (Mat4::look_at_rh(c - d * 300.0, c, up_for(d)), Mat4::orthographic_rh_gl(-ext, ext, -ext, ext, 1.0, 700.0))
+            let v = Mat4::look_at_rh(c - d * 300.0, c, up_for(d));
+            (v, fit_shadow_ortho(v, seen, ext, map))
         }
         LightKind::Spot | LightKind::Point => {
             let (d, fov) = match kind {
-                LightKind::Spot => (dir.normalize_or(Vec3::NEG_Y), (cone.clamp(1.0, 89.0) * 2.0 + 8.0).min(170.0)),
+                LightKind::Spot => {
+                    let d = dir.normalize_or(Vec3::NEG_Y);
+                    let full = (cone.clamp(1.0, 89.0) * 2.0 + 8.0).min(170.0);
+                    // narrower when all the camera sees is inside the beam (more pixels on it)
+                    let need = seen.map(|c| c.iter().map(|p| (*p - pos).normalize_or_zero().dot(d).clamp(-1.0, 1.0).acos().to_degrees()).fold(0.0f32, f32::max));
+                    (d, need.map_or(full, |n| (n * 2.0 + 4.0).clamp(2.0, full)))
+                }
                 _ => ((target - pos).normalize_or(Vec3::NEG_Y), 120.0),
             };
             let far = (range * 1.5).clamp(10.0, 1000.0);
             (Mat4::look_at_rh(pos, pos + d, up_for(d)), Mat4::perspective_rh_gl(fov.to_radians(), 1.0, 0.5, far))
         }
     }
+}
+
+/// The world-space corners of what `vp` shows (its near and far planes).
+pub fn view_corners(vp: Mat4) -> [Vec3; 8] {
+    let inv = vp.inverse();
+    let mut c = [Vec3::ZERO; 8];
+    for (i, p) in c.iter_mut().enumerate() {
+        let n = Vec3::new(if i & 1 == 0 { -1.0 } else { 1.0 }, if i & 2 == 0 { -1.0 } else { 1.0 }, if i & 4 == 0 { -1.0 } else { 1.0 });
+        *p = inv.project_point3(n);
+    }
+    c
+}
+
+/// The orthographic box a directional light's shadow map covers (in `light_view`'s space):
+/// round what the camera sees (`seen`), never past ±`ext` (Shadow range, the old stage-wide
+/// box), square, its size rounded up in steps of 2^¼ and its centre on the map's pixel grid so
+/// the shadow's pixels don't crawl as the camera moves.
+pub fn fit_shadow_ortho(light_view: Mat4, seen: Option<&[Vec3; 8]>, ext: f32, map: i32) -> Mat4 {
+    let (mut lo, mut hi) = (Vec2::splat(-ext), Vec2::splat(ext));
+    if let Some(c) = seen {
+        let (a, b) = c.iter().map(|p| light_view.transform_point3(*p).truncate()).fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(a, b), q| (a.min(q), b.max(q)));
+        let (l, h) = (lo.max(a), hi.min(b));
+        if l.x < h.x && l.y < h.y {
+            let half = ((h - l).max_element() * 0.5 * 1.05).max(0.5);
+            let half = 2f32.powf((half.log2() * 4.0).ceil() / 4.0).min(ext);
+            let texel = 2.0 * half / map.max(1) as f32;
+            let mid = ((l + h) * 0.5 / texel).round() * texel;
+            (lo, hi) = (mid - half, mid + half);
+        }
+    }
+    Mat4::orthographic_rh_gl(lo.x, hi.x, lo.y, hi.y, 1.0, 700.0)
 }
 
 /// The aspect the camera projects with in a `w` × `h` picture: the picture's own, or, when
@@ -2647,21 +2699,53 @@ mod tests {
         let pos = Vec3::new(0.0, 30.0, -20.0);
         let dir = (target - pos).normalize();
         // a spot sees the middle of its beam in the middle of its map, and nothing behind it
-        let spot = light_shadow_view_proj(LightKind::Spot, pos, dir, 20.0, 60.0, target, 50.0);
+        let spot = light_shadow_view_proj(LightKind::Spot, pos, dir, 20.0, 60.0, target, 50.0, None, 1024);
         let c = in_map(spot, target).expect("the spot sees what it points at");
         assert!((c - Vec2::splat(0.5)).length() < 0.01, "{c}");
         assert!(in_map(spot, pos - dir * 10.0).is_none(), "nothing behind the spot");
         // a narrow spot doesn't see far outside its cone
         assert!(in_map(spot, target + Vec3::new(30.0, 0.0, 0.0)).is_none());
         // a point light looks at the performers whatever its own direction says
-        let point = light_shadow_view_proj(LightKind::Point, pos, Vec3::X, 30.0, 60.0, target, 50.0);
+        let point = light_shadow_view_proj(LightKind::Point, pos, Vec3::X, 30.0, 60.0, target, 50.0, None, 1024);
         assert!(in_map(point, target).is_some_and(|c| (c - Vec2::splat(0.5)).length() < 0.01));
         assert!(in_map(point, target + Vec3::new(15.0, 0.0, 5.0)).is_some(), "a wide view round them");
         // a directional light covers the stage round the target, from far off
-        let sun = light_shadow_view_proj(LightKind::Directional, pos, dir, 30.0, 60.0, target, 50.0);
+        let sun = light_shadow_view_proj(LightKind::Directional, pos, dir, 30.0, 60.0, target, 50.0, None, 1024);
         for p in [target, Vec3::new(30.0, 0.0, 20.0), Vec3::new(-30.0, 20.0, -20.0)] {
             assert!(in_map(sun, p).is_some(), "{p}");
         }
+    }
+
+    #[test]
+    fn a_close_up_gets_a_small_sharp_shadow_box_and_a_wide_shot_keeps_the_stage_wide_one() {
+        // If this fails, a face close-up's shadow edges are stair-stepped again (the map spread
+        // over the whole stage), a wide shot loses shadows past the box, or the box crawls.
+        let ldir = Vec3::new(-0.5, -1.0, 0.5).normalize();
+        let c = Vec3::new(0.0, 8.0, 0.0);
+        let lv = Mat4::look_at_rh(c - ldir * 300.0, c, Vec3::Y);
+        let width = |m: Mat4| 2.0 / m.x_axis.x;
+        // no view known: the old ±60 box
+        assert!((width(fit_shadow_ortho(lv, None, 60.0, 4096)) - 120.0).abs() < 1e-3);
+        // a face close-up: the camera 7 units from the head, a 30° view, planes fitted 6..9
+        let face = Vec3::new(0.0, 18.6, 0.0);
+        let cam = Mat4::look_at_rh(face + Vec3::new(0.0, 0.0, 7.0), face, Vec3::Y);
+        let close = Mat4::perspective_rh_gl(30f32.to_radians(), 16.0 / 9.0, 6.0, 9.0) * cam;
+        let w = width(fit_shadow_ortho(lv, Some(&view_corners(close)), 60.0, 4096));
+        assert!(w < 12.0, "a few units across, not the stage: {w}");
+        // the face is inside the box
+        let p = fit_shadow_ortho(lv, Some(&view_corners(close)), 60.0, 4096) * lv * face.extend(1.0);
+        assert!(p.x.abs() < 1.0 && p.y.abs() < 1.0);
+        // a wide shot reaching past the range keeps the ±60 box
+        let wide = Mat4::perspective_rh_gl(45f32.to_radians(), 16.0 / 9.0, 1.0, 400.0) * Mat4::look_at_rh(Vec3::new(0.0, 15.0, 60.0), Vec3::new(0.0, 10.0, 0.0), Vec3::Y);
+        assert!((width(fit_shadow_ortho(lv, Some(&view_corners(wide)), 60.0, 4096)) - 120.0).abs() < 1e-3);
+        // a small camera move keeps the size and moves the box by whole map pixels
+        let cam2 = Mat4::look_at_rh(face + Vec3::new(0.013, 0.0, 7.0), face + Vec3::X * 0.013, Vec3::Y);
+        let a = fit_shadow_ortho(lv, Some(&view_corners(close)), 60.0, 4096);
+        let b = fit_shadow_ortho(lv, Some(&view_corners(Mat4::perspective_rh_gl(30f32.to_radians(), 16.0 / 9.0, 6.0, 9.0) * cam2)), 60.0, 4096);
+        assert_eq!(a.x_axis.x, b.x_axis.x, "same size");
+        let texel = width(a) / 4096.0;
+        let shift = (a.w_axis.x - b.w_axis.x) / a.x_axis.x;
+        assert!((shift / texel - (shift / texel).round()).abs() < 1e-2, "whole pixels: {}", shift / texel);
     }
 
     #[test]
