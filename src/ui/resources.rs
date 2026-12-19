@@ -37,7 +37,7 @@ impl App {
     pub fn fps_label(&mut self, ui: &mut egui::Ui) {
         // the accent colour only while playback really can't keep up
         let col = if self.struggle.slow { theme::ACCENT_TEXT } else { theme::TEXT_DIM };
-        let r = ui.add(egui::Label::new(RichText::new(fps_text(self.fps)).size(theme::TEXT_SM).color(col).monospace()).sense(egui::Sense::click()));
+        let r = ui.add(egui::Label::new(RichText::new(fps_text(self.fps_shown.unwrap_or(self.fps))).size(theme::TEXT_SM).color(col).monospace()).sense(egui::Sense::click()));
         if r.on_hover_text("Frames drawn per second in the view · click for this computer's resources").clicked() {
             self.show_resources = !self.show_resources;
         }

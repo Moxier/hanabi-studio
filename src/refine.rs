@@ -64,17 +64,19 @@ pub struct Refine {
 
 impl Refine {
     /// Decide this frame's drawing. `poked`: the user (or the AI connection) did something;
-    /// `playing`: the animation plays (always plain frames then).
-    pub fn step(&mut self, now: Instant, sig: Sig, poked: bool, playing: bool, target: u32) -> Step {
+    /// `playing`: the animation plays (plain frames then, unless `full`: Full-quality playback,
+    /// where each frame shown is refined at once and the app holds the playhead meanwhile).
+    pub fn step(&mut self, now: Instant, sig: Sig, poked: bool, playing: bool, full: bool, target: u32) -> Step {
         self.target = target.max(1);
-        let changed = poked || playing || !self.last.as_ref().is_some_and(|l| l.same(&sig));
+        let quick = playing && !full;
+        let changed = poked || quick || !self.last.as_ref().is_some_and(|l| l.same(&sig));
         self.last = Some(sig);
         if changed {
             self.changed_at = Some(now);
             self.done = 1;
-            return if playing || self.target <= 1 { Step::Plain } else { Step::Sample(0) };
+            return if quick || self.target <= 1 { Step::Plain } else { Step::Sample(0) };
         }
-        let settled = self.changed_at.is_none_or(|t| now.duration_since(t) >= SETTLE);
+        let settled = playing || self.changed_at.is_none_or(|t| now.duration_since(t) >= SETTLE);
         if self.done < self.target && settled {
             self.done += 1;
             Step::Sample(self.done - 1)
@@ -110,29 +112,35 @@ mod tests {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let mut r = Refine::default();
-        assert_eq!(r.step(at(0), sig(0.0), false, false, 4), Step::Sample(0), "a first picture");
-        assert_eq!(r.step(at(50), sig(0.0), false, false, 4), Step::Keep, "waits to settle");
-        assert_eq!(r.step(at(200), sig(0.0), false, false, 4), Step::Sample(1));
+        assert_eq!(r.step(at(0), sig(0.0), false, false, false, 4), Step::Sample(0), "a first picture");
+        assert_eq!(r.step(at(50), sig(0.0), false, false, false, 4), Step::Keep, "waits to settle");
+        assert_eq!(r.step(at(200), sig(0.0), false, false, false, 4), Step::Sample(1));
         assert_eq!(r.progress(), Some((2, 4)));
-        assert_eq!(r.step(at(210), sig(0.0), false, false, 4), Step::Sample(2));
-        assert_eq!(r.step(at(220), sig(0.0), false, false, 4), Step::Sample(3));
-        assert_eq!(r.step(at(230), sig(0.0), false, false, 4), Step::Keep, "done: no more drawing");
+        assert_eq!(r.step(at(210), sig(0.0), false, false, false, 4), Step::Sample(2));
+        assert_eq!(r.step(at(220), sig(0.0), false, false, false, 4), Step::Sample(3));
+        assert_eq!(r.step(at(230), sig(0.0), false, false, false, 4), Step::Keep, "done: no more drawing");
         assert_eq!(r.progress(), None);
         // the camera moves: a plain frame again, then waits
-        assert_eq!(r.step(at(240), sig(1.0), false, false, 4), Step::Sample(0));
-        assert_eq!(r.step(at(250), sig(1.0), false, false, 4), Step::Keep);
+        assert_eq!(r.step(at(240), sig(1.0), false, false, false, 4), Step::Sample(0));
+        assert_eq!(r.step(at(250), sig(1.0), false, false, false, 4), Step::Keep);
         // a bone moved a hair (physics near rest) is still the same picture; a real move is not
         let mut s = sig(1.0);
         s.skins[0] = Mat4::from_translation(glam::Vec3::Y * 1e-3);
-        assert_eq!(r.step(at(400), s.clone(), false, false, 4), Step::Sample(1));
+        assert_eq!(r.step(at(400), s.clone(), false, false, false, 4), Step::Sample(1));
         s.skins[0] = Mat4::from_translation(glam::Vec3::Y * 0.1);
-        assert_eq!(r.step(at(410), s.clone(), false, false, 4), Step::Sample(0));
+        assert_eq!(r.step(at(410), s.clone(), false, false, false, 4), Step::Sample(0));
         // a click or key, or playing, starts over too; playing draws plain frames
-        assert_eq!(r.step(at(600), s.clone(), true, false, 4), Step::Sample(0));
-        assert_eq!(r.step(at(900), s.clone(), false, true, 4), Step::Plain);
+        assert_eq!(r.step(at(600), s.clone(), true, false, false, 4), Step::Sample(0));
+        assert_eq!(r.step(at(900), s.clone(), false, true, false, 4), Step::Plain);
+        // Full-quality playback: each new frame refines at once, without waiting to settle
+        let mut f = sig(0.0);
+        assert_eq!(r.step(at(1000), f.clone(), false, true, true, 4), Step::Sample(0));
+        assert_eq!(r.step(at(1001), f.clone(), false, true, true, 4), Step::Sample(1));
+        f.frame = 1.0;
+        assert_eq!(r.step(at(1002), f.clone(), false, true, true, 4), Step::Sample(0), "the next frame starts over");
         // a level without refinement draws plain frames and then keeps them
         let mut r = Refine::default();
-        assert_eq!(r.step(at(0), sig(0.0), false, false, 1), Step::Plain);
-        assert_eq!(r.step(at(500), sig(0.0), false, false, 1), Step::Keep);
+        assert_eq!(r.step(at(0), sig(0.0), false, false, false, 1), Step::Plain);
+        assert_eq!(r.step(at(500), sig(0.0), false, false, false, 1), Step::Keep);
     }
 }

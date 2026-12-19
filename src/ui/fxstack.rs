@@ -360,7 +360,10 @@ impl App {
                     self.lighting_style(ui);
                     self.materials_list(ui);
                 }
-                FxTab::Stage => self.fx_section(ui, FxTab::Stage),
+                FxTab::Stage => {
+                    self.shadow_quality_box(ui, "fx_stage");
+                    self.fx_section(ui, FxTab::Stage);
+                }
                 FxTab::Screen => self.fx_section(ui, FxTab::Screen),
             });
         });

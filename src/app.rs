@@ -640,6 +640,11 @@ pub struct App {
     /// this frame (a click, drag, scroll or key).
     pub refine: crate::refine::Refine,
     pub refine_poke: bool,
+    /// Time the scene waited while a frame refined during Full-quality playback.
+    pub held_dt: f32,
+    /// For pictures (--show quality / fps-24): open the Quality popover once; a fixed fps reading.
+    pub open_quality_once: bool,
+    pub fps_shown: Option<f32>,
     /// Effect rows to unfold the next time they are drawn (for pictures).
     pub fx_unfold: Vec<u32>,
     pub pg: crate::ui::projgraph::ProjGraphUi,
@@ -964,6 +969,9 @@ impl App {
             fx_unfold: Vec::new(),
             refine: Default::default(),
             refine_poke: true,
+            held_dt: 0.0,
+            open_quality_once: false,
+            fps_shown: None,
             mat_sel: None,
             mat_nodes_open: false,
             mnodes: MatNodeUi { zoom: 1.0, pan: egui::vec2(40.0, 30.0), ..Default::default() },
@@ -1043,6 +1051,9 @@ impl App {
             Some("frame-guide") => app.frame_mode = FrameMode::Guide,
             Some("frame-full") => app.frame_mode = FrameMode::Full,
             // the resource bar's details window, after a few readings (they come once a second)
+            // the Quality popover open, and the top bar with a two-digit fps (its place must not move)
+            Some("quality") => app.open_quality_once = true,
+            Some("fps-24") => app.fps_shown = Some(24.0),
             Some("struggle") => {
                 app.show_resources = true;
                 app.struggle.example();
@@ -2199,7 +2210,7 @@ impl App {
         // progressive view: a quick frame while things change, then samples added while still
         let target = crate::quality::target_samples(self.prefs.view_quality, self.prefs.view_samples, &self.scene.stage.shadow_quality);
         let sig = self.refine_sig(w, h, plain, backdrop.as_ref().map(|b| b.key.clone()));
-        let step = self.refine.step(Instant::now(), sig, std::mem::take(&mut self.refine_poke), self.scene.playing, target);
+        let step = self.refine.step(Instant::now(), sig, std::mem::take(&mut self.refine_poke), self.scene.playing, self.prefs.playback_full, target);
         let sample = match step {
             crate::refine::Step::Keep => match self.viewport_tex {
                 Some((_, id)) => return Some(id),
@@ -2717,7 +2728,7 @@ impl App {
                             self.show_mcp = true;
                         }
                         // the quality control first, so it keeps its place whatever the fps text says
-                        crate::ui::render_ws::quality_combo(ui, "view_quality", "View", &mut self.prefs.view_quality, "Picture quality in the view (renders have their own level: Render → Picture). Lower is faster on a slow computer");
+                        self.quality_popover(ui);
                         self.fps_label(ui);
                         // the GPU line only when it fits (narrow windows keep the tabs clear)
                         if let Some(r) = self.renderer.as_ref().filter(|_| self.prefs.show_timings && ui.available_width() > 250.0) {
@@ -3099,8 +3110,15 @@ impl eframe::App for App {
             let was_playing = self.scene.playing;
             // the scene (idle physics too) waits while the view refines a still picture; any
             // click, key or AI call resumes it
-            if !self.refine.still() || self.scene.playing {
-                self.scene.update(dt);
+            // Full-quality playback holds the playhead while a frame refines, then catches up
+            // (skipping frames) so it keeps time with the song
+            let hold = if self.scene.playing { self.prefs.playback_full && self.refine.progress().is_some() } else { self.refine.still() };
+            if hold {
+                if self.scene.playing {
+                    self.held_dt = (self.held_dt + dt).min(1.0);
+                }
+            } else {
+                self.scene.update(dt + std::mem::take(&mut self.held_dt));
             }
             self.apply_param_keys(false);
             self.apply_view_follow();

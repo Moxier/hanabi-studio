@@ -133,6 +133,9 @@ pub struct Preferences {
     pub view_quality: crate::quality::Tier,
     /// Refinement samples in the view (0: the level's).
     pub view_samples: u32,
+    /// Playback in the view: false = Interactive (smooth, quick frames), true = Full quality
+    /// (each shown frame refined; frames may be skipped).
+    pub playback_full: bool,
     /// ffmpeg picked by hand (None = look for it automatically).
     pub ffmpeg_path: Option<PathBuf>,
     /// Where NEW projects save their video (None = the home folder).
@@ -178,6 +181,7 @@ impl Default for Preferences {
             grid_in_renders: false,
             view_quality: crate::quality::Tier::High,
             view_samples: 0,
+            playback_full: false,
             ffmpeg_path: None,
             render_folder: None,
             mcp_enabled: true,

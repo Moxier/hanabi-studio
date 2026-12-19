@@ -504,3 +504,44 @@ impl App {
         });
     }
 }
+
+impl App {
+    /// The top bar's Quality button and its popover: the view's and the render's level and
+    /// samples, playback, Shadow quality and the view's refinement. Fixed width, drawn before
+    /// the fps, so it never moves.
+    pub fn quality_popover(&mut self, ui: &mut egui::Ui) {
+        let label = format!("Quality: {}", self.prefs.view_quality.label());
+        let btn = ui.add_sized([118.0, 22.0], egui::Button::new(RichText::new(label).size(theme::TEXT_SM))).on_hover_text("Picture quality: the view's and the render's level, samples, playback and shadows");
+        let open = std::mem::take(&mut self.open_quality_once).then_some(egui::SetOpenCommand::Bool(true));
+        egui::Popup::from_toggle_button_response(&btn).open_memory(open).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(330.0).show(|ui| {
+            ui.set_min_width(330.0);
+            let samples = |ui: &mut egui::Ui, n: &mut u32, tip: &str| {
+                ui.label("Samples");
+                ui.add(egui::DragValue::new(n).range(0..=crate::quality::MAX_SAMPLES).speed(2.0).custom_formatter(|v, _| if v < 1.0 { "level's".into() } else { format!("{v:.0}") })).on_hover_text(tip);
+            };
+            theme::section(ui, "View");
+            ui.horizontal(|ui| quality_buttons(ui, &mut self.prefs.view_quality));
+            ui.horizontal(|ui| {
+                let lv = crate::quality::budget(self.prefs.view_quality).samples;
+                samples(ui, &mut self.prefs.view_samples, &format!("Samples the view adds up while still (0: the level's, {lv}); you keep working while it does"));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Playback");
+                ui.selectable_value(&mut self.prefs.playback_full, false, "Interactive").on_hover_text("Smooth: quick frames while playing, refined when you stop");
+                ui.selectable_value(&mut self.prefs.playback_full, true, "Full quality").on_hover_text("Every frame shown is refined (frames may be skipped to keep time)");
+            });
+            match self.refine.progress() {
+                Some((n, of)) => ui.label(RichText::new(format!("Refining {n} / {of}")).size(theme::TEXT_SM).color(theme::ACCENT_TEXT)),
+                None => ui.label(RichText::new(format!("View refined ({} samples)", self.refine.target.max(1))).size(theme::TEXT_SM).color(theme::TEXT_DIM)),
+            };
+            theme::section(ui, "Render");
+            ui.horizontal(|ui| quality_buttons(ui, &mut self.render_settings.render_quality));
+            ui.horizontal(|ui| {
+                let lv = crate::quality::budget(self.render_settings.render_quality).samples;
+                samples(ui, &mut self.render_settings.render_samples, &format!("Samples each rendered frame adds up (0: the level's, {lv}); no time limit"));
+            });
+            ui.add_space(4.0);
+            self.shadow_quality_box(ui, "popover");
+        });
+    }
+}
