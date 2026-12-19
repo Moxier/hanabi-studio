@@ -32,7 +32,7 @@ impl Tier {
             Tier::Low => "Fastest: smaller shadow maps, fewer samples (a little grain or banding), fewer particles drawn",
             Tier::Medium => "Faster: fewer samples than High, the same shadow sizes",
             Tier::High => "The usual look",
-            Tier::Ultra => "Slowest: sharper, smoother shadows and more samples in blur, ambient occlusion and reflections",
+            Tier::Ultra => "Sharpest shadows and 64 refinement samples: as quick as High while you work, smoothest once still and in renders",
         }
     }
 }
@@ -120,18 +120,20 @@ pub fn budget(t: Tier) -> Budget {
             particle_share: 1.0,
             particle_cap: usize::MAX,
         },
+        // each frame as High's (quick to draw while you work), sharper shadow maps, and 4× the
+        // refinement samples for the smoothness
         Tier::Ultra => Budget {
             samples: 64,
             shadow_map: 4096,
-            shadow_taps: 2,
+            shadow_taps: 1,
             light_tile: 2048,
-            light_taps: 2,
+            light_taps: 1,
             bloom_levels: 6,
-            shaft_steps: 96,
+            shaft_steps: 48,
             shaft_jitter: false,
-            ao_samples: 24,
-            dof_samples: 128,
-            ssr_steps: 80,
+            ao_samples: 12,
+            dof_samples: 64,
+            ssr_steps: 40,
             blur_samples: 24,
             particle_share: 1.0,
             particle_cap: usize::MAX,
@@ -335,7 +337,9 @@ mod tests {
             assert!(b.bloom_levels <= BLOOM_MAX_LEVELS);
         }
         let (lo, ul) = (budget(Tier::Low), budget(Tier::Ultra));
-        assert!(lo.shadow_map * 4 == ul.shadow_map && lo.dof_samples * 8 == ul.dof_samples, "Low and Ultra far apart");
+        assert!(lo.shadow_map * 4 == ul.shadow_map && lo.samples * 64 == ul.samples, "Low and Ultra far apart");
+        let hi = budget(Tier::High);
+        assert_eq!((ul.dof_samples, ul.ao_samples, ul.shadow_taps), (hi.dof_samples, hi.ao_samples, hi.shadow_taps), "Ultra draws each frame like High (quick while working); its extra comes from samples");
     }
 
     #[test]
@@ -355,7 +359,7 @@ mod tests {
         assert!(!has_quality_box(NodeKind::Vignette), "light effects have no box");
         let mut n = Node::new(1, NodeKind::LightShafts, [0.0, 0.0]);
         assert_eq!(node_budget(&n, Tier::Low).shaft_steps, 16, "Overall follows the level");
-        assert_eq!(node_budget(&n, Tier::Ultra).shaft_steps, 96);
+        assert_eq!(node_budget(&n, Tier::Medium).shaft_steps, 32);
         n.set("Quality", PVal::I(1));
         assert_eq!(node_budget(&n, Tier::Ultra).shaft_steps, 16, "Low whatever the overall level");
         n.set("Quality", PVal::I(5));
