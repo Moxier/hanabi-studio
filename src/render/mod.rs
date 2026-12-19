@@ -2487,6 +2487,12 @@ impl Renderer {
         (w as u32, h as u32, flipped)
     }
 
+    /// The view's (slot 0's) last picture as RGBA pixels.
+    pub fn read_view_output(&mut self, gl: &glow::Context) -> (u32, u32, Vec<u8>) {
+        self.select_slot(0);
+        self.read_output(gl)
+    }
+
     pub fn output_texture(&self) -> Option<glow::Texture> {
         self.output.as_ref().map(|o| o.color)
     }

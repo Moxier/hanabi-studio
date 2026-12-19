@@ -384,6 +384,21 @@ impl App {
                 }
                 Ok(json!(self.grade))
             }
+            "save_view_image" => {
+                // the view's picture as it is now (refined or not), without the interface's marks
+                let p = PathBuf::from(s("path").ok_or("path is required")?);
+                if !p.is_absolute() {
+                    return Err(format!("path must be absolute (got “{}”)", p.display()));
+                }
+                let gl = frame.gl().cloned().ok_or("no GPU")?;
+                let r = self.renderer.as_mut().ok_or("renderer unavailable")?;
+                let (w, h, px) = r.read_view_output(&gl);
+                if w == 0 {
+                    return Err("the view hasn't drawn yet".into());
+                }
+                image::save_buffer(&p, &px, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
+                Ok(json!(format!("Saved the {w}x{h} view ({} of {} samples) to {}", self.refine.done.min(self.refine.target), self.refine.target, p.display())))
+            }
             "render_image" => {
                 let p = PathBuf::from(s("path").ok_or("path is required")?);
                 if !p.is_absolute() {
