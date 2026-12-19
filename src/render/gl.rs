@@ -58,6 +58,9 @@ impl Program {
     pub fn i(&self, gl: &glow::Context, n: &str, v: i32) {
         unsafe { gl.uniform_1_i32(self.loc(gl, n).as_ref(), v) }
     }
+    pub fn u(&self, gl: &glow::Context, n: &str, v: u32) {
+        unsafe { gl.uniform_1_u32(self.loc(gl, n).as_ref(), v) }
+    }
     pub fn v2(&self, gl: &glow::Context, n: &str, v: Vec2) {
         unsafe { gl.uniform_2_f32(self.loc(gl, n).as_ref(), v.x, v.y) }
     }

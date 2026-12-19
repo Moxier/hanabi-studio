@@ -104,6 +104,11 @@ pub struct FrameParams<'a> {
     pub ghosts: &'a [Ghost],
     /// On-mesh picking: tint this model's surface driven by the masked bones (viewport only).
     pub pick_tint: Option<(u64, &'a [u32])>,
+    /// Materials page: whole parts to tint, (model id, material) (view only).
+    pub mat_tint: &'a [(u64, usize)],
+    /// Parts hidden in the view to see what's what (Materials page eye / Solo): never in
+    /// renders, never saved.
+    pub hidden: &'a std::collections::HashSet<(u64, usize)>,
     /// The background picture or video frame (None: the background colour only).
     pub backdrop: Option<BackdropFrame>,
     /// Half the size of the render area in clip space: (1, 1), or smaller in the viewport while
@@ -180,6 +185,8 @@ pub struct Renderer {
     /// The corners of the part of the view this frame shows (near to far plane, world space):
     /// shadow maps are fitted to it.
     seen_corners: Option<[Vec3; 8]>,
+    /// This frame's hidden parts (the view's `FrameParams::hidden`; none in renders).
+    hidden: std::collections::HashSet<(u64, usize)>,
     /// GPU time of the view's frames, per part (for the effects' heaviness labels), and of
     /// rendered frames (pictures and videos, kept apart so the labels stay the view's).
     pub timer: timing::GpuTimer,
@@ -425,6 +432,7 @@ impl Renderer {
                 shadow_q: crate::quality::shadows(&Default::default(), Default::default()),
                 seen_corners: None,
                 timer: timing::GpuTimer::new(),
+                hidden: Default::default(),
                 render_timer: timing::GpuTimer::new(),
                 gl_renderer: gl.get_parameter_string(glow::RENDERER),
                 gl_vendor: gl.get_parameter_string(glow::VENDOR),
@@ -1654,6 +1662,7 @@ impl Renderer {
             std::mem::swap(&mut self.timer, &mut self.render_timer);
         }
         self.timer.begin_frame(gl, true);
+        self.hidden.clone_from(if fp.slot == 0 { fp.hidden } else { &EMPTY_HIDDEN });
         if fp.slot == 1 {
             self.export_used = Some(std::time::Instant::now());
         }
@@ -1955,6 +1964,16 @@ impl Renderer {
                 let a = crate::ui::theme::ACCENT;
                 let col = Vec4::new(a.r() as f32 / 255.0, a.g() as f32 / 255.0, a.b() as f32 / 255.0, 0.42);
                 self.draw_pick_tint(gl, m, mask, &view, &proj, col);
+            }
+        }
+        if fp.slot == 0 && !fp.mat_tint.is_empty() {
+            let a = crate::ui::theme::ACCENT;
+            let col = Vec4::new(a.r() as f32 / 255.0, a.g() as f32 / 255.0, a.b() as f32 / 255.0, 0.42);
+            for m in scene.models.iter().filter(|m| m.shown()) {
+                let mats: Vec<usize> = fp.mat_tint.iter().filter(|t| t.0 == m.id).map(|t| t.1).collect();
+                if !mats.is_empty() {
+                    self.draw_material_tint(gl, m, &mats, &view, &proj, col);
+                }
             }
         }
         unsafe {
@@ -2524,6 +2543,15 @@ pub const XSHADOW_MAX: usize = 8;
 const HAIRMASK_UNIT: u32 = 15;
 const XSHADOW_TILE: i32 = 1024;
 const XSHADOW_UNIT: u32 = 14;
+
+static EMPTY_HIDDEN: std::sync::LazyLock<std::collections::HashSet<(u64, usize)>> = std::sync::LazyLock::new(Default::default);
+
+impl Renderer {
+    /// Material `mi` of model `id` is drawn this frame (not hidden in the view).
+    pub(crate) fn mat_shown(&self, id: u64, mi: usize) -> bool {
+        self.hidden.is_empty() || !self.hidden.contains(&(id, mi))
+    }
+}
 
 /// Sample k's sub-pixel offset in pixels (-0.5..0.5): none for the plain frame (k = 0), then a
 /// Halton (2, 3) sequence, which covers the pixel evenly for any number of samples.

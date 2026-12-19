@@ -210,17 +210,17 @@ impl App {
         }
         theme::hint(ui, "Materials matter most with the Realistic look; special kinds (glass, water, fur…) work in every look.");
         theme::section_tip(ui, "Parts (materials)", "What each part is made of · matters most with the Realistic look");
-        let models: Vec<(usize, String, Vec<String>)> = self
+        let models: Vec<(usize, u64, String, Vec<String>)> = self
             .scene
             .models
             .iter()
             .enumerate()
-            .map(|(i, m)| (i, m.name().to_string(), m.data.materials.iter().map(|x| x.name.clone()).collect()))
+            .map(|(i, m)| (i, m.id, m.name().to_string(), m.data.materials.iter().map(|x| x.name.clone()).collect()))
             .collect();
         if models.is_empty() {
             ui.label(RichText::new("No model loaded · add one in Animation").color(theme::TEXT_DIM));
         }
-        for (mi, mname, mats) in models {
+        for (mi, mid, mname, mats) in models {
             egui::CollapsingHeader::new(RichText::new(&mname).strong()).id_salt(("mlist", mi)).default_open(true).show(ui, |ui| {
                 for (k, name) in mats.iter().enumerate() {
                     let sel = self.mat_sel == Some((mi, k));
@@ -234,6 +234,10 @@ impl App {
                     let resp = ui.selectable_label(sel, RichText::new(format!("{name}   ")).strong());
                     let r = resp.rect;
                     ui.painter().text(pos2(r.right() + 4.0, r.center().y), egui::Align2::LEFT_CENTER, kind, egui::FontId::proportional(10.5), theme::TEXT_DIM);
+                    // the hovered row's part lights up in the view
+                    if resp.hovered() {
+                        self.mat_tint.push((mid, k));
+                    }
                     if resp.clicked() {
                         self.mat_sel = Some((mi, k));
                         self.mnodes.selected = None;

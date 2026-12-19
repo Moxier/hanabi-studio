@@ -650,6 +650,11 @@ pub struct App {
     pub pg: crate::ui::projgraph::ProjGraphUi,
     /// Material being edited: (model index, material index).
     pub mat_sel: Option<(usize, usize)>,
+    /// Materials page: parts tinted in the view this frame (the hovered row or surface, the
+    /// chosen parts), (model id, material).
+    pub mat_tint: Vec<(u64, usize)>,
+    /// Parts hidden in the view (eye / Solo): view only, never saved, cleared on opening.
+    pub mat_hidden: std::collections::HashSet<(u64, usize)>,
     pub mat_nodes_open: bool,
     pub mnodes: MatNodeUi,
     pub user_presets: crate::material::UserPresets,
@@ -973,6 +978,8 @@ impl App {
             open_quality_once: false,
             fps_shown: None,
             mat_sel: None,
+            mat_tint: Vec::new(),
+            mat_hidden: Default::default(),
             mat_nodes_open: false,
             mnodes: MatNodeUi { zoom: 1.0, pan: egui::vec2(40.0, 30.0), ..Default::default() },
             user_presets: crate::material::UserPresets::load(),
@@ -2236,6 +2243,8 @@ impl App {
             slot: 0,
             frame_scale: self.view_scale,
             pick_tint: self.mesh_tint.as_ref().map(|t| (t.0, t.2.as_slice())),
+            mat_tint: &self.mat_tint,
+            hidden: &self.mat_hidden,
             ghosts: if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts },
             backdrop,
             frame_area: self.view_area,
@@ -2272,6 +2281,10 @@ impl App {
         (self.prefs.view_quality, self.ws as u8, self.frame_mode as u8, plain, self.edit_rev).hash(&mut hs);
         (self.scene.stage.show_floor, self.scene.stage.show_grid, self.scene.stage.msaa, self.onion, backdrop).hash(&mut hs);
         self.mesh_tint.as_ref().map(|t| (t.0, t.2.len())).hash(&mut hs);
+        self.mat_tint.hash(&mut hs);
+        let mut hidden: Vec<_> = self.mat_hidden.iter().collect();
+        hidden.sort();
+        hidden.hash(&mut hs);
         for v in [self.view_scale.unwrap_or(glam::Vec2::ONE), self.view_area] {
             (v.x.to_bits(), v.y.to_bits()).hash(&mut hs);
         }
@@ -2330,6 +2343,8 @@ impl App {
             frame_scale: None,
             ghosts: &[],
             pick_tint: None,
+            mat_tint: &[],
+            hidden: &Default::default(),
             backdrop,
             frame_area: glam::Vec2::ONE,
             quality: self.render_settings.render_quality,
@@ -3045,6 +3060,8 @@ impl eframe::App for App {
         let now = Instant::now();
         let dt = (now - self.last_tick).as_secs_f32().min(0.25);
         self.last_tick = now;
+        // the Materials page sets this frame's tinted parts while it draws
+        self.mat_tint.clear();
         // anything the user does starts the view's refinement over (refine.rs)
         if ctx.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::MouseWheel { .. } | egui::Event::Zoom(_)))) {
             self.refine_poke = true;

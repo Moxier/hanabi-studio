@@ -6,6 +6,9 @@
 //! pixel buffer and read a frame later (a fence says when), so the UI never waits; a click
 //! can wait for its answer. The same shader, with a bone mask, tints the hovered bone's
 //! region in the main picture.
+//!
+//! On the Materials page the same pass draws every visible model and writes which material
+//! each pixel shows (`mat_code`), and tints whole materials.
 
 use super::gl::{compile, Program};
 use super::{GpuModel, Renderer};
@@ -18,6 +21,17 @@ pub const PICK_N: i32 = 5;
 /// Bones the hover tint can mark (128 × 32).
 const MASK_WORDS: usize = 128;
 
+/// The pick id of material `mi` of the `slot`-th model in the scene (0 stays "nothing").
+pub fn mat_code(slot: usize, mi: usize) -> u32 {
+    ((slot as u32 + 1) << 16) | (mi as u32 + 1).min(0xFFFF)
+}
+
+/// The (model slot, material) a material pick id names.
+pub fn mat_of_code(code: u32) -> Option<(usize, usize)> {
+    let (s, m) = (code >> 16, code & 0xFFFF);
+    (s > 0 && m > 0).then(|| (s as usize - 1, m as usize - 1))
+}
+
 const PICK_VS: &str = r#"
 layout(location=0) in vec3 a_pos;
 layout(location=2) in vec2 a_uv;
@@ -28,6 +42,8 @@ layout(location=7) in vec2 a_uvmorph;
 uniform sampler2D u_bones;
 uniform mat4 u_model;
 uniform mat4 u_vp;
+// not 0: every pixel of this draw gets this id (a material's code) instead of its bone
+uniform uint u_fixed;
 flat out uint v_id;
 out vec2 v_uv;
 mat4 bm(int i) {
@@ -43,7 +59,7 @@ void main() {
     if (a_weights.y > bw) { best = a_bones.y; bw = a_weights.y; }
     if (a_weights.z > bw) { best = a_bones.z; bw = a_weights.z; }
     if (a_weights.w > bw) { best = a_bones.w; bw = a_weights.w; }
-    v_id = uint(max(best, 0) + 1);
+    v_id = u_fixed != 0u ? u_fixed : uint(max(best, 0) + 1);
     v_uv = a_uv + a_uvmorph;
     gl_Position = u_vp * wp;
 }
@@ -132,7 +148,9 @@ impl Renderer {
     }
 
     /// Draw a model's visible materials with a pick program (bones, textures for alpha).
-    fn draw_pick_model(&self, gl: &glow::Context, p: &Program, m: &ModelInstance, g: &GpuModel) {
+    /// `id(mi)`: None skips material mi (hidden, or not the one to tint); Some(0) writes bones,
+    /// Some(code) writes that code.
+    fn draw_pick_model(&self, gl: &glow::Context, p: &Program, m: &ModelInstance, g: &GpuModel, id: &dyn Fn(usize) -> Option<u32>) {
         p.m4(gl, "u_model", &m.world);
         p.tex(gl, "u_bones", 4, Some(g.bone_tex));
         unsafe {
@@ -142,7 +160,9 @@ impl Renderer {
         for (mi, mat) in m.data.materials.iter().enumerate() {
             let count = mat.index_count;
             let alpha = m.materials.get(mi).map(|x| x.diffuse.w).unwrap_or(1.0);
-            if count > 0 && alpha > 0.001 {
+            let code = id(mi).filter(|_| self.mat_shown(m.id, mi));
+            if let (true, Some(code)) = (count > 0 && alpha > 0.001, code) {
+                p.u(gl, "u_fixed", code);
                 let tex = if mat.texture >= 0 { g.textures.get(mat.texture as usize).copied().flatten() } else { None };
                 p.tex(gl, "u_tex", 0, Some(tex.unwrap_or(self.white)));
                 p.f(gl, "u_alpha", alpha);
@@ -160,10 +180,36 @@ impl Renderer {
     /// Start a pick of `m` round the point `ndc` (−1..1) of a `px`-sized view seen through
     /// `vp` (projection × view). The answer comes from `pick_poll` with the same `tag`.
     pub fn pick_start(&mut self, gl: &glow::Context, m: &ModelInstance, vp: Mat4, ndc: Vec2, px: Vec2, tag: u64) -> bool {
+        if !self.models.contains_key(&m.id) || !self.pick_begin(gl, vp, ndc, px) {
+            return false;
+        }
+        let pk = self.picker.as_ref().unwrap();
+        self.draw_pick_model(gl, &pk.pick, m, &self.models[&m.id], &|_| Some(0));
+        self.pick_end(gl, tag);
+        true
+    }
+
+    /// Start a pick of which material is under the cursor, over every shown model and prop
+    /// (`models`: the scene's models; the answer's codes name them by place, see `mat_of_code`).
+    pub fn pick_start_materials(&mut self, gl: &glow::Context, models: &[ModelInstance], vp: Mat4, ndc: Vec2, px: Vec2, tag: u64) -> bool {
+        if !self.pick_begin(gl, vp, ndc, px) {
+            return false;
+        }
+        let pk = self.picker.as_ref().unwrap();
+        for (slot, m) in models.iter().enumerate().filter(|(_, m)| m.shown()) {
+            if let Some(g) = self.models.get(&m.id) {
+                self.draw_pick_model(gl, &pk.pick, m, g, &|mi| Some(mat_code(slot, mi)));
+            }
+        }
+        self.pick_end(gl, tag);
+        true
+    }
+
+    /// Bind and clear the pick target for the N×N pixels round `ndc`, with the pick program in use.
+    fn pick_begin(&mut self, gl: &glow::Context, vp: Mat4, ndc: Vec2, px: Vec2) -> bool {
         if self.picker_failed || !self.ensure_picker(gl) {
             return false;
         }
-        let Some(g) = self.models.get(&m.id) else { return false };
         let pk = self.picker.as_ref().unwrap();
         // the N×N pixels round the cursor fill the whole target
         let n = PICK_N as f32;
@@ -183,7 +229,11 @@ impl Renderer {
         }
         pk.pick.use_(gl);
         pk.pick.m4(gl, "u_vp", &(window * vp));
-        self.draw_pick_model(gl, &pk.pick, m, g);
+        true
+    }
+
+    /// Read the pick target back without waiting (see `pick_poll`).
+    fn pick_end(&mut self, gl: &glow::Context, tag: u64) {
         let pk = self.picker.as_mut().unwrap();
         unsafe {
             if let Some((f, _)) = pk.pending.take() {
@@ -200,7 +250,6 @@ impl Renderer {
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             gl.disable(glow::DEPTH_TEST);
         }
-        true
     }
 
     /// The answer of the last pick once the GPU has it (or, with `wait`, as soon as it has):
@@ -227,6 +276,16 @@ impl Renderer {
 
     /// Tint the hovered bone's region (inside the main pass, after the models).
     pub(super) fn draw_pick_tint(&mut self, gl: &glow::Context, m: &ModelInstance, mask: &[u32], view: &Mat4, proj: &Mat4, color: Vec4) {
+        self.draw_tint(gl, m, mask, &|_| Some(0), view, proj, color);
+    }
+
+    /// Tint whole materials `mats` of `m` (the Materials page's hovered or chosen parts).
+    pub(super) fn draw_material_tint(&mut self, gl: &glow::Context, m: &ModelInstance, mats: &[usize], view: &Mat4, proj: &Mat4, color: Vec4) {
+        // each tinted material draws as "bone 0", which the mask lets through
+        self.draw_tint(gl, m, &[1], &|mi| mats.contains(&mi).then_some(1), view, proj, color);
+    }
+
+    fn draw_tint(&mut self, gl: &glow::Context, m: &ModelInstance, mask: &[u32], id: &dyn Fn(usize) -> Option<u32>, view: &Mat4, proj: &Mat4, color: Vec4) {
         if self.picker_failed || !self.ensure_picker(gl) {
             return;
         }
@@ -253,11 +312,31 @@ impl Renderer {
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             gl.color_mask_draw_buffer(1, false, false, false, false);
         }
-        self.draw_pick_model(gl, &pk.hl, m, g);
+        self.draw_pick_model(gl, &pk.hl, m, g, id);
         unsafe {
             gl.disable(glow::POLYGON_OFFSET_FILL);
             gl.depth_mask(true);
             gl.color_mask_draw_buffer(1, true, true, true, true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_material_pick_id_names_its_model_and_material_and_zero_stays_nothing() {
+        // If this fails, pointing at a part on the Materials page names the wrong model or
+        // material, or empty space names one.
+        for (slot, mi) in [(0, 0), (1, 7), (2, 0), (40, 3000)] {
+            let c = mat_code(slot, mi);
+            assert_ne!(c, 0);
+            assert_eq!(mat_of_code(c), Some((slot, mi)));
+        }
+        assert_eq!(mat_of_code(0), None);
+        // the vote over the window (the centre pixel counts most) works on these ids as on bones
+        let ids = [mat_code(0, 2), mat_code(0, 2), mat_code(1, 4), 0, mat_code(1, 4)];
+        assert_eq!(mat_of_code(crate::meshpick::vote(&ids)), Some((1, 4)));
     }
 }
