@@ -499,6 +499,9 @@ pub struct App {
     pub nodes: NodeUi,
     pub render_settings: RenderSettings,
     pub job: Option<RenderJob>,
+    /// "Save current frame as image…" on its way: (file, width, height, samples drawn, samples
+    /// wanted), a few samples per update of the interface.
+    pub still_job: Option<(std::path::PathBuf, u32, u32, u32, u32)>,
     /// Research: while a render job runs, one JSON line per rendered frame and model with its
     /// worst physics stretch (render_video stretch_log).
     pub render_stretch_log: Option<std::io::BufWriter<std::fs::File>>,
@@ -854,6 +857,7 @@ impl App {
             nodes: NodeUi { zoom: 1.0, pan: egui::vec2(260.0, 40.0), fit_pending: true, ..Default::default() },
             render_settings: RenderSettings::default(),
             job: None,
+            still_job: None,
             render_stretch_log: None,
             mcp,
             status: "Welcome! Drop a .pmx/.pmd model, .vmd motion or .wav song onto the window to begin.".into(),
@@ -2526,9 +2530,34 @@ impl App {
         }
     }
 
-    pub fn render_still_dialog(&mut self, frame: &mut eframe::Frame) {
+    /// Save the current frame as a picture: its samples are drawn a few per update of the
+    /// interface (like a video), so a high sample count never freezes it.
+    pub fn render_still_dialog(&mut self, _frame: &mut eframe::Frame) {
         if let Some(p) = rfd::FileDialog::new().set_file_name("still.png").add_filter("PNG", &["png"]).save_file() {
-            let res = self.render_still(frame, &p);
+            let (w, h) = (self.render_settings.width, self.render_settings.height);
+            self.still_job = Some((p, w, h, 0, self.render_samples()));
+        }
+    }
+
+    fn pump_still_job(&mut self, frame: &mut eframe::Frame) {
+        let Some(gl) = frame.gl().cloned() else { return };
+        let t0 = Instant::now();
+        while let Some((p, w, h, k, n)) = self.still_job.clone() {
+            let last = k + 1 >= n;
+            let out = self.render_offline_sample(&gl, w, h, 0.0, true, k, last);
+            if !last {
+                self.still_job = Some((p, w, h, k + 1, n));
+                if t0.elapsed().as_millis() > 30 {
+                    self.set_status(format!("Rendering the picture: sample {} of {n}", k + 1));
+                    break;
+                }
+                continue;
+            }
+            self.still_job = None;
+            let res = out.ok_or("renderer unavailable".to_string()).and_then(|(w, h, px)| {
+                image::save_buffer(&p, &px, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
+                Ok(format!("Saved {w}x{h} image to {}", p.display()))
+            });
             match res {
                 Ok(m) => self.set_status(m),
                 Err(e) => self.set_error(e),
@@ -3130,6 +3159,8 @@ impl eframe::App for App {
 
         if self.job.is_some() {
             self.pump_render_job(frame);
+        } else if self.still_job.is_some() {
+            self.pump_still_job(frame);
         } else {
             if let (Some(r), Some(gl)) = (self.renderer.as_mut(), frame.gl().cloned()) {
                 r.release_idle_export_targets(&gl);
@@ -3331,7 +3362,7 @@ impl App {
         let path = s.path.clone();
         if let Some(gl) = frame.gl().cloned() {
             self.scene.evaluate();
-            if let Some((w, h, px)) = self.render_offline(&gl, 1280, 720, 1.0 / 30.0, true) {
+            if let Some((w, h, px)) = self.render_offline_sample(&gl, 1280, 720, 1.0 / 30.0, true, 0, true) {
                 if let Some(dir) = path.parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }

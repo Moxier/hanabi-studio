@@ -320,7 +320,7 @@ impl App {
     }
 
     fn render_footer(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let busy = self.job.is_some();
+        let busy = self.job.is_some() || self.still_job.is_some();
         let has_ff = ffmpeg_available();
         let has_song = self.scene.audio.is_some();
         let song_muted = self.scene.audio.as_ref().map(|a| a.gain() <= 0.0).unwrap_or(false);

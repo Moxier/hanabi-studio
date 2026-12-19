@@ -328,7 +328,8 @@ impl App {
     pub fn take_pending_thumbnail(&mut self, frame: &mut eframe::Frame) {
         let Some(project) = self.pending_thumb.take() else { return };
         let Some(gl) = frame.gl().cloned() else { return };
-        if let Some((w, h, px)) = self.render_offline(&gl, 320, 180, 0.0, true) {
+        // one quick frame: a thumbnail never waits for the render quality's samples
+        if let Some((w, h, px)) = self.render_offline_sample(&gl, 320, 180, 0.0, true, 0, true) {
             let t = thumb_path_for(&project);
             if let Some(d) = t.parent() {
                 let _ = std::fs::create_dir_all(d);
