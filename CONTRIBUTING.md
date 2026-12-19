@@ -61,6 +61,10 @@ Core
 - `focus.rs`: depth of field focus.
 - `effects.rs`, `material.rs`, `grade.rs`, `lut.rs`: effects, materials, colour grading, LUTs.
 - `export.rs`: rendering pictures and video (with ffmpeg).
+- `quality.rs`: picture quality levels (Low…Ultra), Custom values and Shadow quality.
+- `refine.rs`: the progressive view (quick frames while you work, samples added up when still).
+- `depthfit.rs`: fitting the camera's near and far planes to what's in view.
+- `sysmon.rs`: the computer's resources for the status bar, and the "Can't keep up" note.
 - `audio.rs`: playing the song in time with the timeline.
 - `project.rs`: the `.hproj` project file (save, open, backups).
 - `prefs.rs`, `uistate.rs`: preferences, and how the window was left.
@@ -78,7 +82,8 @@ File formats (`formats/`)
 Drawing (`render/`)
 
 - `mod.rs`: the renderer. `shaders.rs`: shader code. `gl.rs`: OpenGL helpers.
-  `pick.rs`: the GPU pass that finds the bone under the cursor.
+  `pick.rs`: the GPU pass that finds the bone under the cursor. `timing.rs`: GPU time per part
+  of a frame (the effects' heaviness labels).
 
 Screens (`ui/`)
 
@@ -90,7 +95,8 @@ Screens (`ui/`)
 - `meshpick_ui.rs`: clicking the model's surface to pick a bone.
 - `outliner.rs`: the scene list. `nodes.rs`, `fxstack.rs`, `lights.rs`, `materials.rs`,
   `projgraph.rs`: the Effects and Graph pages. `color.rs`: the Color page.
-  `render_ws.rs`: the Render page.
+  `render_ws.rs`: the Render page, the Quality popover and the Shadow quality box.
+  `resources.rs`: the resource bar and the "This computer" window.
 - `home.rs`, `welcome.rs`: the welcome screen and project library. `prefs_ui.rs`: Preferences.
 - `theme.rs`, `icons.rs`: colours, fonts, buttons and icons. `credits.rs`, `links.rs`,
   `videohelp.rs`: credits, links and the ffmpeg set-up help.
