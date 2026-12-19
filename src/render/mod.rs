@@ -1118,7 +1118,8 @@ impl Renderer {
             for (mi, mat) in d.materials.iter().enumerate() {
                 let count = mat.index_count;
                 let ms = &m.materials[mi];
-                let skip = count == 0 || ms.diffuse.w <= 0.001 || (mode == 2 && !mat.cast_shadow);
+                // parts hidden in the view vanish from the picture and the shadows alike
+                let skip = count == 0 || ms.diffuse.w <= 0.001 || (mode == 2 && !mat.cast_shadow) || !self.mat_shown(m.id, mi);
                 if !skip {
                     let key = if mode == 2 { None } else { self.mat_variant.get(&m.id).and_then(|v| v.get(mi)).copied().flatten() };
                     let p: &Program = key.and_then(|k| self.variants.get(&k).map(|v| &v.0)).unwrap_or(&self.model);
@@ -1187,7 +1188,7 @@ impl Renderer {
                     let ms = &m.materials[mi];
                     let fx = self.mat_table.get(&m.id).and_then(|v| v.get(mi)).cloned().unwrap_or_default();
                     let outline = crate::material::part_outline(mat.edge, ms.edge_size, ms.edge_color.to_array(), ms.diffuse.w, &fx);
-                    if let Some((size, colour)) = outline.filter(|_| mat.index_count > 0) {
+                    if let Some((size, colour)) = outline.filter(|_| mat.index_count > 0 && self.mat_shown(m.id, mi)) {
                         p.v4(gl, "u_edge_color", Vec4::from(colour));
                         p.f(gl, "u_edge_far", fx.edge_far_thin);
                         p.f(gl, "u_edge_px", size * m.edge_width * (vp.y / 720.0).max(0.5) * 1.7);
@@ -1225,7 +1226,7 @@ impl Renderer {
                         Some(s)
                     }).collect();
                     for mi in through {
-                        if m.materials[mi].diffuse.w <= 0.001 || d.materials[mi].index_count == 0 {
+                        if m.materials[mi].diffuse.w <= 0.001 || d.materials[mi].index_count == 0 || !self.mat_shown(m.id, mi) {
                             continue;
                         }
                         self.set_material(gl, p, m, g, mi, use_shadow, None);
@@ -1312,7 +1313,7 @@ impl Renderer {
                 self.set_model(gl, p, m, g, 0);
                 let mut start = 0u32;
                 for (mi, mat) in m.data.materials.iter().enumerate() {
-                    if fxs.get(mi).is_some_and(|f| f.hair_role == 1) && mat.index_count > 0 && m.materials[mi].diffuse.w > 0.001 {
+                    if fxs.get(mi).is_some_and(|f| f.hair_role == 1) && mat.index_count > 0 && m.materials[mi].diffuse.w > 0.001 && self.mat_shown(m.id, mi) {
                         self.set_material(gl, p, m, g, mi, false, None);
                         p.i(gl, "u_mode", 4);
                         unsafe {
@@ -1384,7 +1385,7 @@ impl Renderer {
             p.f(gl, "u_obj_id", (k + 1) as f32 / 255.0);
             let mut start = 0u32;
             for (mi, mat) in m.data.materials.iter().enumerate() {
-                if mat.index_count > 0 && m.materials[mi].diffuse.w > 0.001 {
+                if mat.index_count > 0 && m.materials[mi].diffuse.w > 0.001 && self.mat_shown(m.id, mi) {
                     self.set_material(gl, p, m, g, mi, false, None);
                     p.i(gl, "u_mode", 6);
                     unsafe {
@@ -1453,7 +1454,7 @@ impl Renderer {
                 let mut offset = 0u32;
                 for (mi, mat) in m.data.materials.iter().enumerate() {
                     let count = mat.index_count;
-                    if count > 0 && m.materials[mi].diffuse.w > 0.001 {
+                    if count > 0 && m.materials[mi].diffuse.w > 0.001 && self.mat_shown(m.id, mi) {
                         unsafe {
                             gl.draw_elements(glow::TRIANGLES, count as i32, glow::UNSIGNED_INT, (offset * 4) as i32);
                         }

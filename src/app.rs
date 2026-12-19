@@ -656,6 +656,8 @@ pub struct App {
     /// Materials page: the part under the cursor in the view (tinted in the next picture), the
     /// picking state, and a part the list should scroll to and unfold.
     pub mat_surface: Option<(u64, usize)>,
+    /// A part kept lit as if hovered (MCP material_view, for checks).
+    pub mat_pin: Option<(u64, usize)>,
     pub mat_pick: crate::meshpick::MeshPick,
     pub mat_reveal: Option<(usize, usize)>,
     /// More parts chosen with Ctrl/Shift besides `mat_sel` (model, material).
@@ -987,6 +989,7 @@ impl App {
             mat_sel: None,
             mat_tint: Vec::new(),
             mat_surface: None,
+            mat_pin: None,
             mat_pick: Default::default(),
             mat_reveal: None,
             mat_more: Vec::new(),
@@ -2231,6 +2234,7 @@ impl App {
         if let Some(t) = self.mat_surface.filter(|_| self.ws == Workspace::Effects && self.fx_tab == FxTab::Materials) {
             self.mat_tint.push(t);
         }
+        self.mat_tint.extend(self.mat_pin);
         // progressive view: a quick frame while things change, then samples added while still
         let target = crate::quality::target_samples(self.prefs.view_quality, self.prefs.view_samples, &self.scene.stage.shadow_quality);
         let sig = self.refine_sig(w, h, plain, backdrop.as_ref().map(|b| b.key.clone()));

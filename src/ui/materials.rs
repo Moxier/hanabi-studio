@@ -220,6 +220,12 @@ impl App {
         if models.is_empty() {
             ui.label(RichText::new("No model loaded · add one in Animation").color(theme::TEXT_DIM));
         }
+        if !self.mat_hidden.is_empty() {
+            let n = self.mat_hidden.len();
+            if ui.button(format!("Show all ({n} hidden)")).on_hover_text("Show every hidden part again (hiding is only for looking: renders and the project always have every part)").clicked() {
+                self.mat_hidden.clear();
+            }
+        }
         let reveal = self.mat_reveal.take();
         for (mi, mid, mname, mats) in models {
             // a part chosen on the model: its model unfolds and the list scrolls to it
@@ -234,9 +240,29 @@ impl App {
                         }
                         None => format!("Auto · {}", self.auto_guess(name).label()),
                     };
-                    let resp = ui.selectable_label(sel, RichText::new(format!("{name}   ")).strong());
-                    let r = resp.rect;
-                    ui.painter().text(pos2(r.right() + 4.0, r.center().y), egui::Align2::LEFT_CENTER, kind, egui::FontId::proportional(10.5), theme::TEXT_DIM);
+                    let part = (mid, k);
+                    let resp = ui
+                        .horizontal(|ui| {
+                            let shown = !self.mat_hidden.contains(&part);
+                            let tip = if shown { "Hide this part in the view (only for looking: renders keep it)" } else { "Show this part again" };
+                            if crate::ui::icons::icon_button(ui, if shown { crate::ui::icons::DISPLAY } else { crate::ui::icons::EYE_OFF }, tip, false).clicked() && !self.mat_hidden.remove(&part) {
+                                self.mat_hidden.insert(part);
+                            }
+                            let solo = self.is_solo(part);
+                            if crate::ui::icons::icon_button(ui, crate::ui::icons::SOLO, if solo { "Show every part again" } else { "Show only this part (and the other chosen ones) in the view" }, solo).clicked() {
+                                if solo {
+                                    self.mat_hidden.clear();
+                                } else {
+                                    let keep = if self.mat_chosen(mi, k) { self.chosen_parts() } else { vec![part] };
+                                    self.solo_parts(&keep);
+                                }
+                            }
+                            let resp = ui.selectable_label(sel, RichText::new(format!("{name}   ")).strong());
+                            let r = resp.rect;
+                            ui.painter().text(pos2(r.right() + 4.0, r.center().y), egui::Align2::LEFT_CENTER, kind, egui::FontId::proportional(10.5), theme::TEXT_DIM);
+                            resp
+                        })
+                        .inner;
                     // the hovered row's part lights up in the view
                     if resp.hovered() {
                         self.mat_tint.push((mid, k));
@@ -260,6 +286,26 @@ impl App {
         self.mat_more.clear();
         self.mat_hidden.clear();
         self.mat_surface = None;
+    }
+
+    /// Every part of every model and prop, (model id, material).
+    fn all_parts(&self) -> Vec<(u64, usize)> {
+        self.scene.models.iter().flat_map(|m| (0..m.data.materials.len()).map(move |k| (m.id, k))).collect()
+    }
+
+    /// The chosen parts as (model id, material).
+    pub fn chosen_parts(&self) -> Vec<(u64, usize)> {
+        self.mat_sel.iter().chain(self.mat_more.iter()).filter_map(|&(mi, k)| self.scene.models.get(mi).map(|m| (m.id, k))).collect()
+    }
+
+    /// Show only `keep` in the view (every other part of every model hidden).
+    pub fn solo_parts(&mut self, keep: &[(u64, usize)]) {
+        self.mat_hidden = self.all_parts().into_iter().filter(|p| !keep.contains(p)).collect();
+    }
+
+    /// `part` is shown alone or with others in a Solo (some parts hidden, `part` not).
+    fn is_solo(&self, part: (u64, usize)) -> bool {
+        !self.mat_hidden.is_empty() && !self.mat_hidden.contains(&part) && self.all_parts().iter().filter(|p| !self.mat_hidden.contains(p)).count() <= self.chosen_parts().len().max(1)
     }
 
     /// Part k of model mi is chosen (the main one or one added with Ctrl/Shift).

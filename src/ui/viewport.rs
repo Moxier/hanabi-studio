@@ -493,6 +493,15 @@ impl App {
             crate::ui::icons::paint(ui, crate::ui::icons::PLAY, ir, 12.0, theme::HUD_TEXT);
             x = ir.right() + 6.0;
         }
+        // parts hidden on the Materials page: say so on every page, with a way back
+        if !self.mat_hidden.is_empty() && !in_render_ws {
+            let n = self.mat_hidden.len();
+            let at = rect.left_top() + vec2(10.0, 30.0);
+            let r = ui.put(Rect::from_min_size(at, vec2(200.0, 20.0)), egui::Button::new(RichText::new(format!("{n} parts hidden · Show all")).size(theme::TEXT_SM)).small());
+            if r.on_hover_text("Hidden on the Materials page to see what's what: renders and the project keep every part").clicked() {
+                self.mat_hidden.clear();
+            }
+        }
         // the view refining a still picture (gone when done)
         if let Some((n, of)) = self.refine.progress().filter(|p| p.0 > 1) {
             painter.text(rect.left_bottom() + vec2(10.0, -8.0), egui::Align2::LEFT_BOTTOM, format!("Refining {n} / {of}"), egui::FontId::proportional(theme::TEXT_SM), theme::HUD_TEXT);

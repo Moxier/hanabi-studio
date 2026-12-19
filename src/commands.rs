@@ -384,6 +384,52 @@ impl App {
                 }
                 Ok(json!(self.grade))
             }
+            "material_at" => {
+                // the same GPU pick as pointing on the Materials page, at a point of the view
+                let (x, y) = (n("x").ok_or("x is required")?, n("y").ok_or("y is required")?);
+                match self.material_at(frame, egui::pos2(x, y)) {
+                    Some((slot, mi)) => {
+                        let m = &self.scene.models[slot];
+                        let mat = &m.data.materials[mi];
+                        Ok(json!({"model_index": slot, "model": m.name(), "material_index": mi, "material": mat.name, "name_en": mat.name_en}))
+                    }
+                    None => Ok(json!({"material": null})),
+                }
+            }
+            "material_view" => {
+                // the Materials page's viewing aids: hover tint, hide / show, Solo, Show all, choose
+                let part = |v: &Value| -> Result<(u64, usize), String> {
+                    let (mi, k) = (v.get(0).and_then(|x| x.as_u64()).ok_or("parts are [model index, material index]")? as usize, v.get(1).and_then(|x| x.as_u64()).ok_or("parts are [model index, material index]")? as usize);
+                    let m = self.scene.models.get(mi).ok_or(format!("no model {mi}"))?;
+                    if k >= m.data.materials.len() {
+                        return Err(format!("{} has no material {k}", m.name()));
+                    }
+                    Ok((m.id, k))
+                };
+                let parts = |key: &str| -> Result<Vec<(u64, usize)>, String> { a.get(key).and_then(|v| v.as_array()).map(|a| a.iter().map(&part).collect()).unwrap_or(Ok(vec![])) };
+                let hover = a.get("hover").map(|v| if v.is_null() { Ok(None) } else { part(v).map(Some) }).transpose()?;
+                let (hide, show, solo) = (parts("hide")?, parts("show")?, parts("solo")?);
+                let choose = a.get("choose").map(&part).transpose()?;
+                if let Some(h) = hover {
+                    self.mat_pin = h;
+                }
+                if b("show_all") {
+                    self.mat_hidden.clear();
+                }
+                self.mat_hidden.extend(hide);
+                for p in show {
+                    self.mat_hidden.remove(&p);
+                }
+                if !solo.is_empty() {
+                    self.solo_parts(&solo);
+                }
+                if let Some((id, k)) = choose {
+                    let mi = self.scene.model_by_id(id).unwrap_or(0);
+                    self.choose_material(mi, k, egui::Modifiers::NONE);
+                    self.mat_reveal = Some((mi, k));
+                }
+                Ok(json!({"hidden": self.mat_hidden.len(), "chosen": self.mat_sel, "hover": self.mat_pin.is_some()}))
+            }
             "save_view_image" => {
                 // the view's picture as it is now (refined or not), without the interface's marks
                 let p = PathBuf::from(s("path").ok_or("path is required")?);
