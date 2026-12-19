@@ -1132,7 +1132,7 @@ void main() {
         float wsum = 0.0;
         float maxr = u_p0.z;
         int ns = int(u_q.x);
-        for (int i = 0; i < 128; i++) {
+        for (int i = 0; i < 256; i++) {
             if (i >= ns) break;
             float fi = float(i) + 0.5;
             float a = fi * 2.39996 + u_seed * 6.2831;
@@ -1173,7 +1173,7 @@ void main() {
             float occ = 0.0;
             float rnd = (hash(v_uv / u_texel) + u_seed) * 6.2831;
             int ns = int(u_q.x);
-            for (int i = 0; i < 32; i++) {
+            for (int i = 0; i < 64; i++) {
                 if (i >= ns) break;
                 float a = float(i) * 2.39996 + rnd;
                 float r = (float(i) + 1.0) / float(ns);
@@ -1200,7 +1200,7 @@ void main() {
         float decay = 1.0;
         // the same fade over the whole ray whatever the step count (0.96 per step at 48)
         float fade = pow(0.96, 48.0 / fn);
-        for (int i = 0; i < 128; i++) {
+        for (int i = 0; i < 256; i++) {
             if (i >= ns) break;
             uv -= delta;
             vec3 s = texture(u_tex, uv).rgb;
@@ -1271,7 +1271,7 @@ void main() {
             float grow = pow(1.05, k40);
             vec3 pos = P + N * 0.05 + R * stepLen * fract(hash(v_uv / u_texel) + u_seed);
             vec2 hit = vec2(-1.0);
-            for (int i = 0; i < 160; i++) {
+            for (int i = 0; i < 256; i++) {
                 if (i >= ns) break;
                 pos += R * stepLen;
                 vec4 q = u_proj * vec4(pos, 1.0);

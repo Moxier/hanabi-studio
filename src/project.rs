@@ -263,7 +263,9 @@ impl Picture {
 /// The project version written on save. 3 (2026-12): also marks that the physics engine
 /// settings were saved after "Flexible" locked joints became the default, so an older file
 /// holding exactly the old ("Rigid") values held them only because they were the default.
-pub const PROJECT_VERSION: u32 = 3;
+/// 4 (2026-12): picture quality without ceilings (refinement samples, Custom shadow maps up to
+/// 16384); older files read with the defaults, which draw as before.
+pub const PROJECT_VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 pub struct Project {
@@ -667,7 +669,7 @@ pub fn load(text: &str) -> Result<Project, String> {
     // them (they had no control then): switch it to Flexible once. Other values were set on
     // purpose (over MCP) and stay.
     use crate::physics::LockedJoints;
-    if p.version < PROJECT_VERSION && LockedJoints::of(&p.physics.engine) == Some(LockedJoints::Rigid) {
+    if p.version < 3 && LockedJoints::of(&p.physics.engine) == Some(LockedJoints::Rigid) {
         LockedJoints::Flexible.apply(&mut p.physics.engine);
         p.locked_joints_switched = true;
     }

@@ -56,6 +56,8 @@ pub struct RenderSettings {
     pub path: PathBuf,
     /// Picture quality of renders (Low…Ultra; the view has its own level in the preferences).
     pub render_quality: crate::quality::Tier,
+    /// Refinement samples of renders (0: the level's).
+    pub render_samples: u32,
 }
 
 impl RenderSettings {
@@ -84,6 +86,7 @@ impl Default for RenderSettings {
             msaa: true,
             path: dirs_home().join("hanabi_render.mp4"),
             render_quality: crate::quality::Tier::High,
+            render_samples: 0,
         }
     }
 }

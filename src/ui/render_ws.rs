@@ -422,25 +422,33 @@ pub fn quality_combo(ui: &mut egui::Ui, id: &str, what: &str, t: &mut crate::qua
         .on_hover_text(tip);
 }
 
-/// Stage → Shadow quality: follow the overall level, pick a level, or set the map size and
-/// samples; the edge softness at every level. Shows what the view and the render get.
-pub fn shadow_quality_box(ui: &mut egui::Ui, q: &mut crate::quality::ShadowQuality, view: crate::quality::Tier, render: crate::quality::Tier, shadow_ms: Option<f32>) {
-    use crate::quality::{shadows, MODES, SHADOW_SAMPLE_LABELS, SHADOW_SIZE_LABELS};
-    // the shadow maps' measured time in the view (information, like the effects' labels)
-    let head = match shadow_ms {
-        Some(t) => format!("Shadow quality · {} · {t:.1} ms", crate::render::timing::Cost::of_ms(t).label()),
-        None => "Shadow quality".into(),
-    };
-    egui::CollapsingHeader::new(RichText::new(head).size(theme::TEXT_SM)).id_salt("shadow_quality").default_open(false).show(ui, |ui| {
+/// The Shadow quality box, the same everywhere it appears (Quality popover, Effects → Stage,
+/// Camera & Light → Stage): follow the overall level, pick a level, or set the map size,
+/// filter and refinement samples yourself; edge softness and the farthest reach at any level.
+/// Shows what the view and renders get, and the shadow maps' measured time.
+impl App {
+    pub fn shadow_quality_box(&mut self, ui: &mut egui::Ui, salt: &str) {
+        use crate::quality::{shadows, target_samples, MAX_SAMPLES, MODES, SHADOW_MAX_RADIUS, SHADOW_SIZES, SHADOW_SIZE_LABELS};
+        let (view, render) = (self.prefs.view_quality, self.render_settings.render_quality);
+        let (vset, rset) = (self.prefs.view_samples, self.render_settings.render_samples);
+        let max_tex = self.renderer.as_ref().map(|r| r.max_texture).unwrap_or(16384);
+        let shadow_ms = self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Shadows));
+        let st = &mut self.scene.stage;
+        let (q, dist) = (&mut st.shadow_quality, &mut st.shadow_distance);
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
+            let head = match shadow_ms {
+                Some(t) => format!("Shadow quality · {} · {t:.1} ms", crate::render::timing::Cost::of_ms(t).label()),
+                None => "Shadow quality".into(),
+            };
+            ui.label(RichText::new(head).size(theme::TEXT_SM).strong());
             ui.horizontal(|ui| {
                 ui.label("Quality");
-                egui::ComboBox::from_id_salt("shadow_q_mode").selected_text(MODES[q.mode.min(MODES.len() - 1)]).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt((salt, "shadow_q_mode")).selected_text(MODES[q.mode.min(MODES.len() - 1)]).show_ui(ui, |ui| {
                     for (i, m) in MODES.iter().enumerate() {
                         let tip = match i {
-                            0 => "The overall level: the view's (top bar) in the view, the render's (Render → Picture) in renders",
-                            5 => "Set the shadow map size and samples yourself",
+                            0 => "The overall level: the view's in the view, the render's in renders",
+                            5 => "Set the shadow map size, filter and samples yourself",
                             _ => crate::quality::Tier::ALL[i - 1].about(),
                         };
                         ui.selectable_value(&mut q.mode, i, *m).on_hover_text(tip);
@@ -450,37 +458,49 @@ pub fn shadow_quality_box(ui: &mut egui::Ui, q: &mut crate::quality::ShadowQuali
             if q.mode == 5 {
                 ui.horizontal(|ui| {
                     ui.label("Resolution");
-                    egui::ComboBox::from_id_salt("shadow_q_size").selected_text(SHADOW_SIZE_LABELS[q.size.min(2)]).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt((salt, "shadow_q_size")).selected_text(SHADOW_SIZE_LABELS[q.size.min(SHADOW_SIZES.len() - 1)]).show_ui(ui, |ui| {
                         for (i, l) in SHADOW_SIZE_LABELS.iter().enumerate() {
-                            ui.selectable_value(&mut q.size, i, *l);
+                            let ok = SHADOW_SIZES[i] <= max_tex;
+                            ui.add_enabled_ui(ok, |ui| ui.selectable_value(&mut q.size, i, *l)).inner.on_disabled_hover_text(format!("This graphics card takes at most {max_tex}"));
                         }
                     });
                 })
                 .response
                 .on_hover_text("Shadow map size in pixels: bigger is sharper and uses more graphics memory (extra lights get half this each)");
                 ui.horizontal(|ui| {
-                    ui.label("Samples");
-                    egui::ComboBox::from_id_salt("shadow_q_samples").selected_text(SHADOW_SAMPLE_LABELS[q.samples.min(3)]).show_ui(ui, |ui| {
-                        for (i, l) in SHADOW_SAMPLE_LABELS.iter().enumerate() {
-                            ui.selectable_value(&mut q.samples, i, *l);
-                        }
-                    });
+                    ui.label("Filter");
+                    ui.add(egui::Slider::new(&mut q.samples, 0..=SHADOW_MAX_RADIUS).custom_formatter(|v, _| {
+                        let n = 2 * v as usize + 1;
+                        format!("{}×{}", n, n)
+                    }));
                 })
                 .response
-                .on_hover_text("Samples per pixel along the shadow's edge: more is smoother and slower");
+                .on_hover_text("Taps read along the edge each frame (also while you work): wider is smoother while moving, and slower");
+                ui.horizontal(|ui| {
+                    ui.label("Samples");
+                    ui.add(egui::DragValue::new(&mut q.refine).range(0..=MAX_SAMPLES).speed(2.0).custom_formatter(|v, _| if v < 1.0 { "level's".into() } else { format!("{v:.0}") }));
+                })
+                .response
+                .on_hover_text("Refinement samples added up while the view is still, and in renders: more gives smoother soft edges (0: the level's)");
             }
             ui.horizontal(|ui| {
                 ui.label("Edge softness");
                 ui.add(egui::Slider::new(&mut q.softness, 0.0..=1.0));
             })
             .response
-            .on_hover_text("0: a hard edge · 0.5: the usual edge · 1: soft (soft edges look best with more samples)");
-            let line = |t: crate::quality::Tier| {
+            .on_hover_text("0: a hard edge · 0.5: the usual edge · 1: soft");
+            ui.horizontal(|ui| {
+                ui.label("Max reach");
+                ui.add(egui::Slider::new(dist, 10.0..=300.0));
+            })
+            .response
+            .on_hover_text("Shadow range: the farthest the shadows reach round the camera's target. The map fits what the camera sees inside it, so close-ups get sharp shadows");
+            let q = &*q;
+            let line = |t: crate::quality::Tier, set: u32| {
                 let s = shadows(q, t);
-                let n = (2 * s.taps + 1) * (2 * s.taps + 1);
-                format!("{} px · {} samples", s.map, n)
+                format!("{} px · {} samples", s.map.min(max_tex), target_samples(t, set, q))
             };
-            ui.label(RichText::new(format!("View: {} · Render: {}", line(view), line(render))).size(theme::TEXT_SM).color(theme::TEXT_DIM));
+            ui.label(RichText::new(format!("View: {} · Render: {}", line(view, vset), line(render, rset))).size(theme::TEXT_SM).color(theme::TEXT_DIM));
         });
-    });
+    }
 }

@@ -2197,7 +2197,7 @@ impl App {
         let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, false, self.scene.frame, self.scene.fps);
         let plain = self.effects_plain();
         // progressive view: a quick frame while things change, then samples added while still
-        let target = crate::quality::budget(self.prefs.view_quality).samples;
+        let target = crate::quality::target_samples(self.prefs.view_quality, self.prefs.view_samples, &self.scene.stage.shadow_quality);
         let sig = self.refine_sig(w, h, plain, backdrop.as_ref().map(|b| b.key.clone()));
         let step = self.refine.step(Instant::now(), sig, std::mem::take(&mut self.refine_poke), self.scene.playing, target);
         let sample = match step {
@@ -2281,11 +2281,16 @@ impl App {
     pub fn render_offline(&mut self, gl: &Arc<glow::Context>, w: u32, h: u32, dt: f32, msaa: bool) -> Option<(u32, u32, Vec<u8>)> {
         // shortcut: a still draws all its samples at once (the interface waits ~1 s at Ultra);
         // move stills to the job queue if Custom counts in the hundreds get common
-        let n = crate::quality::budget(self.render_settings.render_quality).samples;
+        let n = self.render_samples();
         for k in 0..n.saturating_sub(1) {
             self.render_offline_sample(gl, w, h, if k == 0 { dt } else { 0.0 }, msaa, k, false);
         }
         self.render_offline_sample(gl, w, h, if n <= 1 { dt } else { 0.0 }, msaa, n.max(1) - 1, true)
+    }
+
+    /// Refinement samples of a render (its level's, a chosen count, Custom shadows').
+    pub fn render_samples(&self) -> u32 {
+        crate::quality::target_samples(self.render_settings.render_quality, self.render_settings.render_samples, &self.scene.stage.shadow_quality)
     }
 
     /// Draw refinement sample k (0 starts the frame) of the current frame offline; with `read`,
@@ -2376,7 +2381,7 @@ impl App {
             let (w, h, msaa, fps) = (job.settings.width, job.settings.height, job.settings.msaa, job.settings.fps);
             // each video frame takes every refinement sample of the render's level, a few per
             // update of the interface so it never waits long
-            let n = crate::quality::budget(job.settings.render_quality).samples.max(1);
+            let n = crate::quality::target_samples(job.settings.render_quality, job.settings.render_samples, &self.scene.stage.shadow_quality);
             let k = job.sample;
             if k > 0 && k + 1 < n {
                 self.render_offline_sample(&gl, w, h, 0.0, msaa, k, false);

@@ -1252,17 +1252,9 @@ impl App {
             ui.set_width(ui.available_width());
             self.backdrop_rows(ui, &mut fixes);
             let st = &mut self.scene.stage;
-            let sdef = crate::scene::StageSettings::default();
             ui.checkbox(&mut st.self_shadow, "Self shadow").on_hover_text("Shadows models cast on themselves and each other (the ground shadow is separate). Self-shadow keys switch it during playback.");
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut st.shadow_distance, 10.0..=300.0));
-                vlabel!(ui, fixes, "Shadow range", 0.0, st.shadow_distance, sdef.shadow_distance, [] |a| Some(&mut a.scene.stage.shadow_distance));
-            });
         });
-        let view_q = self.prefs.view_quality;
-        let render_q = self.render_settings.render_quality;
-        let shadow_ms = self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Shadows));
-        crate::ui::render_ws::shadow_quality_box(ui, &mut self.scene.stage.shadow_quality, view_q, render_q, shadow_ms);
+        self.shadow_quality_box(ui, "stage_cam");
         self.apply_value_fixes(fixes);
         // self-shadow keys, like the light's
         let kf = self.key_frame();

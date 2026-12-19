@@ -131,6 +131,8 @@ pub struct Preferences {
     /// Picture quality in the view (Low…Ultra; renders use the project's own level). Kept here
     /// because it depends on the computer.
     pub view_quality: crate::quality::Tier,
+    /// Refinement samples in the view (0: the level's).
+    pub view_samples: u32,
     /// ffmpeg picked by hand (None = look for it automatically).
     pub ffmpeg_path: Option<PathBuf>,
     /// Where NEW projects save their video (None = the home folder).
@@ -175,6 +177,7 @@ impl Default for Preferences {
             bone_size: 1.0,
             grid_in_renders: false,
             view_quality: crate::quality::Tier::High,
+            view_samples: 0,
             ffmpeg_path: None,
             render_folder: None,
             mcp_enabled: true,

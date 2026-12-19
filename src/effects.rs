@@ -241,7 +241,7 @@ impl NodeKind {
                     fl("thickness", "Thickness", 0.1, 10.0, 1.5, "How thick objects are assumed to be"),
                     fl("roughness_cut_off", "Roughness cut-off", 0.1, 1.0, 0.7, "Surfaces rougher than this reflect nothing"),
                     q_level(),
-                    q(fl("ray_steps", "Ray steps", 8.0, 160.0, 40.0, "Steps along each reflected ray: more finds thin things and reaches cleanly")),
+                    q(fl("ray_steps", "Ray steps", 8.0, 256.0, 40.0, "Steps along each reflected ray: more finds thin things and reaches cleanly")),
                 ],
             ),
             AutoExposure => (
@@ -379,7 +379,7 @@ impl NodeKind {
                     fl("radius", "Radius", 0.1, 6.0, 1.5, ""),
                     fl("strength", "Strength", 0.0, 3.0, 1.0, ""),
                     q_level(),
-                    q(fl("samples", "Samples", 4.0, 32.0, 12.0, "Samples per pixel: more is smoother (less grain) and slower")),
+                    q(fl("samples", "Samples", 4.0, 64.0, 12.0, "Samples per pixel: more is smoother (less grain) and slower")),
                 ],
             ),
             DepthOfField => (
@@ -406,7 +406,7 @@ impl NodeKind {
                     fl("focus_pull", "Focus pull", 0.0, 20.0, 0.0, "Frames the focus takes to follow (snaps at camera cuts)"),
                     tg("show_focus", "Show focus", false, "View only: sharp parts green, blur in front red, behind blue"),
                     q_level(),
-                    q(fl("samples", "Samples", 16.0, 128.0, 64.0, "Samples per pixel: more makes smooth bokeh, fewer leaves it spotty")),
+                    q(fl("samples", "Samples", 16.0, 256.0, 64.0, "Samples per pixel: more makes smooth bokeh, fewer leaves it spotty")),
                 ],
             ),
             LightShafts => (
@@ -423,7 +423,7 @@ impl NodeKind {
                     fl("source_x", "Source X", 0.0, 1.0, 0.5, ""),
                     fl("source_y", "Source Y", 0.0, 1.0, 0.92, ""),
                     q_level(),
-                    q(fl("steps", "Steps", 8.0, 128.0, 48.0, "Steps along each ray: more is smoother (fewer bands) and slower")),
+                    q(fl("steps", "Steps", 8.0, 256.0, 48.0, "Steps along each ray: more is smoother (fewer bands) and slower")),
                     q(tg("jitter", "Jitter", false, "Start each pixel's ray a little apart: grain instead of bands when there are few steps")),
                 ],
             ),

@@ -142,11 +142,14 @@ pub fn budget(t: Tier) -> Budget {
 /// Most bloom levels any setting can ask for (the renderer keeps this many).
 pub const BLOOM_MAX_LEVELS: usize = 8;
 
-/// Shadow map sizes offered for Custom.
-pub const SHADOW_SIZES: [i32; 3] = [1024, 2048, 4096];
-pub const SHADOW_SIZE_LABELS: &[&str] = &["1024", "2048", "4096"];
-/// Sample counts offered for Custom (filter radius 0–3).
-pub const SHADOW_SAMPLE_LABELS: &[&str] = &["1 (hard)", "9", "25", "49"];
+/// Shadow map sizes offered for Custom (the renderer uses at most what the graphics card
+/// takes, GL_MAX_TEXTURE_SIZE).
+pub const SHADOW_SIZES: [i32; 5] = [1024, 2048, 4096, 8192, 16384];
+pub const SHADOW_SIZE_LABELS: &[&str] = &["1024", "2048", "4096", "8192", "16384"];
+/// Custom's widest filter radius (15×15 taps a frame; refinement samples add up beyond that).
+pub const SHADOW_MAX_RADIUS: usize = 7;
+/// Most refinement samples a setting can ask for.
+pub const MAX_SAMPLES: u32 = 4096;
 
 /// Stage → Shadow quality: follow the overall level, pick one, or set each number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,15 +159,17 @@ pub struct ShadowQuality {
     pub mode: usize,
     /// Custom: index into SHADOW_SIZES.
     pub size: usize,
-    /// Custom: filter radius (index into SHADOW_SAMPLE_LABELS).
+    /// Custom: filter radius in taps (0: one sample, 1: 3×3 … SHADOW_MAX_RADIUS).
     pub samples: usize,
+    /// Custom: refinement samples for the view and renders (0: the level's).
+    pub refine: u32,
     /// Edge softness, 0–1 (0.5: the usual edge). Applies at every level.
     pub softness: f32,
 }
 
 impl Default for ShadowQuality {
     fn default() -> Self {
-        Self { mode: 0, size: 1, samples: 1, softness: 0.5 }
+        Self { mode: 0, size: 1, samples: 1, refine: 0, softness: 0.5 }
     }
 }
 
@@ -180,6 +185,14 @@ pub fn mode_tier(mode: usize, overall: Tier) -> Option<Tier> {
     }
 }
 
+/// Refinement samples to add up: `set` (a number chosen in the Quality popover) or the level's,
+/// and at least what Custom shadows ask for.
+pub fn target_samples(t: Tier, set: u32, shadow: &ShadowQuality) -> u32 {
+    let base = if set > 0 { set } else { budget(t).samples };
+    let sh = if shadow.mode == 5 { shadow.refine } else { 0 };
+    base.max(sh).clamp(1, MAX_SAMPLES)
+}
+
 /// The numbers one effect uses: its Quality box's level (Overall: `overall`, the view's or the
 /// render's), or its own numbers when Custom.
 pub fn node_budget(node: &crate::effects::Node, overall: Tier) -> Budget {
@@ -192,12 +205,12 @@ pub fn node_budget(node: &crate::effects::Node, overall: Tier) -> Budget {
     match node.kind {
         K::Bloom => b.bloom_levels = n("Blur levels", 2.0, BLOOM_MAX_LEVELS as f32) as usize,
         K::LightShafts => {
-            b.shaft_steps = n("Steps", 8.0, 128.0) as i32;
+            b.shaft_steps = n("Steps", 8.0, 256.0) as i32;
             b.shaft_jitter = node.b("Jitter");
         }
-        K::Ssao => b.ao_samples = n("Samples", 4.0, 32.0) as i32,
-        K::DepthOfField => b.dof_samples = n("Samples", 16.0, 128.0) as i32,
-        K::ScreenReflections => b.ssr_steps = n("Ray steps", 8.0, 160.0) as i32,
+        K::Ssao => b.ao_samples = n("Samples", 4.0, 64.0) as i32,
+        K::DepthOfField => b.dof_samples = n("Samples", 16.0, 256.0) as i32,
+        K::ScreenReflections => b.ssr_steps = n("Ray steps", 8.0, 256.0) as i32,
         // its own Samples setting, uncapped
         K::MotionBlur => b.blur_samples = 24,
         K::Particles => {
@@ -275,7 +288,7 @@ pub fn shadows(q: &ShadowQuality, overall: Tier) -> Shadows {
         }
         None => {
             let map = SHADOW_SIZES[q.size.min(SHADOW_SIZES.len() - 1)];
-            let taps = q.samples.min(3) as i32;
+            let taps = q.samples.min(SHADOW_MAX_RADIUS) as i32;
             (map, taps, map / 2, taps)
         }
     };
@@ -355,6 +368,19 @@ mod tests {
         p.set("Quality", PVal::I(5));
         p.set("Max drawn", PVal::F(500.0));
         assert_eq!((node_budget(&p, Tier::Low).particle_cap, node_budget(&p, Tier::Low).particle_share), (500, 1.0));
+    }
+
+    #[test]
+    fn custom_values_reach_past_the_levels_and_set_the_refinement_count() {
+        // If this fails, Custom is capped below what it offers (the old hidden 3-tap limit, a
+        // 4096 map at most) or its sample count is ignored.
+        let q = ShadowQuality { mode: 5, size: 4, samples: SHADOW_MAX_RADIUS, refine: 512, softness: 0.5 };
+        let s = shadows(&q, Tier::Low);
+        assert_eq!((s.map, s.taps), (16384, 7));
+        assert_eq!(target_samples(Tier::Low, 0, &q), 512, "Custom shadows' samples win over Low's 1");
+        assert_eq!(target_samples(Tier::High, 0, &ShadowQuality::default()), 16);
+        assert_eq!(target_samples(Tier::High, 300, &ShadowQuality::default()), 300, "a chosen count");
+        assert_eq!(target_samples(Tier::High, 1 << 20, &ShadowQuality::default()), MAX_SAMPLES);
     }
 
     #[test]
