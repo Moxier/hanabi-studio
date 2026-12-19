@@ -112,6 +112,9 @@ pub struct FrameParams<'a> {
     pub frame_area: Vec2,
     /// Picture quality: the view's level or the render's (Low…Ultra).
     pub quality: crate::quality::Tier,
+    /// Progressive refinement: None draws one plain frame; Some(k) draws sample k of the same
+    /// picture (jittered; 0 is the plain frame and starts over) and shows the average so far.
+    pub sample: Option<u32>,
 }
 
 /// A background picture or video frame to draw (see backdrop.rs).
@@ -188,6 +191,12 @@ pub struct Renderer {
     hairmask: [Option<Target>; 2],
     /// Which model covers each pixel (place in the scene + 1), for "Apply to".
     objid: [Option<Target>; 2],
+    /// Per slot: the running average of the samples drawn so far (RGBA32F, HDR before the grade),
+    /// and the previous frame's view × projection that motion blur uses for every sample.
+    accum: [Option<Target>; 2],
+    mb_prev: [Option<Mat4>; 2],
+    /// This frame's sample number (0: the plain frame), for the shaders' jitter.
+    pub sample_k: u32,
     apply_mix: Program,
     /// The hair depth of `hair_slot` is ready for the main colour pass now.
     hairmask_live: bool,
@@ -416,6 +425,9 @@ impl Renderer {
                 nvx_memory: gl.supported_extensions().contains("GL_NVX_gpu_memory_info"),
                 hairmask: [None, None],
                 objid: [None, None],
+                accum: [None, None],
+                mb_prev: [None, None],
+                sample_k: 0,
                 hairmask_live: false,
                 hair_slot: 0,
                 models: HashMap::new(),
@@ -1674,8 +1686,13 @@ impl Renderer {
                 crate::depthfit::fit(&items, &copies, view, frame_m * scene.camera.proj(aspect))
             }
         };
-        let proj = frame_m * scene.camera.proj_range(aspect, range);
-        self.shown[fp.slot.min(1)] = Some((proj * view, range, scene.camera.ortho));
+        let proj_plain = frame_m * scene.camera.proj_range(aspect, range);
+        self.shown[fp.slot.min(1)] = Some((proj_plain * view, range, scene.camera.ortho));
+        // a refinement sample moves the whole picture by less than a pixel (smooth edges)
+        self.sample_k = fp.sample.unwrap_or(0);
+        let jit = sample_jitter(self.sample_k);
+        let jitter_m = Mat4::from_translation(Vec3::new(jit.x * 2.0 / w as f32, jit.y * 2.0 / h as f32, 0.0));
+        let proj = jitter_m * proj_plain;
         // research: HANABI_DEPTH_LOG=1 prints each render's planes (the depth-precision checks)
         if fp.slot == 1 && std::env::var_os("HANABI_DEPTH_LOG").is_some() {
             eprintln!("depth-range frame {} near {:.2} far {:.2} fit {} us", scene.frame, range.near, range.far, fit_t0.elapsed().as_micros());
@@ -2052,8 +2069,15 @@ impl Renderer {
         let inv_proj = proj.inverse();
         let gbuf = self.scene_t.as_ref().and_then(|t| t.gbuf);
         let cur_vp = proj * view;
-        let prev_vp = self.prev_vp[self.slot].unwrap_or(cur_vp);
-        self.prev_vp[self.slot] = Some(cur_vp);
+        // motion blur: every sample of a picture uses the previous frame's camera (not the
+        // previous sample's), moved by the same jitter
+        let sl = fp.slot.min(1);
+        if self.sample_k == 0 {
+            let plain = proj_plain * view;
+            self.mb_prev[sl] = Some(self.prev_vp[self.slot].unwrap_or(plain));
+            self.prev_vp[self.slot] = Some(plain);
+        }
+        let prev_vp = jitter_m * self.mb_prev[sl].unwrap_or(proj_plain * view);
         for (pi, pass) in passes.iter().enumerate() {
             let node = &graph.nodes[pass.node];
             self.timer.start(gl, timing::Part::Node(node.id));
@@ -2258,7 +2282,36 @@ impl Renderer {
             self.timer.stop(gl, timing::Part::Node(node.id));
             results.push(self.pool[ti].color);
         }
-        let final_hdr = results.last().copied().unwrap_or(scene_color);
+        let mut final_hdr = results.last().copied().unwrap_or(scene_color);
+        // ---- refinement: add this sample to the running average and show the average
+        if let Some(k) = fp.sample {
+            let fresh = self.accum[sl].as_ref().is_none_or(|t| t.w != w || t.h != h);
+            if fresh {
+                if let Some(t) = self.accum[sl].take() {
+                    t.delete(gl);
+                }
+                self.accum[sl] = Some(Target::new(gl, w, h, glow::RGBA32F, false));
+            }
+            let acc = self.accum[sl].as_ref().unwrap();
+            acc.bind(gl);
+            self.copy.use_(gl);
+            self.copy.tex(gl, "u_tex", 0, Some(final_hdr));
+            let k = if fresh { 0 } else { k };
+            unsafe {
+                if k > 0 {
+                    // average += (new - average) / (k + 1)
+                    gl.enable(glow::BLEND);
+                    gl.blend_color(0.0, 0.0, 0.0, 1.0 / (k as f32 + 1.0));
+                    gl.blend_func(glow::CONSTANT_ALPHA, glow::ONE_MINUS_CONSTANT_ALPHA);
+                }
+            }
+            self.draw_fullscreen(gl);
+            unsafe {
+                gl.disable(glow::BLEND);
+                gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            }
+            final_hdr = acc.color;
+        }
 
         // ---- colour grade into the 8-bit output
         self.ensure_lut(gl, fp.grade.lut.as_deref());
@@ -2449,6 +2502,24 @@ const HAIRMASK_UNIT: u32 = 15;
 const XSHADOW_TILE: i32 = 1024;
 const XSHADOW_UNIT: u32 = 14;
 
+/// Sample k's sub-pixel offset in pixels (-0.5..0.5): none for the plain frame (k = 0), then a
+/// Halton (2, 3) sequence, which covers the pixel evenly for any number of samples.
+pub fn sample_jitter(k: u32) -> Vec2 {
+    if k == 0 {
+        return Vec2::ZERO;
+    }
+    let halton = |mut i: u32, b: u32| {
+        let (mut f, mut r) = (1.0f32, 0.0f32);
+        while i > 0 {
+            f /= b as f32;
+            r += f * (i % b) as f32;
+            i /= b;
+        }
+        r
+    };
+    Vec2::new(halton(k, 2), halton(k, 3)) - Vec2::splat(0.5)
+}
+
 /// The shadow atlas's columns and rows for `n` shadowed lights: 2×2 up to four (as before), 4×2
 /// for up to eight.
 fn xshadow_grid(n: usize) -> (i32, i32) {
@@ -2570,6 +2641,22 @@ mod tests {
         let sun = light_shadow_view_proj(LightKind::Directional, pos, dir, 30.0, 60.0, target, 50.0);
         for p in [target, Vec3::new(30.0, 0.0, 20.0), Vec3::new(-30.0, 20.0, -20.0)] {
             assert!(in_map(sun, p).is_some(), "{p}");
+        }
+    }
+
+    #[test]
+    fn refinement_samples_spread_evenly_over_the_pixel_and_the_first_is_the_plain_frame() {
+        // If this fails, refined edges come out lopsided or blurred (offsets that bunch up or
+        // leave the pixel), or the first sample isn't the picture the view showed before.
+        assert_eq!(sample_jitter(0), Vec2::ZERO);
+        let n = 64;
+        let pts: Vec<Vec2> = (1..=n).map(sample_jitter).collect();
+        assert!(pts.iter().all(|p| p.abs().max_element() < 0.5));
+        let mean = pts.iter().fold(Vec2::ZERO, |a, p| a + *p) / n as f32;
+        assert!(mean.length() < 0.03, "centred: {mean}");
+        for q in 0..4 {
+            let inq = pts.iter().filter(|p| (p.x >= 0.0) == (q & 1 == 1) && (p.y >= 0.0) == (q & 2 == 2)).count();
+            assert!((12..=20).contains(&inq), "each quarter of the pixel gets its share: {inq}");
         }
     }
 

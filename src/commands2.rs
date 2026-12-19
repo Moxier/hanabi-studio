@@ -189,6 +189,8 @@ impl App {
                         m
                     }),
                     "view_size": self.renderer.as_ref().and_then(|r| r.shown_size(0)),
+                    "refine_done": self.refine.done,
+                    "refine_target": self.refine.target,
                 },
             })),
             "set_workspace" => {

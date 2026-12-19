@@ -37,6 +37,10 @@ impl App {
             if let Some(m) = self.mcp.as_mut() {
                 m.calls += 1;
             }
+            // a tool that changes something starts the view's refinement over (reading doesn't)
+            if !(c.name.starts_with("get_") || c.name.starts_with("list_")) {
+                self.refine_poke = true;
+            }
             if let Err(e) = &r {
                 self.set_error(format!("AI tool {}: {e}", c.name));
             } else {

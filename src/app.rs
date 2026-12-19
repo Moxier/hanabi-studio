@@ -636,6 +636,10 @@ pub struct App {
     /// Effects workspace: simple stack (true) or node graph (false).
     pub fx_simple: bool,
     pub fx_tab: FxTab,
+    /// Progressive view: refining while still (see refine.rs), and whether the user did something
+    /// this frame (a click, drag, scroll or key).
+    pub refine: crate::refine::Refine,
+    pub refine_poke: bool,
     /// Effect rows to unfold the next time they are drawn (for pictures).
     pub fx_unfold: Vec<u32>,
     pub pg: crate::ui::projgraph::ProjGraphUi,
@@ -958,6 +962,8 @@ impl App {
             pg: Default::default(),
             fx_tab: FxTab::Materials,
             fx_unfold: Vec::new(),
+            refine: Default::default(),
+            refine_poke: true,
             mat_sel: None,
             mat_nodes_open: false,
             mnodes: MatNodeUi { zoom: 1.0, pan: egui::vec2(40.0, 30.0), ..Default::default() },
@@ -2190,6 +2196,18 @@ impl App {
         let gl = frame.gl()?.clone();
         let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, false, self.scene.frame, self.scene.fps);
         let plain = self.effects_plain();
+        // progressive view: a quick frame while things change, then samples added while still
+        let target = crate::quality::budget(self.prefs.view_quality).samples;
+        let sig = self.refine_sig(w, h, plain, backdrop.as_ref().map(|b| b.key.clone()));
+        let step = self.refine.step(Instant::now(), sig, std::mem::take(&mut self.refine_poke), self.scene.playing, target);
+        let sample = match step {
+            crate::refine::Step::Keep => match self.viewport_tex {
+                Some((_, id)) => return Some(id),
+                None => Some(0),
+            },
+            crate::refine::Step::Plain => None,
+            crate::refine::Step::Sample(k) => Some(k),
+        };
         let r = self.renderer.as_mut()?;
         let fp = FrameParams {
             scene: &self.scene,
@@ -2197,7 +2215,8 @@ impl App {
             grade: if plain { &self.plain_grade } else { &self.grade },
             width: w,
             height: h,
-            dt: self.last_render_dt,
+            // later samples of a still picture don't move particles on
+            dt: if sample.unwrap_or(0) > 0 { 0.0 } else { self.last_render_dt },
             time: self.scene.frame / self.scene.fps + self.wall_extra,
             msaa: self.scene.stage.msaa,
             show_floor: self.scene.stage.show_floor,
@@ -2210,6 +2229,7 @@ impl App {
             backdrop,
             frame_area: self.view_area,
             quality: self.prefs.view_quality,
+            sample,
         };
         let tex = r.render(&gl, &fp);
         if self.sysmon.gl_due() {
@@ -2230,6 +2250,28 @@ impl App {
                 self.viewport_tex = Some((tex, id));
                 Some(id)
             }
+        }
+    }
+
+    /// What the view's picture depends on, for refining (refine.rs): the camera, frame, size,
+    /// bones, and the settings and edits that change the picture.
+    fn refine_sig(&self, w: i32, h: i32, plain: bool, backdrop: Option<(std::path::PathBuf, i64)>) -> crate::refine::Sig {
+        use std::hash::{Hash, Hasher};
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        (self.prefs.view_quality, self.ws as u8, self.frame_mode as u8, plain, self.edit_rev).hash(&mut hs);
+        (self.scene.stage.show_floor, self.scene.stage.show_grid, self.scene.stage.msaa, self.onion, backdrop).hash(&mut hs);
+        self.mesh_tint.as_ref().map(|t| (t.0, t.2.len())).hash(&mut hs);
+        for v in [self.view_scale.unwrap_or(glam::Vec2::ONE), self.view_area] {
+            (v.x.to_bits(), v.y.to_bits()).hash(&mut hs);
+        }
+        let models = self.scene.models.iter().filter(|m| m.shown());
+        crate::refine::Sig {
+            view: self.scene.camera.view(),
+            fov: self.scene.camera.fov,
+            frame: self.scene.frame,
+            size: (w, h),
+            flags: hs.finish() ^ self.scene.models.iter().any(|m| m.morph_dirty) as u64,
+            skins: models.flat_map(|m| m.skin.iter().copied()).collect(),
         }
     }
 
@@ -2259,6 +2301,7 @@ impl App {
             backdrop,
             frame_area: glam::Vec2::ONE,
             quality: self.render_settings.render_quality,
+            sample: None,
         };
         r.render(gl, &fp);
         for m in &mut self.scene.models {
@@ -2943,6 +2986,10 @@ impl eframe::App for App {
         let now = Instant::now();
         let dt = (now - self.last_tick).as_secs_f32().min(0.25);
         self.last_tick = now;
+        // anything the user does starts the view's refinement over (refine.rs)
+        if ctx.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::MouseWheel { .. } | egui::Event::Zoom(_)))) {
+            self.refine_poke = true;
+        }
         self.last_render_dt = dt;
         self.fps = self.fps * 0.92 + (1.0 / dt.max(1e-4)) * 0.08;
         self.frame_count += 1;
@@ -2982,7 +3029,8 @@ impl eframe::App for App {
             if let (Some(r), Some(gl)) = (self.renderer.as_mut(), frame.gl().cloned()) {
                 r.release_idle_export_targets(&gl);
             }
-            if !self.scene.playing {
+            // idle animation (water, particles) waits while the view refines a still picture
+            if !self.scene.playing && !self.refine.still() {
                 self.wall_extra += dt;
             }
             // Modifiers: the Compare button only holds while its panel is shown, and the caches
@@ -3001,7 +3049,11 @@ impl eframe::App for App {
             // the view is free while a model is selected with track off (like MMD)
             self.scene.view_free = self.track_applies() && !self.track;
             let was_playing = self.scene.playing;
-            self.scene.update(dt);
+            // the scene (idle physics too) waits while the view refines a still picture; any
+            // click, key or AI call resumes it
+            if !self.refine.still() || self.scene.playing {
+                self.scene.update(dt);
+            }
             self.apply_param_keys(false);
             self.apply_view_follow();
             if was_playing && !self.scene.playing {

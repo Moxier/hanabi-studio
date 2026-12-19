@@ -62,6 +62,8 @@ pub struct Budget {
     pub ssr_steps: i32,
     /// Motion Blur: most samples (the node's own Samples, at most this).
     pub blur_samples: i32,
+    /// Samples the view adds up while still, and a render takes (1: no refinement).
+    pub samples: u32,
     /// Share of the particles drawn (1: all), and the most drawn.
     pub particle_share: f32,
     pub particle_cap: usize,
@@ -70,6 +72,7 @@ pub struct Budget {
 pub fn budget(t: Tier) -> Budget {
     match t {
         Tier::Low => Budget {
+            samples: 1,
             shadow_map: 1024,
             shadow_taps: 1,
             light_tile: 512,
@@ -85,6 +88,7 @@ pub fn budget(t: Tier) -> Budget {
             particle_cap: usize::MAX,
         },
         Tier::Medium => Budget {
+            samples: 8,
             shadow_map: 2048,
             shadow_taps: 1,
             light_tile: 1024,
@@ -101,6 +105,7 @@ pub fn budget(t: Tier) -> Budget {
         },
         // what the renderer drew before there were levels
         Tier::High => Budget {
+            samples: 16,
             shadow_map: 2048,
             shadow_taps: 1,
             light_tile: 1024,
@@ -116,6 +121,7 @@ pub fn budget(t: Tier) -> Budget {
             particle_cap: usize::MAX,
         },
         Tier::Ultra => Budget {
+            samples: 64,
             shadow_map: 4096,
             shadow_taps: 2,
             light_tile: 2048,

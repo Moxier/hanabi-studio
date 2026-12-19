@@ -50,6 +50,7 @@ mod uistate;
 mod viewpreset;
 mod project;
 mod quality;
+mod refine;
 mod render;
 mod scene;
 mod selftest;

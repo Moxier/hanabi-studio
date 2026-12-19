@@ -119,6 +119,9 @@ impl App {
         let (w, h) = ((rect.width() * ppp).round() as i32, (rect.height() * ppp).round() as i32);
         let painter = ui.painter_at(rect);
         let shown = self.render_viewport(frame, w.max(16), h.max(16));
+        if self.refine.progress().is_some() {
+            ui.ctx().request_repaint();
+        }
         if self.backdrop_rt.waiting {
             // a background video frame is still decoding: draw again when it's there
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
@@ -485,6 +488,10 @@ impl App {
             let ir = Rect::from_min_size(pos2(x, hr.top()), vec2(14.0, hr.height()));
             crate::ui::icons::paint(ui, crate::ui::icons::PLAY, ir, 12.0, theme::HUD_TEXT);
             x = ir.right() + 6.0;
+        }
+        // the view refining a still picture (gone when done)
+        if let Some((n, of)) = self.refine.progress().filter(|p| p.0 > 1) {
+            painter.text(rect.left_bottom() + vec2(10.0, -8.0), egui::Align2::LEFT_BOTTOM, format!("Refining {n} / {of}"), egui::FontId::proportional(theme::TEXT_SM), theme::HUD_TEXT);
         }
         if self.scene.models.iter().any(|m| !m.pose_edit.is_empty() || !m.morph_edit.is_empty()) {
             painter.text(pos2(x + 6.0, hr.top()), egui::Align2::LEFT_TOP, "● unregistered pose — press Enter to key", egui::FontId::proportional(theme::TEXT_MD), theme::HUD_TEXT);
