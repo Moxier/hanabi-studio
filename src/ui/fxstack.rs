@@ -358,7 +358,7 @@ impl App {
             egui::ScrollArea::vertical().show(ui, |ui| match self.fx_tab {
                 FxTab::Materials => {
                     self.lighting_style(ui);
-                    self.materials_list(ui);
+                    self.materials_list(ui, frame);
                 }
                 FxTab::Stage => {
                     self.shadow_quality_box(ui, "fx_stage");

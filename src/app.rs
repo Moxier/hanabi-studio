@@ -662,6 +662,11 @@ pub struct App {
     pub mat_reveal: Option<(usize, usize)>,
     /// More parts chosen with Ctrl/Shift besides `mat_sel` (model, material).
     pub mat_more: Vec<(usize, usize)>,
+    /// The parts list's search text and grouping (by guessed kind or in file order), and the
+    /// texture pictures registered for its rows ((model id, texture), None while not uploaded).
+    pub mat_search: String,
+    pub mat_by_kind: bool,
+    pub mat_thumbs: std::collections::HashMap<(u64, i32), Option<egui::TextureId>>,
     /// Parts hidden in the view (eye / Solo): view only, never saved, cleared on opening.
     pub mat_hidden: std::collections::HashSet<(u64, usize)>,
     pub mat_nodes_open: bool,
@@ -993,6 +998,9 @@ impl App {
             mat_pick: Default::default(),
             mat_reveal: None,
             mat_more: Vec::new(),
+            mat_search: String::new(),
+            mat_by_kind: false,
+            mat_thumbs: Default::default(),
             mat_hidden: Default::default(),
             mat_nodes_open: false,
             mnodes: MatNodeUi { zoom: 1.0, pan: egui::vec2(40.0, 30.0), ..Default::default() },

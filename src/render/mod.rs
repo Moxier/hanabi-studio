@@ -2507,6 +2507,11 @@ impl Renderer {
         (w as u32, h as u32, flipped)
     }
 
+    /// Texture `tex` of model `id` as uploaded (for small pictures in the interface).
+    pub fn model_texture(&self, id: u64, tex: i32) -> Option<glow::Texture> {
+        self.models.get(&id)?.textures.get(usize::try_from(tex).ok()?).copied().flatten()
+    }
+
     /// The view's (slot 0's) last picture as RGBA pixels.
     pub fn read_view_output(&mut self, gl: &glow::Context) -> (u32, u32, Vec<u8>) {
         self.select_slot(0);

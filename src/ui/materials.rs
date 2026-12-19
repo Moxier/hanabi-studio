@@ -179,7 +179,7 @@ impl App {
         self.graph.materials.get(name).copied().unwrap_or(if auto { MatPreset::guess(name) } else { MatPreset::Cloth })
     }
 
-    pub fn materials_list(&mut self, ui: &mut egui::Ui) {
+    pub fn materials_list(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         theme::section(ui, "Model looks");
         let names: Vec<String> = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| m.name().to_string()).collect();
         for name in &names {
@@ -209,74 +209,138 @@ impl App {
             });
         }
         theme::hint(ui, "Materials matter most with the Realistic look; special kinds (glass, water, fur…) work in every look.");
-        theme::section_tip(ui, "Parts (materials)", "What each part is made of · matters most with the Realistic look");
-        let models: Vec<(usize, u64, String, Vec<String>)> = self
-            .scene
-            .models
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (i, m.id, m.name().to_string(), m.data.materials.iter().map(|x| x.name.clone()).collect()))
-            .collect();
-        if models.is_empty() {
+        theme::section_tip(ui, "Parts (materials)", "What each part is made of · matters most with the Realistic look. Point at a part in the view to see its name; click to choose it");
+        if self.scene.models.is_empty() {
             ui.label(RichText::new("No model loaded · add one in Animation").color(theme::TEXT_DIM));
+            return;
         }
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.mat_search).hint_text("Search parts").desired_width(150.0)).on_hover_text("Finds parts by name, English name or kind (face, hair, skin, cloth…)");
+            ui.selectable_value(&mut self.mat_by_kind, false, "File order").on_hover_text("The parts in the model file's order");
+            ui.selectable_value(&mut self.mat_by_kind, true, "By kind").on_hover_text("Grouped by what each part looks like it is (face, eyes, hair, skin, cloth…)");
+        });
         if !self.mat_hidden.is_empty() {
             let n = self.mat_hidden.len();
             if ui.button(format!("Show all ({n} hidden)")).on_hover_text("Show every hidden part again (hiding is only for looking: renders and the project always have every part)").clicked() {
                 self.mat_hidden.clear();
             }
         }
+        let query = self.mat_search.trim().to_lowercase();
         let reveal = self.mat_reveal.take();
-        for (mi, mid, mname, mats) in models {
+        for mi in 0..self.scene.models.len() {
+            let m = &self.scene.models[mi];
+            let (mid, mname) = (m.id, m.name().to_string());
+            let mut rows: Vec<PartRow> = m
+                .data
+                .materials
+                .iter()
+                .enumerate()
+                .map(|(k, x)| PartRow { k, kind: part_kind(&x.name), name: x.name.clone(), name_en: x.name_en.clone(), memo: x.memo.clone(), colour: x.diffuse, tex: x.texture })
+                .filter(|r| query.is_empty() || [&r.name, &r.name_en].iter().any(|t| t.to_lowercase().contains(&query)) || r.kind.0.to_lowercase().contains(&query))
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            if self.mat_by_kind {
+                rows.sort_by_key(|r| (r.kind.1, r.k));
+            }
             // a part chosen on the model: its model unfolds and the list scrolls to it
-            let open = reveal.filter(|r| r.0 == mi).map(|_| true);
+            let open = reveal.filter(|r| r.0 == mi).map(|_| true).or((!query.is_empty()).then_some(true));
             egui::CollapsingHeader::new(RichText::new(&mname).strong()).id_salt(("mlist", mi)).default_open(true).open(open).show(ui, |ui| {
-                for (k, name) in mats.iter().enumerate() {
-                    let sel = self.mat_chosen(mi, k);
-                    let kind = match self.graph.mat_fx.get(name) {
-                        Some(f) => {
-                            let s = if f.special != Special::None { f.special.label() } else { f.base.label() };
-                            format!("{s}{}", if f.graph.is_some() { " · nodes" } else { "" })
-                        }
-                        None => format!("Auto · {}", self.auto_guess(name).label()),
-                    };
-                    let part = (mid, k);
-                    let resp = ui
-                        .horizontal(|ui| {
-                            let shown = !self.mat_hidden.contains(&part);
-                            let tip = if shown { "Hide this part in the view (only for looking: renders keep it)" } else { "Show this part again" };
-                            if crate::ui::icons::icon_button(ui, if shown { crate::ui::icons::DISPLAY } else { crate::ui::icons::EYE_OFF }, tip, false).clicked() && !self.mat_hidden.remove(&part) {
-                                self.mat_hidden.insert(part);
-                            }
-                            let solo = self.is_solo(part);
-                            if crate::ui::icons::icon_button(ui, crate::ui::icons::SOLO, if solo { "Show every part again" } else { "Show only this part (and the other chosen ones) in the view" }, solo).clicked() {
-                                if solo {
-                                    self.mat_hidden.clear();
-                                } else {
-                                    let keep = if self.mat_chosen(mi, k) { self.chosen_parts() } else { vec![part] };
-                                    self.solo_parts(&keep);
-                                }
-                            }
-                            let resp = ui.selectable_label(sel, RichText::new(format!("{name}   ")).strong());
-                            let r = resp.rect;
-                            ui.painter().text(pos2(r.right() + 4.0, r.center().y), egui::Align2::LEFT_CENTER, kind, egui::FontId::proportional(10.5), theme::TEXT_DIM);
-                            resp
-                        })
-                        .inner;
-                    // the hovered row's part lights up in the view
-                    if resp.hovered() {
-                        self.mat_tint.push((mid, k));
+                let mut group = None;
+                for row in &rows {
+                    if self.mat_by_kind && group != Some(row.kind.1) {
+                        group = Some(row.kind.1);
+                        ui.label(RichText::new(row.kind.0).size(theme::TEXT_SM).color(theme::TEXT_DIM));
                     }
-                    if reveal == Some((mi, k)) {
-                        resp.scroll_to_me(Some(egui::Align::Center));
-                    }
-                    if resp.clicked() {
-                        let mods = ui.input(|i| i.modifiers);
-                        self.choose_material(mi, k, mods);
-                    }
+                    self.part_row(ui, frame, mi, mid, row, reveal);
                 }
             });
         }
+    }
+
+    /// One part's row: picture, eye, Solo, name, guessed kind and state (Auto / Custom /
+    /// nodes); its English name and memo from the model file in the tip. Hovering lights the part
+    /// up in the view; a click chooses it (Ctrl adds or removes, Shift adds a run).
+    fn part_row(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame, mi: usize, mid: u64, row: &PartRow, reveal: Option<(usize, usize)>) {
+        let k = row.k;
+        let part = (mid, k);
+        let state = match self.graph.mat_fx.get(&row.name) {
+            Some(f) => format!("Custom{}", if f.graph.is_some() { " · nodes" } else { "" }),
+            None => "Auto".into(),
+        };
+        let thumb = self.part_thumb(frame, mid, row.tex);
+        let sel = self.mat_chosen(mi, k);
+        let resp = ui
+            .horizontal(|ui| {
+                let shown = !self.mat_hidden.contains(&part);
+                let tip = if shown { "Hide this part in the view (only for looking: renders keep it)" } else { "Show this part again" };
+                if crate::ui::icons::icon_button(ui, if shown { crate::ui::icons::DISPLAY } else { crate::ui::icons::EYE_OFF }, tip, false).clicked() && !self.mat_hidden.remove(&part) {
+                    self.mat_hidden.insert(part);
+                }
+                let solo = self.is_solo(part);
+                if crate::ui::icons::icon_button(ui, crate::ui::icons::SOLO, if solo { "Show every part again" } else { "Show only this part (and the other chosen ones) in the view" }, solo).clicked() {
+                    if solo {
+                        self.mat_hidden.clear();
+                    } else {
+                        let keep = if self.mat_chosen(mi, k) { self.chosen_parts() } else { vec![part] };
+                        self.solo_parts(&keep);
+                    }
+                }
+                // the part's colour, over its texture when it has one
+                let c = row.colour;
+                let tint = egui::Color32::from_rgb((c.x.clamp(0.0, 1.0) * 255.0) as u8, (c.y.clamp(0.0, 1.0) * 255.0) as u8, (c.z.clamp(0.0, 1.0) * 255.0) as u8);
+                match thumb {
+                    Some(t) => {
+                        ui.add(egui::Image::new((t, vec2(16.0, 16.0))).tint(tint).corner_radius(3));
+                    }
+                    None => {
+                        let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+                        ui.painter().rect_filled(r, 3.0, tint);
+                    }
+                }
+                let resp = ui.selectable_label(sel, RichText::new(&row.name).strong());
+                ui.label(RichText::new(format!("{} · {state}", row.kind.0)).size(10.5).color(theme::TEXT_DIM));
+                resp
+            })
+            .inner;
+        let mut tip = String::new();
+        if !row.name_en.is_empty() {
+            tip += &format!("English name: {}\n", row.name_en);
+        }
+        if !row.memo.trim().is_empty() {
+            tip += &format!("Memo: {}\n", row.memo.trim());
+        }
+        tip += &format!("Part {} of {} · looks like {} · {state}", k + 1, self.scene.models[mi].name(), row.kind.0.to_lowercase());
+        let resp = resp.on_hover_text(tip);
+        // the hovered row's part lights up in the view
+        if resp.hovered() {
+            self.mat_tint.push(part);
+        }
+        if reveal == Some((mi, k)) {
+            resp.scroll_to_me(Some(egui::Align::Center));
+        }
+        if resp.clicked() {
+            let mods = ui.input(|i| i.modifiers);
+            self.choose_material(mi, k, mods);
+        }
+    }
+
+    /// A model texture as a small picture for its part's row (registered with the interface once).
+    fn part_thumb(&mut self, frame: &mut eframe::Frame, mid: u64, tex: i32) -> Option<egui::TextureId> {
+        if tex < 0 {
+            return None;
+        }
+        if let Some(t) = self.mat_thumbs.get(&(mid, tex)) {
+            return *t;
+        }
+        let gl_tex = self.renderer.as_ref().and_then(|r| r.model_texture(mid, tex));
+        // not uploaded yet: ask again next time
+        let t = gl_tex.map(|g| frame.register_native_glow_texture(g));
+        if t.is_some() {
+            self.mat_thumbs.insert((mid, tex), t);
+        }
+        t
     }
 
     /// Forget the chosen parts and show every hidden part again (a new or opened project, a
@@ -350,6 +414,9 @@ impl App {
         };
         theme::section(ui, "Material");
         ui.label(RichText::new(&name).strong().size(15.0).color(theme::ACCENT));
+        if !self.mat_more.is_empty() {
+            theme::hint(ui, &format!("{} more parts chosen (Ctrl/Shift-click). These settings are for {name} only for now", self.mat_more.len()));
+        }
         let guess = self.auto_guess(&name);
         if !self.graph.mat_fx.contains_key(&name) {
             ui.label(RichText::new(format!("Automatic: {}", guess.label())).color(theme::TEXT_DIM));
@@ -944,5 +1011,44 @@ impl App {
         if let Some(f) = self.graph.mat_fx.get_mut(&name) {
             f.graph = Some(g);
         }
+    }
+}
+
+/// A part's row in the list.
+struct PartRow {
+    k: usize,
+    /// Guessed kind: its name, and its place when grouped by kind.
+    kind: (&'static str, u8),
+    name: String,
+    name_en: String,
+    memo: String,
+    colour: glam::Vec4,
+    tex: i32,
+}
+
+/// What a part looks like it is, from its name (face, eyes, hair, skin, cloth…), and the order
+/// the kinds are grouped in.
+fn part_kind(name: &str) -> (&'static str, u8) {
+    use crate::material::ToonPart;
+    match ToonPart::guess(name) {
+        ToonPart::Face => ("Face", 0),
+        ToonPart::Eyes => ("Eyes", 1),
+        ToonPart::Hair => ("Hair", 2),
+        ToonPart::Skin => ("Skin", 3),
+        ToonPart::Other(p) => (p.label(), 4 + p as u8),
+    }
+}
+
+#[cfg(test)]
+mod part_tests {
+    #[test]
+    fn parts_are_grouped_by_what_their_names_say_they_are() {
+        // If this fails, "By kind" puts faces, eyes or hair in the wrong group (or the search by
+        // kind misses them).
+        assert_eq!(super::part_kind("顔").0, "Face");
+        assert_eq!(super::part_kind("髪").0, "Hair");
+        assert_eq!(super::part_kind("目").0, "Eyes");
+        assert!(super::part_kind("顔").1 < super::part_kind("髪").1, "faces before hair");
+        assert_ne!(super::part_kind("tops合わせ目").0, "Eyes", "a seam is not an eye");
     }
 }
