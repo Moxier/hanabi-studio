@@ -653,6 +653,13 @@ pub struct App {
     /// Materials page: parts tinted in the view this frame (the hovered row or surface, the
     /// chosen parts), (model id, material).
     pub mat_tint: Vec<(u64, usize)>,
+    /// Materials page: the part under the cursor in the view (tinted in the next picture), the
+    /// picking state, and a part the list should scroll to and unfold.
+    pub mat_surface: Option<(u64, usize)>,
+    pub mat_pick: crate::meshpick::MeshPick,
+    pub mat_reveal: Option<(usize, usize)>,
+    /// More parts chosen with Ctrl/Shift besides `mat_sel` (model, material).
+    pub mat_more: Vec<(usize, usize)>,
     /// Parts hidden in the view (eye / Solo): view only, never saved, cleared on opening.
     pub mat_hidden: std::collections::HashSet<(u64, usize)>,
     pub mat_nodes_open: bool,
@@ -979,6 +986,10 @@ impl App {
             fps_shown: None,
             mat_sel: None,
             mat_tint: Vec::new(),
+            mat_surface: None,
+            mat_pick: Default::default(),
+            mat_reveal: None,
+            mat_more: Vec::new(),
             mat_hidden: Default::default(),
             mat_nodes_open: false,
             mnodes: MatNodeUi { zoom: 1.0, pan: egui::vec2(40.0, 30.0), ..Default::default() },
@@ -1984,6 +1995,8 @@ impl App {
         };
         let view = self.capture_ui_state();
         self.scene = scene;
+        // parts hidden to look at the old project don't carry over
+        self.reset_material_view();
         self.graph = p.effects;
         self.grade = p.grade;
         self.apply_scene_view(&view);
@@ -2214,6 +2227,10 @@ impl App {
         let gl = frame.gl()?.clone();
         let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, false, self.scene.frame, self.scene.fps);
         let plain = self.effects_plain();
+        // the part under the cursor on the Materials page lights up too
+        if let Some(t) = self.mat_surface.filter(|_| self.ws == Workspace::Effects && self.fx_tab == FxTab::Materials) {
+            self.mat_tint.push(t);
+        }
         // progressive view: a quick frame while things change, then samples added while still
         let target = crate::quality::target_samples(self.prefs.view_quality, self.prefs.view_samples, &self.scene.stage.shadow_quality);
         let sig = self.refine_sig(w, h, plain, backdrop.as_ref().map(|b| b.key.clone()));

@@ -220,10 +220,13 @@ impl App {
         if models.is_empty() {
             ui.label(RichText::new("No model loaded · add one in Animation").color(theme::TEXT_DIM));
         }
+        let reveal = self.mat_reveal.take();
         for (mi, mid, mname, mats) in models {
-            egui::CollapsingHeader::new(RichText::new(&mname).strong()).id_salt(("mlist", mi)).default_open(true).show(ui, |ui| {
+            // a part chosen on the model: its model unfolds and the list scrolls to it
+            let open = reveal.filter(|r| r.0 == mi).map(|_| true);
+            egui::CollapsingHeader::new(RichText::new(&mname).strong()).id_salt(("mlist", mi)).default_open(true).open(open).show(ui, |ui| {
                 for (k, name) in mats.iter().enumerate() {
-                    let sel = self.mat_sel == Some((mi, k));
+                    let sel = self.mat_chosen(mi, k);
                     let kind = match self.graph.mat_fx.get(name) {
                         Some(f) => {
                             let s = if f.special != Special::None { f.special.label() } else { f.base.label() };
@@ -238,12 +241,58 @@ impl App {
                     if resp.hovered() {
                         self.mat_tint.push((mid, k));
                     }
+                    if reveal == Some((mi, k)) {
+                        resp.scroll_to_me(Some(egui::Align::Center));
+                    }
                     if resp.clicked() {
-                        self.mat_sel = Some((mi, k));
-                        self.mnodes.selected = None;
+                        let mods = ui.input(|i| i.modifiers);
+                        self.choose_material(mi, k, mods);
                     }
                 }
             });
+        }
+    }
+
+    /// Forget the chosen parts and show every hidden part again (a new or opened project, a
+    /// model replaced): hiding is only a viewing aid.
+    pub fn reset_material_view(&mut self) {
+        self.mat_sel = None;
+        self.mat_more.clear();
+        self.mat_hidden.clear();
+        self.mat_surface = None;
+    }
+
+    /// Part k of model mi is chosen (the main one or one added with Ctrl/Shift).
+    pub fn mat_chosen(&self, mi: usize, k: usize) -> bool {
+        self.mat_sel == Some((mi, k)) || self.mat_more.contains(&(mi, k))
+    }
+
+    /// Choose a part (in the list or on the model): a plain click chooses it alone, Ctrl adds or
+    /// removes it, Shift adds the run of parts from the main one to it (in the same model).
+    pub fn choose_material(&mut self, mi: usize, k: usize, mods: egui::Modifiers) {
+        self.mnodes.selected = None;
+        match (self.mat_sel, mods.command, mods.shift) {
+            (Some(main), true, _) => {
+                if main == (mi, k) {
+                    self.mat_sel = (!self.mat_more.is_empty()).then(|| self.mat_more.remove(0));
+                } else if let Some(i) = self.mat_more.iter().position(|x| *x == (mi, k)) {
+                    self.mat_more.remove(i);
+                } else {
+                    self.mat_more.push((mi, k));
+                }
+            }
+            (Some(main), false, true) if main.0 == mi => {
+                let (a, b) = (main.1.min(k), main.1.max(k));
+                for j in a..=b {
+                    if (mi, j) != main && !self.mat_more.contains(&(mi, j)) {
+                        self.mat_more.push((mi, j));
+                    }
+                }
+            }
+            _ => {
+                self.mat_sel = Some((mi, k));
+                self.mat_more.clear();
+            }
         }
     }
 

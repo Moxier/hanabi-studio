@@ -212,7 +212,7 @@ impl App {
 
     fn after_relink(&mut self) {
         // model indexes may have moved
-        self.mat_sel = None;
+        self.reset_material_view();
         self.sel_bone = None;
         self.sel_morph = None;
         if !self.has_missing() {

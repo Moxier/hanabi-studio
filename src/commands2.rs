@@ -341,7 +341,7 @@ impl App {
                 let name = self.scene.models[i].name().to_string();
                 self.scene.remove_model(i);
                 self.sel_bone = None;
-                self.mat_sel = None;
+                self.reset_material_view();
                 Ok(json!(format!("removed {name}")))
             })(),
             "object_group" => (|| {

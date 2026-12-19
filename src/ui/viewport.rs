@@ -336,6 +336,10 @@ impl App {
         }
 
         // --- overlays
+        // Materials page: the part under the cursor, named and chosen with a click
+        if !tools && self.ws == crate::app::Workspace::Effects && self.fx_tab == crate::app::FxTab::Materials {
+            self.material_pick_view(ui, frame, &resp, rect, ppp, proj.vp, &painter);
+        }
         if tools && self.motion_path {
             self.draw_motion_path(&proj, &painter);
         }

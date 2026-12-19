@@ -147,7 +147,7 @@ impl App {
                     let name = self.scene.models[i].name().to_string();
                     self.scene.remove_model(i);
                     self.sel_bone = None;
-                    self.mat_sel = None;
+                    self.reset_material_view();
                     self.set_status(format!("Removed “{name}”"));
                 }
             }
@@ -155,7 +155,7 @@ impl App {
                 let name = self.scene.group_index(id).map(|g| self.scene.groups[g].name.clone()).unwrap_or_default();
                 self.scene.delete_group(id, false);
                 self.sel_bone = None;
-                self.mat_sel = None;
+                self.reset_material_view();
                 self.set_status(format!("Deleted group “{name}” and everything in it"));
             }
             ConfirmAction::NewProject => self.new_project(),
@@ -285,7 +285,7 @@ impl App {
         self.undo.clear();
         self.redo.clear();
         self.sel_bone = None;
-        self.mat_sel = None;
+        self.reset_material_view();
         self.home = false;
         self.ws = Workspace::Animation;
         self.mark_saved();

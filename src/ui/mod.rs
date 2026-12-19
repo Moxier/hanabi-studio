@@ -47,6 +47,7 @@ pub mod layers_ui;
 pub mod lightgizmo;
 pub mod lightinsp;
 pub mod materials;
+pub mod matpick_ui;
 pub mod meshpick_ui;
 pub mod missing_ui;
 pub mod navgizmo;
