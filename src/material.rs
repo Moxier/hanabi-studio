@@ -622,7 +622,7 @@ impl MatGraph {
                         _ => -1,
                     };
                     let uv = inp(0, "vec4(uv, 0.0, 0.0)");
-                    if slot >= 0 { format!("texture(u_ctex{slot}, ({uv}).xy)") } else { "vec4(1.0, 0.0, 1.0, 1.0)".to_string() }
+                    if slot >= 0 { format!("cm_ta(texture(u_ctex{slot}, ({uv}).xy), u_ctexa{slot})") } else { "vec4(1.0, 0.0, 1.0, 1.0)".to_string() }
                 }
                 MatNodeKind::Color => format!("vec4({:.4}, {:.4}, {:.4}, 1.0)", f[0], f[1], f[2]),
                 MatNodeKind::Value => format!("vec4({:.4})", f[0]),
@@ -650,7 +650,7 @@ impl MatGraph {
             "    rough = clamp(n{}.x, 0.02, 1.0);\n",
             "    metal = clamp(n{}.x, 0.0, 1.0);\n",
             "    emis += n{}.rgb;\n",
-            "    alpha *= clamp(n{}.x, 0.0, 1.0);\n",
+            "    alpha *= clamp(n{}.a, 0.0, 1.0);\n",
             "    nmap = n{}.rgb; use_nmap = 1.0;\n",
         ];
         for (s, a) in assign.iter().enumerate() {
@@ -659,8 +659,11 @@ impl MatGraph {
             }
         }
         for i in 0..4 {
-            code.push_str(&format!("uniform sampler2D u_ctex{i};\n"));
+            code.push_str(&format!("uniform sampler2D u_ctex{i};\nuniform float u_ctexa{i};\n"));
         }
+        // a picture's alpha: its own alpha channel, or (a file without one, e.g. a black-and-white
+        // mask) its red, as the Alpha socket read before
+        code.push_str("vec4 cm_ta(vec4 c, float has_alpha) { return vec4(c.rgb, has_alpha > 0.5 ? c.a : c.r); }\n");
         code.push_str("float cm_hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n");
         code.push_str("float cm_noise(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);\n  return mix(mix(cm_hash(i), cm_hash(i + vec2(1, 0)), f.x), mix(cm_hash(i + vec2(0, 1)), cm_hash(i + vec2(1, 1)), f.x), f.y); }\n");
         code.push_str("void custom_material(inout vec3 base, inout float rough, inout float metal, inout vec3 emis, inout float alpha, inout vec3 nmap, inout float use_nmap, vec2 uv, vec3 n, vec3 v, float t) {\n");
@@ -832,6 +835,31 @@ mod tests {
         for (n, r) in builtin_ramps() {
             assert!(r.len() <= RAMP_MAX && r.windows(2).all(|w| w[0].at <= w[1].at), "{n}");
         }
+    }
+
+    #[test]
+    fn a_picture_wired_into_alpha_gives_its_transparency_and_a_mask_without_alpha_its_grey() {
+        // If this fails, a texture with see-through parts plugged into a node material's Alpha
+        // gives its red channel instead of its transparency, or a black-and-white mask (a file
+        // without an alpha channel) stops masking.
+        let mut g = MatGraph { nodes: vec![], links: vec![], next_id: 1 };
+        let t = g.add(MatNodeKind::Texture, [0.0, 0.0]);
+        g.nodes.iter_mut().find(|n| n.id == t).unwrap().path = Some("lace.png".into());
+        let o = g.add(MatNodeKind::Output, [300.0, 0.0]);
+        g.connect(t, o, 4);
+        let (code, texs) = g.compile();
+        assert_eq!(texs, vec!["lace.png".to_string()]);
+        assert!(code.contains(&format!("vec4 n{t} = cm_ta(texture(u_ctex0,")), "{code}");
+        assert!(code.contains(&format!("alpha *= clamp(n{t}.a, 0.0, 1.0);")), "{code}");
+        // the per-file switch: alpha channel, else red (the old reading)
+        assert!(code.contains("has_alpha > 0.5 ? c.a : c.r") && code.contains("uniform float u_ctexa0;"));
+        // a single number (Value) is the same in every channel, so Alpha reads it as before
+        let mut g = MatGraph { nodes: vec![], links: vec![], next_id: 1 };
+        let v = g.add(MatNodeKind::Value, [0.0, 0.0]);
+        let o = g.add(MatNodeKind::Output, [300.0, 0.0]);
+        g.connect(v, o, 4);
+        let (code, _) = g.compile();
+        assert!(code.contains(&format!("vec4 n{v} = vec4(")) && code.contains(&format!("alpha *= clamp(n{v}.a, 0.0, 1.0);")), "{code}");
     }
 
     #[test]

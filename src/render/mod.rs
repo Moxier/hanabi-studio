@@ -185,6 +185,9 @@ pub struct Renderer {
     /// The corners of the part of the view this frame shows (near to far plane, world space):
     /// shadow maps are fitted to it.
     seen_corners: Option<[Vec3; 8]>,
+    /// Material-node picture files: whether each has an alpha channel (its node's alpha is that
+    /// channel, else its red).
+    file_has_alpha: HashMap<PathBuf, bool>,
     /// This frame's hidden parts (the view's `FrameParams::hidden`; none in renders).
     hidden: std::collections::HashSet<(u64, usize)>,
     /// GPU time of the view's frames, per part (for the effects' heaviness labels), and of
@@ -293,6 +296,11 @@ fn toon_row(i: usize) -> [u8; 256 * 4] {
 pub use crate::findfile::find_texture;
 
 pub fn decode_image(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    decode_image_alpha(path).map(|(w, h, px, _)| (w, h, px))
+}
+
+/// `decode_image`, and whether the file has an alpha channel of its own.
+pub fn decode_image_alpha(path: &Path) -> Option<(u32, u32, Vec<u8>, bool)> {
     let bytes = std::fs::read(path).ok()?;
     let img = image::load_from_memory(&bytes).ok().or_else(|| {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -306,8 +314,9 @@ pub fn decode_image(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
         };
         image::load_from_memory_with_format(&bytes, fmt).ok()
     })?;
+    let has_alpha = img.color().has_alpha();
     let rgba = img.to_rgba8();
-    Some((rgba.width(), rgba.height(), rgba.into_raw()))
+    Some((rgba.width(), rgba.height(), rgba.into_raw(), has_alpha))
 }
 
 impl Renderer {
@@ -433,6 +442,7 @@ impl Renderer {
                 seen_corners: None,
                 timer: timing::GpuTimer::new(),
                 hidden: Default::default(),
+                file_has_alpha: HashMap::new(),
                 render_timer: timing::GpuTimer::new(),
                 gl_renderer: gl.get_parameter_string(glow::RENDERER),
                 gl_vendor: gl.get_parameter_string(glow::VENDOR),
@@ -1027,8 +1037,12 @@ impl Renderer {
         p.f(gl, "u_hmap_k", fx.height_scale);
         if let Some((_, texs)) = variant.and_then(|k| self.variants.get(&k)) {
             for i in 0..4 {
-                let t = texs.get(i).and_then(|t| self.tex_cache.get(&PathBuf::from(t)).copied().flatten());
+                let path = texs.get(i).map(PathBuf::from);
+                let t = path.as_ref().and_then(|t| self.tex_cache.get(t).copied().flatten());
                 p.tex(gl, &format!("u_ctex{i}"), 10 + i as u32, Some(t.unwrap_or(self.white)));
+                // the node's alpha: the file's own, or (no alpha channel) its red as before
+                let a = path.as_ref().and_then(|t| self.file_has_alpha.get(t)).copied().unwrap_or(false);
+                p.f(gl, &format!("u_ctexa{i}"), a as i32 as f32);
             }
         }
         let tex = if mat.texture >= 0 { g.textures.get(mat.texture as usize).copied().flatten() } else { None };
@@ -1487,7 +1501,10 @@ impl Renderer {
         if self.tex_cache.contains_key(&pb) {
             return;
         }
-        let t = decode_image(&pb).map(|(w, h, px)| gl::texture_rgba8(gl, w, h, &px, true, true));
+        let t = decode_image_alpha(&pb).map(|(w, h, px, a)| {
+            self.file_has_alpha.insert(pb.clone(), a);
+            gl::texture_rgba8(gl, w, h, &px, true, true)
+        });
         self.tex_cache.insert(pb, t);
     }
 
