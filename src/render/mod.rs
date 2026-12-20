@@ -1144,6 +1144,13 @@ impl Renderer {
                     }
                     if mode != 2 {
                         self.set_material(gl, p, m, g, mi, use_shadow, key);
+                    } else {
+                        // shadow maps only need the texture's see-through parts (material
+                        // opacity keeps its own rule above)
+                        let tex = if mat.texture >= 0 { g.textures.get(mat.texture as usize).copied().flatten() } else { None };
+                        p.i(gl, "u_has_tex", tex.is_some() as i32);
+                        p.tex(gl, "u_tex", 0, Some(tex.unwrap_or(self.white)));
+                        p.v4(gl, "u_tex_tint", ms.texture_tint);
                     }
                     unsafe {
                         gl.draw_elements(glow::TRIANGLES, count as i32, glow::UNSIGNED_INT, (offset * 4) as i32);

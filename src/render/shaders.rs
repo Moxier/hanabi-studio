@@ -312,7 +312,13 @@ void main() {
     if (dot(vec4(v_wpos, 1.0), u_clip) < 0.0) discard;
     o_gbuf = vec4(0.0, 0.0, 0.0, 1.0);
     if (u_mode == 1) { o = u_edge_color; if (o.a < 0.01) discard; return; }
-    if (u_mode == 2) { o = vec4(1.0); return; }
+    // shadow map: see-through texels (hair strands, lace, leaves) throw no shadow
+    if (u_mode == 2) {
+        float ta = (u_has_tex == 1 ? texture(u_tex, v_uv).a : 1.0) * u_tex_tint.a;
+        if (ta < 0.5) discard;
+        o = vec4(1.0);
+        return;
+    }
     // eyes through hair: only where hair is just in front of them
     if (u_mode == 5) {
         float hg = hair_at().g;
