@@ -499,6 +499,8 @@ pub struct App {
     pub nodes: NodeUi,
     pub render_settings: RenderSettings,
     pub job: Option<RenderJob>,
+    /// The end of the last update's render work on the GPU (see gpu_caught_up).
+    pub render_fence: Option<glow::Fence>,
     /// "Save current frame as image…" on its way: (file, width, height, samples drawn, samples
     /// wanted), a few samples per update of the interface.
     pub still_job: Option<(std::path::PathBuf, u32, u32, u32, u32)>,
@@ -857,6 +859,7 @@ impl App {
             nodes: NodeUi { zoom: 1.0, pan: egui::vec2(260.0, 40.0), fit_pending: true, ..Default::default() },
             render_settings: RenderSettings::default(),
             job: None,
+            render_fence: None,
             still_job: None,
             render_stretch_log: None,
             mcp,
@@ -2413,6 +2416,42 @@ impl App {
         }
     }
 
+    /// The GPU has finished the render work sent in the last update of the interface.
+    fn gpu_caught_up(&mut self, frame: &mut eframe::Frame) -> bool {
+        use glow::HasContext;
+        let (Some(f), Some(gl)) = (self.render_fence, frame.gl()) else { return true };
+        // SAFETY: a fence this app made and hasn't deleted yet
+        unsafe {
+            let r = gl.client_wait_sync(f, 0, 0);
+            if r != glow::ALREADY_SIGNALED && r != glow::CONDITION_SATISFIED {
+                return false;
+            }
+            gl.delete_sync(f);
+        }
+        self.render_fence = None;
+        true
+    }
+
+    /// Mark the end of this update's render work (see `gpu_caught_up`).
+    fn gpu_mark(&mut self, frame: &mut eframe::Frame) {
+        use glow::HasContext;
+        let Some(gl) = frame.gl() else { return };
+        // SAFETY: plain fence creation; the old one was deleted by gpu_caught_up
+        unsafe {
+            if let Ok(f) = gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) {
+                gl.flush();
+                self.render_fence = Some(f);
+            }
+        }
+    }
+
+    /// Most render samples in one update of the interface: about 25 ms of GPU work, from the
+    /// measured time of a rendered sample (the CPU only queues them, so its clock can't tell).
+    fn samples_per_update(&self) -> u32 {
+        let ms = self.renderer.as_ref().and_then(|r| r.render_timer.ms(crate::render::timing::Part::Frame)).unwrap_or(8.0);
+        samples_for(ms)
+    }
+
     fn pump_render_job(&mut self, frame: &mut eframe::Frame) {
         /// Whether the frame being rendered now is the job's last.
         fn job_done_after(j: Option<&RenderJob>) -> bool {
@@ -2429,6 +2468,8 @@ impl App {
             self.render_view_backup = Some((self.scene.camera.clone(), self.scene.camera_edited));
         }
         self.scene.view_free = false;
+        let budget = self.samples_per_update();
+        let mut sent = 0u32;
         while let Some(job) = self.job.as_mut() {
             if job.done {
                 break;
@@ -2445,7 +2486,8 @@ impl App {
             if k > 0 && k + 1 < n {
                 self.render_offline_sample(&gl, w, h, 0.0, msaa, k, false);
                 self.job.as_mut().unwrap().sample = k + 1;
-                if t0.elapsed().as_millis() > 45 {
+                sent += 1;
+                if sent >= budget || t0.elapsed().as_millis() > 45 {
                     break;
                 }
                 continue;
@@ -2457,10 +2499,11 @@ impl App {
             if k == 0 && n > 1 {
                 let ft = Instant::now();
                 self.render_offline_sample(&gl, w, h, 1.0 / fps, msaa, 0, false);
+                sent += 1;
                 let job = self.job.as_mut().unwrap();
                 job.sample = 1;
                 job.last_frame_ms = ft.elapsed().as_secs_f32() * 1000.0;
-                if t0.elapsed().as_millis() > 45 {
+                if sent >= budget || t0.elapsed().as_millis() > 45 {
                     break;
                 }
                 continue;
@@ -2542,12 +2585,15 @@ impl App {
     fn pump_still_job(&mut self, frame: &mut eframe::Frame) {
         let Some(gl) = frame.gl().cloned() else { return };
         let t0 = Instant::now();
+        let budget = self.samples_per_update();
+        let mut sent = 0u32;
         while let Some((p, w, h, k, n)) = self.still_job.clone() {
             let last = k + 1 >= n;
             let out = self.render_offline_sample(&gl, w, h, 0.0, true, k, last);
+            sent += 1;
             if !last {
                 self.still_job = Some((p, w, h, k + 1, n));
-                if t0.elapsed().as_millis() > 30 {
+                if sent >= budget || t0.elapsed().as_millis() > 30 {
                     self.set_status(format!("Rendering the picture: sample {} of {n}", k + 1));
                     break;
                 }
@@ -3157,10 +3203,17 @@ impl eframe::App for App {
         self.ui_state_tick(&ctx);
         self.handle_shortcuts(&ctx);
 
-        if self.job.is_some() {
-            self.pump_render_job(frame);
-        } else if self.still_job.is_some() {
-            self.pump_still_job(frame);
+        if self.job.is_some() || self.still_job.is_some() {
+            // a render's samples go out only once the GPU has done the last update's, so its
+            // work never piles up behind the interface
+            if self.gpu_caught_up(frame) {
+                if self.job.is_some() {
+                    self.pump_render_job(frame);
+                } else {
+                    self.pump_still_job(frame);
+                }
+                self.gpu_mark(frame);
+            }
         } else {
             if let (Some(r), Some(gl)) = (self.renderer.as_mut(), frame.gl().cloned()) {
                 r.release_idle_export_targets(&gl);
@@ -3521,4 +3574,21 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
         }
     }
     out
+}
+
+/// Render samples that fit in about 25 ms of GPU work, `ms` being one sample's time.
+fn samples_for(ms: f32) -> u32 {
+    ((25.0 / ms.max(0.05)) as u32).clamp(1, 64)
+}
+
+#[cfg(test)]
+mod render_pace_tests {
+    #[test]
+    fn a_render_sends_about_25_ms_of_gpu_work_per_update_of_the_interface() {
+        // If this fails, a render either queues so much GPU work that the interface stutters
+        // (buttons answer late) or so little that it runs slower than it needs to.
+        assert_eq!(super::samples_for(6.25), 4, "a 4K sample of about 6 ms: 4 at a time");
+        assert_eq!(super::samples_for(100.0), 1, "a very heavy sample still goes, one at a time");
+        assert_eq!(super::samples_for(0.2), 64, "tiny samples: capped");
+    }
 }
