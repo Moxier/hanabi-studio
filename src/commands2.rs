@@ -98,8 +98,8 @@ pub fn tools_more() -> Vec<Value> {
             json!({"view": s("front | back | top | bottom | btm | left | right | camera"), "track": b("follow the camera keys while a model is selected"), "follow_model": b("centre on the model's master bone"), "follow_bone": b("centre on the selected bone")}), &[]),
         // ── Render
         tool("get_render_settings", "Current render settings (size, video frame rate vs animation frame rate, range, format, quality, song, path) and whether ffmpeg is available.", json!({}), &[]),
-        tool("set_render_settings", "Change render settings without starting: width, height, fps (video frame rate; the animation keeps its own rate), start, end, format (mp4|webm|mov|png), quality (12..32, lower = better; Best 14, High 18, Balanced 23, Small 28), include_audio, msaa, open_when_done, path, picture_quality (low|medium|high|ultra: the render's picture level), view_quality (the same for the view, kept in the preferences).",
-            json!({"width": n("px"), "height": n("px"), "fps": n("video fps"), "start": n("frame"), "end": n("frame"), "format": s("mp4 | webm | mov | png"), "quality": n("12..32"), "include_audio": b("song"), "msaa": b("smooth edges"), "open_when_done": b("open folder"), "path": s("output file or folder"), "picture_quality": s("low | medium | high | ultra"), "view_quality": s("low | medium | high | ultra")}), &[]),
+        tool("set_render_settings", "Change render settings without starting: width, height, fps (video frame rate; the animation keeps its own rate), start, end, format (mp4|webm|mov|png), quality (12..32, lower = better; Best 14, High 18, Balanced 23, Small 28), include_audio, msaa, open_when_done, path, picture_quality (low|medium|high|ultra: the render's picture level), view_quality (the same for the view, kept in the preferences), render_samples / view_samples (refinement samples, 0 = the level's).",
+            json!({"width": n("px"), "height": n("px"), "fps": n("video fps"), "start": n("frame"), "end": n("frame"), "format": s("mp4 | webm | mov | png"), "quality": n("12..32"), "include_audio": b("song"), "msaa": b("smooth edges"), "open_when_done": b("open folder"), "path": s("output file or folder"), "picture_quality": s("low | medium | high | ultra"), "view_quality": s("low | medium | high | ultra"), "render_samples": n("0..4096"), "view_samples": n("0..4096")}), &[]),
         tool("cancel_render", "Stop the running render.", json!({}), &[]),
     ]
 }
@@ -1156,6 +1156,8 @@ impl App {
                 let tier = |v: String| crate::quality::Tier::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(&v)).ok_or(format!("unknown level {v} (low, medium, high or ultra)"));
                 if let Some(v) = s("picture_quality") { r.render_quality = tier(v)?; }
                 if let Some(v) = s("view_quality") { self.prefs.view_quality = tier(v)?; }
+                if let Some(v) = n("render_samples") { r.render_samples = (v.max(0.0) as u32).min(crate::quality::MAX_SAMPLES); }
+                if let Some(v) = n("view_samples") { self.prefs.view_samples = (v.max(0.0) as u32).min(crate::quality::MAX_SAMPLES); }
                 if let Some(p) = s("path") {
                     let pb = std::path::PathBuf::from(p);
                     if !pb.is_absolute() {

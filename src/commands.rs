@@ -80,7 +80,7 @@ impl App {
                     Ok(m) => json!({"ok": true, "message": m}),
                     Err(e) => json!({"ok": false, "message": e}),
                 }),
-                "render_job": self.job.as_ref().map(|j| json!({"progress": j.progress(), "frame": j.next, "frames": j.total(), "end": j.settings.end, "path": j.settings.path.display().to_string()})),
+                "render_job": self.job.as_ref().map(|j| json!({"progress": j.progress(), "frame": j.next, "frames": j.total(), "sample": j.sample, "samples": crate::quality::target_samples(j.settings.render_quality, j.settings.render_samples, &self.scene.stage.shadow_quality), "end": j.settings.end, "path": j.settings.path.display().to_string()})),
             })),
             "load_file" => {
                 let p = PathBuf::from(s("path").ok_or("path is required")?);
