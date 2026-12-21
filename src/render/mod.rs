@@ -757,7 +757,12 @@ impl Renderer {
             a.delete(gl);
             b.delete(gl);
         }
+        // the render's refinement average (RGBA32F, ~130 MB at 4K), hair mask and object ids
+        for t in [self.accum[1].take(), self.hairmask[1].take(), self.objid[1].take()].into_iter().flatten() {
+            t.delete(gl);
+        }
         self.prev_vp[1] = None;
+        self.mb_prev[1] = None;
         self.export_used = None;
         unsafe {
             gl.flush();
