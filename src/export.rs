@@ -181,7 +181,9 @@ pub fn set_ffmpeg_path(p: &std::path::Path) -> bool {
 
 enum Sink {
     Video { tx: Option<SyncSender<Vec<u8>>>, writer: Option<std::thread::JoinHandle<Result<(), String>>>, child: Child, said: Option<std::thread::JoinHandle<String>> },
-    Png { dir: PathBuf, pending: Vec<std::thread::JoinHandle<()>> },
+    /// Frames are written on threads; each says whether its file was written, and the first
+    /// failure is kept (`failed`: how many, and the first message).
+    Png { dir: PathBuf, pending: Vec<std::thread::JoinHandle<Result<(), String>>>, failed: (u32, Option<String>) },
 }
 
 pub struct RenderJob {
@@ -203,7 +205,7 @@ impl RenderJob {
         let sink = match s.format {
             OutFormat::PngSequence => {
                 std::fs::create_dir_all(&s.path).map_err(|e| format!("{}: {e}", s.path.display()))?;
-                Sink::Png { dir: s.path.clone(), pending: Vec::new() }
+                Sink::Png { dir: s.path.clone(), pending: Vec::new(), failed: (0, None) }
             }
             f => {
                 let Some(ff) = ffmpeg_path() else {
@@ -285,17 +287,22 @@ impl RenderJob {
                     }
                 }
             }
-            Sink::Png { dir, pending } => {
+            Sink::Png { dir, pending, failed } => {
                 let path = dir.join(format!("frame_{frame:05}.png"));
-                pending.retain(|h| !h.is_finished());
+                // collect the frames already written (and any failure)
+                let (done, open): (Vec<_>, Vec<_>) = pending.drain(..).partition(|h| h.is_finished());
+                *pending = open;
+                for h in done {
+                    note_png(failed, h.join());
+                }
                 // Bound memory: wait if too many frames are still encoding.
                 while pending.len() > 16 {
                     if let Some(h) = pending.pop() {
-                        let _ = h.join();
+                        note_png(failed, h.join());
                     }
                 }
                 pending.push(std::thread::spawn(move || {
-                    let _ = image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8);
+                    image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| format!("{}: {e}", path.display()))
                 }));
             }
         }
@@ -303,6 +310,7 @@ impl RenderJob {
 
     pub fn finish(&mut self) -> Result<String, String> {
         self.done = true;
+        let total = self.total();
         match &mut self.sink {
             Sink::Video { tx, writer, child, said } => {
                 drop(tx.take());
@@ -330,13 +338,13 @@ impl RenderJob {
                     return Err(format!("Video export failed: ffmpeg wrote an empty file{}", if said.is_empty() { String::new() } else { format!(" ({said})") }));
                 }
             }
-            Sink::Png { pending, dir } => {
+            Sink::Png { pending, dir, failed } => {
                 for h in pending.drain(..) {
-                    let _ = h.join();
+                    note_png(failed, h.join());
                 }
-                let n = std::fs::read_dir(&*dir).map(|r| r.flatten().filter(|e| e.path().extension().map(|x| x == "png").unwrap_or(false)).count()).unwrap_or(0);
-                if n == 0 {
-                    return Err(format!("Image export failed: no PNG files were written to {}", dir.display()));
+                // this render's own frames count, not PNG files already in the folder
+                if let (n, Some(first)) = &*failed {
+                    return Err(format!("Image export failed: {n} of {} frames couldn't be written to {} ({first})", total, dir.display()));
                 }
             }
         }
@@ -362,6 +370,17 @@ impl RenderJob {
         }
         format!("Render cancelled after {} of {} frames; the frames already written stay in {}", self.next, self.total(), self.settings.path.display())
     }
+}
+
+/// Count a frame-writing thread's result.
+fn note_png(failed: &mut (u32, Option<String>), r: std::thread::Result<Result<(), String>>) {
+    let e = match r {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) => e,
+        Err(_) => "a frame's writer stopped".into(),
+    };
+    failed.0 += 1;
+    failed.1.get_or_insert(e);
 }
 
 /// Read a child's error output on its own thread while it runs, keeping only the last few KiB
@@ -402,6 +421,25 @@ pub fn fmt_rate(frames_per_s: f32) -> String {
 #[cfg(test)]
 mod progress_tests {
     use super::fmt_rate;
+
+    #[test]
+    fn a_frame_that_cannot_be_written_fails_the_image_export() {
+        // If this fails, a PNG-sequence render whose frames couldn't be written (disk full, the
+        // folder gone) reports success. (It no longer counts PNG files in the folder, so older
+        // ones there can't stand in for this render's frames either.)
+        let dir = std::env::temp_dir().join(format!("hst-png-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = super::RenderSettings { format: super::OutFormat::PngSequence, path: dir.clone(), width: 2, height: 2, start: 0, end: 0, ..Default::default() };
+        let mut job = super::RenderJob::start(s, None).expect("starts");
+        // the folder turns into a file: frames can't go in
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, b"not a folder").unwrap();
+        job.push_frame(0, 2, 2, vec![0; 16]);
+        let r = job.finish();
+        let _ = std::fs::remove_file(&dir);
+        let e = r.expect_err("the export failed");
+        assert!(e.contains("1 of 1 frames couldn't be written"), "{e}");
+    }
 
     #[cfg(unix)]
     #[test]
