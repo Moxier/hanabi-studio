@@ -180,7 +180,7 @@ pub fn set_ffmpeg_path(p: &std::path::Path) -> bool {
 }
 
 enum Sink {
-    Video { tx: Option<SyncSender<Vec<u8>>>, writer: Option<std::thread::JoinHandle<Result<(), String>>>, child: Child },
+    Video { tx: Option<SyncSender<Vec<u8>>>, writer: Option<std::thread::JoinHandle<Result<(), String>>>, child: Child, said: Option<std::thread::JoinHandle<String>> },
     Png { dir: PathBuf, pending: Vec<std::thread::JoinHandle<()>> },
 }
 
@@ -246,6 +246,7 @@ impl RenderJob {
                 cmd.arg(&s.path);
                 let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not start ffmpeg: {e}"))?;
                 let mut stdin = child.stdin.take().unwrap();
+                let said = child.stderr.take().map(read_tail);
                 let (tx, rx): (SyncSender<Vec<u8>>, Receiver<Vec<u8>>) = sync_channel(6);
                 let writer = std::thread::spawn(move || {
                     for f in rx {
@@ -253,7 +254,7 @@ impl RenderJob {
                     }
                     Ok(())
                 });
-                Sink::Video { tx: Some(tx), writer: Some(writer), child }
+                Sink::Video { tx: Some(tx), writer: Some(writer), child, said }
             }
         };
         Ok(Self { next: 0, settings: s, started: Instant::now(), sink, error: None, done: false, last_frame_ms: 0.0, sample: 0, samples: 1 })
@@ -303,7 +304,7 @@ impl RenderJob {
     pub fn finish(&mut self) -> Result<String, String> {
         self.done = true;
         match &mut self.sink {
-            Sink::Video { tx, writer, child } => {
+            Sink::Video { tx, writer, child, said } => {
                 drop(tx.take());
                 let write_err = match writer.take().map(|w| w.join()) {
                     Some(Ok(Err(e))) => Some(e),
@@ -312,11 +313,7 @@ impl RenderJob {
                 // Always wait for ffmpeg and read what it said: its message explains a failure
                 // far better than "broken pipe".
                 let out = child.wait().map_err(|e| e.to_string())?;
-                let mut err = String::new();
-                if let Some(mut st) = child.stderr.take() {
-                    use std::io::Read;
-                    let _ = st.read_to_string(&mut err);
-                }
+                let err = said.take().and_then(|h| h.join().ok()).unwrap_or_default();
                 let said: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
                 let said = said.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join(" · ");
                 if !out.success() || write_err.is_some() {
@@ -367,6 +364,28 @@ impl RenderJob {
     }
 }
 
+/// Read a child's error output on its own thread while it runs, keeping only the last few KiB
+/// (enough for its error message). Read only at the end, a chatty ffmpeg filled the pipe (64
+/// KiB) and stopped, waiting for a reader, while the app waited for it to finish.
+fn read_tail(mut r: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        const KEEP: usize = 8192;
+        let mut tail: Vec<u8> = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = r.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            tail.extend_from_slice(&buf[..n]);
+            if tail.len() > 2 * KEEP {
+                tail.drain(..tail.len() - KEEP);
+            }
+        }
+        let start = tail.len().saturating_sub(KEEP);
+        String::from_utf8_lossy(&tail[start..]).into_owned()
+    })
+}
+
 /// A render's speed in words: frames a second, or seconds a frame when slower than one a second
 /// (so a slow render never reads "0.0 frames/s").
 pub fn fmt_rate(frames_per_s: f32) -> String {
@@ -383,6 +402,24 @@ pub fn fmt_rate(frames_per_s: f32) -> String {
 #[cfg(test)]
 mod progress_tests {
     use super::fmt_rate;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_writes_a_lot_of_error_text_never_hangs_the_export() {
+        // If this fails, an ffmpeg that writes more than a pipe holds (64 KiB) to its error
+        // output waits for a reader forever, and the render never finishes.
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("sh").args(["-c", "head -c 300000 /dev/zero | tr '\\0' x >&2; echo last words >&2"]).stderr(Stdio::piped()).spawn().expect("sh runs");
+        let said = super::read_tail(child.stderr.take().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(child.wait().map(|s| s.success()));
+        });
+        let done = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the program finished (no hang)");
+        assert!(done.unwrap());
+        let text = said.join().unwrap();
+        assert!(text.ends_with("last words\n") && text.len() <= 8192, "kept the last part: {} bytes", text.len());
+    }
 
     #[test]
     fn a_slow_render_says_seconds_per_frame_instead_of_zero_frames_a_second() {
