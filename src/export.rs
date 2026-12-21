@@ -192,8 +192,10 @@ pub struct RenderJob {
     pub error: Option<String>,
     pub done: bool,
     pub last_frame_ms: f32,
-    /// Refinement samples of the current frame drawn so far (the frame is saved when all are).
+    /// Refinement samples of the current frame drawn so far (the frame is saved when all are),
+    /// and how many each frame takes.
     pub sample: u32,
+    pub samples: u32,
 }
 
 impl RenderJob {
@@ -254,7 +256,7 @@ impl RenderJob {
                 Sink::Video { tx: Some(tx), writer: Some(writer), child }
             }
         };
-        Ok(Self { next: 0, settings: s, started: Instant::now(), sink, error: None, done: false, last_frame_ms: 0.0, sample: 0 })
+        Ok(Self { next: 0, settings: s, started: Instant::now(), sink, error: None, done: false, last_frame_ms: 0.0, sample: 0, samples: 1 })
     }
 
     /// Number of video frames: the range's length in seconds times the video frame rate.
@@ -262,8 +264,10 @@ impl RenderJob {
         self.settings.video_frames()
     }
 
+    /// The share done, counting the current frame's samples (so it moves within a frame).
     pub fn progress(&self) -> f32 {
-        self.next as f32 / self.total().max(1) as f32
+        let part = if self.next < self.total() { self.sample.min(self.samples) as f32 / self.samples.max(1) as f32 } else { 0.0 };
+        ((self.next as f32 + part) / self.total().max(1) as f32).min(1.0)
     }
 
     /// The timeline position (in animation frames, may be fractional) of video frame `k`.
@@ -360,5 +364,33 @@ impl RenderJob {
             return format!("Render cancelled after {} of {} frames; the unfinished video file was removed", self.next, self.total());
         }
         format!("Render cancelled after {} of {} frames; the frames already written stay in {}", self.next, self.total(), self.settings.path.display())
+    }
+}
+
+/// A render's speed in words: frames a second, or seconds a frame when slower than one a second
+/// (so a slow render never reads "0.0 frames/s").
+pub fn fmt_rate(frames_per_s: f32) -> String {
+    if frames_per_s >= 1.0 {
+        format!("{frames_per_s:.1} frames/s")
+    } else if frames_per_s > 0.0 {
+        let s = 1.0 / frames_per_s;
+        if s < 100.0 { format!("{s:.1} s per frame") } else { format!("{:.0} s per frame", s) }
+    } else {
+        "starting".into()
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::fmt_rate;
+
+    #[test]
+    fn a_slow_render_says_seconds_per_frame_instead_of_zero_frames_a_second() {
+        // If this fails, a render slower than one frame a second shows "0.0 frames/s" again (it
+        // looks stuck) or a fast one loses its frames-a-second reading.
+        assert_eq!(fmt_rate(12.34), "12.3 frames/s");
+        assert_eq!(fmt_rate(1.0 / 28.0), "28.0 s per frame");
+        assert_eq!(fmt_rate(1.0 / 400.0), "400 s per frame");
+        assert_eq!(fmt_rate(0.0), "starting");
     }
 }

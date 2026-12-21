@@ -2482,6 +2482,7 @@ impl App {
             // each video frame takes every refinement sample of the render's level, a few per
             // update of the interface so it never waits long
             let n = crate::quality::target_samples(job.settings.render_quality, job.settings.render_samples, &self.scene.stage.shadow_quality);
+            job.samples = n;
             let k = job.sample;
             if k > 0 && k + 1 < n {
                 self.render_offline_sample(&gl, w, h, 0.0, msaa, k, false);

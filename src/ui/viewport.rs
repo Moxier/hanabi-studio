@@ -503,7 +503,8 @@ impl App {
             }
         }
         // the view refining a still picture (gone when done)
-        if let Some((n, of)) = self.refine.progress().filter(|p| p.0 > 1) {
+        // (not while a render runs: its own progress is under the picture)
+        if let Some((n, of)) = self.refine.progress().filter(|p| p.0 > 1 && self.job.is_none() && self.still_job.is_none()) {
             painter.text(rect.left_bottom() + vec2(10.0, -8.0), egui::Align2::LEFT_BOTTOM, format!("Refining {n} / {of}"), egui::FontId::proportional(theme::TEXT_SM), theme::HUD_TEXT);
         }
         if self.scene.models.iter().any(|m| !m.pose_edit.is_empty() || !m.morph_edit.is_empty()) {

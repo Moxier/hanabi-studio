@@ -112,16 +112,20 @@ impl App {
             let below = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 12.0), vec2(rect.width(), 60.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                 if let Some(job) = &self.job {
+                    // the share done counts the current frame's samples, so the time left shows
+                    // up during the first frame and the bar moves within a slow frame
                     let p = job.progress();
                     let elapsed = job.started.elapsed().as_secs_f32();
-                    let eta = if p > 0.001 { elapsed / p - elapsed } else { 0.0 };
+                    let eta = if p > 0.0001 { elapsed / p - elapsed } else { 0.0 };
+                    let frames_done = p * job.total() as f32;
+                    let samples = if job.samples > 1 { format!("  ·  sample {} / {}", group_digits(job.sample), group_digits(job.samples)) } else { String::new() };
+                    let left = if p > 0.0001 { format!("about {} left", fmt_len(eta)) } else { "working out the time left".into() };
                     ui.add(egui::ProgressBar::new(p).text(format!(
-                        "Video frame {} / {}  ·  {:.0}%  ·  {:.1} frames/s  ·  about {} left",
-                        job.next,
+                        "Video frame {} / {}{samples}  ·  {:.0}%  ·  {}  ·  {left}",
+                        (job.next + 1).min(job.total()),
                         job.total(),
                         p * 100.0,
-                        job.next as f32 / elapsed.max(0.001),
-                        fmt_len(eta)
+                        crate::export::fmt_rate(frames_done / elapsed.max(0.001)),
                     )).fill(theme::ACCENT));
                     if ui.button("Cancel").clicked() {
                         let msg = self.job.as_mut().map(|j| j.cancel()).unwrap_or_else(|| "Render cancelled".into());
@@ -530,7 +534,7 @@ impl App {
                 ui.selectable_value(&mut self.prefs.playback_full, false, "Interactive").on_hover_text("Smooth: quick frames while playing, refined when you stop");
                 ui.selectable_value(&mut self.prefs.playback_full, true, "Full quality").on_hover_text("Every frame shown is refined (frames may be skipped to keep time)");
             });
-            match self.refine.progress() {
+            match self.refine.progress().filter(|_| self.job.is_none() && self.still_job.is_none()) {
                 Some((n, of)) => ui.label(RichText::new(format!("Refining {n} / {of}")).size(theme::TEXT_SM).color(theme::ACCENT_TEXT)),
                 None => ui.label(RichText::new(format!("View refined ({} samples)", self.refine.target.max(1))).size(theme::TEXT_SM).color(theme::TEXT_DIM)),
             };
@@ -543,5 +547,30 @@ impl App {
             ui.add_space(4.0);
             self.shadow_quality_box(ui, "popover");
         });
+    }
+}
+
+/// 4096 → "4,096".
+fn group_digits(n: u32) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod digits_tests {
+    #[test]
+    fn sample_counts_are_grouped_by_thousands() {
+        // If this fails, the render's "sample 1,850 / 4,096" reads as a run of digits.
+        assert_eq!(super::group_digits(4096), "4,096");
+        assert_eq!(super::group_digits(1850), "1,850");
+        assert_eq!(super::group_digits(64), "64");
+        assert_eq!(super::group_digits(1_000_000), "1,000,000");
     }
 }
