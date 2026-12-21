@@ -57,6 +57,11 @@ struct TargetSet {
     pool: Vec<Target>,
     bloom: Vec<Target>,
     output: Option<Target>,
+    // each slot has its own shadow maps, so the view never draws over a render's between its
+    // samples (and their sizes may differ)
+    shadow: Option<Target>,
+    xshadow: Option<Target>,
+    xshadow_layout: (i32, i32, i32),
 }
 
 /// Uniforms for the physically based Ray Lighting path.
@@ -173,9 +178,9 @@ pub struct Renderer {
     toon_pixels: Vec<u8>,
     toon_rows_used: usize,
     toon_lookup: HashMap<PathBuf, f32>,
-    shadow: Target,
+    shadow: Option<Target>,
     /// Shadow maps of extra lights with shadows on: a 2×2 atlas, one tile per light.
-    xshadow: Target,
+    xshadow: Option<Target>,
     /// Each shadowed extra light's view and projection (its atlas tile is its place here).
     xshadow_vp: Vec<(Mat4, Mat4)>,
     /// The atlas's columns, rows and tile size (pixels) as allocated.
@@ -434,8 +439,8 @@ impl Renderer {
                 toon_pixels,
                 toon_rows_used: 11,
                 toon_lookup: HashMap::new(),
-                shadow,
-                xshadow,
+                shadow: Some(shadow),
+                xshadow: Some(xshadow),
                 xshadow_vp: Vec::new(),
                 xshadow_layout: (grid0.0, grid0.1, XSHADOW_TILE),
                 shadow_q: crate::quality::shadows(&Default::default(), Default::default()),
@@ -742,7 +747,7 @@ impl Renderer {
         if let Some(t) = set.ms {
             t.delete(gl);
         }
-        for t in [set.scene_t, set.reflect, set.output].into_iter().flatten() {
+        for t in [set.scene_t, set.reflect, set.output, set.shadow, set.xshadow].into_iter().flatten() {
             t.delete(gl);
         }
         for t in set.pool.into_iter().chain(set.bloom) {
@@ -769,6 +774,9 @@ impl Renderer {
         std::mem::swap(&mut self.pool, &mut self.spare.pool);
         std::mem::swap(&mut self.bloom, &mut self.spare.bloom);
         std::mem::swap(&mut self.output, &mut self.spare.output);
+        std::mem::swap(&mut self.shadow, &mut self.spare.shadow);
+        std::mem::swap(&mut self.xshadow, &mut self.spare.xshadow);
+        std::mem::swap(&mut self.xshadow_layout, &mut self.spare.xshadow_layout);
         self.slot = slot;
     }
 
@@ -950,7 +958,7 @@ impl Renderer {
         p.f(gl, "u_sat", st.f("Saturation"));
         p.f(gl, "u_ambient_k", st.f("Ambient light"));
         p.tex(gl, "u_toon", 2, Some(self.toon_atlas));
-        p.tex(gl, "u_shadow", 3, self.shadow.depth);
+        p.tex(gl, "u_shadow", 3, self.shadow.as_ref().and_then(|t| t.depth));
         p.i(gl, "u_shadow_r", self.shadow_q.taps);
         p.f(gl, "u_shadow_spread", self.shadow_q.spread);
         p.v2(gl, "u_shadow_jit", shadow_jitter(self.sample_k));
@@ -972,7 +980,7 @@ impl Renderer {
 
     /// The extra lights' shadow atlas and matrices, for a program that lights with them.
     fn set_xshadow(&self, gl: &glow::Context, p: &Program) {
-        p.tex(gl, "u_xshadow", XSHADOW_UNIT, self.xshadow.depth);
+        p.tex(gl, "u_xshadow", XSHADOW_UNIT, self.xshadow.as_ref().and_then(|t| t.depth));
         p.v2(gl, "u_xshadow_grid", Vec2::new(self.xshadow_layout.0 as f32, self.xshadow_layout.1 as f32));
         p.i(gl, "u_xshadow_r", self.shadow_q.light_taps);
         p.f(gl, "u_xshadow_spread", self.shadow_q.light_spread);
@@ -1798,36 +1806,52 @@ impl Renderer {
         let light_proj = fit_shadow_ortho(light_view, self.seen_corners.as_ref(), ext, self.shadow_q.map);
         let light_vp = light_proj * light_view;
         let use_shadow = scene.stage.self_shadow || scene.stage.ground_shadow;
+        // a later sample of the same picture keeps the maps its first sample drew (the same
+        // lights, pose and box; the samples' jitter is applied when the maps are read)
+        let again = self.sample_k > 0;
         if use_shadow {
             let size = self.shadow_q.map;
-            if self.shadow.w != size {
-                self.shadow.delete(gl);
-                self.shadow = Target::new(gl, size, size, glow::R8, true);
+            let fresh = self.shadow.as_ref().is_none_or(|t| t.w != size);
+            if fresh {
+                if let Some(t) = self.shadow.take() {
+                    t.delete(gl);
+                }
+                self.shadow = Some(Target::new(gl, size, size, glow::R8, true));
             }
-            self.shadow.bind(gl);
-            unsafe {
-                gl.enable(glow::DEPTH_TEST);
-                gl.depth_func(glow::LESS);
-                gl.clear_color(1.0, 1.0, 1.0, 1.0);
-                gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
-                gl.enable(glow::POLYGON_OFFSET_FILL);
-                gl.polygon_offset(1.5, 3.0);
-            }
-            self.draw_models(gl, scene, &light_view, &light_proj, &light_vp, eye, vp_size, 2, None, &style, false);
-            unsafe {
-                gl.disable(glow::POLYGON_OFFSET_FILL);
+            if !again || fresh {
+                self.shadow.as_ref().unwrap().bind(gl);
+                unsafe {
+                    gl.enable(glow::DEPTH_TEST);
+                    gl.depth_func(glow::LESS);
+                    gl.clear_color(1.0, 1.0, 1.0, 1.0);
+                    gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+                    gl.enable(glow::POLYGON_OFFSET_FILL);
+                    gl.polygon_offset(1.5, 3.0);
+                }
+                self.draw_models(gl, scene, &light_view, &light_proj, &light_vp, eye, vp_size, 2, None, &style, false);
+                unsafe {
+                    gl.disable(glow::POLYGON_OFFSET_FILL);
+                }
             }
         }
         // ---- extra lights' shadow maps (one atlas tile each)
+        let mut xfresh = false;
         if !self.xshadow_vp.is_empty() {
             let (cols, rows) = xshadow_grid(self.xshadow_vp.len());
             let tile = self.shadow_q.light_tile;
-            if self.xshadow_layout != (cols, rows, tile) {
-                self.xshadow.delete(gl);
-                self.xshadow = Target::new(gl, cols * tile, rows * tile, glow::R8, true);
+            xfresh = self.xshadow.is_none() || self.xshadow_layout != (cols, rows, tile);
+            if xfresh {
+                if let Some(t) = self.xshadow.take() {
+                    t.delete(gl);
+                }
+                self.xshadow = Some(Target::new(gl, cols * tile, rows * tile, glow::R8, true));
                 self.xshadow_layout = (cols, rows, tile);
             }
-            self.xshadow.bind(gl);
+        }
+        if !self.xshadow_vp.is_empty() && (!again || xfresh) {
+            let (cols, _) = xshadow_grid(self.xshadow_vp.len());
+            let tile = self.xshadow_layout.2;
+            self.xshadow.as_ref().unwrap().bind(gl);
             unsafe {
                 gl.enable(glow::DEPTH_TEST);
                 gl.depth_func(glow::LESS);
@@ -1942,7 +1966,7 @@ impl Renderer {
             let floor_col = if sky.is_some() { sky_bot * 0.9 + Vec3::splat(0.03) } else { bg * 1.35 + Vec3::splat(0.02) };
             f.v3(gl, "u_color", floor_col);
             f.v3(gl, "u_eye", eye);
-            f.tex(gl, "u_shadow", 3, self.shadow.depth);
+            f.tex(gl, "u_shadow", 3, self.shadow.as_ref().and_then(|t| t.depth));
             // the floor's shadow edge takes one ring more than the models' (as it always has)
             f.i(gl, "u_shadow_r", (self.shadow_q.taps + 1).min(4));
             f.f(gl, "u_shadow_spread", self.shadow_q.spread);
