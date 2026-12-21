@@ -1769,11 +1769,11 @@ impl Scene {
             }
             FileKind::Audio => {
                 let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                let info = if ext == "wav" {
-                    formats::wav::read(&data)?
-                } else {
-                    formats::wav::Audio { sample_rate: 0, channels: 0, duration: 0.0, peaks: vec![] }
-                };
+                // only WAV is decoded: other songs loaded as 0 seconds and played silent
+                if ext != "wav" {
+                    return Err(format!("{fname}: only WAV songs can be played for now. Convert it to WAV (any audio editor, or ffmpeg -i song.{ext} song.wav)"));
+                }
+                let info = formats::wav::read(&data)?;
                 let dur = info.duration;
                 // Replacing the song keeps its volume and start frame.
                 let (offset_frames, volume, muted) = self.audio.as_ref().map(|a| (a.offset_frames, a.volume, a.muted)).unwrap_or((0, 1.0, false));
