@@ -282,6 +282,18 @@ pub struct Shadows {
     pub light_spread: f32,
 }
 
+impl Shadows {
+    /// Keep the maps within what the graphics card takes (`max_tex`; the extra lights' atlas is
+    /// four tiles wide), and their filter spacing in step with the smaller maps (the spacing is
+    /// in map pixels, so a map halved needs half the spacing for the same edge in the scene).
+    pub fn fit_card(&mut self, max_tex: i32) {
+        let (map, tile) = (self.map.min(max_tex), self.light_tile.min(max_tex / 4));
+        self.spread = (self.spread * map as f32 / self.map as f32).max(0.25);
+        self.light_spread = (self.light_spread * tile as f32 / self.light_tile as f32).max(0.25);
+        (self.map, self.light_tile) = (map, tile);
+    }
+}
+
 pub fn shadows(q: &ShadowQuality, overall: Tier) -> Shadows {
     let (map, taps, tile, ltaps) = match mode_tier(q.mode, overall) {
         Some(t) => {
@@ -385,6 +397,22 @@ mod tests {
         assert_eq!(target_samples(Tier::High, 0, &ShadowQuality::default()), 16);
         assert_eq!(target_samples(Tier::High, 300, &ShadowQuality::default()), 300, "a chosen count");
         assert_eq!(target_samples(Tier::High, 1 << 20, &ShadowQuality::default()), MAX_SAMPLES);
+    }
+
+    #[test]
+    fn maps_cut_down_to_the_cards_limit_keep_their_edge_in_the_scene() {
+        // If this fails, on a card that takes smaller textures than asked for, the extra lights'
+        // (or main light's) shadow edges come out wider or blurrier than set.
+        let q = ShadowQuality { mode: 5, size: 4, samples: 1, refine: 0, softness: 0.5 };
+        let mut s = shadows(&q, Tier::High);
+        let (map, tile, spread, lspread) = (s.map, s.light_tile, s.spread, s.light_spread);
+        s.fit_card(8192);
+        assert_eq!((s.map, s.light_tile), (8192, 2048));
+        assert!((s.spread / s.map as f32 - spread / map as f32).abs() < 1e-6, "same edge width");
+        assert!((s.light_spread / s.light_tile as f32 - lspread / tile as f32).abs() < 1e-6, "same edge width for extra lights");
+        let before = s;
+        s.fit_card(16384);
+        assert_eq!(s, before, "a card that takes it all changes nothing");
     }
 
     #[test]

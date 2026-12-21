@@ -1715,9 +1715,7 @@ impl Renderer {
         let scene = fp.scene;
         let graph = fp.graph;
         self.shadow_q = crate::quality::shadows(&scene.stage.shadow_quality, fp.quality);
-        // never past what the card takes (the extra lights' atlas is 4 tiles wide)
-        self.shadow_q.map = self.shadow_q.map.min(self.max_texture);
-        self.shadow_q.light_tile = self.shadow_q.light_tile.min(self.max_texture / 4);
+        self.shadow_q.fit_card(self.max_texture);
         // the camera's own aspect: the render area's when Guide mode squeezes it into the view
         let aspect = camera_aspect(w as f32, h as f32, fp.frame_scale);
         let view = scene.camera.view();
