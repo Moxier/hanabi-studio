@@ -295,7 +295,8 @@ impl App {
     pub fn take_pending_pose_thumb(&mut self, frame: &mut eframe::Frame) {
         let Some(path) = self.pending_pose_thumb.take() else { return };
         let Some(gl) = frame.gl().cloned() else { return };
-        if let Some((w, h, px)) = self.render_offline(&gl, 160, 160, 0.0, true) {
+        // one quick frame: a small picture never waits for the render quality's samples
+        if let Some((w, h, px)) = self.render_offline_sample(&gl, 160, 160, 0.0, true, 0, true) {
             if image::save_buffer(&path, &px, w, h, image::ColorType::Rgba8).is_ok() {
                 self.thumbs.remove(&path);
             }

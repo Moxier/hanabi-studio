@@ -80,6 +80,7 @@ impl App {
                     Ok(m) => json!({"ok": true, "message": m}),
                     Err(e) => json!({"ok": false, "message": e}),
                 }),
+                "still_job": self.still_job.as_ref().map(|j| json!({"path": j.0.display().to_string(), "width": j.1, "height": j.2, "sample": j.3, "samples": j.4})),
                 "render_job": self.job.as_ref().map(|j| json!({"progress": j.progress(), "frame": j.next, "frames": j.total(), "sample": j.sample, "samples": crate::quality::target_samples(j.settings.render_quality, j.settings.render_samples, &self.scene.stage.shadow_quality), "end": j.settings.end, "path": j.settings.path.display().to_string()})),
             })),
             "load_file" => {
@@ -450,18 +451,16 @@ impl App {
                 if !p.is_absolute() {
                     return Err(format!("path must be absolute (got “{}”)", p.display()));
                 }
-                let (w0, h0) = (self.render_settings.width, self.render_settings.height);
-                if let (Some(w), Some(h)) = (n("width"), n("height")) {
-                    self.render_settings.width = (w as u32).clamp(16, 8192);
-                    self.render_settings.height = (h as u32).clamp(16, 8192);
-                }
-                let r = self.render_still(frame, &p);
-                self.render_settings.width = w0;
-                self.render_settings.height = h0;
-                r.map(Value::from)
+                // a job like the picture button's: answers at once, poll get_scene's still_job /
+                // last_render for the result (a render can take longer than an AI call may wait)
+                let (w, h) = match (n("width"), n("height")) {
+                    (Some(w), Some(h)) => ((w as u32).clamp(16, 8192), (h as u32).clamp(16, 8192)),
+                    _ => (self.render_settings.width, self.render_settings.height),
+                };
+                self.start_still_job(p, w, h).map(|m| Value::from(format!("{m}. Poll get_scene: still_job shows its progress, last_render the result")))
             }
             "render_video" => {
-                if self.job.is_some() {
+                if self.job.is_some() || self.still_job.is_some() {
                     return Err("a render is already running".into());
                 }
                 let p = PathBuf::from(s("path").ok_or("path is required")?);

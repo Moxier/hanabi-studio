@@ -1180,6 +1180,9 @@ impl App {
                 Ok(json!(format!("{}×{} · {} fps · frames {}–{} · {:?} → {} · picture {} · view {}", r.width, r.height, r.fps, r.start, r.end, r.format, r.path.display(), r.render_quality.label(), self.prefs.view_quality.label())))
             })(),
             "cancel_render" => {
+                if let Some(m) = self.cancel_still_job() {
+                    return Some(Ok(json!(m)));
+                }
                 let msg = self.job.as_mut().map(|j| j.cancel());
                 self.job = None;
                 match msg {

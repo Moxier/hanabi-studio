@@ -111,7 +111,14 @@ impl App {
             self.viewport(ui, frame, rect, false);
             let below = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 12.0), vec2(rect.width(), 60.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
-                if let Some(job) = &self.job {
+                if let Some((p, w, h, k, n)) = self.still_job.clone() {
+                    ui.add(egui::ProgressBar::new(k as f32 / n.max(1) as f32).text(format!("Picture {w}×{h} · sample {} / {} → {}", group_digits(k), group_digits(n), p.display())).fill(theme::ACCENT));
+                    if ui.button("Cancel").clicked() {
+                        if let Some(m) = self.cancel_still_job() {
+                            self.set_status(m);
+                        }
+                    }
+                } else if let Some(job) = &self.job {
                     // the share done counts the current frame's samples, so the time left shows
                     // up during the first frame and the bar moves within a slow frame
                     let p = job.progress();

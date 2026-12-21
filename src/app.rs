@@ -504,6 +504,8 @@ pub struct App {
     /// "Save current frame as image…" on its way: (file, width, height, samples drawn, samples
     /// wanted), a few samples per update of the interface.
     pub still_job: Option<(std::path::PathBuf, u32, u32, u32, u32)>,
+    /// The view's camera while a picture job renders from the camera motion.
+    pub still_view_backup: Option<(crate::scene::CameraState, bool)>,
     /// Research: while a render job runs, one JSON line per rendered frame and model with its
     /// worst physics stretch (render_video stretch_log).
     pub render_stretch_log: Option<std::io::BufWriter<std::fs::File>>,
@@ -861,6 +863,7 @@ impl App {
             job: None,
             render_fence: None,
             still_job: None,
+            still_view_backup: None,
             render_stretch_log: None,
             mcp,
             status: "Welcome! Drop a .pmx/.pmd model, .vmd motion or .wav song onto the window to begin.".into(),
@@ -2336,18 +2339,6 @@ impl App {
     }
 
     /// Render the current frame offline (separate buffers) and return RGBA pixels.
-    /// Render the current frame offline with every refinement sample of the render's quality
-    /// level (the same picture a fully refined view shows) and return RGBA pixels.
-    pub fn render_offline(&mut self, gl: &Arc<glow::Context>, w: u32, h: u32, dt: f32, msaa: bool) -> Option<(u32, u32, Vec<u8>)> {
-        // shortcut: a still draws all its samples at once (the interface waits ~1 s at Ultra);
-        // move stills to the job queue if Custom counts in the hundreds get common
-        let n = self.render_samples();
-        for k in 0..n.saturating_sub(1) {
-            self.render_offline_sample(gl, w, h, if k == 0 { dt } else { 0.0 }, msaa, k, false);
-        }
-        self.render_offline_sample(gl, w, h, if n <= 1 { dt } else { 0.0 }, msaa, n.max(1) - 1, true)
-    }
-
     /// Refinement samples of a render (its level's, a chosen count, Custom shadows').
     pub fn render_samples(&self) -> u32 {
         crate::quality::target_samples(self.render_settings.render_quality, self.render_settings.render_samples, &self.scene.stage.shadow_quality)
@@ -2394,6 +2385,10 @@ impl App {
     }
 
     pub fn start_render_job(&mut self) {
+        if self.still_job.is_some() {
+            self.set_error("A picture is still rendering: wait for it or cancel it first");
+            return;
+        }
         self.render_settings.anim_fps = self.scene.fps;
         let s = self.render_settings.clone();
         let audio = self.scene.audio.as_ref().filter(|a| a.gain() > 0.0).map(|a| (a.path.clone(), -(a.offset_frames as f32) / self.scene.fps, a.gain()));
@@ -2579,7 +2574,41 @@ impl App {
     pub fn render_still_dialog(&mut self, _frame: &mut eframe::Frame) {
         if let Some(p) = rfd::FileDialog::new().set_file_name("still.png").add_filter("PNG", &["png"]).save_file() {
             let (w, h) = (self.render_settings.width, self.render_settings.height);
-            self.still_job = Some((p, w, h, 0, self.render_samples()));
+            match self.start_still_job(p, w, h) {
+                Ok(m) => self.set_status(m),
+                Err(e) => self.set_error(e),
+            }
+        }
+    }
+
+    /// Start rendering the current frame to a picture (`w`×`h`) as a job: its samples are drawn
+    /// a few per update of the interface, see `pump_still_job`. Not while another render runs.
+    pub fn start_still_job(&mut self, p: std::path::PathBuf, w: u32, h: u32) -> Result<String, String> {
+        if self.job.is_some() || self.still_job.is_some() {
+            return Err("a render is already running".into());
+        }
+        // a picture from the free view uses the camera motion too; the view comes back after
+        let free = self.scene.view_free && self.scene.camera_follows_motion && self.scene.view_from_camera_motion();
+        self.still_view_backup = free.then(|| (self.scene.camera.clone(), self.scene.camera_edited));
+        let n = self.render_samples();
+        let msg = format!("Rendering a {w}x{h} picture ({n} samples) → {}", p.display());
+        self.still_job = Some((p, w, h, 0, n));
+        Ok(msg)
+    }
+
+    /// Stop the picture job; the view's camera comes back.
+    pub fn cancel_still_job(&mut self) -> Option<String> {
+        self.still_job.take()?;
+        self.restore_still_view();
+        let msg = "Picture cancelled".to_string();
+        self.last_render = Some(Err(msg.clone()));
+        Some(msg)
+    }
+
+    fn restore_still_view(&mut self) {
+        if let Some((c, e)) = self.still_view_backup.take() {
+            self.scene.camera = c;
+            self.scene.camera_edited = e;
         }
     }
 
@@ -2601,31 +2630,17 @@ impl App {
                 continue;
             }
             self.still_job = None;
+            self.restore_still_view();
             let res = out.ok_or("renderer unavailable".to_string()).and_then(|(w, h, px)| {
                 image::save_buffer(&p, &px, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
                 Ok(format!("Saved {w}x{h} image to {}", p.display()))
             });
+            self.last_render = Some(res.clone());
             match res {
                 Ok(m) => self.set_status(m),
                 Err(e) => self.set_error(e),
             }
         }
-    }
-
-    pub fn render_still(&mut self, frame: &mut eframe::Frame, p: &std::path::Path) -> Result<String, String> {
-        let gl = frame.gl().cloned().ok_or("no GPU")?;
-        let (w, h) = (self.render_settings.width, self.render_settings.height);
-        // a still from the free view uses the camera motion too, then the view comes back
-        let (view, edited) = (self.scene.camera.clone(), self.scene.camera_edited);
-        let free = self.scene.view_free && self.scene.camera_follows_motion && self.scene.view_from_camera_motion();
-        let out = self.render_offline(&gl, w, h, 0.0, true);
-        if free {
-            self.scene.camera = view;
-            self.scene.camera_edited = edited;
-        }
-        let (w, h, px) = out.ok_or("renderer unavailable")?;
-        image::save_buffer(p, &px, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
-        Ok(format!("Saved {}x{} image to {}", w, h, p.display()))
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
