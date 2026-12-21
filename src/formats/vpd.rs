@@ -56,8 +56,12 @@ pub fn read(data: &[u8]) -> Result<Pose, String> {
                 let t = nums(body[0]);
                 let q = nums(body[1]);
                 if t.len() >= 3 && q.len() >= 4 {
-                    let quat = Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize();
-                    pose.bones.push((name, Vec3::new(t[0], t[1], t[2]), quat));
+                    // an all-zero rotation (some tools write it for "no turn") or nan/inf in the
+                    // text becomes no turn, as in the binary formats, instead of broken numbers
+                    let quat = Quat::from_xyzw(q[0], q[1], q[2], q[3]);
+                    let quat = if quat.is_finite() && quat.length_squared() > 1e-8 { quat.normalize() } else { Quat::IDENTITY };
+                    let pos = Vec3::new(t[0], t[1], t[2]);
+                    pose.bones.push((name, if pos.is_finite() { pos } else { Vec3::ZERO }, quat));
                 }
             } else if head.starts_with("Morph") && !body.is_empty() {
                 if let Some(w) = nums(body[0]).first() {
@@ -165,10 +169,14 @@ mod tests {
     // If this fails, a pose file with an all-zero rotation (written by some tools for "no
     // turn") gives a bone broken numbers, and the model's arm or body disappears.
     #[test]
-    #[ignore = "bug: a VPD bone with rotation 0,0,0,0 comes back as NaN (broken numbers), so applying the pose breaks that bone"]
     fn vpd_with_an_all_zero_rotation_does_not_break_the_bone() {
         let text = "Vocaloid Pose Data file\r\n\r\nm.osm;\r\n1;\r\n\r\nBone0{左腕\r\n  0,0,0;\r\n  0,0,0,0;\r\n}\r\n";
         let p = read(text.as_bytes()).expect("reads");
         assert!(p.bones.iter().all(|(_, _, q)| q.is_finite()), "the rotation came back as {:?}", p.bones.first().map(|b| b.2));
+        assert_eq!(p.bones[0].2, Quat::IDENTITY, "no turn");
+        // nan / inf written in the text don't get through either
+        let text = "Vocaloid Pose Data file\r\n\r\nm.osm;\r\n1;\r\n\r\nBone0{左腕\r\n  nan,0,inf;\r\n  NaN,0,0,1;\r\n}\r\n";
+        let p = read(text.as_bytes()).expect("reads");
+        assert!(p.bones.iter().all(|(_, t, q)| t.is_finite() && q.is_finite()), "{:?}", p.bones.first());
     }
 }
