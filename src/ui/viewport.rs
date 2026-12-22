@@ -494,12 +494,22 @@ impl App {
             x = ir.right() + 6.0;
         }
         // parts hidden on the Materials page: say so on every page, with a way back
-        if !self.mat_hidden.is_empty() && !in_render_ws {
-            let n = self.mat_hidden.len();
-            let at = rect.left_top() + vec2(10.0, 30.0);
-            let r = ui.put(Rect::from_min_size(at, vec2(200.0, 20.0)), egui::Button::new(RichText::new(format!("{n} parts hidden · Show all")).size(theme::TEXT_SM)).small());
-            if r.on_hover_text("Hidden on the Materials page to see what's what: renders and the project keep every part").clicked() {
-                self.mat_hidden.clear();
+        if !in_render_ws {
+            let mut at = rect.left_top() + vec2(10.0, 30.0);
+            if !self.mat_hidden.is_empty() {
+                let n = self.mat_hidden.len();
+                let r = ui.put(Rect::from_min_size(at, vec2(240.0, 20.0)), egui::Button::new(RichText::new(format!("{n} parts hidden in the view · Show all")).size(theme::TEXT_SM)).small());
+                if r.on_hover_text("Hidden in the view only, to see what's what: renders keep them · parts hidden everywhere stay hidden").clicked() {
+                    self.mat_hidden.clear();
+                }
+                at.y += 24.0;
+            }
+            let everywhere = self.hidden_everywhere();
+            if !everywhere.is_empty() {
+                let r = ui.put(Rect::from_min_size(at, vec2(280.0, 20.0)), egui::Button::new(RichText::new(format!("{} parts hidden everywhere · Show in renders again", everywhere.len())).size(theme::TEXT_SM)).small());
+                if r.on_hover_text("Hidden in the view and in renders (saved with the project) · click to show them again (one undo step)").clicked() {
+                    self.change_parts(&everywhere, "shown again", |f| f.hidden = false);
+                }
             }
         }
         // the view refining a still picture (gone when done)

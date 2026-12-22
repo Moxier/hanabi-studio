@@ -219,12 +219,21 @@ impl App {
             ui.selectable_value(&mut self.mat_by_kind, false, "File order").on_hover_text("The parts in the model file's order");
             ui.selectable_value(&mut self.mat_by_kind, true, "By kind").on_hover_text("Grouped by what each part looks like it is (face, eyes, hair, skin, cloth…)");
         });
-        if !self.mat_hidden.is_empty() {
-            let n = self.mat_hidden.len();
-            if ui.button(format!("Show all ({n} hidden)")).on_hover_text("Show every hidden part again (hiding is only for looking: renders and the project always have every part)").clicked() {
-                self.mat_hidden.clear();
+        // two ways back: parts hidden in the view only, and (on their own) parts hidden everywhere
+        ui.horizontal_wrapped(|ui| {
+            if !self.mat_hidden.is_empty() {
+                let n = self.mat_hidden.len();
+                if ui.button(format!("Show all ({n} hidden in the view)")).on_hover_text("Show the parts hidden in the view only (parts hidden everywhere stay hidden)").clicked() {
+                    self.mat_hidden.clear();
+                }
             }
-        }
+            let everywhere = self.hidden_everywhere();
+            if !everywhere.is_empty() {
+                if ui.button(format!("Show in renders again ({} hidden everywhere)", everywhere.len())).on_hover_text("Show the parts hidden everywhere again, in the view and in renders (one undo step)").clicked() {
+                    self.change_parts(&everywhere, "shown again", |f| f.hidden = false);
+                }
+            }
+        });
         let query = self.mat_search.trim().to_lowercase();
         let reveal = self.mat_reveal.take();
         for mi in 0..self.scene.models.len() {
@@ -270,14 +279,68 @@ impl App {
             None => "Auto".into(),
         };
         let thumb = self.part_thumb(frame, mid, row.tex);
+        // saved settings of the part, and what the row says about them
+        let flags = self.scene.models[mi].part(k);
+        let file_casts = self.scene.models[mi].data.materials[k].cast_shadow;
+        let view_only = self.mat_hidden.contains(&part);
+        let note = if flags.hidden {
+            " · hidden"
+        } else if view_only {
+            " · view only"
+        } else {
+            match (flags.shadow, file_casts) {
+                (crate::scene::PartShadow::Off, true) => " · no shadow",
+                (crate::scene::PartShadow::On, false) => " · casts shadow",
+                _ => "",
+            }
+        };
+        // a change on a chosen part goes to every chosen part
+        let targets = if self.mat_chosen(mi, k) { self.chosen_parts() } else { vec![part] };
         let sel = self.mat_chosen(mi, k);
         let resp = ui
             .horizontal(|ui| {
-                let shown = !self.mat_hidden.contains(&part);
-                let tip = if shown { "Hide this part in the view (only for looking: renders keep it)" } else { "Show this part again" };
-                if crate::ui::icons::icon_button(ui, if shown { crate::ui::icons::DISPLAY } else { crate::ui::icons::EYE_OFF }, tip, false).clicked() && !self.mat_hidden.remove(&part) {
-                    self.mat_hidden.insert(part);
+                // the eye: shown / hidden everywhere (highlighted) / hidden in the view only
+                let tip = if flags.hidden {
+                    "Hidden everywhere: not in the view or any render (saved with the project) · click to show it · right-click for more"
+                } else if view_only {
+                    "Hidden in the view only: renders keep it (not saved) · click to show it · right-click for more"
+                } else {
+                    "Shown · click to hide it everywhere (the view and renders) · right-click to hide it in the view only"
+                };
+                let eye = crate::ui::icons::icon_button(ui, if flags.hidden || view_only { crate::ui::icons::EYE_OFF } else { crate::ui::icons::DISPLAY }, tip, flags.hidden);
+                if eye.clicked() {
+                    if view_only {
+                        for p in &targets {
+                            self.mat_hidden.remove(p);
+                        }
+                    } else {
+                        let hide = !flags.hidden;
+                        self.change_parts(&targets, if hide { "hidden everywhere" } else { "shown" }, |f| f.hidden = hide);
+                    }
                 }
+                eye.context_menu(|ui| {
+                    let state = if flags.hidden { 1 } else if view_only { 2 } else { 0 };
+                    for (i, label, hint) in [
+                        (0, "Shown", "In the view and in renders"),
+                        (1, "Hidden everywhere", "Not in the view or any render; saved with the project"),
+                        (2, "Hidden in the view only", "Only to see what's behind it: renders keep it; not saved"),
+                    ] {
+                        if ui.radio(state == i, label).on_hover_text(hint).clicked() {
+                            for p in &targets {
+                                if i == 2 {
+                                    self.mat_hidden.insert(*p);
+                                } else {
+                                    self.mat_hidden.remove(p);
+                                }
+                            }
+                            let everywhere = i == 1;
+                            if targets.iter().any(|&(id, k)| self.scene.model_by_id(id).is_some_and(|m| self.scene.models[m].part(k).hidden != everywhere)) {
+                                self.change_parts(&targets, if everywhere { "hidden everywhere" } else if i == 2 { "hidden in the view only" } else { "shown" }, |f| f.hidden = everywhere);
+                            }
+                            ui.close();
+                        }
+                    }
+                });
                 let solo = self.is_solo(part);
                 if crate::ui::icons::icon_button(ui, crate::ui::icons::SOLO, if solo { "Show every part again" } else { "Show only this part (and the other chosen ones) in the view" }, solo).clicked() {
                     if solo {
@@ -300,7 +363,7 @@ impl App {
                     }
                 }
                 let resp = ui.selectable_label(sel, RichText::new(&row.name).strong());
-                ui.label(RichText::new(format!("{} · {state}", row.kind.0)).size(10.5).color(theme::TEXT_DIM));
+                ui.label(RichText::new(format!("{} · {state}{note}", row.kind.0)).size(10.5).color(if note.is_empty() { theme::TEXT_DIM } else { theme::ACCENT_TEXT }));
                 resp
             })
             .inner;
@@ -360,6 +423,11 @@ impl App {
     /// The chosen parts as (model id, material).
     pub fn chosen_parts(&self) -> Vec<(u64, usize)> {
         self.mat_sel.iter().chain(self.mat_more.iter()).filter_map(|&(mi, k)| self.scene.models.get(mi).map(|m| (m.id, k))).collect()
+    }
+
+    /// The parts hidden everywhere (view and renders), as (model id, material).
+    pub fn hidden_everywhere(&self) -> Vec<(u64, usize)> {
+        self.scene.models.iter().flat_map(|m| m.parts.iter().enumerate().filter(|(_, p)| p.hidden).map(move |(k, _)| (m.id, k))).collect()
     }
 
     /// Show only `keep` in the view (every other part of every model hidden).

@@ -410,6 +410,14 @@ impl App {
                 let parts = |key: &str| -> Result<Vec<(u64, usize)>, String> { a.get(key).and_then(|v| v.as_array()).map(|a| a.iter().map(&part).collect()).unwrap_or(Ok(vec![])) };
                 let hover = a.get("hover").map(|v| if v.is_null() { Ok(None) } else { part(v).map(Some) }).transpose()?;
                 let (hide, show, solo) = (parts("hide")?, parts("show")?, parts("solo")?);
+                let (hide_all, show_all_parts, shadow_parts) = (parts("hide_everywhere")?, parts("show_everywhere")?, parts("shadow_parts")?);
+                let shadow = match s("shadow").as_deref() {
+                    None => None,
+                    Some("file") => Some(crate::scene::PartShadow::File),
+                    Some("on") => Some(crate::scene::PartShadow::On),
+                    Some("off") => Some(crate::scene::PartShadow::Off),
+                    Some(o) => return Err(format!("shadow must be file, on or off (got {o})")),
+                };
                 let choose = a.get("choose").map(&part).transpose()?;
                 if let Some(h) = hover {
                     self.mat_pin = h;
@@ -424,12 +432,21 @@ impl App {
                 if !solo.is_empty() {
                     self.solo_parts(&solo);
                 }
+                if !hide_all.is_empty() {
+                    self.change_parts(&hide_all, "hidden everywhere", |f| f.hidden = true);
+                }
+                if !show_all_parts.is_empty() {
+                    self.change_parts(&show_all_parts, "shown", |f| f.hidden = false);
+                }
+                if let Some(v) = shadow.filter(|_| !shadow_parts.is_empty()) {
+                    self.change_parts(&shadow_parts, "shadow setting changed", |f| f.shadow = v);
+                }
                 if let Some((id, k)) = choose {
                     let mi = self.scene.model_by_id(id).unwrap_or(0);
                     self.choose_material(mi, k, egui::Modifiers::NONE);
                     self.mat_reveal = Some((mi, k));
                 }
-                Ok(json!({"hidden": self.mat_hidden.len(), "chosen": self.mat_sel, "hover": self.mat_pin.is_some()}))
+                Ok(json!({"hidden": self.mat_hidden.len(), "hidden_everywhere": self.hidden_everywhere().len(), "chosen": self.mat_sel, "hover": self.mat_pin.is_some()}))
             }
             "save_view_image" => {
                 // the view's picture as it is now (refined or not), without the interface's marks
