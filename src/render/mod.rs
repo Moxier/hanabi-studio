@@ -1132,7 +1132,8 @@ impl Renderer {
         }
         // in the scene's draw order (it decides how see-through parts of models overlap)
         for m in scene.draw_sequence().into_iter().map(|i| &scene.models[i]) {
-            if !m.shown() {
+            // the shadow maps (sun, ground, extra lights) leave out objects that cast none
+            if !m.shown() || (mode == 2 && !m.in_shadow_maps()) {
                 continue;
             }
             let Some(g) = self.models.get(&m.id) else { continue };

@@ -60,6 +60,7 @@ mod selftest_edit;
 mod selftest_tlperf;
 mod selftest_bones;
 mod selftest_settle;
+mod selftest_shadows;
 mod selftest_layers;
 mod selftest_hands;
 mod selftest_meshpick;

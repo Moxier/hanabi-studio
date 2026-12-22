@@ -53,6 +53,9 @@ pub struct ModelInstance {
     pub visible: bool,
     pub physics_enabled: bool,
     pub edge_width: f32,
+    /// Throws shadows (sun, ground and extra lights). Off: still lit, shaded and shadowed, just
+    /// casts none (a sky dome, a stage roof). On by default.
+    pub casts_shadow: bool,
     /// Unregistered pose edits (discarded on frame change, like the classic workflow).
     pub pose_edit: HashMap<usize, (Vec3, Quat)>,
     pub morph_edit: HashMap<usize, f32>,
@@ -117,6 +120,14 @@ pub struct ModelInstance {
 }
 
 impl ModelInstance {
+    /// Goes into the shadow maps: shown, and its Casts shadows switch on (each material's own
+    /// cast-shadow flag still applies inside).
+    pub fn in_shadow_maps(&self) -> bool {
+        self.shown() && self.casts_shadow
+    }
+}
+
+impl ModelInstance {
     pub fn new(id: u64, data: ModelData) -> Self {
         let skel = Skeleton::new(&data);
         let nv = data.vertices.len();
@@ -144,6 +155,7 @@ impl ModelInstance {
             visible: true,
             physics_enabled: true,
             edge_width: 1.0,
+            casts_shadow: true,
             pose_edit: HashMap::new(),
             morph_edit: HashMap::new(),
             morph_weights: vec![0.0; nm],

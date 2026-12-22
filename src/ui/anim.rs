@@ -606,6 +606,8 @@ impl App {
         let sum = crate::ui::outliner::object_summary(&self.scene.models[mi]);
         let repairs = self.scene.models[mi].data.repairs_text();
         let mut load_anim = false;
+        // Casts shadows goes through set_casts_shadow (one undo step, a status line)
+        let mut casts = self.scene.models[mi].casts_shadow;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let m = &mut self.scene.models[mi];
@@ -666,6 +668,7 @@ impl App {
                 )).size(theme::TEXT_SM).color(theme::TEXT_DIM)).selectable(true));
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut m.visible, "Visible");
+                    ui.checkbox(&mut casts, "Casts shadows").on_hover_text("Throws shadows on the floor, itself and other objects (off: still lit and shadowed, just casts none)");
                     ui.checkbox(&mut m.physics_enabled, "Physics");
                 });
                 if !m.is_accessory() {
@@ -677,6 +680,7 @@ impl App {
             });
         });
         self.apply_value_fixes(fixes);
+        self.set_casts_shadow(self.scene.models[mi].id, casts);
         if load_anim {
             self.load_dialog("animation");
         }
@@ -947,6 +951,7 @@ impl App {
         };
         let mut key_it = false;
         let mut del_key = false;
+        let mut casts = self.scene.models[mi].casts_shadow;
         theme::card(ui, |ui| {
             // keys: placement, opacity and visibility (like the camera's)
             {
@@ -994,7 +999,10 @@ impl App {
                 ui.add(egui::Slider::new(&mut m.acc_opacity, 0.0..=1.0));
                 vlabel!(ui, fixes, "Opacity", 0.0, m.acc_opacity, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_opacity));
             });
-            ui.checkbox(&mut m.visible, "Visible").on_hover_text("Shown or hidden (keyed with the prop)");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut m.visible, "Visible").on_hover_text("Shown or hidden (keyed with the prop)");
+                ui.checkbox(&mut casts, "Casts shadows").on_hover_text("Throws shadows on the floor and on other objects (off for a sky dome or a roof: still lit and shadowed, just casts none)");
+            });
         });
         {
             // a hand edit of a keyed prop holds until it's keyed or the playhead moves
@@ -1014,6 +1022,7 @@ impl App {
             self.scene.obj_key_op(&TrackId::Prop(id), f, None, false);
             self.set_status(format!("Deleted the prop key at frame {f}"));
         }
+        self.set_casts_shadow(self.scene.models[mi].id, casts);
     }
 
     /// Key a prop's placement, opacity and visibility at the playhead (Enter / "Key prop").

@@ -88,7 +88,7 @@ pub fn top_rows(has_song: bool) -> Vec<TopRow> {
 
 /// The ⋯ menu of an object row (also on right-click), in order. "Load animation file…" and
 /// "Reset pose" only show for objects that can move (not .x props).
-pub const OBJECT_MENU: [&str; 7] = ["Load animation file…", "Rename", "Duplicate", "Reset pose", "Move to group", "New group with this", "Delete…"];
+pub const OBJECT_MENU: [&str; 8] = ["Load animation file…", "Rename", "Duplicate", "Shadows", "Reset pose", "Move to group", "New group with this", "Delete…"];
 /// The ⋯ menu of the song row (also on right-click).
 pub const SONG_MENU: [&str; 2] = ["Replace with another song…", "Remove…"];
 /// The ⋯ menu of the Camera & Light row (also on right-click).
@@ -804,9 +804,15 @@ impl App {
     }
 
     /// An object's menu (⋯ and right-click).
-    fn object_menu(ui: &mut egui::Ui, id: u64, i: usize, can_move: bool, group: Option<u64>, choices: &[(u64, String)], ops: &mut Vec<Op>) {
+    fn object_menu(ui: &mut egui::Ui, id: u64, i: usize, can_move: bool, shadows: bool, group: Option<u64>, choices: &[(u64, String)], ops: &mut Vec<Op>) {
         for item in OBJECT_MENU {
             match item {
+                "Shadows" => {
+                    if ui.add(egui::Button::selectable(shadows, "Shadows")).on_hover_text("This object throws shadows (it's still lit and shadowed with this off)").clicked() {
+                        ops.push(Op::Object("shadows", id));
+                        ui.close();
+                    }
+                }
                 "Load animation file…" | "Reset pose" if !can_move => {}
                 "Load animation file…" => {
                     if ui.button(item).on_hover_text("A dance (.vmd / .hmo) or pose (.vpd) for this object").clicked() {
@@ -861,9 +867,9 @@ impl App {
     fn object_row(&mut self, ui: &mut egui::Ui, i: usize, choices: &[(u64, String)], ops: &mut Vec<Op>) {
         let sel = self.scene.selected == Some(i) && !self.sel_camera && !self.sel_audio && self.sel_light.is_none();
         let sum = object_summary(&self.scene.models[i]);
-        let (id, vis, shown, name, group, can_move) = {
+        let (id, vis, shown, name, group, can_move, shadows) = {
             let m = &self.scene.models[i];
-            (m.id, m.visible, m.shown(), m.name().to_string(), m.group, !m.is_accessory())
+            (m.id, m.visible, m.shown(), m.name().to_string(), m.group, !m.is_accessory(), m.casts_shadow)
         };
         // broken links repaired when the file was read (empty for a correct file)
         let repairs = self.scene.models.get(i).map(|m| m.data.repairs_text()).unwrap_or_default();
@@ -873,7 +879,7 @@ impl App {
         let bg = scene_row(ui, Some(sum.kind.color()), sel, Some((did, Drag::Object(id))), |ui| {
             kind_icon(ui, sum.kind.icon(), sum.kind.color());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                more_button(ui, more_id("obj", id), "More: load animation, rename, duplicate, reset pose, move to group, delete", |ui| Self::object_menu(ui, id, i, can_move, group, choices, ops));
+                more_button(ui, more_id("obj", id), "More: load animation, rename, duplicate, shadows, reset pose, move to group, delete", |ui| Self::object_menu(ui, id, i, can_move, shadows, group, choices, ops));
                 if eye(ui, vis, if vis { "Hide" } else { "Show" }) {
                     ops.push(Op::Object("toggle", id));
                 }
@@ -899,7 +905,7 @@ impl App {
                 r.1 = rename_buf;
             }
         }
-        bg.context_menu(|ui| Self::object_menu(ui, id, i, can_move, group, choices, ops));
+        bg.context_menu(|ui| Self::object_menu(ui, id, i, can_move, shadows, group, choices, ops));
         let hidden = if vis && !shown { " · hidden by its group" } else { "" };
         let bg = bg.on_hover_text(format!("{} · {}{hidden}\nClick to select · double-click to rename · right-click for more", sum.kind.name(), sum.ext));
         if bg.double_clicked() {
@@ -1053,6 +1059,10 @@ impl App {
                 let Some(i) = self.scene.model_by_id(id) else { return };
                 match what {
                     "toggle" => self.scene.models[i].visible = !self.scene.models[i].visible,
+                    "shadows" => {
+                        let on = !self.scene.models[i].casts_shadow;
+                        self.set_casts_shadow(id, on);
+                    }
                     "rename" => self.renaming = Some((id, self.scene.models[i].name().to_string())),
                     "duplicate" => {
                         let (data, motion, attach, pos, rot, scale, group) = {

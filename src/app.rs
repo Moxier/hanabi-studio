@@ -312,7 +312,8 @@ pub struct Snapshot {
     pub layers: Vec<(u64, Vec<crate::layers::MotionLayer>, usize)>,
     pub camera: Motion,
     /// Each object's attach keys and prop keys.
-    pub objects: Vec<(u64, Vec<crate::attach::AttachTrack>, Vec<crate::attach::PropKey>)>,
+    /// Per object: attachments, prop keys, Casts shadows.
+    pub objects: Vec<(u64, Vec<crate::attach::AttachTrack>, Vec<crate::attach::PropKey>, bool)>,
     pub markers: Vec<crate::scene::Marker>,
     /// Beat grid (BPM, first-beat frame).
     pub beats: (f32, f32),
@@ -1287,13 +1288,26 @@ impl App {
         self.status_warn = false;
     }
 
+    /// Turn an object's Casts shadows switch on or off (one undo step), saying so.
+    pub fn set_casts_shadow(&mut self, id: u64, on: bool) {
+        let Some(i) = self.scene.model_by_id(id) else { return };
+        if self.scene.models[i].casts_shadow == on {
+            return;
+        }
+        self.checkpoint();
+        let m = &mut self.scene.models[i];
+        m.casts_shadow = on;
+        let n = m.name().to_string();
+        self.set_status(format!("{n}: shadows {}", if on { "on" } else { "off" }));
+    }
+
     pub fn checkpoint(&mut self) {
         self.edit_rev += 1;
         let snap = Snapshot {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
             layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
             camera: self.scene.camera_motion.clone(),
-            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone())).collect(),
+            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone(), m.casts_shadow)).collect(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
             lights: self.scene.lights.clone(),
@@ -1332,8 +1346,9 @@ impl App {
                 md.active_layer = active.min(md.layers.len().saturating_sub(1));
             }
         }
-        for (id, tracks, props) in s.objects {
+        for (id, tracks, props, casts) in s.objects {
             if let Some(i) = self.scene.model_by_id(id) {
+                self.scene.models[i].casts_shadow = casts;
                 self.scene.models[i].attach_tracks = tracks;
                 self.scene.models[i].prop_keys = props;
                 self.scene.models[i].prop_edited = false;
@@ -1354,7 +1369,7 @@ impl App {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
             layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
             camera: self.scene.camera_motion.clone(),
-            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone())).collect(),
+            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone(), m.casts_shadow)).collect(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
             lights: self.scene.lights.clone(),

@@ -37,8 +37,8 @@ pub fn tools_more() -> Vec<Value> {
         tool("get_credits", "Credits list of every loaded model, stage, motion and song (text for a video description), plus the readme / terms files found next to each.", json!({}), &[]),
         // ── Scene objects and groups
         tool("list_objects", "Every object (model, stage, prop) with index, kind, group, visibility and physics; and the object groups.", json!({}), &[]),
-        tool("set_object", "Change an object (by index or name): visible, name (rename), physics (on/off), outline_width, group (group name; '' = no group); for props also position [x,y,z], rotation [x,y,z] degrees, scale, opacity, attach_to_model + attach_to_bone (or attach_to_model='' for the ground).",
-            json!({"index": n("object index"), "name": s("object name"), "visible": b("shown"), "rename": s("new name"), "physics": b("physics on"), "outline_width": n("0..3"), "group": s("group name or ''"), "position": arr("prop position"), "rotation": arr("prop rotation, degrees"), "scale": n("prop scale"), "opacity": n("0..1"), "attach_to_model": s("model name"), "attach_to_bone": s("bone name")}), &[]),
+        tool("set_object", "Change an object (by index or name): visible, casts_shadow (throws shadows; on by default), name (rename), physics (on/off), outline_width, group (group name; '' = no group); for props also position [x,y,z], rotation [x,y,z] degrees, scale, opacity, attach_to_model + attach_to_bone (or attach_to_model='' for the ground).",
+            json!({"index": n("object index"), "name": s("object name"), "visible": b("shown"), "casts_shadow": b("throws shadows"), "rename": s("new name"), "physics": b("physics on"), "outline_width": n("0..3"), "group": s("group name or ''"), "position": arr("prop position"), "rotation": arr("prop rotation, degrees"), "scale": n("prop scale"), "opacity": n("0..1"), "attach_to_model": s("model name"), "attach_to_bone": s("bone name")}), &[]),
         tool("duplicate_object", "Duplicate an object (by index or name) with its motion.", json!({"index": n("object index"), "name": s("object name")}), &[]),
         tool("delete_object", "Remove an object (by index or name) from the project, with its keyframes. Needs confirm=true.", json!({"index": n("object index"), "name": s("object name"), "confirm": b("really delete")}), &["confirm"]),
         tool("object_group", "Object groups (like collections). action: create (name, parent) | rename (name, new_name) | show | hide | move (name, parent; '' = top level) | ungroup (keeps objects) | delete (with its objects, needs confirm=true).",
@@ -278,6 +278,10 @@ impl App {
                     }
                     None => None,
                 };
+                if let Some(v) = ob("casts_shadow") {
+                    let id = self.scene.models[i].id;
+                    self.set_casts_shadow(id, v);
+                }
                 let m = &mut self.scene.models[i];
                 if let Some(v) = ob("visible") {
                     m.visible = v;

@@ -18,6 +18,9 @@ pub struct ProjModel {
     pub visible: bool,
     pub physics: bool,
     pub edge_width: f32,
+    /// Casts shadows (older projects: on).
+    #[serde(default = "yes")]
+    pub casts_shadow: bool,
     pub attach: Option<(usize, String)>,
     pub acc_pos: Vec3,
     pub acc_rot: Vec3,
@@ -388,6 +391,10 @@ pub fn render_path_on_load(stored: &std::path::Path, project_file: &std::path::P
     (dir.join(&name), Some(format!("The video's save folder ({parent}) isn't on this computer, so it will be saved in the project's folder.")))
 }
 
+fn yes() -> bool {
+    true
+}
+
 fn one() -> f32 {
     1.0
 }
@@ -446,6 +453,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             visible: m.visible,
             physics: m.physics_enabled,
             edge_width: m.edge_width,
+            casts_shadow: m.casts_shadow,
             attach: attach_of(m),
             acc_pos: m.acc_pos,
             acc_rot: m.acc_rot,
@@ -601,7 +609,7 @@ fn missing_rel(old: Option<&str>, path: Option<&std::path::Path>, base: Option<&
 pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &crate::export::RenderSettings) -> String {
     #[derive(Serialize)]
     struct Light<'a> {
-        models: Vec<(Option<&'a std::path::Path>, bool, bool, f32, Vec3, Vec3, f32, f32, &'a str, usize)>,
+        models: Vec<(Option<&'a std::path::Path>, bool, bool, f32, Vec3, Vec3, f32, f32, &'a str, usize, bool)>,
         effects: &'a EffectGraph,
         grade: &'a ColorGrade,
         audio: Option<(&'a std::path::Path, i32, f32, bool)>,
@@ -630,7 +638,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         models: scene
             .models
             .iter()
-            .map(|m| (m.data.path.as_deref(), m.visible, m.physics_enabled, m.edge_width, m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.data.name.as_str(), m.key_count_all()))
+            .map(|m| (m.data.path.as_deref(), m.visible, m.physics_enabled, m.edge_width, m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.data.name.as_str(), m.key_count_all(), m.casts_shadow))
             .collect(),
         effects,
         grade,
@@ -757,6 +765,7 @@ pub fn apply_saved(m: &mut crate::scene::ModelInstance, pm: &ProjModel) {
     m.visible = pm.visible;
     m.physics_enabled = pm.physics;
     m.edge_width = pm.edge_width;
+    m.casts_shadow = pm.casts_shadow;
     m.acc_pos = pm.acc_pos;
     m.acc_rot = pm.acc_rot;
     m.acc_scale = pm.acc_scale;

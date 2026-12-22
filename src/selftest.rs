@@ -89,6 +89,8 @@ pub fn run(root: &Path, deep: bool) -> i32 {
     walk(root, &mut files);
     let mut failures = 0;
     let mut models: Vec<ModelResult> = Vec::new();
+    // the first .x prop read (for the Casts shadows check)
+    let mut props: Vec<(String, std::sync::Arc<crate::model::ModelData>)> = Vec::new();
     let mut motions: Vec<(PathBuf, crate::motion::Motion)> = Vec::new();
     let mut played = false;
     println!("# Self-test of {}\n", root.display());
@@ -205,6 +207,8 @@ pub fn run(root: &Path, deep: bool) -> i32 {
                         }
                         if !d.is_accessory {
                             models.push(ModelResult { path: p.clone(), data: Some(d) });
+                        } else if props.is_empty() && ext == "x" {
+                            props.push((short(root, &p), d));
                         }
                     }
                     Err(e) => {
@@ -572,6 +576,7 @@ pub fn run(root: &Path, deep: bool) -> i32 {
         failures += crate::selftest_playback::run(&all);
         failures += crate::selftest_physparts::run(&all);
         failures += crate::selftest_view::run(&all);
+        failures += crate::selftest_shadows::run(&props);
         failures += crate::selftest_edit::run(&motions, root);
         failures += crate::selftest_edit::run_attach(&ds, &ms);
     }
