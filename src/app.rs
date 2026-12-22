@@ -2356,6 +2356,10 @@ impl App {
         (self.scene.stage.show_floor, self.scene.stage.show_grid, self.scene.stage.msaa, self.onion, backdrop).hash(&mut hs);
         self.mesh_tint.as_ref().map(|t| (t.0, t.2.len())).hash(&mut hs);
         self.mat_tint.hash(&mut hs);
+        // parts' saved settings change the picture and the shadow maps (drawn on sample 0)
+        for m in &self.scene.models {
+            (m.id, m.casts_shadow, &m.parts).hash(&mut hs);
+        }
         let mut hidden: Vec<_> = self.mat_hidden.iter().collect();
         hidden.sort();
         hidden.hash(&mut hs);

@@ -1147,7 +1147,7 @@ impl Renderer {
                 let count = mat.index_count;
                 let ms = &m.materials[mi];
                 // parts hidden in the view vanish from the picture and the shadows alike
-                let skip = count == 0 || ms.diffuse.w <= 0.001 || (mode == 2 && !mat.cast_shadow) || !self.mat_shown(m.id, mi);
+                let skip = count == 0 || ms.diffuse.w <= 0.001 || (mode == 2 && !m.part_casts(mi, mat.cast_shadow)) || !self.mat_shown(m.id, mi);
                 if !skip {
                     let key = if mode == 2 { None } else { self.mat_variant.get(&m.id).and_then(|v| v.get(mi)).copied().flatten() };
                     let p: &Program = key.and_then(|k| self.variants.get(&k).map(|v| &v.0)).unwrap_or(&self.model);
@@ -1701,7 +1701,12 @@ impl Renderer {
             std::mem::swap(&mut self.timer, &mut self.render_timer);
         }
         self.timer.begin_frame(gl, true);
+        // parts hidden in the view only (the view's frames), and parts hidden everywhere (every
+        // frame: the view, renders, pictures, thumbnails)
         self.hidden.clone_from(if fp.slot == 0 { fp.hidden } else { &EMPTY_HIDDEN });
+        for m in &fp.scene.models {
+            self.hidden.extend(m.parts.iter().enumerate().filter(|(_, p)| p.hidden).map(|(mi, _)| (m.id, mi)));
+        }
         if fp.slot == 1 {
             self.export_used = Some(std::time::Instant::now());
         }
