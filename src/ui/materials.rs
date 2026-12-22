@@ -425,6 +425,49 @@ impl App {
         self.mat_sel.iter().chain(self.mat_more.iter()).filter_map(|&(mi, k)| self.scene.models.get(mi).map(|m| (m.id, k))).collect()
     }
 
+    /// "Casts shadows" for the chosen part (and every other chosen part): as the model file says,
+    /// on or off; highlighted with a way back when it differs from the file.
+    fn part_shadow_row(&mut self, ui: &mut egui::Ui) {
+        use crate::scene::PartShadow;
+        let Some((mi, k)) = self.mat_sel else { return };
+        let Some(m) = self.scene.models.get(mi) else { return };
+        let Some(mat) = m.data.materials.get(k) else { return };
+        let (cur, file) = (m.part(k).shadow, mat.cast_shadow);
+        let file_label = format!("As the model file says ({})", if file { "on" } else { "off" });
+        let differs = match cur {
+            PartShadow::File => false,
+            PartShadow::On => !file,
+            PartShadow::Off => file,
+        };
+        let mut pick = cur;
+        ui.horizontal(|ui| {
+            let label = RichText::new("Casts shadows").color(if differs { theme::ACCENT_TEXT } else { theme::TEXT });
+            ui.label(label).on_hover_text("Throws shadows from the sun, on the ground and from extra lights · off: the part still shows, lit and shadowed, it just casts none · the object's own Casts shadows off wins");
+            let shown = match cur {
+                PartShadow::File => file_label.clone(),
+                PartShadow::On => "On".into(),
+                PartShadow::Off => "Off".into(),
+            };
+            egui::ComboBox::from_id_salt(("part_shadow", mi, k)).selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, PartShadow::File, file_label.as_str());
+                ui.selectable_value(&mut pick, PartShadow::On, "On");
+                ui.selectable_value(&mut pick, PartShadow::Off, "Off");
+            });
+            if cur != PartShadow::File && crate::ui::icons::icon_button(ui, crate::ui::icons::RESET, "Back to the model file's setting", false).clicked() {
+                pick = PartShadow::File;
+            }
+        });
+        if pick != cur {
+            let targets = self.chosen_parts();
+            let what = match pick {
+                PartShadow::File => "shadows as the model file says",
+                PartShadow::On => "casts shadows",
+                PartShadow::Off => "casts no shadows",
+            };
+            self.change_parts(&targets, what, |f| f.shadow = pick);
+        }
+    }
+
     /// The parts hidden everywhere (view and renders), as (model id, material).
     pub fn hidden_everywhere(&self) -> Vec<(u64, usize)> {
         self.scene.models.iter().flat_map(|m| m.parts.iter().enumerate().filter(|(_, p)| p.hidden).map(move |(k, _)| (m.id, k))).collect()
@@ -483,7 +526,7 @@ impl App {
         theme::section(ui, "Material");
         ui.label(RichText::new(&name).strong().size(15.0).color(theme::ACCENT));
         if !self.mat_more.is_empty() {
-            theme::hint(ui, &format!("{} more parts chosen (Ctrl/Shift-click). These settings are for {name} only for now", self.mat_more.len()));
+            theme::hint(ui, &format!("{} more parts chosen (Ctrl/Shift-click). The eye and Casts shadows change all of them; the other settings are for {name} only for now", self.mat_more.len()));
         }
         let guess = self.auto_guess(&name);
         if !self.graph.mat_fx.contains_key(&name) {
@@ -492,6 +535,7 @@ impl App {
                 self.graph.mat_fx.insert(name.clone(), MaterialFx::from_preset(guess, 0.55));
             }
             self.material_presets_menu(ui, &name);
+            fold(ui, "toon_auto", "Toon & shadow", "Whether this part throws shadows", true, |ui| self.part_shadow_row(ui));
             return;
         }
         self.material_presets_menu(ui, &name);
@@ -545,6 +589,7 @@ impl App {
             });
         });
         fold(ui, "toon", "Toon & shadow", "Toon shading from light to shadow, face and hair shadows, and the sphere map / matcap shine", true, |ui| {
+            self.part_shadow_row(ui);
             egui::ComboBox::from_label("Toon ramp").selected_text(if fx.ramp_mode == 1 { "This part's ramp" } else { "The model's own" }).show_ui(ui, |ui| {
                 ui.selectable_value(&mut fx.ramp_mode, 0, "The model's own").on_hover_text("The toon texture that came with the model");
                 ui.selectable_value(&mut fx.ramp_mode, 1, "This part's ramp").on_hover_text("Draw how light turns to shadow on this part");
