@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to Hanabi Studio. Newest first.
+
+## [Unreleased]
+### Added
+- Lights are scene objects: add them or load a light rig from the Scene list, move them with the gizmo, attach them to a bone (a hand, the head), and give each one its own shadows.
+- Keyframes for every effect and light setting (◆ buttons; Linear, Ease or Step), with Effects and Lights lanes on the timeline and their curves in the Curves view.
+- Per-material looks: realistic skin on a toon model, your own toon ramps, outlines per part, flat or head-following face shading, sphere maps / matcaps, hair shadow on the face, eyes showing through hair, and a one-click Game toon setup.
+- Picture effects can be limited to some models, or to everything except them ("Apply to").
+- Particles can come from a bone.
+- Picture quality levels Low / Medium / High / Ultra, one for the view and one for renders, with a Quality button in the top bar; heavy effects have their own Quality settings; Custom values have no ceiling.
+- The view refines a still picture over time (smooth shadows, ambient occlusion, depth of field and edges) and stays quick while you work; renders use the same quality.
+- A resource bar (CPU, GPU, RAM, graphics memory) in the status bar, a speed label on every effect, and a gentle note only when the computer really can't keep up.
+- Materials page: point at a part in the list or on the model to see which is which, search and group parts by kind, choose several parts, and hide a part in the view, or everywhere including renders.
+- "Casts shadows" for each object and each part (sky domes, roofs, hair that shouldn't throw a shadow).
+- Video renders show the sample of the current frame and the time left from the first frame on.
+### Changed
+- Shadows are sharp where the camera looks (the shadow area follows the view), and every extra light can throw shadows, not only the first four.
+- Pictures from the Save image button, the AI connection and the pose library no longer freeze the app; they render in the background with a Cancel button.
+- The app stays responsive during long 4K renders.
+- An MME effect file (.x) now says it isn't supported and suggests a built-in effect instead of loading silently.
+### Fixed
+- Saving a project with a very high shadow sample count froze the app.
+- Hair, lace and leaves with see-through textures threw solid square shadows.
+- Telephoto shots flickered or cut through models (the camera's depth range now fits what's in view).
+- "Show render area" stretched the picture.
+- A pose file with an all-zero rotation broke the bone.
+- A PNG sequence that couldn't be written reported success; a very talkative ffmpeg could hang a video export.
+- MP3, OGG, FLAC and M4A songs loaded silent; now the app says only WAV plays for now.
+### Removed
+
+## [0.2.0] - 2026-12-14
+### Added
+- View presets like MMD: front, back, top, bottom, left, right and camera, number-row shortcuts, track mode, and the view following a model or a bone.
+- A navigation gizmo (MMD view names, an axis ball or a view cube) with a size setting.
+- Missing files: placeholders keep a missing file's data, moved files are found when a project opens, and File → Relink missing files… brings them back.
+- Background picture or video behind the stage, or over it as a reference.
+- Attach props and models to each other with keys that change parent without a jump; prop keys on the timeline.
+- Self-shadow keys, applied in playback; Multiply & offset for the camera and expressions; Remove unchanged keys; a Draw order dialog.
+- One box drag selects keys across every timeline row (Shift adds, Ctrl removes, Esc cancels).
+- Effects on/off in the view (E), floor grid strength, and the grid in renders as an option.
+- Bones in the view drawn like MMD, with a Bone size preference.
+- A Locked joints setting in the Physics window (Flexible, like MMD, or Rigid).
+### Changed
+- Physics moved to a newer engine: fewer torn ribbons and better joints; Flexible locked joints are the default (older projects switch once).
+- A cleaner Animation page: one look for controls, readable sizes and spacing, disabled controls say why, a simpler Scene list and a full-height right panel (F).
+- UI scale is picked on first start and changed with Apply.
+- The timeline stays fast with very dense motions.
+### Fixed
+- The timeline ⋯ menu's speed and frame-rate choices closed the menu instead of working.
+- "Play WAV with frame" played the song when the playhead moved by itself.
+
+## [0.1.1] - 2026-11-30
+### Added
+- Motion layers: animate on separate layers, blend them, move work between them, import and export them.
+- Posing helpers: a Hands tab, an in-between slider and a pose library.
+- Motion modifiers: Smooth and Noise for bones and the camera, live and non-destructive, with bake and reduce.
+- Depth of field that focuses on a model's bone, the camera target or a distance, with a sharp zone, focus pull and a focus check view.
+- On-mesh picking: click the model's surface to pick a bone.
+- A Physics tool: pick rigid bodies and joints in the view, chains instead of a flat list, Feel sliders, readable collisions and a test without scrubbing.
+- Curves for the camera, copy and paste of curves, a curves view on the timeline, onion skin (O), motion paths (P), an undo history window (Ctrl+H) and timeline markers with a beat grid.
+- Preferences (Ctrl+,), and the app remembers how its window was left.
+### Changed
+- A new right panel with tabs on its edge and foldable sections, an icon toolbar and transport bar, and one-line tooltips.
+- Projects keep render settings, the camera view, picture and physics settings, and physics part tweaks.
+### Fixed
+- Models with broken bone links, loops in bone parents, a PMD twist bone with a missing tail, or files claiming more data than they hold no longer crash the program.
+- Unkeyed edits no longer freeze bones, expressions or the camera during playback.
+- A reopened model was drawn with another model's mesh after a new project.
+
+## [0.1.0] - 2026-11-18
+### Added
+- First public version: load PMX / PMD models, .x props and stages, VMD dances, VPD poses and WAV songs; animate with IK and physics; node-based effects with presets; colour grading with LUTs; render pictures and videos.
+- The AI connection (MCP) covers the whole app.
+- Safe, reversible physics editing and a physics tuning panel.
