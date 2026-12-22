@@ -20,6 +20,7 @@ All notable changes to Hanabi Studio. Newest first.
 - Pictures from the Save image button, the AI connection and the pose library no longer freeze the app; they render in the background with a Cancel button.
 - The app stays responsive during long 4K renders.
 - An MME effect file (.x) now says it isn't supported and suggests a built-in effect instead of loading silently.
+- In Physics stability, change "big_move: BigMove::Snap to big_move: BigMove::Soften" and big_move_dist from 4 to 20 so it not snap when the move is not actully big
 ### Fixed
 - Saving a project with a very high shadow sample count froze the app.
 - Hair, lace and leaves with see-through textures threw solid square shadows.
