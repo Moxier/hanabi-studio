@@ -38,6 +38,18 @@ To check real community files you have on your computer:
 It loads every file, plays dances with physics, saves and re-reads motions, and prints
 `ok` / `WARN` / `FAIL` per file with a count of problems at the end.
 
+## How changes get in
+
+- Every change is made on its own branch, named by kind: `feat/` (a new feature), `fix/` (a bug
+  fix), `refactor/` (no change in behaviour), `docs/` or `chore/` (build, CI, tooling), e.g.
+  `fix/skirt-jitter`.
+- Every change goes into `main` through a pull request. Nothing is pushed to `main` directly.
+- A pull request is merged only when CI passes and its template is filled in.
+- A change people will notice adds a line to `CHANGELOG.md` under `[Unreleased]`.
+- **Releasing:** rename `[Unreleased]` to `[x.y.z] - YYYY-MM-DD`, add a new empty `[Unreleased]`
+  above it, bump `version` in `Cargo.toml`, merge that pull request, then tag `vx.y.z` on `main`
+  and push the tag. The release job builds and attaches the zip files.
+
 ## Where things are (`src/`)
 
 Core
