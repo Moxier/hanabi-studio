@@ -577,6 +577,7 @@ pub fn run(root: &Path, deep: bool) -> i32 {
         failures += crate::selftest_physparts::run(&all);
         failures += crate::selftest_view::run(&all);
         failures += crate::selftest_shadows::run(&props);
+        failures += crate::selftest_shadows::run_parts(&ds);
         failures += crate::selftest_edit::run(&motions, root);
         failures += crate::selftest_edit::run_attach(&ds, &ms);
     }
