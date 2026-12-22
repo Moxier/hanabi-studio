@@ -21,6 +21,10 @@ pub struct ProjModel {
     /// Casts shadows (older projects: on).
     #[serde(default = "yes")]
     pub casts_shadow: bool,
+    /// Parts set apart from the model file (hidden everywhere, own shadow setting), by index and
+    /// name (older projects: none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ProjPart>,
     pub attach: Option<(usize, String)>,
     pub acc_pos: Vec3,
     pub acc_rot: Vec3,
@@ -110,6 +114,47 @@ impl ProjLayer {
         l.lock = self.lock;
         l.mask = self.mask.clone();
         l
+    }
+}
+
+/// One part's settings in the project file: its index and name (so a changed model file finds
+/// it by name), hidden everywhere and its shadow setting.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ProjPart {
+    pub index: usize,
+    pub name: String,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub casts_shadow: crate::scene::PartShadow,
+}
+
+/// The parts of `m` set apart from the model file, for saving.
+fn parts_of(m: &crate::scene::ModelInstance) -> Vec<ProjPart> {
+    (0..m.data.materials.len())
+        .filter(|&mi| m.part(mi) != Default::default())
+        .map(|mi| ProjPart { index: mi, name: m.data.materials[mi].name.clone(), hidden: m.part(mi).hidden, casts_shadow: m.part(mi).shadow })
+        .collect()
+}
+
+/// Put saved part settings back on `m`: by index when the name still matches there, else by
+/// name when exactly one part has it, else dropped (never on the wrong part).
+pub fn apply_parts(m: &mut crate::scene::ModelInstance, parts: &[ProjPart]) {
+    m.parts.clear();
+    for p in parts {
+        let mats = &m.data.materials;
+        let at = if mats.get(p.index).is_some_and(|x| x.name == p.name) {
+            Some(p.index)
+        } else {
+            let mut same = mats.iter().enumerate().filter(|(_, x)| x.name == p.name).map(|(i, _)| i);
+            match (same.next(), same.next()) {
+                (Some(i), None) => Some(i),
+                _ => None,
+            }
+        };
+        if let Some(i) = at {
+            m.set_part(i, crate::scene::PartFlags { hidden: p.hidden, shadow: p.casts_shadow });
+        }
     }
 }
 
@@ -268,7 +313,9 @@ impl Picture {
 /// holding exactly the old ("Rigid") values held them only because they were the default.
 /// 4 (2026-12): picture quality without ceilings (refinement samples, Custom shadow maps up to
 /// 16384); older files read with the defaults, which draw as before.
-pub const PROJECT_VERSION: u32 = 4;
+/// 5 (2026-12): per object Casts shadows, and per part hidden everywhere / own shadow setting;
+/// older files open with everything shown and shadows as the model files say.
+pub const PROJECT_VERSION: u32 = 5;
 
 #[derive(Serialize, Deserialize)]
 pub struct Project {
@@ -454,6 +501,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             physics: m.physics_enabled,
             edge_width: m.edge_width,
             casts_shadow: m.casts_shadow,
+            parts: parts_of(m),
             attach: attach_of(m),
             acc_pos: m.acc_pos,
             acc_rot: m.acc_rot,
@@ -609,7 +657,7 @@ fn missing_rel(old: Option<&str>, path: Option<&std::path::Path>, base: Option<&
 pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &crate::export::RenderSettings) -> String {
     #[derive(Serialize)]
     struct Light<'a> {
-        models: Vec<(Option<&'a std::path::Path>, bool, bool, f32, Vec3, Vec3, f32, f32, &'a str, usize, bool)>,
+        models: Vec<(Option<&'a std::path::Path>, bool, bool, f32, Vec3, Vec3, f32, f32, &'a str, usize, bool, &'a [crate::scene::PartFlags])>,
         effects: &'a EffectGraph,
         grade: &'a ColorGrade,
         audio: Option<(&'a std::path::Path, i32, f32, bool)>,
@@ -638,7 +686,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         models: scene
             .models
             .iter()
-            .map(|m| (m.data.path.as_deref(), m.visible, m.physics_enabled, m.edge_width, m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.data.name.as_str(), m.key_count_all(), m.casts_shadow))
+            .map(|m| (m.data.path.as_deref(), m.visible, m.physics_enabled, m.edge_width, m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.data.name.as_str(), m.key_count_all(), m.casts_shadow, m.parts.as_slice()))
             .collect(),
         effects,
         grade,
@@ -766,6 +814,7 @@ pub fn apply_saved(m: &mut crate::scene::ModelInstance, pm: &ProjModel) {
     m.physics_enabled = pm.physics;
     m.edge_width = pm.edge_width;
     m.casts_shadow = pm.casts_shadow;
+    apply_parts(m, &pm.parts);
     m.acc_pos = pm.acc_pos;
     m.acc_rot = pm.acc_rot;
     m.acc_scale = pm.acc_scale;
@@ -1341,6 +1390,73 @@ mod tests {
         let text = save(&scene, &look.0, &look.1, &look.2, None).expect("saving works");
         let back = load(&text).expect("the saved text opens again");
         (scene, look, back)
+    }
+
+    // If this fails, a part hidden everywhere or with its own shadow setting comes back shown
+    // or casting after the project is reopened, or the setting lands on another model that has
+    // a part of the same name.
+    #[test]
+    fn part_settings_stay_with_their_own_model_through_save_and_reopen() {
+        use crate::scene::{PartFlags, PartShadow};
+        let mut scene = Scene::new();
+        let a = scene.add_model(crate::demo::mannequin());
+        scene.add_model(crate::demo::mannequin());
+        let hair = scene.models[a].data.materials.iter().position(|m| m.name == "hair").unwrap();
+        scene.models[a].set_part(hair, PartFlags { hidden: false, shadow: PartShadow::Off });
+        scene.models[a].set_part(0, PartFlags { hidden: true, shadow: PartShadow::File });
+        let text = save(&scene, &EffectGraph::empty(), &ColorGrade::default(), &crate::export::RenderSettings::default(), None).unwrap();
+        let (back, p, _) = open_scene(&text, std::path::Path::new("parts.hproj")).unwrap();
+        assert_eq!(p.version, PROJECT_VERSION);
+        assert_eq!(back.models[0].part(hair).shadow, PartShadow::Off);
+        assert!(back.models[0].part(0).hidden);
+        assert!(back.models[1].parts.is_empty(), "the other model with the same part names is untouched");
+        // a project from before part settings opens with every part shown, shadows as the file says
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for m in v["models"].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("parts");
+        }
+        let (old, _, _) = open_scene(&v.to_string(), std::path::Path::new("old.hproj")).unwrap();
+        assert!(old.models.iter().all(|m| m.parts.is_empty()));
+    }
+
+    // If this fails, after the model file changed (parts added or reordered) a saved part
+    // setting lands on the wrong part, or is lost though the part is still there by name.
+    #[test]
+    fn a_saved_part_is_found_by_name_when_the_model_changed_and_dropped_when_unclear() {
+        use crate::scene::PartShadow;
+        let mut m = crate::scene::ModelInstance::new(1, crate::demo::mannequin());
+        let names: Vec<String> = m.data.materials.iter().map(|x| x.name.clone()).collect();
+        let hair = names.iter().position(|n| n == "hair").unwrap();
+        // saved at another index (the file changed): found by its unique name
+        apply_parts(&mut m, &[ProjPart { index: 0, name: "hair".into(), hidden: true, casts_shadow: PartShadow::On }]);
+        assert!(m.part(hair).hidden && m.part(hair).shadow == PartShadow::On && !m.part(0).hidden);
+        // a name the model has twice: dropped rather than guessed
+        std::sync::Arc::make_mut(&mut m.data).materials[0].name = "hair".into();
+        apply_parts(&mut m, &[ProjPart { index: 99, name: "hair".into(), hidden: true, casts_shadow: PartShadow::Off }]);
+        assert!(m.parts.is_empty());
+        // gone from the model: dropped
+        apply_parts(&mut m, &[ProjPart { index: 1, name: "no such part".into(), hidden: true, casts_shadow: PartShadow::Off }]);
+        assert!(m.parts.is_empty());
+    }
+
+    // If this fails, objects' and parts' shadow settings combine wrongly: a hidden or
+    // shadowless object's parts still cast, or a part's own setting is ignored.
+    #[test]
+    fn object_and_part_shadow_settings_combine_with_the_object_winning() {
+        use crate::scene::{PartFlags, PartShadow};
+        let mut m = crate::scene::ModelInstance::new(1, crate::demo::mannequin());
+        assert!(m.part_casts(0, true) && !m.part_casts(0, false), "as the model file says");
+        m.set_part(0, PartFlags { hidden: false, shadow: PartShadow::On });
+        assert!(m.part_casts(0, false), "on, whatever the file says");
+        m.set_part(0, PartFlags { hidden: false, shadow: PartShadow::Off });
+        assert!(!m.part_casts(0, true), "off");
+        m.set_part(0, PartFlags { hidden: true, shadow: PartShadow::On });
+        assert!(!m.part_casts(0, true), "hidden everywhere: no shadow");
+        m.set_part(0, PartFlags { hidden: false, shadow: PartShadow::On });
+        m.casts_shadow = false;
+        assert!(!m.part_casts(0, true), "the object's switch off: no part casts");
+        m.set_part(0, PartFlags::default());
+        assert!(m.parts.is_empty(), "back to the defaults: nothing stored");
     }
 
     // If this fails, models go missing or come back as a different kind when a project is

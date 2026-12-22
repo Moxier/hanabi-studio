@@ -44,6 +44,24 @@ pub struct ObjGroup {
     pub open: bool,
 }
 
+/// A part's (material's) own shadow setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum PartShadow {
+    /// As the model file says (its cast-shadow flag).
+    #[default]
+    File,
+    On,
+    Off,
+}
+
+/// What the scene changes about one part of a model, per model (not shared by name): hidden
+/// everywhere (view and renders), and its shadow setting. The model file is never written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct PartFlags {
+    pub hidden: bool,
+    pub shadow: PartShadow,
+}
+
 pub struct ModelInstance {
     pub id: u64,
     pub data: Arc<ModelData>,
@@ -56,6 +74,9 @@ pub struct ModelInstance {
     /// Throws shadows (sun, ground and extra lights). Off: still lit, shaded and shadowed, just
     /// casts none (a sky dome, a stage roof). On by default.
     pub casts_shadow: bool,
+    /// Per part (material index): hidden everywhere (view and renders) and its own shadow
+    /// setting. Shorter than the material list = the rest as the model file has them.
+    pub parts: Vec<PartFlags>,
     /// Unregistered pose edits (discarded on frame change, like the classic workflow).
     pub pose_edit: HashMap<usize, (Vec3, Quat)>,
     pub morph_edit: HashMap<usize, f32>,
@@ -125,6 +146,35 @@ impl ModelInstance {
     pub fn in_shadow_maps(&self) -> bool {
         self.shown() && self.casts_shadow
     }
+
+    /// Part mi's own settings (the defaults if it has none).
+    pub fn part(&self, mi: usize) -> PartFlags {
+        self.parts.get(mi).copied().unwrap_or_default()
+    }
+
+    /// Set part mi's settings (the list grows as needed, and loses trailing defaults).
+    pub fn set_part(&mut self, mi: usize, f: PartFlags) {
+        if self.parts.len() <= mi {
+            self.parts.resize(mi + 1, PartFlags::default());
+        }
+        self.parts[mi] = f;
+        while self.parts.last().is_some_and(|p| *p == PartFlags::default()) {
+            self.parts.pop();
+        }
+    }
+
+    /// Part mi throws shadows: its object casts, and the part's setting (or, as the model file
+    /// says, `file_casts`) lets it; a part hidden everywhere throws none.
+    pub fn part_casts(&self, mi: usize, file_casts: bool) -> bool {
+        let p = self.part(mi);
+        self.casts_shadow
+            && !p.hidden
+            && match p.shadow {
+                PartShadow::File => file_casts,
+                PartShadow::On => true,
+                PartShadow::Off => false,
+            }
+    }
 }
 
 impl ModelInstance {
@@ -156,6 +206,7 @@ impl ModelInstance {
             physics_enabled: true,
             edge_width: 1.0,
             casts_shadow: true,
+            parts: Vec::new(),
             pose_edit: HashMap::new(),
             morph_edit: HashMap::new(),
             morph_weights: vec![0.0; nm],

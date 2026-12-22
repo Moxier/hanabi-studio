@@ -319,9 +319,9 @@ impl App {
             })(),
             "duplicate_object" => (|| {
                 let i = self.obj_index(a)?;
-                let (data, motion, attach, pos, rot, scale, group) = {
+                let (data, motion, attach, pos, rot, scale, group, shadows) = {
                     let m = &self.scene.models[i];
-                    ((*m.data).clone(), m.motion.clone(), (m.attach, m.attach_tracks.clone(), m.prop_keys.clone()), m.acc_pos, m.acc_rot, m.acc_scale, m.group)
+                    ((*m.data).clone(), m.motion.clone(), (m.attach, m.attach_tracks.clone(), m.prop_keys.clone()), m.acc_pos, m.acc_rot, m.acc_scale, m.group, (m.casts_shadow, m.parts.clone()))
                 };
                 let mut data = data;
                 data.name = format!("{} copy", data.name);
@@ -329,6 +329,7 @@ impl App {
                 let ni = self.scene.add_model(data);
                 let m = &mut self.scene.models[ni];
                 m.motion = motion;
+                (m.casts_shadow, m.parts) = shadows;
                 (m.attach, m.attach_tracks, m.prop_keys) = attach;
                 m.acc_pos = pos + glam::Vec3::new(5.0, 0.0, 0.0);
                 m.acc_rot = rot;

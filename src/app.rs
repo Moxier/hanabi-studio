@@ -312,8 +312,8 @@ pub struct Snapshot {
     pub layers: Vec<(u64, Vec<crate::layers::MotionLayer>, usize)>,
     pub camera: Motion,
     /// Each object's attach keys and prop keys.
-    /// Per object: attachments, prop keys, Casts shadows.
-    pub objects: Vec<(u64, Vec<crate::attach::AttachTrack>, Vec<crate::attach::PropKey>, bool)>,
+    /// Per object: attachments, prop keys, Casts shadows, its parts' settings.
+    pub objects: Vec<(u64, Vec<crate::attach::AttachTrack>, Vec<crate::attach::PropKey>, bool, Vec<crate::scene::PartFlags>)>,
     pub markers: Vec<crate::scene::Marker>,
     /// Beat grid (BPM, first-beat frame).
     pub beats: (f32, f32),
@@ -1288,6 +1288,25 @@ impl App {
         self.status_warn = false;
     }
 
+    /// Change parts' saved settings (hidden everywhere, shadow) with `change`, all in one undo
+    /// step: `parts` as (model id, material), across models. Says what changed in `what`.
+    pub fn change_parts(&mut self, parts: &[(u64, usize)], what: &str, change: impl Fn(&mut crate::scene::PartFlags)) {
+        let targets: Vec<(usize, usize)> = parts.iter().filter_map(|&(id, mi)| self.scene.model_by_id(id).filter(|&i| mi < self.scene.models[i].data.materials.len()).map(|i| (i, mi))).collect();
+        if targets.is_empty() {
+            return;
+        }
+        self.checkpoint();
+        for (i, mi) in &targets {
+            let m = &mut self.scene.models[*i];
+            let mut f = m.part(*mi);
+            change(&mut f);
+            m.set_part(*mi, f);
+        }
+        let name = |&(i, mi): &(usize, usize)| self.scene.models[i].data.materials[mi].name.clone();
+        let who = if targets.len() == 1 { name(&targets[0]) } else { format!("{} parts", targets.len()) };
+        self.set_status(format!("{who}: {what}"));
+    }
+
     /// Turn an object's Casts shadows switch on or off (one undo step), saying so.
     pub fn set_casts_shadow(&mut self, id: u64, on: bool) {
         let Some(i) = self.scene.model_by_id(id) else { return };
@@ -1307,7 +1326,7 @@ impl App {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
             layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
             camera: self.scene.camera_motion.clone(),
-            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone(), m.casts_shadow)).collect(),
+            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone(), m.casts_shadow, m.parts.clone())).collect(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
             lights: self.scene.lights.clone(),
@@ -1346,9 +1365,10 @@ impl App {
                 md.active_layer = active.min(md.layers.len().saturating_sub(1));
             }
         }
-        for (id, tracks, props, casts) in s.objects {
+        for (id, tracks, props, casts, parts) in s.objects {
             if let Some(i) = self.scene.model_by_id(id) {
                 self.scene.models[i].casts_shadow = casts;
+                self.scene.models[i].parts = parts;
                 self.scene.models[i].attach_tracks = tracks;
                 self.scene.models[i].prop_keys = props;
                 self.scene.models[i].prop_edited = false;
@@ -1369,7 +1389,7 @@ impl App {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
             layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
             camera: self.scene.camera_motion.clone(),
-            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone(), m.casts_shadow)).collect(),
+            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone(), m.casts_shadow, m.parts.clone())).collect(),
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
             lights: self.scene.lights.clone(),
@@ -3621,5 +3641,25 @@ mod render_pace_tests {
         assert_eq!(super::samples_for(6.25), 4, "a 4K sample of about 6 ms: 4 at a time");
         assert_eq!(super::samples_for(100.0), 1, "a very heavy sample still goes, one at a time");
         assert_eq!(super::samples_for(0.2), 64, "tiny samples: capped");
+    }
+}
+
+#[cfg(test)]
+mod part_undo_tests {
+    // If this fails, changing parts' settings (several chosen parts across models) can't be
+    // undone in one step, or redo doesn't bring it back.
+    #[test]
+    fn changing_several_parts_is_one_undo_step_and_redo_brings_it_back() {
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        let a = app.scene.add_model(crate::demo::mannequin());
+        let b = app.scene.add_model(crate::demo::mannequin());
+        let (ia, ib) = (app.scene.models[a].id, app.scene.models[b].id);
+        app.change_parts(&[(ia, 0), (ib, 3)], "hidden everywhere", |f| f.hidden = true);
+        assert!(app.scene.models[a].part(0).hidden && app.scene.models[b].part(3).hidden);
+        app.do_undo();
+        assert!(app.scene.models[a].parts.is_empty() && app.scene.models[b].parts.is_empty(), "one step undoes both");
+        app.do_redo();
+        assert!(app.scene.models[a].part(0).hidden && app.scene.models[b].part(3).hidden);
     }
 }
