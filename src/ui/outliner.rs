@@ -584,6 +584,15 @@ impl App {
                         ui.label(RichText::new("Empty group · drag objects in").size(theme::TEXT_XS).color(theme::TEXT_DIM));
                     }
                 });
+            } else {
+                // the selection inside a folded group stays in sight (and clickable) under it
+                let inside = |g: Option<u64>| matches!(g, Some(g) if self.scene.group_within(g, gid));
+                let (models, lights) = self.selected_rows();
+                let models: Vec<usize> = models.into_iter().filter(|&i| inside(self.scene.models[i].group)).collect();
+                let lights: Vec<u64> = lights.into_iter().filter(|&id| self.scene.light_by_id(id).is_some_and(|k| inside(self.scene.lights[k].group))).collect();
+                if !models.is_empty() || !lights.is_empty() {
+                    ui.indent(("group_sel", gid), |ui| self.rows_dimmed(ui, &models, &lights, choices, ops));
+                }
             }
         }
         let ids: Vec<usize> = (0..self.scene.models.len()).filter(|&i| self.scene.models[i].group == parent).collect();
@@ -593,6 +602,44 @@ impl App {
         let lights: Vec<u64> = self.scene.lights.iter().filter(|l| l.group == parent).map(|l| l.id).collect();
         for id in lights {
             self.light_row(ui, id, choices, ops);
+        }
+    }
+
+    /// The selected model (or prop) and light, as rows of the Scene list.
+    fn selected_rows(&self) -> (Vec<usize>, Vec<u64>) {
+        let model = self.scene.selected.filter(|&i| i < self.scene.models.len() && !self.sel_camera && !self.sel_audio && self.sel_light.is_none());
+        (model.into_iter().collect(), self.sel_light.into_iter().collect())
+    }
+
+    /// Rows shown under a folded header for what's selected inside it, a little dimmed.
+    fn rows_dimmed(&mut self, ui: &mut egui::Ui, models: &[usize], lights: &[u64], choices: &[(u64, String)], ops: &mut Vec<Op>) {
+        ui.multiply_opacity(0.85);
+        for &i in models {
+            self.object_row(ui, i, choices, ops);
+        }
+        for &id in lights {
+            self.light_row(ui, id, choices, ops);
+        }
+    }
+
+    /// The Scene list folded: the selected object still shows as one row under its header.
+    pub fn scene_selection_row(&mut self, ui: &mut egui::Ui) {
+        let mut ops: Vec<Op> = Vec::new();
+        ui.style_mut().interaction.selectable_labels = false;
+        if self.sel_camera {
+            self.camera_row(ui);
+        } else if self.sel_audio && self.scene.audio.is_some() {
+            self.song_row(ui);
+        } else {
+            let (models, lights) = self.selected_rows();
+            if models.is_empty() && lights.is_empty() {
+                return;
+            }
+            let choices = self.group_choices();
+            self.rows_dimmed(ui, &models, &lights, &choices, &mut ops);
+        }
+        for op in ops {
+            self.apply_op(op);
         }
     }
 
@@ -1109,6 +1156,34 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folded_group_still_shows_its_selected_object() {
+        // If this fails, folding a group (or the Scene list) hides what's selected inside it,
+        // so it can't be seen or clicked.
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        let mi = app.scene.add_model(crate::model::ModelData { name: "Inside".into(), ..Default::default() });
+        let g = app.scene.new_group("Folded", None);
+        app.scene.models[mi].group = Some(g);
+        app.scene.groups.iter_mut().for_each(|x| x.open = false);
+        let rows = |app: &mut App| -> usize {
+            for t in [0.0, 0.1] {
+                let raw = egui::RawInput { time: Some(t), ..Default::default() };
+                let _ = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| app.scene_panel(ui));
+                });
+            }
+            // the rows that select something (the eye and ⋯ buttons are small)
+            ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click() && w.rect.width() > 120.0).count())
+        };
+        app.scene.selected = None;
+        let without = rows(&mut app);
+        app.scene.selected = Some(mi);
+        (app.sel_camera, app.sel_audio, app.sel_light) = (false, false, None);
+        let with = rows(&mut app);
+        assert_eq!(with, without + 1, "the selected object shows under its folded group");
+    }
 
     /// The actions the old Scene cards had (Camera & Light, song, object and group cards).
     const OLD_CAMERA: [&str; 1] = ["Load camera motion…"];

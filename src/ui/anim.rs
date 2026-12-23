@@ -492,6 +492,8 @@ impl App {
                 self.outliner_split_set = false;
             }
         } else {
+            // folded: what's selected stays in sight under the header
+            ui.indent("scene_sel", |ui| self.scene_selection_row(ui));
             ui.add_space(theme::SP_2);
         }
         // Bones by display frame
@@ -552,69 +554,93 @@ impl App {
                 if !q.is_empty() {
                     state.set_open(true);
                 }
+                let open = state.is_open();
                 let (toggle, header, _) = state
                     .show_header(ui, |ui| {
                         ui.label(RichText::new(&fr.name).strong());
                     })
                     .body(|ui| {
                         for &(is_morph, idx) in &fr.items {
-                            if idx < 0 {
-                                continue;
-                            }
-                            let idx = idx as usize;
-                            if is_morph {
-                                let Some(mo) = data.morphs.get(idx) else { continue };
-                                if !matches(&mo.name) {
-                                    continue;
-                                }
-                                let keyed = self.scene.models[mi].motion.morph_key_at(&mo.name, frame);
-                                let mark = if keyed { crate::ui::icons::img(crate::ui::icons::KEY, 11.0, theme::KEY) } else { crate::ui::icons::img(crate::ui::icons::KEY_OUTLINE, 11.0, theme::TEXT_DIM) };
-                                if ui.add(egui::Button::selectable(self.sel_morph == Some(idx) && self.sel_bone.is_none(), (mark, RichText::new(&mo.name))).truncate()).on_hover_text(&mo.name).clicked() {
-                                    self.sel_morph = Some(idx);
-                                    self.sel_bone = None;
-                                    self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Expressions);
-                                }
-                            } else {
-                                let Some(b) = data.bones.get(idx) else { continue };
-                                if !matches(&b.name) && !matches(&b.name_en) {
-                                    continue;
-                                }
-                                if !self.scene.stage.show_physics_bones && self.scene.models[mi].physics_bones.get(idx).copied().unwrap_or(false) {
-                                    continue;
-                                }
-                                let has = self.scene.models[mi].motion.bones.get(&b.name);
-                                let keyed = has.map(|v| v.binary_search_by_key(&frame, |k| k.frame).is_ok()).unwrap_or(false);
-                                // key icon: keyed here (filled) / has keys elsewhere (outline) / none (blank)
-                                let mark = if keyed {
-                                    crate::ui::icons::img(crate::ui::icons::KEY, 11.0, theme::KEY)
-                                } else {
-                                    crate::ui::icons::img(crate::ui::icons::KEY_OUTLINE, 11.0, if has.is_some() { theme::TEXT_DIM } else { Color32::TRANSPARENT })
-                                };
-                                let tag = if b.ik.is_some() { " (IK)" } else { "" };
-                                let col = if keyed {
-                                    theme::KEY
-                                } else if b.ik.is_some() {
-                                    theme::BONE_IK
-                                } else if b.movable {
-                                    theme::BONE_MOVE
-                                } else {
-                                    theme::TEXT
-                                };
-                                let active = self.sel_bone == Some(idx);
-                                let label = RichText::new(format!("{}{tag}", b.name)).color(col);
-                                let label = if active { label.strong() } else { label };
-                                if ui.add(egui::Button::selectable(self.is_bone_selected(mi, idx), (mark, label)).truncate()).on_hover_text(format!("{}{tag}\nCtrl+click: add/remove · Shift+click: add", b.name)).clicked() {
-                                    clicked_bone = Some(idx);
-                                }
+                            if let Some(b) = self.bone_list_row(ui, mi, &data, is_morph, idx, frame, &q, false) {
+                                clicked_bone = Some(b);
                             }
                         }
                     });
+                // folded: its selected bones (and expression) stay in sight and clickable
+                if !open {
+                    let picked: Vec<(bool, i32)> = fr.items.iter().copied().filter(|&(is_m, i)| i >= 0 && if is_m { self.sel_morph == Some(i as usize) && self.sel_bone.is_none() } else { self.is_bone_selected(mi, i as usize) }).collect();
+                    if !picked.is_empty() {
+                        ui.indent(("frame_sel", mi, fi), |ui| {
+                            ui.multiply_opacity(0.85);
+                            for (is_morph, idx) in picked {
+                                if let Some(b) = self.bone_list_row(ui, mi, &data, is_morph, idx, frame, &q, true) {
+                                    clicked_bone = Some(b);
+                                }
+                            }
+                        });
+                    }
+                }
                 theme::fold_focus(ui, &toggle, header.response.rect);
             }
         });
         if let Some(b) = clicked_bone {
             self.click_bone(b, mods);
         }
+    }
+
+    /// One row of the bone list: an expression or a bone (with its key mark and colour).
+    /// Returns the bone clicked. `shown`: drawn even when hidden by search or physics bones
+    /// (the selected rows under a folded group).
+    #[allow(clippy::too_many_arguments)]
+    fn bone_list_row(&mut self, ui: &mut egui::Ui, mi: usize, data: &crate::model::ModelData, is_morph: bool, idx: i32, frame: u32, q: &str, shown: bool) -> Option<usize> {
+        if idx < 0 {
+            return None;
+        }
+        let idx = idx as usize;
+        let matches = |name: &str| shown || q.is_empty() || name.to_lowercase().contains(q);
+        if is_morph {
+            let mo = data.morphs.get(idx)?;
+            if !matches(&mo.name) {
+                return None;
+            }
+            let keyed = self.scene.models[mi].motion.morph_key_at(&mo.name, frame);
+            let mark = if keyed { crate::ui::icons::img(crate::ui::icons::KEY, 11.0, theme::KEY) } else { crate::ui::icons::img(crate::ui::icons::KEY_OUTLINE, 11.0, theme::TEXT_DIM) };
+            if ui.add(egui::Button::selectable(self.sel_morph == Some(idx) && self.sel_bone.is_none(), (mark, RichText::new(&mo.name))).truncate()).on_hover_text(&mo.name).clicked() {
+                self.sel_morph = Some(idx);
+                self.sel_bone = None;
+                self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Expressions);
+            }
+            return None;
+        }
+        let b = data.bones.get(idx)?;
+        if !matches(&b.name) && !matches(&b.name_en) {
+            return None;
+        }
+        if !shown && !self.scene.stage.show_physics_bones && self.scene.models[mi].physics_bones.get(idx).copied().unwrap_or(false) {
+            return None;
+        }
+        let has = self.scene.models[mi].motion.bones.get(&b.name);
+        let keyed = has.map(|v| v.binary_search_by_key(&frame, |k| k.frame).is_ok()).unwrap_or(false);
+        // key icon: keyed here (filled) / has keys elsewhere (outline) / none (blank)
+        let mark = if keyed {
+            crate::ui::icons::img(crate::ui::icons::KEY, 11.0, theme::KEY)
+        } else {
+            crate::ui::icons::img(crate::ui::icons::KEY_OUTLINE, 11.0, if has.is_some() { theme::TEXT_DIM } else { Color32::TRANSPARENT })
+        };
+        let tag = if b.ik.is_some() { " (IK)" } else { "" };
+        let col = if keyed {
+            theme::KEY
+        } else if b.ik.is_some() {
+            theme::BONE_IK
+        } else if b.movable {
+            theme::BONE_MOVE
+        } else {
+            theme::TEXT
+        };
+        let active = self.sel_bone == Some(idx);
+        let label = RichText::new(format!("{}{tag}", b.name)).color(col);
+        let label = if active { label.strong() } else { label };
+        ui.add(egui::Button::selectable(self.is_bone_selected(mi, idx), (mark, label)).truncate()).on_hover_text(format!("{}{tag}\nCtrl+click: add/remove · Shift+click: add", b.name)).clicked().then_some(idx)
     }
 
     pub fn set_inspector_full(&mut self, on: bool) {
