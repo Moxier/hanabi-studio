@@ -871,6 +871,14 @@ impl App {
         if data.morphs.is_empty() {
             ui.label(RichText::new("This model has no expressions").color(theme::TEXT_DIM));
         }
+        // keys are stored by name: expressions sharing one share their keys (VMD can't tell them apart)
+        if self.morph_dupes_warned.insert(self.scene.models[mi].id) {
+            let dupes = shared_morph_names(&data);
+            if let Some((name, n)) = dupes.first() {
+                let more = if dupes.len() > 1 { format!(" (and {} more names)", dupes.len() - 1) } else { String::new() };
+                self.set_warning(format!("{n} expressions share the name {name}; their keys are shared{more}"));
+            }
+        }
         theme::hint(ui, "Click the key icon to key · double-click a name to reset it to 0");
         for (panel, title) in [(1u8, "Eyebrows"), (2, "Eyes"), (3, "Mouth"), (4, "Other"), (0, "System")] {
             let list: Vec<usize> = (0..data.morphs.len()).filter(|&i| data.morphs[i].panel == panel && (q.is_empty() || data.morphs[i].name.to_lowercase().contains(&q) || data.morphs[i].name_en.to_lowercase().contains(&q))).collect();
@@ -1961,6 +1969,18 @@ mod pose_tab_tests {
     }
 }
 
+/// Expression names used more than once, with how many share each (in model order).
+fn shared_morph_names(data: &crate::model::ModelData) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for (i, m) in data.morphs.iter().enumerate() {
+        let n = data.morphs.iter().filter(|o| o.name == m.name).count();
+        if n > 1 && !data.morphs[..i].iter().any(|o| o.name == m.name) {
+            out.push((m.name.clone(), n));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod morph_tab_tests {
     use crate::app::App;
@@ -2100,5 +2120,26 @@ mod morph_tab_tests {
         let drawn = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag()).count());
         assert!(drawn < 40, "{drawn} sliders drawn for a 600 px tall panel");
         assert!(content > 300.0 * 26.0, "the list is {content} px tall: the scrollbar no longer covers all 300");
+    }
+
+    #[test]
+    fn expressions_sharing_a_name_are_warned_about_once_per_model() {
+        // If this fails, a model with two expressions of the same name (whose keys are shared,
+        // since keys are stored by name) says nothing, or says it every frame.
+        let (mut app, mut t) = setup();
+        assert!(!app.status.contains("share the name"), "warned for a model with no shared names: {}", app.status);
+        let mut d = crate::selftest_tlperf::model(5, 4);
+        for i in [1, 3] {
+            d.morphs[i].name = "あ".into();
+        }
+        assert_eq!(super::shared_morph_names(&d), vec![("あ".to_string(), 2)]);
+        app.scene.models.clear();
+        app.scene.add_model(d);
+        app.morph_search.clear();
+        t.frame(&mut app, Vec::new());
+        assert_eq!(app.status, "2 expressions share the name あ; their keys are shared");
+        app.set_status("something else");
+        t.frame(&mut app, Vec::new());
+        assert_eq!(app.status, "something else", "warned twice for one model");
     }
 }

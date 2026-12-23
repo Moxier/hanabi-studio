@@ -376,6 +376,8 @@ pub struct App {
     pub morph_search: String,
     pub tool: crate::ui::animtools::ToolParams,
     pub sel_morph: Option<usize>,
+    /// Models already warned that some of their expressions share a name (by model id).
+    pub morph_dupes_warned: std::collections::HashSet<u64>,
     pub sel_camera: bool,
     pub sel_keys: Vec<(TrackId, u32)>,
     /// The selected key clicked last (the one the Interpolation editor shows); None when it
@@ -825,6 +827,7 @@ impl App {
             morph_search: String::new(),
             tool: Default::default(),
             sel_morph: None,
+            morph_dupes_warned: Default::default(),
             sel_camera: false,
             sel_keys: Vec::new(),
             active_key: None,
