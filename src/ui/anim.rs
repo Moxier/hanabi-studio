@@ -2048,4 +2048,27 @@ mod morph_tab_tests {
         app.do_undo();
         assert!(keys(&app).is_empty(), "one Ctrl+Z left {:?}", keys(&app));
     }
+
+    #[test]
+    fn double_clicking_an_expression_name_with_auto_key_resets_and_keys_it_in_one_undo_step() {
+        // If this fails, resetting an expression with auto key on doesn't key the 0 (or takes
+        // two Ctrl+Z to undo).
+        let (mut app, mut t) = setup();
+        app.auto_key = true;
+        app.scene.frame = 30.0;
+        app.scene.models[0].motion.set_morph_key("morph03", MorphKey { frame: 30, weight: 0.8 });
+        app.scene.models[0].morph_weights[3] = 0.8;
+        t.frame(&mut app, Vec::new());
+        let before = app.undo.len();
+        let [_, _, name] = t.row();
+        t.button(&mut app, name.center(), true);
+        t.button(&mut app, name.center(), false);
+        t.button(&mut app, name.center(), true);
+        t.button(&mut app, name.center(), false);
+        t.frame(&mut app, Vec::new());
+        assert_eq!(keys(&app), vec![(30, 0.0)], "the reset wasn't keyed");
+        assert_eq!(app.undo.len(), before + 1);
+        app.do_undo();
+        assert_eq!(keys(&app), vec![(30, 0.8)], "one Ctrl+Z didn't bring the key back");
+    }
 }
