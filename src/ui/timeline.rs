@@ -2016,7 +2016,9 @@ impl App {
             theme::toolbar_sep(ui);
             // 2. Time
             let mut f = self.scene.frame.round() as i32;
-            if ui.add(egui::DragValue::new(&mut f).range(0..=1_000_000)).on_hover_text("Current frame (← / → step one frame)").changed() {
+            let fr = ui.add(egui::DragValue::new(&mut f).range(0..=1_000_000)).on_hover_text("Current frame (← / → step one frame)");
+            self.tl.frame_drag = fr.dragged();
+            if fr.changed() {
                 self.scene.user_set_frame(f as f32);
             }
             ui.label(RichText::new(format!("{:.2}s", self.scene.frame / self.scene.fps)).monospace().color(theme::TEXT_DIM));

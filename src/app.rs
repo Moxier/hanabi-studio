@@ -167,6 +167,8 @@ pub struct TimelineState {
     pub drag_delta: i32,
     /// A playhead drag that started on the ruler: it follows the pointer anywhere until release.
     pub ruler_scrub: bool,
+    /// The frame box is being dragged.
+    pub frame_drag: bool,
     /// A box drag over the keys: where it began (scrolling doesn't move it).
     pub box_start: Option<crate::ui::timeline::BoxAnchor>,
     /// Esc dropped the box: no new one starts until the mouse button is let go.
@@ -242,6 +244,7 @@ impl Default for TimelineState {
             drag_from: None,
             drag_delta: 0,
             ruler_scrub: false,
+            frame_drag: false,
             box_start: None,
             box_cancelled: false,
             more_open: false,
@@ -3306,6 +3309,8 @@ impl eframe::App for App {
                     self.held_dt = (self.held_dt + dt).min(1.0);
                 }
             } else {
+                let keys_held = ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
+                self.scene.set_scrubbing(self.tl.ruler_scrub || self.tl.frame_drag || keys_held);
                 self.scene.update(dt + std::mem::take(&mut self.held_dt));
             }
             self.apply_param_keys(false);

@@ -1091,6 +1091,9 @@ pub struct Scene {
     /// Physics step while the playhead stands still (follows real time, so hair settles and a
     /// shake test plays at the same speed on any screen).
     pub still_step: f32,
+    /// The playhead is being scrubbed (see `set_scrubbing`), and a jump since skipped the settle.
+    pub scrubbing: bool,
+    scrub_unsettled: bool,
     /// While set (the Compare button is held) modifiers are skipped and the original shows.
     pub mods_bypass: bool,
     /// The order models and props are drawn in (ids), which decides how see-through materials
@@ -1148,6 +1151,8 @@ impl Scene {
             mods_check: true,
             mods_clock: 0.0,
             still_step: 1.0 / 60.0,
+            scrubbing: false,
+            scrub_unsettled: false,
             mods_bypass: false,
             draw_order: Vec::new(),
             lights: Vec::new(),
@@ -1589,13 +1594,28 @@ impl Scene {
         self.evaluate();
     }
 
+    /// The user is scrubbing the playhead (ruler drag, frame box drag, arrow keys held). Meanwhile
+    /// a jump puts the physics at the pose without the settle steps (hair follows the bones), so
+    /// scrubbing stays quick; when it ends, the final frame settles once.
+    pub fn set_scrubbing(&mut self, on: bool) {
+        if self.scrubbing && !on && self.scrub_unsettled {
+            self.last_eval_frame = -1.0;
+            self.scrub_unsettled = false;
+        }
+        self.scrubbing = on;
+    }
+
     pub fn evaluate(&mut self) {
         let frame = self.frame;
         let jumped = !self.playing && (frame - self.last_eval_frame).abs() > 1.5 || self.last_eval_frame < 0.0;
         let step = if jumped { None } else { Some(((frame - self.last_eval_frame).abs() / self.fps).clamp(1.0 / 240.0, 1.0 / 20.0)) };
         let physics = self.stage.physics;
         let substeps = self.stage.physics_substeps;
-        let cfg = self.physics_cfg.clone();
+        let mut cfg = self.physics_cfg.clone();
+        if jumped && self.scrubbing {
+            cfg.settle_steps = 0;
+            self.scrub_unsettled = true;
+        }
         let fps = self.fps.max(1.0);
         self.refresh_modifiers();
         let still = (frame - self.last_eval_frame).abs() < 1e-4 && !self.playing;
@@ -1864,4 +1884,34 @@ pub fn physics_bone_flags(data: &ModelData) -> Vec<bool> {
 /// made (`Scene::scrub_pending`), while stopped, with the option on.
 pub fn scrub_snippet_due(user_moved: bool, playing: bool, scrub_on: bool) -> bool {
     user_moved && !playing && scrub_on
+}
+
+#[cfg(test)]
+mod scrub_tests {
+    use super::Scene;
+
+    #[test]
+    fn letting_go_of_a_scrub_settles_the_physics_once_and_only_after_a_jump() {
+        // If this fails, scrubbing settles the physics on every jump again (slow), or letting
+        // go leaves the hair unsettled, or a scrub with no jump (arrow keys) snaps the physics.
+        let mut s = Scene::new();
+        s.set_frame(0.0);
+        s.evaluate();
+        s.set_scrubbing(true);
+        s.set_frame(1.0);
+        s.evaluate();
+        s.set_scrubbing(false);
+        assert_eq!(s.last_eval_frame, 1.0, "one-frame steps aren't jumps: nothing to settle");
+        s.set_scrubbing(true);
+        s.set_frame(40.0);
+        s.evaluate();
+        assert!(s.scrub_unsettled, "a jump while scrubbing skips the settle");
+        s.set_scrubbing(true);
+        assert_eq!(s.last_eval_frame, 40.0, "still scrubbing: no settle yet");
+        s.set_scrubbing(false);
+        assert!(s.last_eval_frame < 0.0, "letting go asks for one settle");
+        s.evaluate();
+        s.set_scrubbing(false);
+        assert_eq!(s.last_eval_frame, 40.0, "and only one");
+    }
 }
