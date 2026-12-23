@@ -518,6 +518,9 @@ impl App {
         if self.scene.audio.is_some() && !self.tl.show_audio {
             return true;
         }
+        if !self.tl.show_morphs && self.tl_model().is_some_and(|mi| self.scene.models[mi].motion.morphs.values().any(|v| !v.is_empty())) {
+            return true;
+        }
         self.scene.models.iter().filter(|m| !m.is_accessory() && m.key_count_all() > 0).any(|m| !shown(&format!("m:{}", m.name())))
     }
 
@@ -583,28 +586,20 @@ impl App {
                 let tracks: Vec<(TrackId, String)> = fr
                     .items
                     .iter()
-                    .filter(|(_, i)| *i >= 0)
-                    .filter_map(|&(is_morph, i)| {
+                    // expressions get their own groups below
+                    .filter(|(is_morph, i)| !is_morph && *i >= 0)
+                    .filter_map(|&(_, i)| {
                         let i = i as usize;
-                        if is_morph {
-                            let mo = m.data.morphs.get(i)?;
-                            let keyed = m.motion.morphs.get(&mo.name).is_some_and(|v| !v.is_empty());
-                            if !always(&gkey) && !self.track_passes(keyed, self.sel_morph == Some(i)) {
-                                return None;
-                            }
-                            Some((TrackId::Morph(mo.name.clone()), mo.name.clone()))
-                        } else {
-                            let b = m.data.bones.get(i)?;
-                            let keyed = if self.tl.show_other_layers { m.bone_keyed_any(&b.name) } else { m.motion.bones.get(&b.name).is_some_and(|v| !v.is_empty()) };
-                            if !self.scene.stage.show_physics_bones && m.physics_bones.get(i).copied().unwrap_or(false) && !m.motion.bones.contains_key(&b.name) {
-                                return None;
-                            }
-                            let revealed = self.tl.reveal.is_some_and(|r| r.0 == m.id && r.1 == i) && self.is_bone_selected(mi, i);
-                            if !always(&gkey) && !revealed && !self.track_passes(keyed, self.is_bone_selected(mi, i)) {
-                                return None;
-                            }
-                            Some((TrackId::Bone(b.name.clone()), b.name.clone()))
+                        let b = m.data.bones.get(i)?;
+                        let keyed = if self.tl.show_other_layers { m.bone_keyed_any(&b.name) } else { m.motion.bones.get(&b.name).is_some_and(|v| !v.is_empty()) };
+                        if !self.scene.stage.show_physics_bones && m.physics_bones.get(i).copied().unwrap_or(false) && !m.motion.bones.contains_key(&b.name) {
+                            return None;
                         }
+                        let revealed = self.tl.reveal.is_some_and(|r| r.0 == m.id && r.1 == i) && self.is_bone_selected(mi, i);
+                        if !always(&gkey) && !revealed && !self.track_passes(keyed, self.is_bone_selected(mi, i)) {
+                            return None;
+                        }
+                        Some((TrackId::Bone(b.name.clone()), b.name.clone()))
                     })
                     .collect();
                 if tracks.is_empty() {
@@ -617,6 +612,9 @@ impl App {
                         rows.push(Row::Track { id: t, label: l });
                     }
                 }
+            }
+            if self.tl.show_morphs {
+                self.morph_rows(&mut rows, mi);
             }
             // its attach keys, under it
             self.attach_rows(&mut rows, mi);
@@ -639,6 +637,42 @@ impl App {
             }
         }
         rows
+    }
+
+    /// Model `mi`'s expression rows, grouped like the Expressions tab (a name shared by
+    /// several expressions is one track: keys are stored by name).
+    fn morph_rows(&self, rows: &mut Vec<Row>, mi: usize) {
+        let m = &self.scene.models[mi];
+        let mut seen = std::collections::HashSet::new();
+        for (panel, title) in crate::ui::anim::MORPH_PANELS {
+            let gkey = format!("m:{}/Expressions · {title}", m.name());
+            if self.tl.hidden_groups.contains(&gkey) {
+                continue;
+            }
+            let always = self.tl.always_groups.contains(&gkey);
+            let tracks: Vec<TrackId> = m
+                .data
+                .morphs
+                .iter()
+                .enumerate()
+                .filter(|(_, mo)| mo.panel == panel)
+                .filter(|(i, mo)| always || self.track_passes(m.motion.morphs.get(&mo.name).is_some_and(|v| !v.is_empty()), self.sel_morph == Some(*i)))
+                .filter(|(_, mo)| seen.insert(mo.name.as_str()))
+                .map(|(_, mo)| TrackId::Morph(mo.name.clone()))
+                .collect();
+            if tracks.is_empty() {
+                continue;
+            }
+            let gid = format!("{}/morphs/{panel}", m.id);
+            rows.push(Row::Group { id: gid.clone(), key: gkey, label: format!("Expressions · {title}"), tracks: tracks.clone(), model: None });
+            if !self.tl.collapsed.contains(&gid) {
+                for t in tracks {
+                    let TrackId::Morph(name) = &t else { continue };
+                    let label = name.clone();
+                    rows.push(Row::Track { id: t, label });
+                }
+            }
+        }
     }
 
     /// The "Attach" rows of model `mi` (one per attach track: the whole model, or a bone).
@@ -738,6 +772,7 @@ impl App {
         ui.checkbox(&mut self.tl.always_camera, "Camera & light");
         ui.checkbox(&mut self.tl.show_audio, "Audio waveform");
         ui.checkbox(&mut self.tl.show_markers, "Marker lane");
+        ui.checkbox(&mut self.tl.show_morphs, "Expressions").on_hover_text("The selected model's expression tracks, grouped like the Expressions tab (Tracks below still applies)");
         ui.separator();
         ui.label(RichText::new("Tracks").size(theme::TEXT_SM).color(theme::TEXT_DIM));
         ui.radio_value(&mut self.tl.tracks, TrackFilter::All, "All tracks");
@@ -1098,6 +1133,14 @@ impl App {
             if rows.is_empty() {
                 theme::empty_state(ui, crate::ui::icons::BONE, "Nothing to show · pick a bone, or change what Show shows", None);
             }
+            // the expression the Expressions tab asked for (or its group, or the first one)
+            let morph_target = self.tl.reveal_morph.take().and_then(|(id, i)| {
+                let m = self.scene.models.iter().find(|m| m.id == id)?;
+                let mo = i.and_then(|i| m.data.morphs.get(i));
+                let group = format!("{id}/morphs/{}", mo.map(|x| x.panel.to_string()).unwrap_or_default());
+                let row = mo.and_then(|mo| rows.iter().position(|r| matches!(r, Row::Track { id: TrackId::Morph(n), .. } if *n == mo.name)));
+                row.or_else(|| rows.iter().position(|r| matches!(r, Row::Group { id, .. } if id.starts_with(&group))))
+            });
             // the first row's place: turns the box drag's start into timeline terms and back
             let mut view: Option<RowsView> = None;
             for (ri, row) in rows.iter().enumerate() {
@@ -1109,6 +1152,9 @@ impl App {
                         ui.scroll_to_rect(rect, Some(egui::Align::Center));
                         self.tl.reveal = Some((id, b, false));
                     }
+                }
+                if morph_target == Some(ri) {
+                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
                 }
                 // a row scrolled out of view costs nothing (unless a drag that began on it is
                 // still going, so its end is still handled)
@@ -2292,5 +2338,43 @@ mod tests {
         let p = after.screen(start);
         assert_eq!(p, pos2(304.0 - 50.0 * 6.0, 160.0 - 120.0), "the corner moves with the content");
         assert_eq!(after.anchor(p), start, "and still means frame 10, the same row");
+    }
+
+    #[test]
+    fn expression_tracks_show_by_default_hide_with_show_and_a_tab_pick_gets_its_row() {
+        // If this fails, a model's expression tracks don't reach the timeline (or Show →
+        // Expressions / Keyed + selected / the Expressions tab no longer steer them).
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        let mut d = crate::selftest_tlperf::model(5, 6);
+        d.frames.retain(|f| f.items.iter().all(|x| !x.0)); // like many models: no expression frame
+        for (i, mo) in d.morphs.iter_mut().enumerate() {
+            mo.panel = [1, 2, 3, 4, 4, 0][i];
+        }
+        let mi = app.scene.add_model(d);
+        app.scene.selected = Some(mi);
+        app.scene.models[mi].motion.set_morph_key("morph01", crate::motion::MorphKey { frame: 5, weight: 1.0 });
+        let morph_rows = |app: &crate::app::App| -> Vec<String> { app.build_rows().iter().filter_map(|r| if let Row::Track { id: TrackId::Morph(n), .. } = r { Some(n.clone()) } else { None }).collect() };
+        let groups = |app: &crate::app::App| -> Vec<String> { app.build_rows().iter().filter_map(|r| if let Row::Group { label, .. } = r { Some(label.clone()) } else { None }).collect() };
+        assert!(app.tl.show_morphs && crate::uistate::UiState::default().tl_show_morphs, "Expressions is on by default");
+        assert_eq!(morph_rows(&app), vec!["morph01"], "Keyed + selected shows the keyed expression");
+        assert!(groups(&app).contains(&"Expressions · Eyes".to_string()), "{:?}", groups(&app));
+        assert!(!app.show_hides_something(&app.build_rows()));
+        app.tl.show_morphs = false;
+        assert!(morph_rows(&app).is_empty(), "Show → Expressions off still lists them");
+        assert!(app.show_hides_something(&app.build_rows()), "the Show dot doesn't count hidden expression keys");
+        app.tl.show_morphs = true;
+        // the tab: opening it reveals the expressions; picking an unkeyed one gives it a row
+        app.tl.collapsed.insert(format!("{}/morphs/2", app.scene.models[mi].id));
+        let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 600.0))), ..Default::default() };
+        let _ = ctx.run_ui(raw(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.morph_tab(ui, mi));
+        });
+        assert!(app.tl.collapsed.is_empty() && app.tl.reveal_morph.is_some(), "opening the tab didn't unfold and reveal the expressions");
+        app.sel_morph = Some(4);
+        app.reveal_morph_rows(mi, Some(4));
+        assert_eq!(morph_rows(&app), vec!["morph01", "morph04"], "a selected unkeyed expression has no row");
+        app.tl.tracks = crate::app::TrackFilter::Keyed;
+        assert_eq!(morph_rows(&app), vec!["morph01"]);
     }
 }

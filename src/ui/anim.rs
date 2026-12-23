@@ -880,7 +880,13 @@ impl App {
             }
         }
         theme::hint(ui, "Click the key icon to key · double-click a name to reset it to 0");
-        for (panel, title) in [(1u8, "Eyebrows"), (2, "Eyes"), (3, "Mouth"), (4, "Other"), (0, "System")] {
+        // just opened (or another model): the timeline shows the expression tracks
+        let (id, pass) = (self.scene.models[mi].id, ui.ctx().cumulative_pass_nr());
+        if self.morph_tab_pass != (id, pass) && self.morph_tab_pass != (id, pass.wrapping_sub(1)) {
+            self.reveal_morph_rows(mi, self.sel_morph.filter(|&i| i < data.morphs.len()));
+        }
+        self.morph_tab_pass = (id, pass);
+        for (panel, title) in MORPH_PANELS {
             let list: Vec<usize> = (0..data.morphs.len()).filter(|&i| data.morphs[i].panel == panel && (q.is_empty() || data.morphs[i].name.to_lowercase().contains(&q) || data.morphs[i].name_en.to_lowercase().contains(&q))).collect();
             if list.is_empty() {
                 continue;
@@ -904,6 +910,10 @@ impl App {
                         if r.clicked() {
                             self.checkpoint();
                             self.scene.models[mi].register_morph_key(i, frame);
+                            if self.sel_morph != Some(i) {
+                                self.sel_morph = Some(i);
+                                self.reveal_morph_rows(mi, Some(i));
+                            }
                         }
                         let mut w = self.scene.models[mi].morph_weights[i];
                         let old = w;
@@ -937,6 +947,9 @@ impl App {
                             }]);
                         }
                         if ch {
+                            if self.sel_morph != Some(i) {
+                                self.reveal_morph_rows(mi, Some(i));
+                            }
                             self.sel_morph = Some(i);
                             self.scene.models[mi].morph_edit.insert(i, w);
                             if self.auto_key {
@@ -951,6 +964,19 @@ impl App {
                 }
             });
         }
+    }
+
+    /// Unfold model `mi`'s expression groups in the timeline (all of them, or expression `i`'s)
+    /// and scroll to them once.
+    pub fn reveal_morph_rows(&mut self, mi: usize, i: Option<usize>) {
+        let m = &self.scene.models[mi];
+        let panel = i.and_then(|i| m.data.morphs.get(i)).map(|x| x.panel);
+        for (p, _) in MORPH_PANELS {
+            if panel.is_none_or(|q| q == p) {
+                self.tl.collapsed.remove(&format!("{}/morphs/{p}", m.id));
+            }
+        }
+        self.tl.reveal_morph = Some((m.id, i));
     }
 
     pub fn generate_motion(&mut self, g: tools::Generator, start: u32, len: u32, bpm: f32) -> usize {
@@ -1968,6 +1994,9 @@ mod pose_tab_tests {
         assert!(h < a && a < c && c < at);
     }
 }
+
+/// The expression groups (PMX panel, title), in the order the tab and the timeline list them.
+pub const MORPH_PANELS: [(u8, &str); 5] = [(1, "Eyebrows"), (2, "Eyes"), (3, "Mouth"), (4, "Other"), (0, "System")];
 
 /// Expression names used more than once, with how many share each (in model order).
 fn shared_morph_names(data: &crate::model::ModelData) -> Vec<(String, usize)> {
