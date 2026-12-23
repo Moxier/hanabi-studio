@@ -892,7 +892,16 @@ impl App {
                         }
                         let mut w = self.scene.models[mi].morph_weights[i];
                         let old = w;
-                        let mut ch = ui.add(egui::Slider::new(&mut w, 0.0..=1.0).fixed_decimals(2)).changed();
+                        let resp = ui.add(egui::Slider::new(&mut w, 0.0..=1.0).fixed_decimals(2));
+                        let mut ch = resp.changed();
+                        // with auto key on, one undo step per press of the slider (a whole drag)
+                        // or per keyboard change; a reset makes its own
+                        let held = resp.is_pointer_button_down_on() || resp.dragged();
+                        let open = ui.ctx().data(|d| d.get_temp::<bool>(resp.id)).unwrap_or(false);
+                        if ch && self.auto_key && !open {
+                            self.checkpoint();
+                        }
+                        ui.ctx().data_mut(|d| d.insert_temp(resp.id, held && (open || ch)));
                         if let Some(v) = theme::value_label(ui, &name, 0.0, w, 0.0) {
                             w = v;
                             ch = true;
@@ -2014,5 +2023,29 @@ mod morph_tab_tests {
         app.scene.frame = 130.0;
         t.click(&mut app, key.center());
         assert_eq!(keys(&app).iter().map(|k| k.0).collect::<Vec<_>>(), vec![50, 100], "the click keyed a frame the icon wasn't showing");
+    }
+
+    #[test]
+    fn an_auto_key_slider_drag_is_one_undo_step_and_keys_the_dragged_value() {
+        // If this fails, an auto-key drag of an expression slider makes no undo step (or one
+        // per mouse move), or keys a stale value instead of the one just set.
+        let (mut app, mut t) = setup();
+        app.auto_key = true;
+        app.scene.frame = 20.0;
+        let before = app.undo.len();
+        let [_, slider, _] = t.row();
+        let (a, b) = (slider.left_center() + egui::vec2(2.0, 0.0), slider.center());
+        t.button(&mut app, a, true);
+        for i in 1..=8 {
+            t.frame(&mut app, vec![Event::PointerMoved(a + (b - a) * (i as f32 / 8.0))]);
+        }
+        t.button(&mut app, b, false);
+        t.frame(&mut app, Vec::new());
+        let k = keys(&app);
+        assert_eq!(k.len(), 1, "keys: {k:?}");
+        assert!(k[0].0 == 20 && (k[0].1 - app.scene.models[0].morph_weights[3]).abs() < 1e-6 && k[0].1 > 0.2, "keyed {k:?}, slider at {}", app.scene.models[0].morph_weights[3]);
+        assert_eq!(app.undo.len(), before + 1, "a drag made {} undo steps", app.undo.len() - before);
+        app.do_undo();
+        assert!(keys(&app).is_empty(), "one Ctrl+Z left {:?}", keys(&app));
     }
 }

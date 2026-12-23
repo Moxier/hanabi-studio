@@ -876,7 +876,9 @@ impl ModelInstance {
 
     pub fn register_morph_key(&mut self, i: usize, frame: u32) {
         let name = self.data.morphs[i].name.clone();
-        let w = if self.layered() { self.layer_morph_key_for(&name, frame as f32, self.morph_weights[i]) } else { self.morph_weights[i] };
+        // the value just set by hand wins over the last evaluated one
+        let now = self.morph_edit.get(&i).copied().unwrap_or(self.morph_weights[i]);
+        let w = if self.layered() { self.layer_morph_key_for(&name, frame as f32, now) } else { now };
         self.motion.set_morph_key(&name, MorphKey { frame, weight: w });
         self.morph_edit.remove(&i);
     }
