@@ -134,16 +134,16 @@ impl App {
                 // names on the left like the other tabs, never "changed" pink (finger values
                 // are hardly ever 0); a double-click still resets
                 ui.horizontal(|ui| {
-                    if theme::reset_name(ui, "Fist", theme::LABEL_COL, false, "0 % (open)") {
-                        pose = HandPose::fist(0.0);
+                    if theme::reset_name(ui, "Fist", theme::LABEL_COL, false, "0 % curl on the four fingers (the thumb and spread stay)") {
+                        pose = pose.with_fist(0.0);
                         edit = HandEdit::Fist;
                         changed = true;
                         begin = true;
                     }
-                    let resp = ui.add(egui::Slider::new(&mut fist, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Close the whole hand");
+                    let resp = ui.add(egui::Slider::new(&mut fist, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Curl the four fingers together (the thumb stays)");
                     track(resp.clone(), &mut changed, &mut begin);
                     if resp.changed() {
-                        pose = HandPose { spread: pose.spread, ..HandPose::fist(fist / 100.0) };
+                        pose = pose.with_fist(fist / 100.0);
                         edit = HandEdit::Fist;
                     }
                 });

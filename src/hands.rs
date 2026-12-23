@@ -153,6 +153,13 @@ impl HandPose {
         Self { curl: [amount * 0.8, amount, amount, amount, amount], spread: [0.0; 5], across: amount * 0.6 }
     }
 
+    /// The Fist slider: the same curl on fingers 1–4; the thumb and every spread stay.
+    pub fn with_fist(self, amount: f32) -> Self {
+        let mut p = self;
+        p.curl[1..].fill(amount);
+        p
+    }
+
     /// The local rotation of every finger joint for these amounts.
     pub fn rotations(&self, rig: &HandRig) -> Vec<(usize, Quat)> {
         (0..5).flat_map(|f| self.finger_rotations(rig, f)).collect()
@@ -348,12 +355,13 @@ mod tests {
 
     #[test]
     fn fist_never_touches_the_thumb() {
-        // If this fails, dragging Fist moves the thumb again.
+        // If this fails, dragging Fist moves the thumb, or double-clicking it clears spread, again.
         let rig = test_rig();
         let now = loaded_pose(&rig);
         let cur = HandPose::read(&rig, |b| now[&b]);
-        let mut new = cur;
-        new.curl[1..].fill(0.9);
+        let new = cur.with_fist(0.9);
+        assert_eq!((new.curl[0], new.across, new.spread), (cur.curl[0], cur.across, cur.spread), "Fist keeps the thumb and the spreads");
+        assert_eq!(cur.with_fist(0.0).spread, cur.spread, "double-clicking Fist doesn't clear spread");
         let out = HandEdit::Fist.rotations(&rig, &cur, &new, |b| now[&b]);
         assert!(out.iter().all(|(b, _)| !rig.fingers[0].contains(b)), "a thumb joint was written");
         assert_eq!(out.len(), 12);
