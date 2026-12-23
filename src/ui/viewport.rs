@@ -305,32 +305,22 @@ impl App {
         }
         let corners = crate::ui::navgizmo::corners(full_rect, self.prefs.nav_gizmo, crate::ui::navgizmo::scale(self.prefs.nav_gizmo_size));
         if !in_render_ws {
-            self.output_size_button(ui, corners.output_at, corners.frame_mode, full_rect);
+            // on the Animation page the frame-mode buttons are on the bar above the view, so
+            // "Output" takes their corner
+            let end = if tools { egui::pos2(corners.frame_mode.right(), corners.output_at.y) } else { corners.output_at };
+            self.output_size_button(ui, end, corners.frame_mode, full_rect);
         }
-        if !in_render_ws {
+        if !in_render_ws && !tools {
             // one segmented control of three icons, bottom right
-            use crate::app::FrameMode;
-            use crate::ui::icons;
-            let modes = [FrameMode::Full, FrameMode::Guide, FrameMode::Only];
+            let modes = FRAME_MODES;
             let r = corners.frame_mode;
             ui.painter().rect_filled(r, theme::RADIUS, theme::OVERLAY_BG);
-            let cur = modes.iter().position(|m| *m == self.frame_mode).unwrap_or(0);
-            let picked = ui
-                .scope_builder(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                    icons::segmented(
-                        ui,
-                        &[
-                            (icons::FRAME_FULL, "Full view · the render size is set on the Render page"),
-                            (icons::FRAME_GUIDE, "Show render area"),
-                            (icons::FRAME_ONLY, "Render area only"),
-                        ],
-                        cur,
-                    )
-                })
-                .inner;
+            let picked = ui.scope_builder(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| self.frame_mode_buttons(ui)).inner;
             if let Some(i) = picked {
                 self.frame_mode = modes[i];
             }
+        }
+        if !in_render_ws {
             // navigation gizmo, bottom left
             self.nav_gizmo(ui, full_rect, rect.height());
         }
@@ -1262,6 +1252,22 @@ impl App {
     /// "Output W×H" at the bottom right of the view, beside the frame-mode buttons and in their
     /// HUD style (`end` is where it ends on their line). A click opens the same size controls as
     /// the Render page's Picture card, upward and right-aligned so it stays inside the view.
+    /// Full view / show render area / render area only, as one segmented control; the index
+    /// clicked (in `FRAME_MODES` order).
+    pub fn frame_mode_buttons(&self, ui: &mut egui::Ui) -> Option<usize> {
+        use crate::ui::icons;
+        let cur = FRAME_MODES.iter().position(|m| *m == self.frame_mode).unwrap_or(0);
+        icons::segmented(
+            ui,
+            &[
+                (icons::FRAME_FULL, "Full view · the render size is set on the Render page"),
+                (icons::FRAME_GUIDE, "Show render area"),
+                (icons::FRAME_ONLY, "Render area only"),
+            ],
+            cur,
+        )
+    }
+
     fn output_size_button(&mut self, ui: &mut egui::Ui, end: egui::Pos2, line: egui::Rect, view: egui::Rect) {
         let text = format!("Output {}×{}", self.render_settings.width, self.render_settings.height);
         let font = egui::FontId::proportional(theme::TEXT_SM);
@@ -1462,3 +1468,6 @@ mod tests {
         assert!(phys_part_shown(false, false, true, false));
     }
 }
+
+/// The frame modes in the order of their buttons.
+pub const FRAME_MODES: [crate::app::FrameMode; 3] = [crate::app::FrameMode::Full, crate::app::FrameMode::Guide, crate::app::FrameMode::Only];

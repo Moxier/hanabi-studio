@@ -8,7 +8,11 @@ use egui::{pos2, vec2, Color32, Rect, RichText, Sense, Stroke};
 use glam::{Quat, Vec3};
 
 /// Height of the viewport toolbar strip above the 3D picture.
-const TOOLBAR_H: f32 = 36.0;
+/// The bar above the view: 30 px buttons (bigger targets than the panels' 26 px), 5 px above
+/// and below.
+const TOOLBAR_H: f32 = 40.0;
+const TB_BUTTON: f32 = 30.0;
+const TOOLBAR_GROUPS: usize = 5;
 
 impl App {
     pub fn edit_bone(&mut self, mi: usize, bi: usize, p: Vec3, r: Quat) {
@@ -300,34 +304,85 @@ impl App {
     }
 
     fn viewport_toolbar(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        use crate::ui::icons;
         // its own strip above the picture: panel colour, a line under it, 5 px top and bottom
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), TOOLBAR_H));
         ui.painter().rect_filled(bar, 0.0, theme::BG1);
         ui.painter().line_segment([pos2(bar.left(), bar.bottom() - 0.5), pos2(bar.right(), bar.bottom() - 0.5)], Stroke::new(1.0, theme::BG3));
-        // the view's controls keep their room at the right end; the rest scrolls sideways
-        // (Shift + wheel) when the bar is too narrow, instead of running under them
         let inner = bar.shrink2(vec2(8.0, 5.0));
-        let right_w = (crate::viewpreset::ViewBarItem::ALL.len() + 1) as f32 * (crate::ui::icons::BUTTON + 4.0);
-        let right = inner.with_min_x(inner.right() - right_w);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-            use crate::ui::icons;
-            ui.spacing_mut().item_spacing.x = theme::SP_2;
-            if icons::icon_button(ui, icons::RESET_VIEW, "Reset view: target 0, 10, 0 · angle 0, 0, 0", false).clicked() {
-                self.scene.camera = crate::scene::CameraState::default();
-                self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
-            }
-            // the view's controls: go to camera, follow model / bone, track
-            self.view_bar(ui);
-        });
-        let left = inner.with_max_x(right.left() - 8.0);
-        // a narrow bar (a 1280 px window): Physics… keeps only its icon, so every toggle fits
-        let compact = left.width() < 640.0;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
-            egui::ScrollArea::horizontal().id_salt("viewport_toolbar").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                use crate::ui::icons;
+        // right side, right to left: Reset view, frame mode, the view's controls (go to camera,
+        // follow model / bone, track = the camera follows its motion)
+        let right = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                ui.spacing_mut().interact_size.y = TB_BUTTON;
                 ui.spacing_mut().item_spacing.x = theme::SP_2;
-                // Gizmo
+                if icons::icon_button(ui, icons::RESET_VIEW, "Reset view: target 0, 10, 0 · angle 0, 0, 0", false).clicked() {
+                    self.scene.camera = crate::scene::CameraState::default();
+                    self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
+                }
+                if let Some(i) = self.frame_mode_buttons(ui) {
+                    self.frame_mode = crate::ui::viewport::FRAME_MODES[i];
+                }
+                theme::toolbar_sep(ui);
+                self.view_bar(ui);
+            })
+            .response
+            .rect;
+        let left = inner.with_max_x(right.left() - 8.0);
+        // the left groups in order; what doesn't fit goes into a ⋯ menu at the end
+        let gap = theme::SP_2;
+        let sep = 13.0 + 2.0 * gap;
+        let phys_text = ui.painter().layout_no_wrap("Physics…".into(), egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_HI).size().x;
+        let widths = |text: bool| -> [f32; TOOLBAR_GROUPS] {
+            let b = TB_BUTTON;
+            let phys = if text { 8.0 + 18.0 + 6.0 + phys_text + 10.0 } else { b };
+            [2.0 * b + 4.0 + gap + b, 3.0 * b + 4.0, 2.0 * b + gap, phys + 2.0 * (gap + b), 3.0 * b + 2.0 * gap]
+        };
+        let total = |w: &[f32]| w.iter().sum::<f32>() + sep * (w.len() as f32 - 1.0);
+        let text = total(&widths(true)) <= left.width();
+        let w = widths(text);
+        let mut shown = TOOLBAR_GROUPS;
+        while shown > 1 && total(&w[..shown]) + sep + TB_BUTTON > left.width() && total(&w) > left.width() {
+            shown -= 1;
+        }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().interact_size.y = TB_BUTTON;
+                ui.spacing_mut().item_spacing.x = gap;
+                for g in 0..shown {
+                    if g > 0 {
+                        theme::toolbar_sep(ui);
+                    }
+                    self.toolbar_group(ui, g, text);
+                }
+                if shown < TOOLBAR_GROUPS {
+                    theme::toolbar_sep(ui);
+                    let more = icons::icon_button(ui, icons::MORE, "More view tools (the bar is too narrow for all of them)", false);
+                    egui::Popup::menu(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                        for g in shown..TOOLBAR_GROUPS {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().interact_size.y = TB_BUTTON;
+                                ui.spacing_mut().item_spacing.x = gap;
+                                self.toolbar_group(ui, g, true);
+                            });
+                        }
+                    });
+                } else {
+                    let n = self.selected_bones().len();
+                    if !self.sel_camera && n > 1 && ui.available_width() > 110.0 {
+                        ui.label(RichText::new(format!("{n} bones selected")).size(theme::TEXT_SM).color(theme::KEY));
+                    }
+                }
+            });
+        });
+    }
+
+    /// One group of the viewport toolbar (or its ⋯ menu): 0 gizmo, 1 selection method,
+    /// 2 onion skin and motion path, 3 physics, 4 effects / bones / floor.
+    fn toolbar_group(&mut self, ui: &mut egui::Ui, g: usize, physics_text: bool) {
+        use crate::ui::icons;
+        match g {
+            0 => {
                 let cur = if self.gizmo == GizmoMode::Move { 1 } else { 0 };
                 match icons::segmented(ui, &[(icons::ROTATE, "Rotate · R"), (icons::MOVE, "Move · T")], cur) {
                     Some(0) => self.gizmo = GizmoMode::Rotate,
@@ -335,52 +390,32 @@ impl App {
                     _ => {}
                 }
                 icons::icon_toggle(ui, &mut self.gizmo_local, icons::LOCAL_AXES, "Local axes: the gizmo follows the bone's own axes");
-                // Selection method: bone dots, the model's surface, or both
-                {
-                    use crate::meshpick::SelectMethod;
-                    let items = [
-                        (icons::PICK_BONES, "Select by bones: only the bone dots are clickable · Q cycles"),
-                        (icons::PICK_MESH, "Select by mesh: click the model's surface to pick the bone that moves it · Q cycles"),
-                        (icons::PICK_BOTH, "Select by both: a bone dot wins, anywhere else on the model picks by surface · Q cycles"),
-                    ];
-                    if let Some(i) = icons::segmented(ui, &items, self.select_method.index()) {
-                        self.select_method = SelectMethod::from_index(i);
-                        self.mesh_tint = None;
-                    }
+            }
+            1 => {
+                // bone dots, the model's surface, or both
+                use crate::meshpick::SelectMethod;
+                let items = [
+                    (icons::PICK_BONES, "Select by bones: only the bone dots are clickable · Q cycles"),
+                    (icons::PICK_MESH, "Select by mesh: click the model's surface to pick the bone that moves it · Q cycles"),
+                    (icons::PICK_BOTH, "Select by both: a bone dot wins, anywhere else on the model picks by surface · Q cycles"),
+                ];
+                if let Some(i) = icons::segmented(ui, &items, self.select_method.index()) {
+                    self.select_method = SelectMethod::from_index(i);
+                    self.mesh_tint = None;
                 }
-                theme::toolbar_sep(ui);
-                // Overlays
+            }
+            2 => {
                 if icons::icon_toggle(ui, &mut self.onion, icons::ONION_SKIN, "Onion skin: ghosts at the previous (blue) and next (orange) keys · O").changed() {
                     self.onion_cache = None;
                 }
                 if icons::icon_toggle(ui, &mut self.motion_path, icons::MOTION_PATH, "Motion path: where the selected bone travels, a dot per key · P").changed() {
                     self.path_cache = None;
                 }
-                theme::toolbar_sep(ui);
-                // Effects in the view: lit while on; while off it keeps a dim accent (and the
-                // status bar says "effects off"), so a flat picture never looks like a fault
-                {
-                    let on = self.effects_preview;
-                    let tip = if on { "Effects in the view: on · E\nOff draws only the basic lighting and shadows (faster, a clear look at the pose); renders always use the effects" } else { "Effects in the view: OFF · E\nThe view shows only the basic lighting and shadows; renders still use the effects" };
-                    let r = icons::icon_button(ui, icons::FX, tip, on);
-                    if !on {
-                        ui.painter().rect_filled(r.rect, theme::RADIUS, theme::ACCENT.linear_multiply(0.12));
-                        ui.painter().rect_stroke(r.rect, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.45)), egui::StrokeKind::Inside);
-                        icons::paint(ui, icons::FX, r.rect, icons::ICON, theme::ACCENT.linear_multiply(0.6));
-                    }
-                    if r.clicked() {
-                        self.toggle_effects_preview();
-                    }
-                }
-                // the most-used view toggles (everything else is in the View menu)
-                icons::icon_toggle(ui, &mut self.scene.stage.show_bones, icons::BONE, "Bones: show/hide the bone dots in the view · H");
-                if icons::icon_button(ui, icons::FLOOR_GRID, "Floor & grid: show/hide the floor and its grid · Shift+G", self.floor_grid_on()).clicked() {
-                    self.toggle_floor_grid();
-                }
-                theme::toolbar_sep(ui);
+            }
+            3 => {
                 let phys_open = self.physics_tool_open();
                 let phys_tip = "Physics tool (a tab in the right panel): pick hair and skirt parts in the view, tune them, gravity, wind";
-                let phys_btn = if compact { icons::icon_button(ui, icons::PHYSICS, phys_tip, phys_open) } else { icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", phys_tip, phys_open) };
+                let phys_btn = if physics_text { icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", phys_tip, phys_open) } else { icons::icon_button(ui, icons::PHYSICS, phys_tip, phys_open) };
                 if phys_btn.clicked() {
                     if self.show_physics {
                         self.show_physics = false;
@@ -397,13 +432,29 @@ impl App {
                 if icons::icon_button(ui, icons::PHYSICS_RESET, "Reset physics to the animation pose · Alt+P", false).clicked() {
                     self.reset_physics_now();
                 }
-                let n = self.selected_bones().len();
-                if !self.sel_camera && n > 1 {
-                    ui.label(RichText::new(format!("{n} bones selected")).size(theme::TEXT_SM).color(theme::KEY));
+            }
+            _ => {
+                // Effects in the view: lit while on; while off it keeps a dim accent (and the
+                // status bar says "effects off"), so a flat picture never looks like a fault
+                let on = self.effects_preview;
+                let tip = if on { "Effects in the view: on · E\nOff draws only the basic lighting and shadows (faster, a clear look at the pose); renders always use the effects" } else { "Effects in the view: OFF · E\nThe view shows only the basic lighting and shadows; renders still use the effects" };
+                let r = icons::icon_button(ui, icons::FX, tip, on);
+                if !on {
+                    let icon = icons::sizes(ui).1;
+                    ui.painter().rect_filled(r.rect, theme::RADIUS, theme::ACCENT.linear_multiply(0.12));
+                    ui.painter().rect_stroke(r.rect, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.45)), egui::StrokeKind::Inside);
+                    icons::paint(ui, icons::FX, r.rect, icon, theme::ACCENT.linear_multiply(0.6));
                 }
-            });
-            });
-        });
+                if r.clicked() {
+                    self.toggle_effects_preview();
+                }
+                // the most-used view toggles (everything else is in the View menu)
+                icons::icon_toggle(ui, &mut self.scene.stage.show_bones, icons::BONE, "Bones: show/hide the bone dots in the view · H");
+                if icons::icon_button(ui, icons::FLOOR_GRID, "Floor & grid: show/hide the floor and its grid · Shift+G", self.floor_grid_on()).clicked() {
+                    self.toggle_floor_grid();
+                }
+            }
+        }
     }
 
     fn outliner(&mut self, ui: &mut egui::Ui) {
@@ -1927,5 +1978,57 @@ mod pose_tab_tests {
         let pose = &me[me.find("pub fn pose_tab").unwrap()..me.find("fn pose_actions").unwrap()];
         let (h, a, c, at) = (pose.find("theme::section(ui, \"Pose\")").unwrap(), pose.find("self.pose_actions(").unwrap(), pose.find("self.curve_editor(").unwrap(), pose.rfind("self.attach_section(").unwrap());
         assert!(h < a && a < c && c < at);
+    }
+
+    /// The viewport toolbar drawn alone `width` points wide: the clickable rects on it, and
+    /// (when there is a ⋯ button) the ones in its menu once opened.
+    fn toolbar_widgets(width: f32) -> (Vec<egui::Rect>, Vec<egui::Rect>) {
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0));
+        let mut run = |app: &mut crate::app::App, events: Vec<egui::Event>, t: f64| {
+            let raw = egui::RawInput { screen_rect: Some(screen), events, time: Some(t), ..Default::default() };
+            let _ = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| app.viewport_toolbar(ui, screen));
+            });
+            ctx.viewport(|v| v.prev_pass.widgets.layers().map(|(l, w)| (l.order, w.iter().filter(|x| x.sense.senses_click()).map(|x| x.rect).collect::<Vec<_>>())).collect::<Vec<_>>())
+        };
+        run(&mut app, vec![], 0.0);
+        let layers = run(&mut app, vec![], 0.1);
+        let bar: Vec<egui::Rect> = layers.iter().filter(|(o, _)| *o == egui::Order::Background).flat_map(|(_, w)| w.clone()).filter(|r| r.top() < super::TOOLBAR_H).collect();
+        // the ⋯ button: the right-most of the left part, if the bar is narrow
+        let more = bar.iter().filter(|r| r.width() <= super::TB_BUTTON + 0.5).copied().collect::<Vec<_>>();
+        let menu = if width < 1000.0 {
+            let m = more.iter().copied().filter(|r| r.center().x < width * 0.6).max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
+            let p = m.center();
+            run(&mut app, vec![egui::Event::PointerMoved(p)], 0.2);
+            run(&mut app, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], 0.3);
+            run(&mut app, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }], 0.4);
+            let l = run(&mut app, vec![], 0.5);
+            // the buttons in it (not the menu's own area)
+            l.iter().filter(|(o, _)| *o != egui::Order::Background).flat_map(|(_, w)| w.clone()).filter(|r| r.height() <= super::TB_BUTTON + 0.5).collect()
+        } else {
+            Vec::new()
+        };
+        (bar, menu)
+    }
+
+    #[test]
+    fn the_viewport_toolbar_has_30px_buttons_and_loses_nothing_when_narrow() {
+        // If this fails, the bar above the view went back to small buttons, or a narrow bar
+        // (a 1280 px window) hides a tool instead of putting it in its ⋯ menu.
+        // 14 tools on the left (gizmo 3, selection 3, onion + path 2, physics 3, effects /
+        // bones / floor 3) and 8 on the right (4 view controls, 3 frame modes, Reset view)
+        let (wide, menu) = toolbar_widgets(1500.0);
+        assert!(menu.is_empty());
+        assert_eq!(wide.len(), 22, "every tool on a wide bar: {wide:?}");
+        for r in &wide {
+            assert!(r.height() >= super::TB_BUTTON - 2.0, "a {}-px target", r.height());
+            assert!(r.right() <= 1500.0 && r.bottom() <= super::TOOLBAR_H, "inside the bar: {r:?}");
+        }
+        let (narrow, menu) = toolbar_widgets(700.0);
+        assert!(!menu.is_empty(), "a 700 px bar has a ⋯ menu");
+        assert_eq!(narrow.len() - 1 + menu.len(), 22, "what doesn't fit is in the ⋯ menu ({} on the bar + ⋯, {} in the menu)", narrow.len() - 1, menu.len());
+        assert!(narrow.iter().all(|r| r.right() <= 700.0), "nothing runs off the bar");
     }
 }
