@@ -37,6 +37,7 @@ All notable changes to Hanabi Studio. Newest first.
 - Dragging the playhead stopped following the mouse once it left the ruler; now it follows until you let go and scrolls past the edges.
 - Scrubbing the timeline quickly was slow with physics models (hair settled again on every frame); now it settles once when you let go.
 - The bone list's scrollbar sat right after the longest name instead of at the panel's edge.
+- Hands tab: moving one finger's slider no longer snaps the other fingers or loses the detail of a loaded motion; fingers no longer drift sideways while curling; Curl goes down to −20 % without a jump; Fist leaves the thumb and spread alone; Left / Right / Both is one choice; Enter also keys your other unkeyed changes.
 ### Removed
 
 ## [0.2.0] - 2026-12-14

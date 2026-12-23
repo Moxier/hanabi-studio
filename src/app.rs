@@ -2731,7 +2731,7 @@ impl App {
                     }
                     self.tl.scale_open = false;
                 }
-                // in the Hands tab Enter keys just the finger bones
+                // in the Hands tab Enter keys the finger bones (and any other unkeyed change)
                 Key::Enter if self.ws == Workspace::Animation && self.insp_ctx() == crate::ui::inspector::InspCtx::Bone && self.insp_tab(crate::ui::inspector::InspCtx::Bone) == crate::ui::inspector::InspTab::Hands => self.key_hands(),
                 Key::Enter => self.register_selected(),
                 Key::Z if cmd && m.shift => self.do_redo(),
