@@ -1139,7 +1139,7 @@ mod tests {
         // If this fails, the details that left the Scene list (stats, animation, Load animation,
         // camera keys, Load camera motion, the song's picture) are missing from the right panel.
         let anim = include_str!("anim.rs");
-        let header = &anim[anim.find("pub fn model_header").unwrap()..anim.find("pub fn pose_tab").unwrap()];
+        let header = &anim[anim.find("pub fn model_tab").unwrap()..anim.find("pub fn pose_tab").unwrap()];
         assert!(header.contains("object_summary(") && header.contains("sum.anim") && header.contains("load_dialog(\"animation\")"));
         assert!(header.contains("Hidden by its group") && header.contains("Repaired when loading"));
         let cam = &anim[anim.find("pub fn camera_header").unwrap()..anim.find("pub fn camera_tab").unwrap()];

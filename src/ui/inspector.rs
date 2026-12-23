@@ -41,6 +41,7 @@ impl InspCtx {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InspTab {
+    Model,
     Pose,
     Layers,
     Modifiers,
@@ -57,11 +58,12 @@ pub enum InspTab {
     Scene,
 }
 
-const ALL_TABS: [InspTab; 14] = [InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools, InspTab::Physics, InspTab::Placement, InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Song, InspTab::Scene];
+const ALL_TABS: [InspTab; 15] = [InspTab::Model, InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools, InspTab::Physics, InspTab::Placement, InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Song, InspTab::Scene];
 
 impl InspTab {
     pub fn key(self) -> &'static str {
         match self {
+            InspTab::Model => "model",
             InspTab::Pose => "pose",
             InspTab::Layers => "layers",
             InspTab::Modifiers => "modifiers",
@@ -83,6 +85,7 @@ impl InspTab {
     }
     pub fn name(self) -> &'static str {
         match self {
+            InspTab::Model => "Model",
             InspTab::Pose => "Pose",
             InspTab::Layers => "Layers",
             InspTab::Modifiers => "Modifiers",
@@ -102,6 +105,7 @@ impl InspTab {
     fn what(self, c: InspCtx) -> &'static str {
         match self {
             InspTab::Tools if c == InspCtx::Camera => "bake modifiers to keys, reduce camera keys",
+            InspTab::Model => "file, counts, animation (Load motion…) and model settings",
             InspTab::Pose => "bone values and interpolation",
             InspTab::Layers => "motion layers: order, blend, weight, mute, solo, lock",
             InspTab::Modifiers => "Smooth, Noise and other live changes",
@@ -120,6 +124,7 @@ impl InspTab {
     }
     fn icon(self) -> egui::ImageSource<'static> {
         match self {
+            InspTab::Model => icons::MODEL,
             InspTab::Pose => icons::BONE,
             InspTab::Layers => icons::LAYER,
             InspTab::Modifiers => icons::MODIFIERS,
@@ -152,7 +157,7 @@ pub fn full_toggle_rect(strip: Rect, n: usize) -> Rect {
 /// The tabs a kind of selection shows, in order.
 pub fn tabs_for(c: InspCtx) -> &'static [InspTab] {
     match c {
-        InspCtx::Bone => &[InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools, InspTab::Physics],
+        InspCtx::Bone => &[InspTab::Model, InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools, InspTab::Physics],
         InspCtx::Accessory => &[InspTab::Placement],
         InspCtx::Camera => &[InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Modifiers, InspTab::Tools],
         InspCtx::Song => &[InspTab::Song],
@@ -180,10 +185,11 @@ impl App {
         }
     }
 
-    /// The tab a kind of selection shows (its last one, or its first).
+    /// The tab a kind of selection shows (its last one, or its first; for a model, Pose).
     pub fn insp_tab(&self, c: InspCtx) -> InspTab {
         let tabs = tabs_for(c);
-        self.insp_tabs.get(c.key()).and_then(|k| InspTab::from_key(k)).filter(|t| tabs.contains(t)).unwrap_or(tabs[0])
+        let first = if tabs.contains(&InspTab::Pose) { InspTab::Pose } else { tabs[0] };
+        self.insp_tabs.get(c.key()).and_then(|k| InspTab::from_key(k)).filter(|t| tabs.contains(t)).unwrap_or(first)
     }
 
     pub fn set_insp_tab(&mut self, c: InspCtx, t: InspTab) {
@@ -202,6 +208,11 @@ impl App {
 
     pub fn inspector(&mut self, ui: &mut egui::Ui) {
         let c = self.insp_ctx();
+        // picking a bone while the Model tab is open shows its values (the Pose tab)
+        if c == InspCtx::Bone && self.sel_bone.is_some() && self.sel_bone != self.insp_seen_bone && self.insp_tab(c) == InspTab::Model {
+            self.set_insp_tab(c, InspTab::Pose);
+        }
+        self.insp_seen_bone = self.sel_bone;
         let tab = self.insp_tab(c);
         let full = ui.available_rect_before_wrap();
         // the column sits flush against the panel's left edge (over the panel's own margin);
@@ -357,6 +368,7 @@ impl App {
             self.camera_header(ui);
         }
         egui::ScrollArea::vertical().id_salt(("insp", c.key(), tab.key())).auto_shrink([false, false]).show(ui, |ui| match (c, tab, mi) {
+            (InspCtx::Bone, InspTab::Model, Some(mi)) => self.model_tab(ui, mi),
             (InspCtx::Bone, InspTab::Pose, Some(mi)) => self.pose_tab(ui, mi),
             (InspCtx::Bone, InspTab::Modifiers, Some(mi)) => self.modifiers_section(ui, ModOwner::Model(mi)),
             (InspCtx::Bone, InspTab::Layers, Some(mi)) => self.layers_tab(ui, mi),
@@ -365,7 +377,10 @@ impl App {
             (InspCtx::Bone, InspTab::Expressions, Some(mi)) => self.morph_tab(ui, mi),
             (InspCtx::Bone, InspTab::Tools, Some(_)) => self.tools_panel(ui),
             (InspCtx::Bone, InspTab::Physics, Some(_)) => self.physics_tab(ui),
-            (InspCtx::Accessory, _, Some(mi)) => self.accessory_inspector(ui, mi),
+            (InspCtx::Accessory, _, Some(mi)) => {
+                self.model_tab(ui, mi);
+                self.accessory_inspector(ui, mi);
+            }
             (InspCtx::Camera, InspTab::Camera, _) => self.camera_tab(ui),
             (InspCtx::Camera, InspTab::Light, _) => self.light_tab(ui),
             (InspCtx::Camera, InspTab::Stage, _) => self.stage_section(ui),
@@ -402,6 +417,37 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_has_a_model_tab_first_pose_stays_the_default_and_the_header_is_one_line() {
+        // If this fails, the model's info block is back above every tab, the Model tab is gone
+        // or not first, a model opens on it instead of Pose, or picking a bone leaves it there.
+        let me = include_str!("anim.rs");
+        let header = &me[me.find("pub fn model_header").unwrap()..me.find("pub fn model_tab").unwrap()];
+        for gone in ["object_summary(", "load_dialog(", "Model settings", "checkbox("] {
+            assert!(!header.contains(gone), "the header still has {gone}");
+        }
+        assert_eq!(tabs_for(InspCtx::Bone)[0], InspTab::Model);
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        let mut d = crate::model::ModelData::default();
+        d.bones.push(crate::model::Bone::new("センター", glam::Vec3::ZERO, -1));
+        let mi = app.scene.add_model(d);
+        app.scene.selected = Some(mi);
+        app.sel_bone = None;
+        assert_eq!(app.insp_tab(InspCtx::Bone), InspTab::Pose, "Pose is the default");
+        app.set_insp_tab(InspCtx::Bone, InspTab::Model);
+        let mut draw = |app: &mut App| {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.inspector(ui));
+            });
+        };
+        draw(&mut app);
+        assert_eq!(app.insp_tab(InspCtx::Bone), InspTab::Model, "the Model tab stays while nothing changes");
+        app.sel_bone = Some(0);
+        draw(&mut app);
+        assert_eq!(app.insp_tab(InspCtx::Bone), InspTab::Pose, "picking a bone shows its values");
+    }
 
     #[test]
     fn the_full_height_switch_sits_at_the_bottom_of_the_tab_column() {

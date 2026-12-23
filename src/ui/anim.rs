@@ -639,19 +639,13 @@ impl App {
             .rect
     }
 
+    /// The line above every tab: the model's name and how many bones are selected (and the
+    /// layer edits go to, when it isn't the Base). The rest is on the Model tab.
     pub fn model_header(&mut self, ui: &mut egui::Ui, mi: usize) {
-        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let nsel = if self.sel_camera { 0 } else { self.selected_bones().len() };
-        // what the Scene list's cards used to show: kind, file type, counts, animation
-        let sum = crate::ui::outliner::object_summary(&self.scene.models[mi]);
-        let repairs = self.scene.models[mi].data.repairs_text();
-        let mut load_anim = false;
-        // Casts shadows goes through set_casts_shadow (one undo step, a status line)
-        let mut casts = self.scene.models[mi].casts_shadow;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            let m = &mut self.scene.models[mi];
-            let mid = m.id;
+            let m = &self.scene.models[mi];
             ui.horizontal(|ui| {
                 // the selection count stays in sight on every tab (selection tools: the bone
                 // list's Select menu)
@@ -667,57 +661,84 @@ impl App {
                     ui.add(egui::Label::new(RichText::new(m.name()).strong().size(theme::TEXT_LG)).truncate().selectable(true));
                 }
             });
+            // which layer edits go to, when it isn't the Base (stays at the top of every tab)
+            if let Some(t) = m.editing_layer_label() {
+                ui.label(RichText::new(t).size(theme::TEXT_SM).color(theme::ACCENT)).on_hover_text("Values show the final pose of all layers; keys go into this layer · switch layers with the chip in the timeline");
+            }
+        });
+    }
+
+    /// The Model tab (and the top of a prop's panel): the file and its counts, the animation
+    /// with Load motion…, and the model's settings.
+    pub fn model_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
+        let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
+        // what the Scene list's cards used to show: kind, file type, counts, animation
+        let sum = crate::ui::outliner::object_summary(&self.scene.models[mi]);
+        let repairs = self.scene.models[mi].data.repairs_text();
+        let mut load_anim = false;
+        // Casts shadows goes through set_casts_shadow (one undo step, a status line)
+        let mut casts = self.scene.models[mi].casts_shadow;
+        theme::section(ui, "Model");
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let m = &mut self.scene.models[mi];
             let about = match &sum.comment {
                 Some(c) => format!("{c}\n{}", sum.counts),
                 None => sum.counts.clone(),
             };
             ui.add(egui::Label::new(RichText::new(format!("{} · {} · {}", sum.kind.name(), sum.ext, sum.counts)).size(theme::TEXT_SM).color(theme::TEXT_DIM)).truncate()).on_hover_text(about);
+            if let Some(f) = m.data.path.as_ref().and_then(|p| p.file_name()) {
+                ui.add(egui::Label::new(RichText::new(f.to_string_lossy()).size(theme::TEXT_SM).color(theme::TEXT_DIM)).truncate().selectable(true)).on_hover_text(m.data.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
+            }
+            // model info can be selected and copied (author, notes, counts)
+            if !m.data.comment.is_empty() {
+                ui.add(egui::Label::new(RichText::new(m.data.comment.lines().next().unwrap_or("")).size(theme::TEXT_SM).color(theme::TEXT_DIM)).selectable(true));
+            }
+            ui.add(egui::Label::new(RichText::new(format!(
+                "{} vertices · {} materials · {} bones · {} morphs · {} physics parts",
+                m.data.vertices.len(),
+                m.data.materials.len(),
+                m.data.bones.len(),
+                m.data.morphs.len(),
+                m.data.rigid_bodies.len()
+            )).size(theme::TEXT_SM).color(theme::TEXT_DIM)).selectable(true));
             if m.visible && !m.shown() {
                 ui.label(RichText::new("Hidden by its group").size(theme::TEXT_SM).color(theme::KEY)).on_hover_text("Show the group (its eye in the Scene list) to see this object");
             }
             if !repairs.is_empty() {
                 ui.label(RichText::new("⚠ Repaired when loading").size(theme::TEXT_SM).color(theme::KEY)).on_hover_text(format!("{repairs}\nThe model file had broken links; they were repaired automatically, so it may move a little differently from the original. The file itself isn't changed."));
             }
-            if let Some(anim) = &sum.anim {
+        });
+        if let Some(anim) = &sum.anim {
+            theme::section(ui, "Animation");
+            theme::card(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Animation").size(theme::TEXT_SM).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        load_anim = crate::ui::icons::icon_text_button(ui, crate::ui::icons::FOLDER_OPEN, "Load…", "Load animation file: a dance (.vmd / .hmo) or pose (.vpd) for this object").clicked();
+                        load_anim = crate::ui::icons::icon_text_button(ui, crate::ui::icons::FOLDER_OPEN, "Load motion…", "Load animation file: a dance (.vmd / .hmo) or pose (.vpd) for this object").clicked();
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.add(egui::Label::new(RichText::new(anim).size(theme::TEXT_SM).color(theme::TEXT_DIM)).truncate()).on_hover_text(anim);
                         });
                     });
                 });
-            }
-            // which layer edits go to, when it isn't the Base (stays at the top of every tab)
-            if let Some(t) = m.editing_layer_label() {
-                ui.label(RichText::new(t).size(theme::TEXT_SM).color(theme::ACCENT)).on_hover_text("Values show the final pose of all layers; keys go into this layer · switch layers with the chip in the timeline");
-            }
-            egui::CollapsingHeader::new(RichText::new("Model settings").size(theme::TEXT_SM)).id_salt(("model_settings", m.id)).show(ui, |ui| {
-                // model info can be selected and copied (author, notes, counts)
-                if !m.data.comment.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(m.data.comment.lines().next().unwrap_or("")).size(theme::TEXT_SM).color(theme::TEXT_DIM)).selectable(true));
-                }
-                ui.add(egui::Label::new(RichText::new(format!(
-                    "{} vertices · {} materials · {} bones · {} morphs · {} bodies",
-                    m.data.vertices.len(),
-                    m.data.materials.len(),
-                    m.data.bones.len(),
-                    m.data.morphs.len(),
-                    m.data.rigid_bodies.len()
-                )).size(theme::TEXT_SM).color(theme::TEXT_DIM)).selectable(true));
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut m.visible, "Visible");
-                    ui.checkbox(&mut casts, "Casts shadows").on_hover_text("Throws shadows on the floor, itself and other objects (off: still lit and shadowed, just casts none)");
-                    ui.checkbox(&mut m.physics_enabled, "Physics");
-                });
-                if !m.is_accessory() {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut m.edge_width, 0.0..=3.0));
-                        vlabel!(ui, fixes, "Outline width", 0.0, m.edge_width, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.edge_width));
-                    });
-                }
             });
+        }
+        theme::section(ui, "Model settings");
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let m = &mut self.scene.models[mi];
+            let mid = m.id;
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut m.visible, "Visible");
+                ui.checkbox(&mut casts, "Casts shadows").on_hover_text("Throws shadows on the floor, itself and other objects (off: still lit and shadowed, just casts none)");
+                ui.checkbox(&mut m.physics_enabled, "Physics");
+            });
+            if !m.is_accessory() {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut m.edge_width, 0.0..=3.0));
+                    vlabel!(ui, fixes, "Outline width", 0.0, m.edge_width, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.edge_width));
+                });
+            }
         });
         self.apply_value_fixes(fixes);
         self.set_casts_shadow(self.scene.models[mi].id, casts);

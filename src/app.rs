@@ -373,6 +373,9 @@ pub struct App {
     /// Inspector tab in the Animation workspace: 0 pose, 1 expressions, 2 tools.
     /// The right panel's last tab per kind of selection (see ui/inspector.rs).
     pub insp_tabs: std::collections::BTreeMap<String, String>,
+    /// The bone selected when the right panel was last drawn (picking another one while the
+    /// Model tab is open goes to the Pose tab).
+    pub insp_seen_bone: Option<usize>,
     /// Right-panel sections folded or opened by hand (by id; saved in ui-state.json), the tab
     /// being drawn, and the sections seen in each tab (for Alt+click).
     pub sections_open: std::collections::BTreeMap<String, bool>,
@@ -824,6 +827,7 @@ impl App {
             sel_bones: (0, Default::default()),
             sel_audio: false,
             insp_tabs: Default::default(),
+            insp_seen_bone: None,
             sections_open: Default::default(),
             fold_scope: String::new(),
             fold_ids: Default::default(),
