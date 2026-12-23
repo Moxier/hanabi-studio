@@ -161,7 +161,9 @@ impl App {
                             changed = true;
                             begin = true;
                         }
-                        let resp = ui.add(egui::Slider::new(&mut c, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bend the finger (spread over its three joints)");
+                        // −20 %: the tool bends fingers a little backwards too (a range that starts at 0 snapped
+                        // such a value on the first touch)
+                        let resp = ui.add(egui::Slider::new(&mut c, -20.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bend the finger (spread over its three joints) · below 0 bends it back");
                         track(resp.clone(), &mut changed, &mut begin);
                         if resp.changed() {
                             edit = HandEdit::Finger(f);
