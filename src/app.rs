@@ -3099,6 +3099,10 @@ impl App {
                     // status and error messages can be selected and copied
                     ui.add(egui::Label::new(RichText::new(&self.status).size(theme::TEXT_SM).color(c)).selectable(true));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.scene.mods_bypass.is_some() {
+                            ui.label(RichText::new("Modifiers off (compare)").size(theme::TEXT_SM).color(theme::ACCENT_TEXT)).on_hover_text("Compare is on in the Modifiers tab: the original motion shows · click Compare again, or leave the tab, to turn it off");
+                            ui.label(RichText::new("·").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                        }
                         // why the picture looks flat
                         if !self.effects_preview {
                             ui.label(RichText::new("effects off").size(theme::TEXT_SM).color(theme::ACCENT_TEXT)).on_hover_text("Effects are off in the Animation page's view (E or the ✦ toggle) · renders still use them");

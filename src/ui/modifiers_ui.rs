@@ -135,8 +135,11 @@ impl App {
                 });
             });
             if !list.is_empty() {
-                let r = theme::hold_button(ui, crate::ui::icons::SHOW, "Compare", "Hold to see the motion without its modifiers (only this one's)");
-                self.scene.mods_bypass = r.is_pointer_button_down_on().then_some(mine);
+                let on = self.scene.mods_bypass == Some(mine);
+                let tip = if on { "Showing the motion without its modifiers · click to bring them back" } else { "Show the motion without its modifiers (only this one's) · click again to bring them back" };
+                if theme::toggle_action(ui, crate::ui::icons::SHOW, "Compare", tip, on).clicked() {
+                    self.scene.mods_bypass = (!on).then_some(mine);
+                }
             }
         });
         if list.is_empty() {
