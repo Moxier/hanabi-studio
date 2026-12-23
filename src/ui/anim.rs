@@ -866,6 +866,7 @@ impl App {
         let frame = self.key_frame();
         crate::ui::icons::search_field(ui, &mut self.morph_search, "Find expression", f32::INFINITY);
         let q = self.morph_search.trim().to_lowercase();
+        // an Arc: shares the model's data, copies nothing
         let data = self.scene.models[mi].data.clone();
         if data.morphs.is_empty() {
             ui.label(RichText::new("This model has no expressions").color(theme::TEXT_DIM));
@@ -877,9 +878,15 @@ impl App {
                 continue;
             }
             egui::CollapsingHeader::new(RichText::new(format!("{title} ({})", list.len())).size(theme::TEXT_SM)).id_salt(("morphs", panel)).default_open(true).show(ui, |ui| {
+                // rows scrolled out of sight only take their room (a model can have hundreds)
+                let mut row_h = 0.0f32;
                 for i in list {
+                    if row_h > 0.0 && !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), row_h))) {
+                        ui.allocate_space(egui::vec2(0.0, row_h));
+                        continue;
+                    }
                     let name = data.morphs[i].name.clone();
-                    ui.horizontal(|ui| {
+                    row_h = ui.horizontal(|ui| {
                         let keyed = self.scene.models[mi].motion.morph_key_at(&name, frame);
                         let (src, tip) = if keyed { (crate::ui::icons::KEY, "Keyed at this frame: click to key again") } else { (crate::ui::icons::KEY_OUTLINE, "Register a key for this expression") };
                         let r = crate::ui::icons::icon_button(ui, src, tip, false);
@@ -929,7 +936,10 @@ impl App {
                                 self.scene.models[mi].register_morph_key(i, frame);
                             }
                         }
-                    });
+                    })
+                    .response
+                    .rect
+                    .height();
                 }
             });
         }
@@ -2070,5 +2080,25 @@ mod morph_tab_tests {
         assert_eq!(app.undo.len(), before + 1);
         app.do_undo();
         assert_eq!(keys(&app), vec![(30, 0.8)], "one Ctrl+Z didn't bring the key back");
+    }
+
+    #[test]
+    fn a_long_expression_list_draws_only_the_rows_in_sight() {
+        // If this fails, the Expressions tab lays out every expression each frame again (a
+        // model with hundreds made it several times slower to draw than the Pose tab).
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        app.scene.add_model(crate::selftest_tlperf::model(5, 300));
+        app.scene.selected = Some(0);
+        let mut content = 0.0;
+        for i in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(360.0, 600.0))), time: Some(i as f64), ..Default::default() };
+            let _ = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| content = egui::ScrollArea::vertical().show(ui, |ui| app.morph_tab(ui, 0)).content_size.y);
+            });
+        }
+        let drawn = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag()).count());
+        assert!(drawn < 40, "{drawn} sliders drawn for a 600 px tall panel");
+        assert!(content > 300.0 * 26.0, "the list is {content} px tall: the scrollbar no longer covers all 300");
     }
 }
