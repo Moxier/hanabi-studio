@@ -349,17 +349,6 @@ impl App {
                     }
                 }
                 theme::toolbar_sep(ui);
-                // Keying: a record-style red dot while auto-key is on
-                {
-                    let r = icons::icon_button(ui, icons::AUTO_KEY, "Auto key: every pose edit becomes a keyframe · K", self.auto_key);
-                    if self.auto_key {
-                        icons::paint(ui, icons::AUTO_KEY, r.rect, icons::ICON, theme::RECORD);
-                    }
-                    if r.clicked() {
-                        self.auto_key = !self.auto_key;
-                    }
-                }
-                theme::toolbar_sep(ui);
                 // Overlays
                 if icons::icon_toggle(ui, &mut self.onion, icons::ONION_SKIN, "Onion skin: ghosts at the previous (blue) and next (orange) keys · O").changed() {
                     self.onion_cache = None;
