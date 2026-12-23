@@ -27,6 +27,80 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     (a + ab * t - p).length()
 }
 
+/// Gizmo handles past the three axes (0, 1, 2): the view ring and the free-rotate ball
+/// (rotate), the plane squares facing X, Y, Z (5, 6, 7) and the screen-plane dot (move).
+const G_VIEW: usize = 3;
+const G_BALL: usize = 4;
+const G_PLANE: usize = 5;
+const G_SCREEN: usize = 8;
+/// How far from a gizmo line the mouse still grabs it (the line itself stays thin).
+const HIT_PX: f32 = 10.0;
+/// The move gizmo's centre dot (radius, points).
+const CENTRE_DOT: f32 = 6.0;
+/// Free rotate: radians per point dragged.
+const BALL_RAD_PER_PX: f32 = 0.01;
+
+/// A gizmo handle on screen: line pieces (each marked front-facing or not) and/or a filled area.
+pub(crate) struct Handle {
+    pub id: usize,
+    pub segs: Vec<(Pos2, Pos2, bool)>,
+    pub area: Vec<Pos2>,
+}
+
+/// The handle under `mp`: a filled area holding it (the centre dot, a plane square), else
+/// the nearest front-facing line within `tol`, else the nearest back-facing one, else (with
+/// `ball`: centre and radius) the inside of the rings.
+pub(crate) fn pick_handle(handles: &[Handle], mp: Pos2, tol: f32, ball: Option<(Pos2, f32)>) -> Option<usize> {
+    let inside = |poly: &[Pos2]| {
+        let n = poly.len();
+        n >= 3 && {
+            let side = |i: usize| {
+                let (e, d) = (poly[(i + 1) % n] - poly[i], mp - poly[i]);
+                e.x * d.y - e.y * d.x
+            };
+            (0..n).all(|i| side(i) >= 0.0) || (0..n).all(|i| side(i) <= 0.0)
+        }
+    };
+    if let Some(h) = handles.iter().rev().find(|h| inside(&h.area)) {
+        return Some(h.id);
+    }
+    for front in [true, false] {
+        let mut best = tol;
+        let mut hit = None;
+        for h in handles {
+            for &(a, b, f) in &h.segs {
+                let d = dist_to_segment(mp, a, b);
+                if f == front && d <= best {
+                    best = d;
+                    hit = Some(h.id);
+                }
+            }
+        }
+        if hit.is_some() {
+            return hit;
+        }
+    }
+    ball.filter(|(c, r)| (mp - *c).length() < *r).map(|_| G_BALL)
+}
+
+/// The text by the cursor while dragging the gizmo: "X +12.5°", "Y −0.350", "XY +0.20, −0.10"…
+pub(crate) fn drag_readout(mode: GizmoMode, axis: usize, total: Vec3) -> String {
+    let n = ["X", "Y", "Z"];
+    let sign = |v: f32| if v < 0.0 { format!("−{:.2}", -v) } else { format!("+{v:.2}") };
+    let deg = |v: f32| if v < 0.0 { format!("−{:.1}°", -v) } else { format!("+{v:.1}°") };
+    match (mode, axis) {
+        (GizmoMode::Rotate, G_BALL) => format!("Free {:.1}°", total.x),
+        (GizmoMode::Rotate, G_VIEW) => format!("View {}", deg(total.x)),
+        (GizmoMode::Rotate, a) => format!("{} {}", n[a.min(2)], deg(total.x)),
+        (GizmoMode::Move, G_SCREEN) => format!("Move {}, {}, {}", sign(total.x), sign(total.y), sign(total.z)),
+        (GizmoMode::Move, p) if p >= G_PLANE => {
+            let (a, b) = [(1, 2), (0, 2), (0, 1)][(p - G_PLANE).min(2)];
+            format!("{}{} {}, {}", n[a], n[b], sign(total[a]), sign(total[b]))
+        }
+        (GizmoMode::Move, a) => format!("{} {}", n[a.min(2)], sign(total[a.min(2)])),
+    }
+}
+
 impl App {
     /// Motion path: the active bone's world position over the play range, from the keys alone
     /// (no physics), with a dot on each key and a ring at the playhead. Cached until the keys,
@@ -347,7 +421,7 @@ impl App {
                 // On-mesh picking: what's under the cursor (not while orbiting, dragging the
                 // gizmo, in-betweening, or with the camera selected)
                 // (with Alt the gizmo is inert: Alt+click picks the parent bone even over a handle)
-                let busy = b_down || self.gizmo_drag.is_some() || (self.gizmo_hover.is_some() && !alt) || resp.dragged() || self.sel_camera || self.nav_hovered;
+                let busy = b_down || self.gizmo_drag.is_some() || (self.gizmo_hover.is_some_and(|h| h != G_BALL) && !alt) || resp.dragged() || self.sel_camera || self.nav_hovered;
                 let mesh = if self.select_method.mesh() && !busy && (resp.hovered() || resp.clicked()) {
                     let p = if resp.clicked() { resp.interact_pointer_pos() } else { ui.input(|i| i.pointer.hover_pos()) };
                     self.mesh_pick_frame(frame, rect, ppp, proj.vp, p, resp.clicked())
@@ -711,7 +785,6 @@ impl App {
         };
         let eye = self.scene.camera.eye();
         let view_axis = (eye - center).normalize_or(Vec3::Z);
-        let colors = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z, theme::GIZMO_VIEW_RING];
         let mode = if self.gizmo == GizmoMode::Move && b.movable {
             GizmoMode::Move
         } else if b.rotatable {
@@ -722,58 +795,85 @@ impl App {
             plain(self, old_tint);
             return;
         };
-        let radius_px = 64.0;
+        let radius_px = crate::prefs::gizmo_radius(self.prefs.gizmo_size);
         let r_world = radius_px * units_px;
-        let mut hover_axis = None;
-        let mut shapes: Vec<(usize, Vec<Pos2>)> = Vec::new();
+        let view_inv = self.scene.camera.view().inverse();
+        let cam_up = view_inv.transform_vector3(Vec3::Y).normalize_or(Vec3::Y);
+        // the handles: lines (each piece marked front or back), filled areas, and for rotate
+        // the inside of the rings (free rotate)
+        let mut handles: Vec<Handle> = Vec::new();
         match mode {
             GizmoMode::Rotate => {
                 for (ai, axis) in axes.iter().chain(std::iter::once(&view_axis)).enumerate() {
-                    let rr = if ai == 3 { r_world * 1.22 } else { r_world };
+                    let rr = if ai == G_VIEW { r_world * 1.22 } else { r_world };
                     let u = axis.any_orthonormal_vector();
                     let v = axis.cross(u);
-                    let pts: Vec<Pos2> = (0..=64)
+                    let pts: Vec<(Pos2, bool)> = (0..=64)
                         .filter_map(|k| {
                             let a = k as f32 / 64.0 * std::f32::consts::TAU;
-                            proj.project(center + (u * a.cos() + v * a.sin()) * rr).map(|x| x.0)
+                            let off = u * a.cos() + v * a.sin();
+                            // the half facing the camera is the front (the view ring is all front)
+                            proj.project(center + off * rr).map(|x| (x.0, ai == G_VIEW || off.dot(view_axis) >= -1e-4))
                         })
                         .collect();
-                    shapes.push((ai, pts));
+                    let segs = pts.windows(2).map(|w| (w[0].0, w[1].0, w[0].1 && w[1].1)).collect();
+                    handles.push(Handle { id: ai, segs, area: Vec::new() });
                 }
             }
             GizmoMode::Move => {
+                let tip = |a: Vec3, k: f32| proj.project(center + a * r_world * k).map(|x| x.0);
                 for (ai, axis) in axes.iter().enumerate() {
-                    if let Some((e, _)) = proj.project(center + *axis * r_world) {
-                        shapes.push((ai, vec![cs, e]));
+                    if let Some(e) = tip(*axis, 1.0) {
+                        handles.push(Handle { id: ai, segs: vec![(cs, e, true)], area: Vec::new() });
                     }
                 }
-            }
-        }
-        if let Some(mp) = pointer {
-            let mut best = 7.0f32;
-            for (ai, pts) in &shapes {
-                for w in pts.windows(2) {
-                    let d = dist_to_segment(mp, w[0], w[1]);
-                    if d < best {
-                        best = d;
-                        hover_axis = Some(*ai);
+                // plane squares between two arrows (coloured like the axis they don't move along)
+                for (pi, (a, b)) in [(1, 2), (0, 2), (0, 1)].into_iter().enumerate() {
+                    let corner = |s: f32, t: f32| proj.project(center + (axes[a] * s + axes[b] * t) * r_world).map(|x| x.0);
+                    if let (Some(p0), Some(p1), Some(p2), Some(p3)) = (corner(0.25, 0.25), corner(0.45, 0.25), corner(0.45, 0.45), corner(0.25, 0.45)) {
+                        handles.push(Handle { id: G_PLANE + pi, segs: Vec::new(), area: vec![p0, p1, p2, p3] });
                     }
                 }
+                // the centre dot: move in the screen's plane
+                let dot: Vec<Pos2> = (0..12).map(|k| cs + egui::Vec2::angled(k as f32 / 12.0 * std::f32::consts::TAU) * CENTRE_DOT).collect();
+                handles.push(Handle { id: G_SCREEN, segs: Vec::new(), area: dot });
             }
         }
+        let ball = (mode == GizmoMode::Rotate).then_some((cs, radius_px));
+        let hover_axis = pointer.and_then(|mp| pick_handle(&handles, mp, HIT_PX, ball));
         if self.gizmo_drag.is_none() {
             self.gizmo_hover = hover_axis;
         }
         let active = self.gizmo_drag.as_ref().map(|d| d.axis).or(hover_axis);
         painter.circle_filled(cs, radius_px + 2.0, theme::SHADOW);
-        for (ai, pts) in &shapes {
-            let hl = active == Some(*ai);
-            let col = if hl { theme::GIZMO_HOVER } else { colors[*ai] };
-            let width = if hl { 3.2 } else { 2.0 };
-            if mode == GizmoMode::Move {
-                painter.arrow(pts[0], pts[1] - pts[0], Stroke::new(width + 0.6, col));
-            } else {
-                painter.add(egui::Shape::line(pts.clone(), Stroke::new(width, col)));
+        if mode == GizmoMode::Rotate && active == Some(G_BALL) {
+            painter.circle_filled(cs, radius_px, theme::GIZMO_HOVER.linear_multiply(0.12));
+        }
+        let color = |id: usize| match id {
+            0..=2 => [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z][id],
+            G_PLANE..=7 => [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z][id - G_PLANE],
+            _ => theme::GIZMO_VIEW_RING,
+        };
+        // back pieces first (dimmed), so the front of every ring is drawn over them
+        for front in [false, true] {
+            for h in &handles {
+                let hl = active == Some(h.id);
+                let col = if hl { theme::GIZMO_HOVER } else { color(h.id) };
+                let (col, width) = if front { (col, if hl { 3.4 } else { 2.0 }) } else { (col.linear_multiply(0.3), if hl { 2.2 } else { 1.4 }) };
+                for &(a, b, f) in &h.segs {
+                    if f != front {
+                        continue;
+                    }
+                    if mode == GizmoMode::Move {
+                        painter.arrow(a, b - a, Stroke::new(width + 0.6, col));
+                    } else {
+                        painter.line_segment([a, b], Stroke::new(width, col));
+                    }
+                }
+                if front && !h.area.is_empty() {
+                    let fill = if hl { theme::GIZMO_HOVER.linear_multiply(0.7) } else if h.id == G_SCREEN { theme::GIZMO_VIEW_RING.linear_multiply(0.85) } else { col.linear_multiply(0.35) };
+                    painter.add(egui::Shape::convex_polygon(h.area.clone(), fill, Stroke::new(if hl { 1.6 } else { 1.0 }, col)));
+                }
             }
         }
         painter.text(cs + vec2(0.0, -radius_px - 16.0), egui::Align2::CENTER_CENTER, &b.name, egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
@@ -790,14 +890,32 @@ impl App {
         if resp.drag_started_by(egui::PointerButton::Primary) && !ui.input(|i| i.modifiers.alt) {
             if let (Some(ax), Some(mp)) = (hover_axis, pointer) {
                 self.checkpoint();
-                self.gizmo_drag = Some(GizmoDrag { axis: ax, last: mp });
+                self.gizmo_drag = Some(GizmoDrag { axis: ax, last: mp, total: Vec3::ZERO });
             }
         }
         if let (Some(drag), Some(mp)) = (self.gizmo_drag.clone(), pointer) {
             if resp.dragged_by(egui::PointerButton::Primary) {
-                let axis = if drag.axis == 3 { view_axis } else { axes[drag.axis] };
-                match mode {
-                    GizmoMode::Rotate => {
+                let mut total = drag.total;
+                let rotate = |app: &mut App, delta: Quat| {
+                    let local = (parent_rot.inverse() * delta * parent_rot) * r0;
+                    app.edit_bone(mi, bi, p0, local.normalize());
+                };
+                let shift = |app: &mut App, world: Vec3| {
+                    app.edit_bone(mi, bi, p0 + parent_rot.inverse() * world, r0);
+                };
+                match (mode, drag.axis) {
+                    (GizmoMode::Rotate, G_BALL) => {
+                        // free rotate: like turning a ball under the mouse
+                        let d = mp - drag.last;
+                        let turn = cam_up * d.x + cam_right * d.y;
+                        if turn.length() > 1e-6 {
+                            let angle = d.length() * BALL_RAD_PER_PX;
+                            rotate(self, Quat::from_axis_angle(turn.normalize(), angle));
+                            total.x += angle.to_degrees();
+                        }
+                    }
+                    (GizmoMode::Rotate, _) => {
+                        let axis = if drag.axis == G_VIEW { view_axis } else { axes[drag.axis] };
                         let a0 = (drag.last - cs).angle();
                         let a1 = (mp - cs).angle();
                         let mut da = a1 - a0;
@@ -823,22 +941,49 @@ impl App {
                             }
                             _ => 1.0,
                         };
-                        let delta = Quat::from_axis_angle(axis, da * sign);
-                        let local = (parent_rot.inverse() * delta * parent_rot) * r0;
-                        self.edit_bone(mi, bi, p0, local.normalize());
+                        rotate(self, Quat::from_axis_angle(axis, da * sign));
+                        total.x += (da * sign).to_degrees();
                     }
-                    GizmoMode::Move => {
+                    (GizmoMode::Move, G_SCREEN) => {
+                        let d = mp - drag.last;
+                        let world = (cam_right * d.x - cam_up * d.y) * units_px;
+                        shift(self, world);
+                        total += Vec3::new(world.dot(axes[0]), world.dot(axes[1]), world.dot(axes[2]));
+                    }
+                    (GizmoMode::Move, id) if id >= G_PLANE => {
+                        // the mouse's move split along the plane's two arrows as seen on screen
+                        let (a, b) = [(1, 2), (0, 2), (0, 1)][id - G_PLANE];
+                        let dir = |v: Vec3| proj.project(center + v * r_world).map(|x| x.0 - cs);
+                        if let (Some(da), Some(db)) = (dir(axes[a]), dir(axes[b])) {
+                            let det = da.x * db.y - da.y * db.x;
+                            if det.abs() > 4.0 {
+                                let d = mp - drag.last;
+                                let (s, t) = ((d.x * db.y - d.y * db.x) / det, (da.x * d.y - da.y * d.x) / det);
+                                let world = (axes[a] * s + axes[b] * t) * r_world;
+                                shift(self, world);
+                                total[a] += s * r_world;
+                                total[b] += t * r_world;
+                            }
+                        }
+                    }
+                    (GizmoMode::Move, _) => {
+                        let axis = axes[drag.axis];
                         if let Some((e, _)) = proj.project(center + axis * r_world) {
                             let dir = e - cs;
                             let len = dir.length().max(1.0);
                             let px = (mp - drag.last).dot(dir / len);
-                            let world_delta = axis * (px / len) * r_world;
-                            let local = parent_rot.inverse() * world_delta;
-                            self.edit_bone(mi, bi, p0 + local, r0);
+                            shift(self, axis * (px / len) * r_world);
+                            total[drag.axis] += (px / len) * r_world;
                         }
                     }
                 }
-                self.gizmo_drag = Some(GizmoDrag { axis: drag.axis, last: mp });
+                self.gizmo_drag = Some(GizmoDrag { axis: drag.axis, last: mp, total });
+                // what the drag has done so far, by the cursor
+                let text = drag_readout(mode, drag.axis, total);
+                let g = painter.layout_no_wrap(text, egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
+                let at = mp + vec2(18.0, 14.0);
+                painter.rect_filled(Rect::from_min_size(at, g.size()).expand2(vec2(6.0, 3.0)), theme::RADIUS, theme::OVERLAY_BG);
+                painter.galley(at, g, theme::TEXT_HI);
             }
         }
         if resp.drag_stopped() {
@@ -847,12 +992,14 @@ impl App {
             }
         }
         let alt_click = ui.input(|i| i.modifiers.alt);
-        if resp.clicked() && (hover_axis.is_none() || alt_click) {
+        // inside the rings a drag turns freely, but a click still picks (a bone, the surface)
+        let on_handle = hover_axis.is_some_and(|h| h != G_BALL);
+        if resp.clicked() && (!on_handle || alt_click) {
             if let Some(h) = hover_bone.or(mesh) {
                 let mods = ui.input(|i| i.modifiers);
                 self.pick_click(h, mods);
             }
-        } else if hover_axis.is_none() && self.gizmo_drag.is_none() && !resp.dragged() {
+        } else if !on_handle && self.gizmo_drag.is_none() && !resp.dragged() {
             self.mesh_hover_feedback(painter, mesh, pointer, old_tint);
         }
         let _ = RichText::new("");
@@ -1307,6 +1454,38 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gizmo_grabs_within_10px_prefers_the_front_of_a_ring_and_free_rotates_inside() {
+        // If this fails, the gizmo got harder to hit (a 10 px miss no longer grabs), the back of
+        // a ring steals the click from its front, a plane square or the centre dot can't be
+        // grabbed, or a drag inside the rings no longer turns freely.
+        let line = |id, y: f32, front| Handle { id, segs: vec![(pos2(0.0, y), pos2(100.0, y), front)], area: Vec::new() };
+        let h = [line(0, 0.0, true)];
+        assert_eq!(pick_handle(&h, pos2(50.0, 9.5), HIT_PX, None), Some(0), "a 9.5 px miss still grabs");
+        assert_eq!(pick_handle(&h, pos2(50.0, 11.0), HIT_PX, None), None, "11 px is a miss");
+        let h = [line(1, 2.0, false), line(2, 8.0, true)];
+        assert_eq!(pick_handle(&h, pos2(50.0, 0.0), HIT_PX, None), Some(2), "the front wins over a nearer back piece");
+        assert_eq!(pick_handle(&h[..1], pos2(50.0, 0.0), HIT_PX, None), Some(1), "the back still grabs when nothing is in front");
+        let square = Handle { id: G_PLANE + 2, segs: Vec::new(), area: vec![pos2(10.0, -5.0), pos2(20.0, -5.0), pos2(20.0, 5.0), pos2(10.0, 5.0)] };
+        let h = [line(0, 0.0, true), square];
+        assert_eq!(pick_handle(&h, pos2(15.0, 1.0), HIT_PX, None), Some(G_PLANE + 2), "a plane square over an arrow wins");
+        assert_eq!(pick_handle(&[], pos2(10.0, 10.0), HIT_PX, Some((pos2(0.0, 0.0), 64.0))), Some(G_BALL), "inside the rings: free rotate");
+        assert_eq!(pick_handle(&[], pos2(70.0, 0.0), HIT_PX, Some((pos2(0.0, 0.0), 64.0))), None);
+    }
+
+    #[test]
+    fn the_gizmo_size_setting_and_the_drag_readout() {
+        // If this fails, Transform gizmo size S / M / L stopped changing the gizmo, M is no longer
+        // today's size, or the value shown while dragging lost its axis or sign.
+        let (s, m, l) = (crate::prefs::gizmo_radius(0), crate::prefs::gizmo_radius(1), crate::prefs::gizmo_radius(2));
+        assert!(s < m && m < l && m == 64.0, "{s} {m} {l}");
+        assert_eq!(crate::prefs::Preferences::default().gizmo_size, 1, "M by default");
+        assert_eq!(drag_readout(GizmoMode::Rotate, 0, Vec3::new(12.5, 0.0, 0.0)), "X +12.5°");
+        assert_eq!(drag_readout(GizmoMode::Rotate, 1, Vec3::new(-3.0, 0.0, 0.0)), "Y −3.0°");
+        assert_eq!(drag_readout(GizmoMode::Move, 2, Vec3::new(0.0, 0.0, 0.35)), "Z +0.35");
+        assert_eq!(drag_readout(GizmoMode::Move, G_PLANE + 2, Vec3::new(0.2, -0.1, 0.0)), "XY +0.20, −0.10");
+    }
 
     #[test]
     fn each_bone_gets_the_symbol_of_what_it_can_do() {

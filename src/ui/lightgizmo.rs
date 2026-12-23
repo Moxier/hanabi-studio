@@ -95,7 +95,8 @@ impl App {
             Some((p1, _)) => 1.0 / (p1 - cs).length().max(1e-3),
             None => depth * 2.0 * (self.scene.camera.fov.to_radians() * 0.5).tan() / proj.rect.height(),
         };
-        let radius_px = 56.0;
+        // the light gizmo is a little smaller than the bones' one, at every size
+        let radius_px = 56.0 / 64.0 * crate::prefs::gizmo_radius(self.prefs.gizmo_size);
         let r_world = radius_px * units_px;
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
         let view_axis = (self.scene.camera.eye() - pos).normalize_or(Vec3::Z);
@@ -149,7 +150,7 @@ impl App {
         if resp.drag_started_by(egui::PointerButton::Primary) && !ui.input(|i| i.modifiers.alt) {
             if let (Some(ax), Some(mp)) = (hover_axis, pointer) {
                 self.checkpoint();
-                self.gizmo_drag = Some(GizmoDrag { axis: ax, last: mp });
+                self.gizmo_drag = Some(GizmoDrag { axis: ax, last: mp, total: glam::Vec3::ZERO });
             }
         }
         if let (Some(drag), Some(mp)) = (self.gizmo_drag.clone(), pointer) {
@@ -184,7 +185,7 @@ impl App {
                         }
                     }
                 }
-                self.gizmo_drag = Some(GizmoDrag { axis: drag.axis, last: mp });
+                self.gizmo_drag = Some(GizmoDrag { axis: drag.axis, last: mp, total: drag.total });
             }
         }
         if resp.drag_stopped() {

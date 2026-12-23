@@ -78,6 +78,8 @@ pub enum GizmoMode {
 pub struct GizmoDrag {
     pub axis: usize,
     pub last: egui::Pos2,
+    /// What the drag has changed so far (degrees or units per axis), shown by the cursor.
+    pub total: glam::Vec3,
 }
 
 /// A key being dragged in the timeline's Curves mode.
@@ -2776,6 +2778,13 @@ impl App {
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
                 Key::K => self.auto_key = !self.auto_key,
+                // the move / rotate gizmo's size: S / M / L
+                Key::Minus | Key::Equals | Key::Plus if !cmd && self.ws == Workspace::Animation => {
+                    let up = key != Key::Minus;
+                    let n = crate::prefs::GIZMO_SIZES.len() as u8 - 1;
+                    self.prefs.gizmo_size = if up { (self.prefs.gizmo_size + 1).min(n) } else { self.prefs.gizmo_size.saturating_sub(1).min(n) };
+                    self.set_status(format!("Gizmo size: {}", crate::prefs::GIZMO_SIZES[self.prefs.gizmo_size as usize].0));
+                }
                 // View presets on the number row (no numpad needed), like MMD's View panel
                 Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 if !cmd && !m.alt && !m.shift && self.ws != Workspace::Render => {
                     use crate::viewpreset::ViewPreset as V;
@@ -3530,6 +3539,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Alt+R / Alt+G", "Reset rotation / position of the selected bones"),
     ("Double-click a value's name", "Reset it to its default (Ctrl+Z undoes it; right-click: copy / paste)"),
     ("K", "Toggle auto-key"),
+    ("− / =", "Smaller / bigger move and rotate gizmo (S / M / L)"),
     ("P", "Motion path of the selected bone (dots = keys)"),
     ("Shift+P", "Physics overlay: rigid-body shapes and joints in the view"),
     ("E", "Effects in the view on / off (off: basic lighting and shadows only; renders keep the effects)"),
