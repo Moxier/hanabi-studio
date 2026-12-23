@@ -96,7 +96,7 @@ impl App {
         egui::Panel::left("render_settings").resizable(true).default_size(360.0).size_range(300.0..=480.0).show(ui, |ui| {
             // Summary and the Render button stay in view at the bottom; settings scroll above.
             egui::Panel::bottom("render_go").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8))).show(ui, |ui| self.render_footer(ui, frame));
-            egui::ScrollArea::vertical().show(ui, |ui| self.render_settings_ui(ui));
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.render_settings_ui(ui));
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
             let avail = ui.max_rect().shrink(18.0);

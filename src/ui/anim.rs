@@ -493,7 +493,7 @@ impl App {
         let frame = self.key_frame(); // key icons: frozen while playing
         let mods = ui.input(|i| i.modifiers);
         let mut clicked_bone = None;
-        egui::ScrollArea::vertical().id_salt("bones").show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("bones").auto_shrink([false, false]).show(ui, |ui| {
             let m = &self.scene.models[mi];
             let data = m.data.clone();
             for (fi, fr) in data.frames.iter().enumerate() {
