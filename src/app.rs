@@ -165,6 +165,8 @@ pub struct TimelineState {
     pub collapsed: std::collections::HashSet<String>,
     pub drag_from: Option<(f32, u32)>,
     pub drag_delta: i32,
+    /// A playhead drag that started on the ruler: it follows the pointer anywhere until release.
+    pub ruler_scrub: bool,
     /// A box drag over the keys: where it began (scrolling doesn't move it).
     pub box_start: Option<crate::ui::timeline::BoxAnchor>,
     /// Esc dropped the box: no new one starts until the mouse button is let go.
@@ -239,6 +241,7 @@ impl Default for TimelineState {
             collapsed: Default::default(),
             drag_from: None,
             drag_delta: 0,
+            ruler_scrub: false,
             box_start: None,
             box_cancelled: false,
             more_open: false,

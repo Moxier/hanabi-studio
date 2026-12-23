@@ -782,7 +782,7 @@ impl App {
         // Follow the playhead: while playing, page forward; when the frame is changed any other way
         // (frame box, arrow keys, jump to key, AI tools), bring it to the middle of the view.
         let frame_changed = (self.scene.frame - self.tl.last_frame).abs() > 0.01;
-        if self.tl.follow && frame_changed && self.tl.drag_from.is_none() {
+        if self.tl.follow && frame_changed && self.tl.drag_from.is_none() && !self.tl.ruler_scrub {
             let x = (self.scene.frame - self.tl.scroll) * ppf;
             if self.scene.playing {
                 if x > keys_w * 0.9 || x < 0.0 {
@@ -977,10 +977,26 @@ impl App {
                 self.layer_chip(ui, room);
             });
         }
-        if (rresp.clicked() || rresp.dragged()) && rresp.interact_pointer_pos().map(|p| ruler_keys.contains(p)).unwrap_or(false) {
+        // A press on the ruler's frames moves the playhead; a drag that started there keeps
+        // following the pointer wherever it goes until the button is let go.
+        if rresp.drag_started() || rresp.clicked() {
+            self.tl.ruler_scrub = ui.input(|i| i.pointer.press_origin()).is_some_and(|p| ruler_keys.contains(p));
+        }
+        if self.tl.ruler_scrub && (rresp.clicked() || rresp.dragged()) {
             if let Some(mp) = rresp.interact_pointer_pos() {
-                self.scene.user_set_frame(xf(mp.x).round());
+                // past either edge: scroll that way, faster the further out
+                let over = if mp.x < keys_left { mp.x - keys_left } else { (mp.x - ruler.right()).max(0.0) };
+                if over != 0.0 && rresp.dragged() {
+                    let dt = ui.input(|i| i.stable_dt).min(0.1);
+                    self.tl.scroll = (self.tl.scroll + over.clamp(-150.0, 150.0) * 10.0 * dt / ppf).max(0.0);
+                    ui.ctx().request_repaint();
+                }
+                let x = mp.x.clamp(keys_left, ruler.right());
+                self.scene.user_set_frame(((x - keys_left) / ppf + self.tl.scroll).max(0.0).round());
             }
+        }
+        if rresp.drag_stopped() || rresp.clicked() {
+            self.tl.ruler_scrub = false;
         }
 
         // Selection bar on the ruler: spans the selected keys; drag either end to scale their
