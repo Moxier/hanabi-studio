@@ -15,6 +15,8 @@ All notable changes to Hanabi Studio. Newest first.
 - Materials page: point at a part in the list or on the model to see which is which, search and group parts by kind, choose several parts, and hide a part in the view, or everywhere including renders.
 - "Casts shadows" for each object and each part (sky domes, roofs, hair that shouldn't throw a shadow).
 - Video renders show the sample of the current frame and the time left from the first frame on.
+- Timeline → Show → Expressions (on by default): the selected model's expression tracks, grouped Eyebrows / Eyes / Mouth / Other like the Expressions tab; opening the tab or picking an expression scrolls to them.
+- A warning when two expressions of a model share a name (their keys are shared).
 ### Changed
 - Shadows are sharp where the camera looks (the shadow area follows the view), and every extra light can throw shadows, not only the first four.
 - Pictures from the Save image button, the AI connection and the pose library no longer freeze the app; they render in the background with a Cancel button.
@@ -28,6 +30,7 @@ All notable changes to Hanabi Studio. Newest first.
 - A pose file with an all-zero rotation broke the bone.
 - A PNG sequence that couldn't be written reported success; a very talkative ffmpeg could hang a video export.
 - MP3, OGG, FLAC and M4A songs loaded silent; now the app says only WAV plays for now.
+- Expressions tab: dragging a slider with Auto key on couldn't be undone; now one Ctrl+Z removes the whole drag. The key icon and a click on it always mean the same frame, and long expression lists draw faster.
 - Hands tab: moving one finger's slider no longer snaps the other fingers or loses the detail of a loaded motion; fingers no longer drift sideways while curling; Curl goes down to −20 % without a jump; Fist leaves the thumb and spread alone; Left / Right / Both is one choice; Enter also keys your other unkeyed changes.
 ### Removed
 
