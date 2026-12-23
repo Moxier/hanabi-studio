@@ -76,11 +76,8 @@ impl App {
                 ("Both", both_tip, self.hands_both),
             ])
         });
-        match picked.inner {
-            Some(0) if l.is_some() => (self.hands_left, self.hands_both) = (true, false),
-            Some(1) if r.is_some() => (self.hands_left, self.hands_both) = (false, false),
-            Some(2) if both_ok => self.hands_both = !self.hands_both,
-            _ => {}
+        if let Some(i) = picked.inner {
+            (self.hands_left, self.hands_both) = pick_hand(i, l.is_some(), r.is_some(), (self.hands_left, self.hands_both));
         }
         let main = if self.hands_both || self.hands_left { l.clone().or(r.clone()) } else { r.clone().or(l.clone()) };
         let Some(main) = main else { return };
@@ -222,5 +219,33 @@ impl App {
         if self.auto_key {
             self.checkpoint();
         }
+    }
+}
+
+/// The hand picker is one choice of three (Left / Right / Both): clicking a choice picks it,
+/// clicking it again keeps it, and a hand the model lacks can't be picked. (left, both) out.
+fn pick_hand(clicked: usize, has_left: bool, has_right: bool, now: (bool, bool)) -> (bool, bool) {
+    match clicked {
+        0 if has_left => (true, false),
+        1 if has_right => (false, false),
+        2 if has_left && has_right => (now.0, true),
+        _ => now,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_hand;
+
+    #[test]
+    fn the_hand_picker_is_one_choice_of_three() {
+        // If this fails, clicking "Both" twice turns it off again (a toggle, not a choice).
+        let both = pick_hand(2, true, true, (true, false));
+        assert_eq!(both, (true, true));
+        assert_eq!(pick_hand(2, true, true, both), (true, true), "clicking Both again keeps Both");
+        assert_eq!(pick_hand(1, true, true, both), (false, false), "Right replaces Both");
+        assert_eq!(pick_hand(0, true, true, (false, true)), (true, false), "Left replaces Both");
+        assert_eq!(pick_hand(2, true, false, (true, false)), (true, false), "no Both without two hands");
+        assert_eq!(pick_hand(1, true, false, (true, false)), (true, false), "no Right without a right hand");
     }
 }
