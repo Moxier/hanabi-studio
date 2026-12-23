@@ -2071,14 +2071,14 @@ impl App {
             theme::toolbar_sep(ui);
             // 6. Curve given to new keys: one dropdown showing each curve's shape and name.
             self.new_key_curve(ui);
-            // 7. Right side: snap, zoom, fps (or the ⋯ menu when narrow)
+            // 7. Right side: snap, zoom (or the ⋯ menu when narrow); the animation fps is on the Render page
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = theme::SP_2;
                 if compact {
-                    let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping, zoom and animation fps", false);
+                    let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping and zoom", false);
                     // Settings, not commands: clicks inside keep it open. egui keeps one open popup
                     // at a time, so the menu's own open state is kept apart from it; otherwise
-                    // opening the speed or fps dropdown closes the menu (and the dropdown with it).
+                    // opening the speed dropdown closes the menu (and the dropdown with it).
                     if more.clicked() {
                         self.tl.more_open = !self.tl.more_open;
                     }
@@ -2095,7 +2095,6 @@ impl App {
                             icons::icon_toggle(ui, &mut self.tl.snap, icons::SNAP, "Snap dragged keys to markers and beats (hold Shift while dragging to turn it off)");
                             self.zoom_slider(ui, 120.0);
                         });
-                        self.fps_combo(ui);
                     });
                     if shown.is_some_and(|r| r.response.clicked_elsewhere()) && !list_open && !more.clicked() {
                         open = false;
@@ -2103,7 +2102,6 @@ impl App {
                     self.tl.more_open = open;
                 } else {
                     self.tl.more_open = false;
-                    self.fps_combo(ui);
                     let w = (ui.available_width() - 40.0).clamp(30.0, 110.0);
                     self.zoom_slider(ui, w);
                     icons::icon_toggle(ui, &mut self.tl.snap, icons::SNAP, "Snap dragged keys to markers and beats (hold Shift while dragging to turn it off)");
@@ -2142,21 +2140,6 @@ impl App {
             icons::AUDIO_SCRUB,
             "Play WAV with frame: while stopped, each frame plays its bit of the song",
         );
-    }
-
-    /// Animation frame rate (a rarely changed setting).
-    fn fps_combo(&mut self, ui: &mut egui::Ui) {
-        egui::ComboBox::from_id_salt("fps")
-            .width(64.0)
-            .selected_text(format!("{} fps", self.scene.fps))
-            .show_ui(ui, |ui| {
-                for v in [24.0, 30.0, 60.0] {
-                    let label = if v == 30.0 { "30 fps (VMD standard)".to_string() } else { format!("{v} fps") };
-                    ui.selectable_value(&mut self.scene.fps, v, label);
-                }
-            })
-            .response
-            .on_hover_text("Keyframes per second · keep 30 for VMD dances · video fps is on Render");
     }
 
     /// Timeline zoom slider with the zoom icon.

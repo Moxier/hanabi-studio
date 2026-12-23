@@ -174,7 +174,7 @@ pub struct TimelineState {
     /// Esc dropped the box: no new one starts until the mouse button is let go.
     pub box_cancelled: bool,
     /// The narrow timeline's ⋯ menu is open (kept here, not in egui's one open popup, so the
-    /// speed and fps dropdowns inside it can open without closing it).
+    /// speed dropdown inside it can open without closing it).
     pub more_open: bool,
     /// Keep the playhead in view (on by default).
     pub follow: bool,
