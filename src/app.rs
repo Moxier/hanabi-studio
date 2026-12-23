@@ -2240,7 +2240,7 @@ impl App {
     /// While the Modifiers panel is shown, a grey ghost of the selected model's motion without
     /// its modifiers (the keyed pose).
     fn update_mod_ghost(&mut self) {
-        let mi = self.anim_model().filter(|_| self.mods_panel_seen_prev && self.ws == Workspace::Animation && !self.scene.mods_bypass);
+        let mi = self.anim_model().filter(|_| self.mods_panel_seen_prev && self.ws == Workspace::Animation && self.scene.mods_bypass.is_none());
         let Some(mi) = mi.filter(|&i| self.scene.models[i].mod_cache.is_active()) else {
             self.mod_ghost = None;
             return;
@@ -3285,8 +3285,9 @@ impl eframe::App for App {
             }
             // Modifiers: the Compare button only holds while its panel is shown, and the caches
             // look at the keys again after an edit or while something is being dragged.
+            // leaving the Modifiers tab turns Compare off, so nobody forgets it's on
             if !self.mods_panel_seen {
-                self.scene.mods_bypass = false;
+                self.scene.mods_bypass = None;
             }
             self.mods_panel_seen_prev = self.mods_panel_seen;
             self.mods_panel_seen = false;

@@ -1094,8 +1094,8 @@ pub struct Scene {
     /// The playhead is being scrubbed (see `set_scrubbing`), and a jump since skipped the settle.
     pub scrubbing: bool,
     scrub_unsettled: bool,
-    /// While set (the Compare button is held) modifiers are skipped and the original shows.
-    pub mods_bypass: bool,
+    /// Compare is on: this owner's modifiers are skipped and its original motion shows.
+    pub mods_bypass: Option<Bypass>,
     /// The order models and props are drawn in (ids), which decides how see-through materials
     /// of one model show over another. Empty: the Scene list's order. Ids no longer in the
     /// scene are skipped; models not in it come after, in list order.
@@ -1153,7 +1153,7 @@ impl Scene {
             still_step: 1.0 / 60.0,
             scrubbing: false,
             scrub_unsettled: false,
-            mods_bypass: false,
+            mods_bypass: None,
             draw_order: Vec::new(),
             lights: Vec::new(),
         }
@@ -1718,9 +1718,11 @@ impl Scene {
         }
         let end = self.modifier_end();
         let fps = self.fps.max(1.0);
+        let bypass = self.mods_bypass;
         for m in self.models.iter_mut().filter(|m| !m.is_accessory()) {
             m.mod_cache.refresh(&m.motion, &m.data, &m.physics_bones, fps, end, check);
-            m.mod_cache.bypass = self.mods_bypass;
+            let off = bypass == Some(Bypass::Model(m.id));
+            m.mod_cache.bypass = off;
             // the other layers' modifiers
             if m.layers.len() > 1 {
                 m.layer_caches.resize_with(m.layers.len(), Default::default);
@@ -1728,13 +1730,13 @@ impl Scene {
                     if li != m.active_layer {
                         let (layers, caches) = (&m.layers, &mut m.layer_caches);
                         caches[li].refresh(&layers[li].motion, &m.data, &m.physics_bones, fps, end, check);
-                        caches[li].bypass = self.mods_bypass;
+                        caches[li].bypass = off;
                     }
                 }
             }
         }
         self.cam_mod_cache.refresh(&self.camera_motion, fps, end, check);
-        self.cam_mod_cache.bypass = self.mods_bypass;
+        self.cam_mod_cache.bypass = bypass == Some(Bypass::Camera);
     }
 
     pub fn force_reset_physics(&mut self) {
@@ -1886,9 +1888,40 @@ pub fn scrub_snippet_due(user_moved: bool, playing: bool, scrub_on: bool) -> boo
     user_moved && !playing && scrub_on
 }
 
+/// Whose modifiers Compare switches off: one model (by id, all its layers) or the camera.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bypass {
+    Model(u64),
+    Camera,
+}
+
 #[cfg(test)]
 mod scrub_tests {
-    use super::Scene;
+    use super::{Bypass, Scene};
+
+    #[test]
+    fn compare_switches_off_only_the_owner_it_is_on() {
+        // If this fails, Compare in one model's (or the camera's) Modifiers tab also switches
+        // off the other models' or the camera's modifiers.
+        let mut s = Scene::new();
+        s.models.clear();
+        let a = s.add_model(crate::model::ModelData::default());
+        let b = s.add_model(crate::model::ModelData::default());
+        let (ida, idb) = (s.models[a].id, s.models[b].id);
+        let off = |s: &Scene| (s.models[a].mod_cache.bypass, s.models[b].mod_cache.bypass, s.cam_mod_cache.bypass);
+        s.mods_bypass = Some(Bypass::Model(ida));
+        s.refresh_modifiers();
+        assert_eq!(off(&s), (true, false, false), "model A's Compare: only A");
+        s.mods_bypass = Some(Bypass::Model(idb));
+        s.refresh_modifiers();
+        assert_eq!(off(&s), (false, true, false), "model B's Compare: only B");
+        s.mods_bypass = Some(Bypass::Camera);
+        s.refresh_modifiers();
+        assert_eq!(off(&s), (false, false, true), "the camera's Compare: only the camera");
+        s.mods_bypass = None;
+        s.refresh_modifiers();
+        assert_eq!(off(&s), (false, false, false));
+    }
 
     #[test]
     fn letting_go_of_a_scrub_settles_the_physics_once_and_only_after_a_jump() {
