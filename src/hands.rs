@@ -194,7 +194,10 @@ impl HandPose {
                     let curl = Quat::from_axis_angle(rig.curl_axis[0], (p.curl[0] * THUMB_MAX[0]).to_radians());
                     p.across = (about(rot(bi) * curl.inverse(), rig.across_axis).to_degrees() / ACROSS_MAX).clamp(0.0, 1.0);
                 } else {
-                    p.spread[f] = (rig.spread_sign[f] * about(rot(bi), rig.spread_axis).to_degrees() / SPREAD_MAX).clamp(-1.0, 1.0);
+                    // the base joint spreads, then curls: take the curl off first (or the
+                    // finger reads as drifting sideways while it curls)
+                    let curl = Quat::from_axis_angle(rig.curl_axis[f], (p.curl[f] * FINGER_MAX[0]).to_radians());
+                    p.spread[f] = (rig.spread_sign[f] * about(rot(bi) * curl.inverse(), rig.spread_axis).to_degrees() / SPREAD_MAX).clamp(-1.0, 1.0);
                 }
             }
         }
@@ -356,6 +359,22 @@ mod tests {
         assert_eq!(out.len(), 12);
         let carried = HandEdit::Fist.carry(HandPose::default(), &new);
         assert_eq!((carried.curl[0], carried.across, carried.spread), (0.0, 0.0, [0.0; 5]), "Fist carries curl of fingers 1-4 only");
+    }
+
+    #[test]
+    fn spread_reads_the_same_while_the_finger_curls() {
+        // If this fails, a finger's Spread slider drifts while only its Curl moves.
+        let mut rig = test_rig();
+        // a model's own bone axes can tilt the curl axis off the hand's plane (up to ~25°)
+        rig.curl_axis[1] = (rig.curl_axis[1] + 0.4 * rig.spread_axis).normalize();
+        for step in 0..=10 {
+            let mut p = HandPose::default();
+            p.curl[1] = step as f32 / 10.0;
+            p.spread[1] = 0.3;
+            let rots: std::collections::HashMap<usize, Quat> = p.rotations(&rig).into_iter().collect();
+            let back = HandPose::read(&rig, |b| rots.get(&b).copied().unwrap_or(Quat::IDENTITY));
+            assert!((back.spread[1] - 0.3).abs() <= 0.01, "curl {} %: spread reads {} %", step * 10, back.spread[1] * 100.0);
+        }
     }
 
     #[test]
