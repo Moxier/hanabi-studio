@@ -4,7 +4,7 @@
 //! (on the active layer, with auto key or Key hands · Enter).
 
 use crate::app::App;
-use crate::hands::{presets, HandPose, HandRig, FINGERS};
+use crate::hands::{presets, HandEdit, HandPose, HandRig, FINGERS};
 use crate::ui::{icons, theme};
 use egui::RichText;
 
@@ -25,9 +25,13 @@ impl App {
         HandPose::read(rig, |b| m.bone_pose(b).1)
     }
 
-    /// Pose a hand's finger bones (keyed at the playhead when auto key is on).
-    fn apply_hand(&mut self, mi: usize, rig: &HandRig, pose: &HandPose) {
-        for (bi, q) in pose.rotations(rig) {
+    /// Pose the finger bones `edit` touches, going from the amounts the hand shows now to
+    /// `pose` (keyed at the playhead when auto key is on). Other finger bones keep their exact
+    /// rotation.
+    fn apply_hand(&mut self, mi: usize, rig: &HandRig, edit: HandEdit, pose: &HandPose) {
+        let old = self.read_hand(mi, rig);
+        let m = &self.scene.models[mi];
+        for (bi, q) in edit.rotations(rig, &old, pose, |b| m.bone_pose(b).1) {
             let p = self.scene.models[mi].bone_pose(bi).0;
             self.edit_bone(mi, bi, p, q);
         }
@@ -85,6 +89,8 @@ impl App {
         let mut pose = cur;
         let mut changed = false;
         let mut begin = false;
+        // which value moved: only its finger joints are written
+        let mut edit = HandEdit::Whole;
         let mut track = |resp: egui::Response, changed: &mut bool, begin: &mut bool| {
             if resp.drag_started() || (resp.changed() && !resp.dragged()) {
                 *begin = true;
@@ -98,6 +104,7 @@ impl App {
                     let resp = g.button(true, icons::HAND, name, tip);
                     if resp.clicked() {
                         pose = p;
+                        edit = HandEdit::Whole;
                         changed = true;
                         begin = true;
                     }
@@ -109,7 +116,7 @@ impl App {
                     if let Some(o) = &other {
                         self.checkpoint_if_auto_key();
                         let p = cur;
-                        self.apply_hand(mi, o, &p);
+                        self.apply_hand(mi, o, HandEdit::Whole, &p);
                         self.set_status(format!("Mirrored the {} hand to the {}", if main.left { "left" } else { "right" }, if main.left { "right" } else { "left" }));
                     }
                 }
@@ -129,6 +136,7 @@ impl App {
                 ui.horizontal(|ui| {
                     if theme::reset_name(ui, "Fist", theme::LABEL_COL, false, "0 % (open)") {
                         pose = HandPose::fist(0.0);
+                        edit = HandEdit::Fist;
                         changed = true;
                         begin = true;
                     }
@@ -136,6 +144,7 @@ impl App {
                     track(resp.clone(), &mut changed, &mut begin);
                     if resp.changed() {
                         pose = HandPose { spread: pose.spread, ..HandPose::fist(fist / 100.0) };
+                        edit = HandEdit::Fist;
                     }
                 });
                 ui.add_space(theme::SP_3);
@@ -148,12 +157,14 @@ impl App {
                         let mut c = pose.curl[f] * 100.0;
                         if theme::reset_name(ui, "Curl", theme::LABEL_COL, false, "0 %") {
                             pose.curl[f] = 0.0;
+                            edit = HandEdit::Finger(f);
                             changed = true;
                             begin = true;
                         }
                         let resp = ui.add(egui::Slider::new(&mut c, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bend the finger (spread over its three joints)");
                         track(resp.clone(), &mut changed, &mut begin);
                         if resp.changed() {
+                            edit = HandEdit::Finger(f);
                             pose.curl[f] = c / 100.0;
                         }
                     });
@@ -168,6 +179,7 @@ impl App {
                             let resp = ui.add(egui::Slider::new(&mut a, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bring the thumb over the palm");
                             track(resp.clone(), &mut changed, &mut begin);
                             if resp.changed() {
+                                edit = HandEdit::Finger(f);
                                 pose.across = a / 100.0;
                             }
                         } else {
@@ -180,6 +192,7 @@ impl App {
                             let resp = ui.add(egui::Slider::new(&mut s, -100.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Fan the finger away from (+) or toward (−) the middle finger");
                             track(resp.clone(), &mut changed, &mut begin);
                             if resp.changed() {
+                                edit = HandEdit::Finger(f);
                                 pose.spread[f] = s / 100.0;
                             }
                         }
@@ -191,10 +204,12 @@ impl App {
             if begin {
                 self.checkpoint_if_auto_key();
             }
-            self.apply_hand(mi, &main, &pose);
+            self.apply_hand(mi, &main, edit, &pose);
             if self.hands_both {
                 if let Some(o) = &other {
-                    self.apply_hand(mi, o, &pose);
+                    // the other hand keeps its own values for everything this edit doesn't touch
+                    let theirs = edit.carry(self.read_hand(mi, o), &pose);
+                    self.apply_hand(mi, o, edit, &theirs);
                 }
             }
         }

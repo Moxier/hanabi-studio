@@ -570,6 +570,7 @@ pub fn run(root: &Path, deep: bool) -> i32 {
         failures += crate::selftest_mods::run(&ds, &ms);
         failures += crate::selftest_dof::run(root, &ds);
         failures += crate::selftest_layers::run(&ds, &ms);
+        failures += crate::selftest_hands::run_vmd(&ds, &ms);
         let all: Vec<(String, std::sync::Arc<crate::model::ModelData>)> = models.iter().filter_map(|m| Some((short(root, &m.path), m.data.clone()?))).collect();
         failures += crate::selftest_hands::run(&all);
         failures += crate::selftest_meshpick::run(&all);

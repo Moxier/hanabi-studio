@@ -155,20 +155,23 @@ impl HandPose {
 
     /// The local rotation of every finger joint for these amounts.
     pub fn rotations(&self, rig: &HandRig) -> Vec<(usize, Quat)> {
+        (0..5).flat_map(|f| self.finger_rotations(rig, f)).collect()
+    }
+
+    /// The local rotation of finger `f`'s joints for these amounts.
+    pub fn finger_rotations(&self, rig: &HandRig, f: usize) -> Vec<(usize, Quat)> {
+        let max = if f == 0 { THUMB_MAX } else { FINGER_MAX };
         let mut out = Vec::new();
-        for f in 0..5 {
-            let max = if f == 0 { THUMB_MAX } else { FINGER_MAX };
-            for (j, &bi) in rig.fingers[f].iter().enumerate().take(3) {
-                let mut q = Quat::from_axis_angle(rig.curl_axis[f], (self.curl[f].clamp(-0.2, 1.0) * max[j]).to_radians());
-                if j == 0 {
-                    if f == 0 {
-                        q = Quat::from_axis_angle(rig.across_axis, (self.across.clamp(0.0, 1.0) * ACROSS_MAX).to_radians()) * q;
-                    } else {
-                        q = Quat::from_axis_angle(rig.spread_axis, (rig.spread_sign[f] * self.spread[f].clamp(-1.0, 1.0) * SPREAD_MAX).to_radians()) * q;
-                    }
+        for (j, &bi) in rig.fingers[f].iter().enumerate().take(3) {
+            let mut q = Quat::from_axis_angle(rig.curl_axis[f], (self.curl[f].clamp(-0.2, 1.0) * max[j]).to_radians());
+            if j == 0 {
+                if f == 0 {
+                    q = Quat::from_axis_angle(rig.across_axis, (self.across.clamp(0.0, 1.0) * ACROSS_MAX).to_radians()) * q;
+                } else {
+                    q = Quat::from_axis_angle(rig.spread_axis, (rig.spread_sign[f] * self.spread[f].clamp(-1.0, 1.0) * SPREAD_MAX).to_radians()) * q;
                 }
-                out.push((bi, q.normalize()));
             }
+            out.push((bi, q.normalize()));
         }
         out
     }
@@ -204,6 +207,55 @@ impl HandPose {
     }
 }
 
+/// What a Hands tab change touches: one finger's sliders, the Fist slider (fingers 1–4's curl),
+/// or the whole hand (a preset, Mirror).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HandEdit {
+    Finger(usize),
+    Fist,
+    Whole,
+}
+
+impl HandEdit {
+    pub fn fingers(self) -> std::ops::Range<usize> {
+        match self {
+            HandEdit::Finger(f) => f..f + 1,
+            HandEdit::Fist => 1..5,
+            HandEdit::Whole => 0..5,
+        }
+    }
+
+    /// `base` with the amounts this edit controls taken from `from` (for the other hand in Both).
+    pub fn carry(self, base: HandPose, from: &HandPose) -> HandPose {
+        let mut p = base;
+        match self {
+            HandEdit::Whole => p = *from,
+            HandEdit::Fist => p.curl[1..].copy_from_slice(&from.curl[1..]),
+            HandEdit::Finger(f) => {
+                p.curl[f] = from.curl[f];
+                p.spread[f] = from.spread[f];
+                if f == 0 {
+                    p.across = from.across;
+                }
+            }
+        }
+        p
+    }
+
+    /// The joints this edit writes, going from the amounts `old` (read from `current`) to `new`.
+    /// Whole sets the tool's rotations. A slider swaps only the part the tool models and keeps
+    /// what it doesn't (twist, odd bends from a loaded motion): tool(new) · tool(old)⁻¹ · current.
+    pub fn rotations(self, rig: &HandRig, old: &HandPose, new: &HandPose, current: impl Fn(usize) -> Quat) -> Vec<(usize, Quat)> {
+        let mut out = Vec::new();
+        for f in self.fingers() {
+            for ((bi, was), (_, now)) in old.finger_rotations(rig, f).into_iter().zip(new.finger_rotations(rig, f)) {
+                out.push((bi, if self == HandEdit::Whole { now } else { (now * was.inverse() * current(bi)).normalize() }));
+            }
+        }
+        out
+    }
+}
+
 /// Ready-made hand shapes: (name, what it is, amounts).
 pub fn presets() -> Vec<(&'static str, &'static str, HandPose)> {
     let p = |curl: [f32; 5], spread: [f32; 5], across: f32| HandPose { curl, spread, across };
@@ -229,9 +281,8 @@ pub fn mirror_rotation(q: Quat) -> Quat {
 mod tests {
     use super::*;
 
-    #[test]
-    fn read_back_matches_the_amounts() {
-        // a made-up straight hand along +X, palm down, thumb in front and below
+    /// A made-up straight left hand along +X, palm down, thumb in front and below.
+    fn test_rig() -> HandRig {
         let mut d = crate::model::ModelData::default();
         let mut add = |name: &str, p: Vec3| {
             d.bones.push(crate::model::Bone::new(name, p, -1));
@@ -248,7 +299,68 @@ mod tests {
             let fw = char::from_u32('０' as u32 + j).unwrap();
             add(&format!("左親指{fw}"), Vec3::new(0.4 + j as f32 * 0.3, 9.8, -0.6));
         }
-        let rig = HandRig::find(&d, true).unwrap();
+        HandRig::find(&d, true).unwrap()
+    }
+
+    /// A pose like one loaded from a motion: the tool's shape plus twists it doesn't model.
+    fn loaded_pose(rig: &HandRig) -> std::collections::HashMap<usize, Quat> {
+        let shape = HandPose { curl: [0.3, 0.4, 0.5, 0.6, 0.7], spread: [0.0, 0.3, 0.1, -0.2, -0.4], across: 0.3 };
+        let twist = |k: usize| Quat::from_axis_angle(Vec3::new(1.0, 0.2 * k as f32, 0.1).normalize(), (3.0 + k as f32).to_radians());
+        shape.rotations(rig).into_iter().enumerate().map(|(k, (b, q))| (b, (q * twist(k)).normalize())).collect()
+    }
+
+    fn bits(q: Quat) -> [u32; 4] {
+        q.to_array().map(f32::to_bits)
+    }
+
+    #[test]
+    fn touching_index_curl_writes_only_the_index_and_keeps_its_twist() {
+        // If this fails, moving one finger's slider rewrites (and snaps) the other fingers again.
+        let rig = test_rig();
+        let mut now = loaded_pose(&rig);
+        let before = now.clone();
+        let cur = HandPose::read(&rig, |b| now[&b]);
+        let mut new = cur;
+        new.curl[1] += 0.2;
+        let out = HandEdit::Finger(1).rotations(&rig, &cur, &new, |b| now[&b]);
+        let written: Vec<usize> = out.iter().map(|w| w.0).collect();
+        assert_eq!(written, rig.fingers[1], "only the index joints are written");
+        for (b, q) in out {
+            now.insert(b, q);
+        }
+        let others: Vec<usize> = rig.all_bones().into_iter().filter(|b| !rig.fingers[1].contains(b)).collect();
+        assert_eq!(others.len(), 12);
+        for b in others {
+            assert_eq!(bits(now[&b]), bits(before[&b]), "bone {b} must stay bit-identical");
+        }
+        // only the modelled part changed: what the tool doesn't model is still there
+        for ((b, was), (_, will)) in cur.finger_rotations(&rig, 1).into_iter().zip(new.finger_rotations(&rig, 1)) {
+            let extra_before = was.inverse() * before[&b];
+            let extra_after = will.inverse() * now[&b];
+            assert!(extra_before.angle_between(extra_after) < 1e-3, "bone {b} lost its twist");
+        }
+        let back = HandPose::read(&rig, |b| now[&b]);
+        assert!((back.curl[1] - new.curl[1]).abs() < 0.03, "index curl reads {} (wanted {})", back.curl[1], new.curl[1]);
+    }
+
+    #[test]
+    fn fist_never_touches_the_thumb() {
+        // If this fails, dragging Fist moves the thumb again.
+        let rig = test_rig();
+        let now = loaded_pose(&rig);
+        let cur = HandPose::read(&rig, |b| now[&b]);
+        let mut new = cur;
+        new.curl[1..].fill(0.9);
+        let out = HandEdit::Fist.rotations(&rig, &cur, &new, |b| now[&b]);
+        assert!(out.iter().all(|(b, _)| !rig.fingers[0].contains(b)), "a thumb joint was written");
+        assert_eq!(out.len(), 12);
+        let carried = HandEdit::Fist.carry(HandPose::default(), &new);
+        assert_eq!((carried.curl[0], carried.across, carried.spread), (0.0, 0.0, [0.0; 5]), "Fist carries curl of fingers 1-4 only");
+    }
+
+    #[test]
+    fn read_back_matches_the_amounts() {
+        let rig = test_rig();
         for (_, _, p) in presets() {
             let rots: std::collections::HashMap<usize, Quat> = p.rotations(&rig).into_iter().collect();
             let back = HandPose::read(&rig, |b| rots.get(&b).copied().unwrap_or(Quat::IDENTITY));
