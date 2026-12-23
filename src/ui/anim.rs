@@ -861,8 +861,9 @@ impl App {
     }
 
     pub fn morph_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
-        let frame = self.scene.frame.round() as u32;
-        let kf = self.key_frame();
+        // one frame for the key icons and the key clicks: the playhead (held at the start frame
+        // while playing, like the Pose tab's key state)
+        let frame = self.key_frame();
         crate::ui::icons::search_field(ui, &mut self.morph_search, "Find expression", f32::INFINITY);
         let q = self.morph_search.trim().to_lowercase();
         let data = self.scene.models[mi].data.clone();
@@ -879,7 +880,7 @@ impl App {
                 for i in list {
                     let name = data.morphs[i].name.clone();
                     ui.horizontal(|ui| {
-                        let keyed = self.scene.models[mi].motion.morph_key_at(&name, kf);
+                        let keyed = self.scene.models[mi].motion.morph_key_at(&name, frame);
                         let (src, tip) = if keyed { (crate::ui::icons::KEY, "Keyed at this frame: click to key again") } else { (crate::ui::icons::KEY_OUTLINE, "Register a key for this expression") };
                         let r = crate::ui::icons::icon_button(ui, src, tip, false);
                         if keyed {
@@ -1938,5 +1939,80 @@ mod pose_tab_tests {
         let pose = &me[me.find("pub fn pose_tab").unwrap()..me.find("fn pose_actions").unwrap()];
         let (h, a, c, at) = (pose.find("theme::section(ui, \"Pose\")").unwrap(), pose.find("self.pose_actions(").unwrap(), pose.find("self.curve_editor(").unwrap(), pose.rfind("self.attach_section(").unwrap());
         assert!(h < a && a < c && c < at);
+    }
+}
+
+#[cfg(test)]
+mod morph_tab_tests {
+    use crate::app::App;
+    use crate::motion::{MorphKey, TrackId};
+    use egui::{Event, Modifiers, PointerButton, Pos2, Rect};
+
+    /// The Expressions tab drawn on its own, with no window.
+    struct Tab {
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Tab {
+        fn frame(&mut self, app: &mut App, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(360.0, 600.0))), events, time: Some(self.time), ..Default::default() };
+            let _ = self.ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.morph_tab(ui, 0));
+            });
+        }
+        fn button(&mut self, app: &mut App, p: Pos2, down: bool) {
+            self.frame(app, vec![Event::PointerMoved(p), Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE }]);
+        }
+        fn click(&mut self, app: &mut App, p: Pos2) {
+            self.button(app, p, true);
+            self.button(app, p, false);
+            self.time += 1.0;
+            self.frame(app, Vec::new());
+        }
+        /// The one listed expression's row: key icon, slider, name (the slider's number sits between).
+        fn row(&self) -> [Rect; 3] {
+            let r: Vec<Rect> = self.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click() || w.sense.senses_drag()).map(|w| w.rect).collect());
+            let n = r.len();
+            [r[n - 4], r[n - 3], r[n - 1]]
+        }
+    }
+
+    /// An app with one model of 10 expressions; the tab lists only "morph03".
+    fn setup() -> (App, Tab) {
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        app.scene.add_model(crate::selftest_tlperf::model(5, 10));
+        app.scene.selected = Some(0);
+        app.morph_search = "morph03".into();
+        let mut t = Tab { ctx, time: 0.0 };
+        t.frame(&mut app, Vec::new());
+        t.frame(&mut app, Vec::new());
+        (app, t)
+    }
+
+    fn keys(app: &App) -> Vec<(u32, f32)> {
+        app.scene.models[0].motion.morphs.get("morph03").map(|v| v.iter().map(|k| (k.frame, k.weight)).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_expression_key_icon_and_its_click_use_the_same_frame() {
+        // If this fails, the key icon shows one frame's state but a click keys another (the
+        // icon followed the key-state frame, the click the moving playhead).
+        let (mut app, mut t) = setup();
+        app.scene.models[0].motion.set_morph_key("morph03", MorphKey { frame: 50, weight: 0.3 });
+        app.sel_keys = vec![(TrackId::Morph("morph03".into()), 50)];
+        app.scene.frame = 100.0;
+        t.frame(&mut app, Vec::new());
+        let [key, _, _] = t.row();
+        t.click(&mut app, key.center());
+        assert_eq!(keys(&app).iter().map(|k| k.0).collect::<Vec<_>>(), vec![50, 100], "a selected key at 50 pulled the click away from the playhead");
+        // playing: the icon holds the frame playback started at, and so does the click
+        app.key_ui_frame = 50;
+        app.scene.playing = true;
+        app.scene.frame = 130.0;
+        t.click(&mut app, key.center());
+        assert_eq!(keys(&app).iter().map(|k| k.0).collect::<Vec<_>>(), vec![50, 100], "the click keyed a frame the icon wasn't showing");
     }
 }
