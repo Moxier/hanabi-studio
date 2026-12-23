@@ -86,3 +86,43 @@ pub fn run(models: &[(String, Arc<ModelData>)]) -> i32 {
     fails
 }
 
+
+/// A hand pose loaded from a real motion: touching Index Curl writes only the index joints, the
+/// other finger bones stay bit-identical, and the index keeps what the tool doesn't model.
+pub fn run_vmd(dancers: &[(String, Arc<ModelData>)], dances: &[(String, crate::motion::Motion)]) -> i32 {
+    use crate::hands::HandEdit;
+    // the first dancer with a left hand and a dance that bends its index finger
+    let found = dancers.iter().filter_map(|(n, d)| Some((n, d, HandRig::find(d, true)?))).find_map(|(n, d, rig)| {
+        let idx = d.bones[*rig.fingers[1].get(1)?].name.clone();
+        dances.iter().find_map(|(dn, m)| {
+            let k = m.bones.get(&idx)?.iter().max_by(|a, b| a.rot.w.abs().total_cmp(&b.rot.w.abs()).reverse())?;
+            (k.rot.w.abs() < 0.995).then(|| (n, d, rig.clone(), dn, m, k.frame))
+        })
+    });
+    let Some((name, d, rig, dance, m, frame)) = found else {
+        println!("note  hands from a motion: no dancer + dance with a bent index finger to check");
+        return 0;
+    };
+    let mut now: std::collections::HashMap<usize, glam::Quat> = rig.all_bones().into_iter().map(|b| (b, m.eval_bone(&d.bones[b].name, frame as f32).map(|k| k.1).unwrap_or_default())).collect();
+    let before = now.clone();
+    let cur = HandPose::read(&rig, |b| now[&b]);
+    let mut new = cur;
+    new.curl[1] = if cur.curl[1] > 0.5 { cur.curl[1] - 0.1 } else { cur.curl[1] + 0.1 };
+    let out = HandEdit::Finger(1).rotations(&rig, &cur, &new, |b| now[&b]);
+    let only_index = out.iter().map(|w| w.0).collect::<Vec<_>>() == rig.fingers[1];
+    for &(b, q) in &out {
+        now.insert(b, q);
+    }
+    let others: Vec<usize> = rig.all_bones().into_iter().filter(|b| !rig.fingers[1].contains(b)).collect();
+    let same = others.iter().all(|b| now[b].to_array().map(f32::to_bits) == before[b].to_array().map(f32::to_bits));
+    let kept = cur.finger_rotations(&rig, 1).into_iter().zip(new.finger_rotations(&rig, 1)).all(|((b, was), (_, will))| (was.inverse() * before[&b]).angle_between(will.inverse() * now[&b]) < 1e-3);
+    let ok = only_index && same && kept;
+    println!(
+        "{}  {name} + {dance} frame {frame}: Index Curl {:.0}→{:.0} % writes only the index ({only_index}) · other {} finger bones bit-identical ({same}) · index keeps its unmodelled turn ({kept})",
+        if ok { "ok  " } else { "FAIL" },
+        cur.curl[1] * 100.0,
+        new.curl[1] * 100.0,
+        others.len()
+    );
+    (!ok) as i32
+}
