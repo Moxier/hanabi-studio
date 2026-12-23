@@ -355,7 +355,7 @@ impl App {
                 }
             });
             ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| match self.fx_tab {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| match self.fx_tab {
                 FxTab::Materials => {
                     self.lighting_style(ui);
                     self.materials_list(ui, frame);
@@ -369,7 +369,7 @@ impl App {
         });
         if self.fx_tab == FxTab::Materials {
             egui::Panel::right("mat_editor").resizable(true).default_size(340.0).size_range(280.0..=520.0).show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.material_editor(ui));
+                egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.material_editor(ui));
             });
             if self.mat_nodes_open && self.mat_sel.is_some() {
                 egui::Panel::bottom("mat_nodes").resizable(true).default_size(330.0).size_range(180.0..=800.0).frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {

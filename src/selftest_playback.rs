@@ -79,3 +79,60 @@ pub fn run(models: &[(String, Arc<ModelData>)]) -> i32 {
     scene.playing = false;
     fails
 }
+
+/// Fast scrubbing: the time to evaluate the scene per UI frame while the playhead jumps 10
+/// frames at a time across 300 frames of a dance, with physics, the old way (reset and settle
+/// on every jump) and while scrubbing (reset only), for 1 and 2 models; then letting go settles
+/// once. Target: under 20 ms (50 fps) while scrubbing.
+pub fn run_scrub(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) -> i32 {
+    let Some((dance, mo)) = dances.first() else { return 0 };
+    if dancers.is_empty() {
+        return 0;
+    }
+    println!("\n## Scrubbing with physics\n");
+    let mut fails = 0;
+    for n in 1..=dancers.len().min(2) {
+        let mut scene = Scene::new();
+        scene.models.clear();
+        scene.stage.physics = true;
+        for (_, d) in &dancers[..n] {
+            let i = scene.add_model((**d).clone());
+            scene.models[i].motion = mo.clone();
+        }
+        let mut pass = |scene: &mut Scene, scrubbing: bool| -> f64 {
+            scene.set_scrubbing(scrubbing);
+            let t = std::time::Instant::now();
+            let mut k = 0;
+            for f in (10..=300).step_by(10) {
+                scene.set_frame(f as f32);
+                scene.evaluate();
+                k += 1;
+            }
+            t.elapsed().as_secs_f64() * 1000.0 / k as f64
+        };
+        scene.set_frame(0.0);
+        scene.evaluate();
+        let old = pass(&mut scene, false);
+        scene.set_frame(0.0);
+        scene.evaluate();
+        let new = pass(&mut scene, true);
+        // letting go: one settle at the final frame, then the usual small steps
+        let t = std::time::Instant::now();
+        scene.set_scrubbing(false);
+        scene.evaluate();
+        let settle = t.elapsed().as_secs_f64() * 1000.0;
+        let t = std::time::Instant::now();
+        scene.evaluate();
+        let after = t.elapsed().as_secs_f64() * 1000.0;
+        let ok = new < 20.0 && settle > after * 3.0;
+        let names: Vec<&str> = dancers[..n].iter().map(|d| d.0.rsplit('/').next().unwrap_or(&d.0)).collect();
+        println!(
+            "{}  {} model(s) ({}) + {dance}, 10-frame jumps over 300 frames: {old:.1} ms per frame before (reset + settle each jump) → {new:.1} ms while scrubbing (target under 20 ms); letting go settles once ({settle:.1} ms, the next frame {after:.1} ms)",
+            if ok { "ok  " } else { "FAIL" },
+            n,
+            names.join(", ")
+        );
+        fails += (!ok) as i32;
+    }
+    fails
+}

@@ -112,6 +112,13 @@ pub const BUTTON: f32 = 26.0;
 /// Icon size inside buttons.
 pub const ICON: f32 = 16.0;
 
+/// Button side and icon size here: 26 / 16, or bigger where a bar asks for bigger targets by
+/// raising `interact_size.y` (the viewport toolbar: 30 / 18).
+pub fn sizes(ui: &egui::Ui) -> (f32, f32) {
+    let b = ui.spacing().interact_size.y.max(BUTTON);
+    (b, (b * ICON / BUTTON).round())
+}
+
 /// The icon fitted to exactly `size` and tinted with the current text colour.
 pub fn icon(ui: &egui::Ui, src: ImageSource<'static>, size: f32) -> egui::Image<'static> {
     egui::Image::new(src).fit_to_exact_size(vec2(size, size)).tint(ui.visuals().text_color())
@@ -148,10 +155,11 @@ fn paint_bg(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool) {
 
 /// A 26×26 icon button with a 16 px icon. Frameless when idle.
 pub fn icon_button(ui: &mut egui::Ui, src: ImageSource<'static>, tooltip: &str, selected: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), Sense::click());
+    let (b, icon) = sizes(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(b, b), Sense::click());
     let hovered = resp.hovered();
     paint_bg(ui, rect, selected, hovered);
-    paint(ui, src, rect, ICON, icon_color(ui, selected, hovered));
+    paint(ui, src, rect, icon, icon_color(ui, selected, hovered));
     theme::focus_ring(ui, &resp);
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
@@ -187,8 +195,9 @@ pub fn icon_text_button(ui: &mut egui::Ui, src: ImageSource<'static>, text: &str
 pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: &str, tooltip: &str, selected: bool) -> Response {
     let font = egui::FontId::proportional(theme::TEXT_MD);
     let g = ui.painter().layout_no_wrap(text.to_string(), font, theme::TEXT_HI);
-    let w = 8.0 + ICON + 6.0 + g.size().x + 10.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, BUTTON), Sense::click());
+    let (b, icon) = sizes(ui);
+    let w = 8.0 + icon + 6.0 + g.size().x + 10.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, b), Sense::click());
     let hovered = resp.hovered();
     // buttons with a label keep the normal button background, so they read as buttons
     if !selected && !(hovered && ui.is_enabled()) {
@@ -196,9 +205,9 @@ pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: 
     }
     paint_bg(ui, rect, selected, hovered);
     let col = icon_color(ui, selected, hovered);
-    paint(ui, src, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(ICON, BUTTON)), ICON, col);
+    paint(ui, src, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(icon, b)), icon, col);
     let tc = if selected { theme::ACCENT_TEXT } else { col };
-    ui.painter().galley_with_override_text_color(pos2(rect.left() + 8.0 + ICON + 6.0, rect.center().y - g.size().y * 0.5), g, tc);
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + 8.0 + icon + 6.0, rect.center().y - g.size().y * 0.5), g, tc);
     theme::focus_ring(ui, &resp);
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
@@ -245,15 +254,16 @@ pub fn key_button(ui: &mut egui::Ui, text: &str, hint: Option<&str>, tooltip: &s
 /// Segmented control: icons side by side in one rounded frame; returns the index clicked.
 pub fn segmented(ui: &mut egui::Ui, items: &[(ImageSource<'static>, &str)], selected: usize) -> Option<usize> {
     let mut picked = None;
-    let w = BUTTON * items.len() as f32 + 4.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(w, BUTTON), Sense::hover());
+    let (b, icon) = sizes(ui);
+    let w = b * items.len() as f32 + 4.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(w, b), Sense::hover());
     ui.painter().rect_stroke(rect, theme::RADIUS, Stroke::new(1.0, theme::BG3), egui::StrokeKind::Inside);
     for (i, (src, tip)) in items.iter().enumerate() {
-        let r = Rect::from_min_size(rect.min + vec2(2.0 + i as f32 * BUTTON, 0.0), vec2(BUTTON, BUTTON)).shrink(1.0);
+        let r = Rect::from_min_size(rect.min + vec2(2.0 + i as f32 * b, 0.0), vec2(b, b)).shrink(1.0);
         let resp = ui.interact(r, ui.scope_id().with(("seg", tip)), Sense::click()).on_hover_text(*tip);
         let sel = i == selected;
         paint_bg(ui, r, sel, resp.hovered());
-        paint(ui, src.clone(), r, ICON, icon_color(ui, sel, resp.hovered()));
+        paint(ui, src.clone(), r, icon, icon_color(ui, sel, resp.hovered()));
         theme::focus_ring(ui, &resp);
         if resp.clicked() {
             picked = Some(i);

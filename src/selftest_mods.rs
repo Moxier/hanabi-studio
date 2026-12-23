@@ -234,9 +234,9 @@ pub fn run(dancers: &[(String, Arc<ModelData>)], dances: &[(String, Motion)]) ->
     };
     let c1 = cams(&mut scene);
     let c2 = cams(&mut scene);
-    scene.mods_bypass = true;
+    scene.mods_bypass = Some(crate::scene::Bypass::Camera);
     let c0 = cams(&mut scene);
-    scene.mods_bypass = false;
+    scene.mods_bypass = None;
     let moved = c1.iter().zip(&c0).map(|(a, b)| (a.0 - b.0).length()).fold(0.0f32, f32::max);
     r.line(
         a == b && nb == want && c1 == c2 && moved > 0.01 && moved < 0.5,

@@ -782,7 +782,7 @@ impl App {
         // Follow the playhead: while playing, page forward; when the frame is changed any other way
         // (frame box, arrow keys, jump to key, AI tools), bring it to the middle of the view.
         let frame_changed = (self.scene.frame - self.tl.last_frame).abs() > 0.01;
-        if self.tl.follow && frame_changed && self.tl.drag_from.is_none() {
+        if self.tl.follow && frame_changed && self.tl.drag_from.is_none() && !self.tl.ruler_scrub {
             let x = (self.scene.frame - self.tl.scroll) * ppf;
             if self.scene.playing {
                 if x > keys_w * 0.9 || x < 0.0 {
@@ -977,10 +977,26 @@ impl App {
                 self.layer_chip(ui, room);
             });
         }
-        if (rresp.clicked() || rresp.dragged()) && rresp.interact_pointer_pos().map(|p| ruler_keys.contains(p)).unwrap_or(false) {
+        // A press on the ruler's frames moves the playhead; a drag that started there keeps
+        // following the pointer wherever it goes until the button is let go.
+        if rresp.drag_started() || rresp.clicked() {
+            self.tl.ruler_scrub = ui.input(|i| i.pointer.press_origin()).is_some_and(|p| ruler_keys.contains(p));
+        }
+        if self.tl.ruler_scrub && (rresp.clicked() || rresp.dragged()) {
             if let Some(mp) = rresp.interact_pointer_pos() {
-                self.scene.user_set_frame(xf(mp.x).round());
+                // past either edge: scroll that way, faster the further out
+                let over = if mp.x < keys_left { mp.x - keys_left } else { (mp.x - ruler.right()).max(0.0) };
+                if over != 0.0 && rresp.dragged() {
+                    let dt = ui.input(|i| i.stable_dt).min(0.1);
+                    self.tl.scroll = (self.tl.scroll + over.clamp(-150.0, 150.0) * 10.0 * dt / ppf).max(0.0);
+                    ui.ctx().request_repaint();
+                }
+                let x = mp.x.clamp(keys_left, ruler.right());
+                self.scene.user_set_frame(((x - keys_left) / ppf + self.tl.scroll).max(0.0).round());
             }
+        }
+        if rresp.drag_stopped() || rresp.clicked() {
+            self.tl.ruler_scrub = false;
         }
 
         // Selection bar on the ruler: spans the selected keys; drag either end to scale their
@@ -2000,7 +2016,9 @@ impl App {
             theme::toolbar_sep(ui);
             // 2. Time
             let mut f = self.scene.frame.round() as i32;
-            if ui.add(egui::DragValue::new(&mut f).range(0..=1_000_000)).on_hover_text("Current frame (← / → step one frame)").changed() {
+            let fr = ui.add(egui::DragValue::new(&mut f).range(0..=1_000_000)).on_hover_text("Current frame (← / → step one frame)");
+            self.tl.frame_drag = fr.dragged();
+            if fr.changed() {
                 self.scene.user_set_frame(f as f32);
             }
             ui.label(RichText::new(format!("{:.2}s", self.scene.frame / self.scene.fps)).monospace().color(theme::TEXT_DIM));
@@ -2051,16 +2069,24 @@ impl App {
                 self.tl.scale_open = true;
             }
             theme::toolbar_sep(ui);
-            // 6. Curve given to new keys: one dropdown showing each curve's shape and name.
+            // 6. How new keys get made: Auto key (a record-style red dot while on), then the
+            // curve they get (one dropdown showing each curve's shape and name)
+            let r = icons::icon_button(ui, icons::AUTO_KEY, "Auto key: every pose edit becomes a keyframe · K", self.auto_key);
+            if self.auto_key {
+                icons::paint(ui, icons::AUTO_KEY, r.rect, icons::ICON, theme::RECORD);
+            }
+            if r.clicked() {
+                self.auto_key = !self.auto_key;
+            }
             self.new_key_curve(ui);
-            // 7. Right side: snap, zoom, fps (or the ⋯ menu when narrow)
+            // 7. Right side: snap, zoom (or the ⋯ menu when narrow); the animation fps is on the Render page
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = theme::SP_2;
                 if compact {
-                    let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping, zoom and animation fps", false);
+                    let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping and zoom", false);
                     // Settings, not commands: clicks inside keep it open. egui keeps one open popup
                     // at a time, so the menu's own open state is kept apart from it; otherwise
-                    // opening the speed or fps dropdown closes the menu (and the dropdown with it).
+                    // opening the speed dropdown closes the menu (and the dropdown with it).
                     if more.clicked() {
                         self.tl.more_open = !self.tl.more_open;
                     }
@@ -2077,7 +2103,6 @@ impl App {
                             icons::icon_toggle(ui, &mut self.tl.snap, icons::SNAP, "Snap dragged keys to markers and beats (hold Shift while dragging to turn it off)");
                             self.zoom_slider(ui, 120.0);
                         });
-                        self.fps_combo(ui);
                     });
                     if shown.is_some_and(|r| r.response.clicked_elsewhere()) && !list_open && !more.clicked() {
                         open = false;
@@ -2085,7 +2110,6 @@ impl App {
                     self.tl.more_open = open;
                 } else {
                     self.tl.more_open = false;
-                    self.fps_combo(ui);
                     let w = (ui.available_width() - 40.0).clamp(30.0, 110.0);
                     self.zoom_slider(ui, w);
                     icons::icon_toggle(ui, &mut self.tl.snap, icons::SNAP, "Snap dragged keys to markers and beats (hold Shift while dragging to turn it off)");
@@ -2124,21 +2148,6 @@ impl App {
             icons::AUDIO_SCRUB,
             "Play WAV with frame: while stopped, each frame plays its bit of the song",
         );
-    }
-
-    /// Animation frame rate (a rarely changed setting).
-    fn fps_combo(&mut self, ui: &mut egui::Ui) {
-        egui::ComboBox::from_id_salt("fps")
-            .width(64.0)
-            .selected_text(format!("{} fps", self.scene.fps))
-            .show_ui(ui, |ui| {
-                for v in [24.0, 30.0, 60.0] {
-                    let label = if v == 30.0 { "30 fps (VMD standard)".to_string() } else { format!("{v} fps") };
-                    ui.selectable_value(&mut self.scene.fps, v, label);
-                }
-            })
-            .response
-            .on_hover_text("Keyframes per second · keep 30 for VMD dances · video fps is on Render");
     }
 
     /// Timeline zoom slider with the zoom icon.

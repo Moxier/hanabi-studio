@@ -410,7 +410,7 @@ mod tests {
     #[test]
     fn the_narrow_timelines_more_menu_stays_open_while_its_dropdowns_are_used() {
         // If this fails, the ⋯ menu above a narrow timeline (e.g. with the right panel at full
-        // height) closes as soon as its speed or fps dropdown is clicked, so they can't be used.
+        // height) closes as soon as its speed dropdown is clicked, so it can't be used.
         let (mut d, mut app) = small();
         d.size = vec2(1100.0, 360.0);
         d.idle(&mut app, 3);
@@ -431,14 +431,6 @@ mod tests {
         d.click(&mut app, list[1].center(), Modifiers::NONE);
         assert_eq!(app.scene.speed, 0.5, "0.5× picked");
         assert_eq!(popup_widgets(&d).len(), 1, "the ⋯ menu is still open for the next change");
-        // the fps dropdown, its last widget: 24, 30, 60
-        let fps = *popup_widgets(&d)[0].1.last().unwrap();
-        d.click(&mut app, fps.center(), Modifiers::NONE);
-        let open = popup_widgets(&d);
-        let list = open.iter().find(|(l, _)| *l != menu[0].0).expect("the fps list opens").1.clone();
-        d.click(&mut app, list[2].center(), Modifiers::NONE);
-        assert_eq!(app.scene.fps, 60.0, "60 fps picked");
-        assert_eq!(popup_widgets(&d).len(), 1, "and the menu is still open");
         // a click outside it closes it
         d.click(&mut app, pos2(300.0, 250.0), Modifiers::NONE);
         assert!(popup_widgets(&d).is_empty(), "a click elsewhere closes the menu");
@@ -485,6 +477,37 @@ mod tests {
         d.drag(&mut app, pos2(x, y), pos2(to, y), Modifiers::NONE);
         let frames = app.scene.models[mi].motion.track_frames(&bone(0));
         assert_eq!(frames, vec![0, 10, 30, 40], "20 → 40: three times as far from the playhead at 10");
+    }
+
+    #[test]
+    fn a_playhead_drag_from_the_ruler_follows_the_pointer_anywhere_until_release() {
+        // If this fails, the playhead stops following the mouse once it leaves the ruler, or
+        // dragging past the right edge no longer scrolls the timeline.
+        let (mut d, mut app) = small();
+        let y = app.tl.rows_geom[0] - 10.0;
+        let start = key_pos(&app, 0, 10);
+        d.move_to(&mut app, pos2(start.x, y), Modifiers::NONE);
+        d.press(&mut app, pos2(start.x, y), true, Modifiers::NONE);
+        // far above the timeline, at frame 20's x
+        let x20 = key_pos(&app, 0, 20).x;
+        for k in 1..=4 {
+            d.move_to(&mut app, pos2(x20, y - 100.0 * k as f32), Modifiers::NONE);
+        }
+        assert_eq!(app.scene.frame.round() as u32, 20, "the playhead follows the pointer above the timeline");
+        // past the right edge: the view scrolls and the playhead stays at its right edge
+        let before = app.tl.scroll;
+        for _ in 0..30 {
+            d.move_to(&mut app, pos2(d.size.x + 80.0, y - 300.0), Modifiers::NONE);
+        }
+        assert!(app.tl.scroll > before + 5.0, "the timeline scrolls on ({before} → {})", app.tl.scroll);
+        let right_edge_frame = app.tl.scroll + (d.size.x - app.tl.rows_geom[2]) / app.tl.px_per_frame;
+        assert!((app.scene.frame - right_edge_frame).abs() <= 1.5, "playhead {} at the right edge {right_edge_frame}", app.scene.frame);
+        d.press(&mut app, pos2(d.size.x + 80.0, y - 300.0), false, Modifiers::NONE);
+        assert!(!app.tl.ruler_scrub, "letting go ends the scrub");
+        // a press that doesn't start on the ruler never scrubs
+        let f = app.scene.frame;
+        d.drag(&mut app, pos2(start.x, y - 200.0), pos2(start.x + 50.0, y - 200.0), Modifiers::NONE);
+        assert_eq!(app.scene.frame, f, "a drag that starts off the ruler doesn't move the playhead");
     }
 
     #[test]

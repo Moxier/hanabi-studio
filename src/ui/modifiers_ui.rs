@@ -62,8 +62,16 @@ impl App {
         let on = list.iter().filter(|m| m.enabled).count();
         let note = (on > 0).then(|| format!("{on} on"));
         let id = if owner == ModOwner::Camera { "mods.camera" } else { "mods.model" };
+        // Compare only ever covers the owner shown here
+        let mine = match owner {
+            ModOwner::Model(mi) => crate::scene::Bypass::Model(self.scene.models[mi].id),
+            ModOwner::Camera => crate::scene::Bypass::Camera,
+        };
+        if self.scene.mods_bypass.is_some_and(|b| b != mine) {
+            self.scene.mods_bypass = None;
+        }
         if !self.fold(ui, id, "Modifiers", note.as_deref().map(|n| (n, theme::ACCENT)), true) {
-            self.scene.mods_bypass = false;
+            self.scene.mods_bypass = None;
             return;
         }
 
@@ -127,8 +135,11 @@ impl App {
                 });
             });
             if !list.is_empty() {
-                let r = theme::hold_button(ui, crate::ui::icons::SHOW, "Compare", "Hold to see the motion without its modifiers");
-                self.scene.mods_bypass = r.is_pointer_button_down_on();
+                let on = self.scene.mods_bypass == Some(mine);
+                let tip = if on { "Showing the motion without its modifiers · click to bring them back" } else { "Show the motion without its modifiers (only this one's) · click again to bring them back" };
+                if theme::toggle_action(ui, crate::ui::icons::SHOW, "Compare", tip, on).clicked() {
+                    self.scene.mods_bypass = (!on).then_some(mine);
+                }
             }
         });
         if list.is_empty() {

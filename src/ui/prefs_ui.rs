@@ -15,7 +15,7 @@ const ROWS: [&[&str]; 7] = [
     &["Start screen", "Autosave every", "Undo steps", "Recent projects"],
     &["UI scale", "Show hints"],
     &["Curve for new keys", "Same curve for move & rotate", "Curve editor shows", "Frame rate of new projects", "Snap dragged keys", "Follow the playhead", "Mark bones keyed on this frame", "Key rings while playing"],
-    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Gizmo size", "Default selection method", "Feet pick IK", "Grid strength", "Bone size"],
+    &["Orbit speed", "Pan speed", "Zoom speed", "Invert zoom", "Limit vertical orbit", "Navigation gizmo", "Gizmo size", "Transform gizmo size", "Default selection method", "Feet pick IK", "Grid strength", "Bone size"],
     &["ffmpeg location", "Render folder for new projects", "Grid in renders"],
     &["AI connection (MCP)", "MCP port", "Show timings", "Config folder", "Export / import"],
     &[],
@@ -397,6 +397,17 @@ impl App {
                         }
                         ui.add(egui::Slider::new(&mut self.prefs.nav_gizmo_size, crate::ui::navgizmo::SIZE_MIN..=crate::ui::navgizmo::SIZE_MAX).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
                             .on_hover_text("How big the navigation gizmo is in the view (its picture and where it takes clicks)");
+                    });
+                }
+                if show("Transform gizmo size") {
+                    ui.horizontal(|ui| {
+                        let name = crate::prefs::GIZMO_SIZES[d.gizmo_size as usize].0;
+                        if theme::reset_name(ui, "Transform gizmo size", NAME_W, self.prefs.gizmo_size != d.gizmo_size, name) {
+                            self.prefs.gizmo_size = d.gizmo_size;
+                        }
+                        for (i, (label, _)) in crate::prefs::GIZMO_SIZES.iter().enumerate() {
+                            ui.selectable_value(&mut self.prefs.gizmo_size, i as u8, *label).on_hover_text("How big the move / rotate gizmo is on screen · − / = change it in the view");
+                        }
                     });
                 }
                 if show("Default selection method") {

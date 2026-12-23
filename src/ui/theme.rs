@@ -638,13 +638,12 @@ pub fn action_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label:
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
 
-/// A press-and-hold action button (e.g. Compare): the action look, lit in the accent while
-/// held. The caller reads `is_pointer_button_down_on()` on the response.
-pub fn hold_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str, tooltip: &str) -> egui::Response {
+/// An on/off action button (e.g. Compare): the action look, lit in the accent while on.
+pub fn toggle_action(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str, tooltip: &str, on: bool) -> egui::Response {
     let g = action_galley(ui, label, 400.0, TEXT_HI);
     let w = 8.0 + 14.0 + 6.0 + g.size().x + 12.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click_and_drag());
-    if resp.is_pointer_button_down_on() {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click());
+    if on {
         let p = ui.painter();
         p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(0.25));
         p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8)), egui::StrokeKind::Inside);

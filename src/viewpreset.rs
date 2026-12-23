@@ -376,7 +376,7 @@ impl crate::app::App {
             let r = ui.add_enabled_ui(enabled, |ui| icons::icon_button(ui, icon, item.tip(), on)).inner.on_disabled_hover_text(why);
             // track while it's really following keys: the icon lights up
             if item == ViewBarItem::Track && on && !self.scene.camera_motion.camera.is_empty() {
-                icons::paint(ui, icons::CAMERA_FOLLOW, r.rect, icons::ICON, theme::ACCENT);
+                icons::paint(ui, icons::CAMERA_FOLLOW, r.rect, icons::sizes(ui).1, theme::ACCENT);
             }
             if r.clicked() {
                 act = Some(item);

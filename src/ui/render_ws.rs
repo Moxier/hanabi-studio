@@ -96,7 +96,7 @@ impl App {
         egui::Panel::left("render_settings").resizable(true).default_size(360.0).size_range(300.0..=480.0).show(ui, |ui| {
             // Summary and the Render button stay in view at the bottom; settings scroll above.
             egui::Panel::bottom("render_go").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8))).show(ui, |ui| self.render_footer(ui, frame));
-            egui::ScrollArea::vertical().show(ui, |ui| self.render_settings_ui(ui));
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.render_settings_ui(ui));
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
             let avail = ui.max_rect().shrink(18.0);
@@ -235,8 +235,15 @@ impl App {
             ui.label(RichText::new(format!("{} long · animation frames {}–{} at {} fps", fmt_len(s.seconds()), s.start, s.end, anim_fps)).size(11.0).color(theme::TEXT_DIM));
         });
 
+        // ── Animation frame rate (the project's key rate; its only place)
+        theme::section_tip(ui, "Animation frame rate", "Keyframes per second of this project · keep 30 for VMD dances · new projects start at the rate in Preferences");
+        theme::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            anim_fps_buttons(ui, &mut self.scene.fps);
+        });
+
         // ── Video frame rate
-        theme::section_tip(ui, "Video frame rate", &format!("Video frames per second · the animation's rate ({anim_fps} fps) is on the timeline"));
+        theme::section_tip(ui, "Video frame rate", &format!("Video frames per second · the animation's rate ({anim_fps} fps) is just above"));
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -408,6 +415,46 @@ mod tests {
         app.refresh_dirty(true);
         assert!(app.dirty, "the project shows unsaved changes");
     }
+
+    #[test]
+    fn the_render_page_changes_the_projects_animation_frame_rate() {
+        // If this fails, the project's animation fps (removed from the timeline) can't be
+        // changed anywhere.
+        let ctx = egui::Context::default();
+        let mut fps = 30.0f32;
+        let run = |ctx: &egui::Context, fps: &mut f32, events: Vec<Event>, t: f64| -> bool {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))), events, time: Some(t), ..Default::default() };
+            let mut picked = false;
+            let _ = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| picked = super::anim_fps_buttons(ui, fps));
+            });
+            picked
+        };
+        run(&ctx, &mut fps, vec![], 0.0);
+        let buttons: Vec<Rect> = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click()).map(|w| w.rect).collect());
+        assert_eq!(buttons.len(), 3, "24, 30, 60");
+        let p = buttons[2].center();
+        run(&ctx, &mut fps, vec![Event::PointerMoved(p)], 0.1);
+        run(&ctx, &mut fps, vec![Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Default::default() }], 0.2);
+        let picked = run(&ctx, &mut fps, vec![Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Default::default() }], 0.3);
+        assert!(picked && fps == 60.0, "60 fps picked: {fps}");
+    }
+}
+
+/// The project's animation frame rate as a row of buttons; true when one was picked.
+pub fn anim_fps_buttons(ui: &mut egui::Ui, fps: &mut f32) -> bool {
+    let mut picked = false;
+    ui.horizontal(|ui| {
+        for v in [24.0, 30.0, 60.0] {
+            let label = if v == 30.0 { "30 fps (VMD)".to_string() } else { format!("{v} fps") };
+            let tip = if v == 30.0 { "30 keyframes per second: the VMD standard, for MMD dances" } else { "Keyframes per second · VMD dances are made at 30" };
+            if ui.add(egui::Button::selectable(*fps == v, RichText::new(label).size(13.0)).min_size(vec2(70.0, 26.0))).on_hover_text(tip).clicked() {
+                *fps = v;
+                picked = true;
+            }
+        }
+    });
+    picked
 }
 
 /// Low / Medium / High / Ultra as a row of buttons (each with what it changes).

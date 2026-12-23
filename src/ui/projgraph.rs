@@ -269,7 +269,7 @@ impl App {
             }
         }
         egui::Panel::right("pg_inspector").resizable(true).default_size(340.0).size_range(280.0..=520.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| self.pg_inspector(ui));
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.pg_inspector(ui));
         });
         let target = (ui.available_height() * 0.6).clamp(260.0, 900.0);
         egui::Panel::bottom("pg_canvas").resizable(true).default_size(target).size_range(200.0..=1200.0).frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {

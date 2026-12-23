@@ -78,6 +78,8 @@ pub enum GizmoMode {
 pub struct GizmoDrag {
     pub axis: usize,
     pub last: egui::Pos2,
+    /// What the drag has changed so far (degrees or units per axis), shown by the cursor.
+    pub total: glam::Vec3,
 }
 
 /// A key being dragged in the timeline's Curves mode.
@@ -165,12 +167,16 @@ pub struct TimelineState {
     pub collapsed: std::collections::HashSet<String>,
     pub drag_from: Option<(f32, u32)>,
     pub drag_delta: i32,
+    /// A playhead drag that started on the ruler: it follows the pointer anywhere until release.
+    pub ruler_scrub: bool,
+    /// The frame box is being dragged.
+    pub frame_drag: bool,
     /// A box drag over the keys: where it began (scrolling doesn't move it).
     pub box_start: Option<crate::ui::timeline::BoxAnchor>,
     /// Esc dropped the box: no new one starts until the mouse button is let go.
     pub box_cancelled: bool,
     /// The narrow timeline's ⋯ menu is open (kept here, not in egui's one open popup, so the
-    /// speed and fps dropdowns inside it can open without closing it).
+    /// speed dropdown inside it can open without closing it).
     pub more_open: bool,
     /// Keep the playhead in view (on by default).
     pub follow: bool,
@@ -239,6 +245,8 @@ impl Default for TimelineState {
             collapsed: Default::default(),
             drag_from: None,
             drag_delta: 0,
+            ruler_scrub: false,
+            frame_drag: false,
             box_start: None,
             box_cancelled: false,
             more_open: false,
@@ -367,6 +375,9 @@ pub struct App {
     /// Inspector tab in the Animation workspace: 0 pose, 1 expressions, 2 tools.
     /// The right panel's last tab per kind of selection (see ui/inspector.rs).
     pub insp_tabs: std::collections::BTreeMap<String, String>,
+    /// The bone selected when the right panel was last drawn (picking another one while the
+    /// Model tab is open goes to the Pose tab).
+    pub insp_seen_bone: Option<usize>,
     /// Right-panel sections folded or opened by hand (by id; saved in ui-state.json), the tab
     /// being drawn, and the sections seen in each tab (for Alt+click).
     pub sections_open: std::collections::BTreeMap<String, bool>,
@@ -818,6 +829,7 @@ impl App {
             sel_bones: (0, Default::default()),
             sel_audio: false,
             insp_tabs: Default::default(),
+            insp_seen_bone: None,
             sections_open: Default::default(),
             fold_scope: String::new(),
             fold_ids: Default::default(),
@@ -2234,7 +2246,7 @@ impl App {
     /// While the Modifiers panel is shown, a grey ghost of the selected model's motion without
     /// its modifiers (the keyed pose).
     fn update_mod_ghost(&mut self) {
-        let mi = self.anim_model().filter(|_| self.mods_panel_seen_prev && self.ws == Workspace::Animation && !self.scene.mods_bypass);
+        let mi = self.anim_model().filter(|_| self.mods_panel_seen_prev && self.ws == Workspace::Animation && self.scene.mods_bypass.is_none());
         let Some(mi) = mi.filter(|&i| self.scene.models[i].mod_cache.is_active()) else {
             self.mod_ghost = None;
             return;
@@ -2766,6 +2778,13 @@ impl App {
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
                 Key::K => self.auto_key = !self.auto_key,
+                // the move / rotate gizmo's size: S / M / L
+                Key::Minus | Key::Equals | Key::Plus if !cmd && self.ws == Workspace::Animation => {
+                    let up = key != Key::Minus;
+                    let n = crate::prefs::GIZMO_SIZES.len() as u8 - 1;
+                    self.prefs.gizmo_size = if up { (self.prefs.gizmo_size + 1).min(n) } else { self.prefs.gizmo_size.saturating_sub(1).min(n) };
+                    self.set_status(format!("Gizmo size: {}", crate::prefs::GIZMO_SIZES[self.prefs.gizmo_size as usize].0));
+                }
                 // View presets on the number row (no numpad needed), like MMD's View panel
                 Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 if !cmd && !m.alt && !m.shift && self.ws != Workspace::Render => {
                     use crate::viewpreset::ViewPreset as V;
@@ -3093,6 +3112,10 @@ impl App {
                     // status and error messages can be selected and copied
                     ui.add(egui::Label::new(RichText::new(&self.status).size(theme::TEXT_SM).color(c)).selectable(true));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.scene.mods_bypass.is_some() {
+                            ui.label(RichText::new("Modifiers off (compare)").size(theme::TEXT_SM).color(theme::ACCENT_TEXT)).on_hover_text("Compare is on in the Modifiers tab: the original motion shows · click Compare again, or leave the tab, to turn it off");
+                            ui.label(RichText::new("·").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                        }
                         // why the picture looks flat
                         if !self.effects_preview {
                             ui.label(RichText::new("effects off").size(theme::TEXT_SM).color(theme::ACCENT_TEXT)).on_hover_text("Effects are off in the Animation page's view (E or the ✦ toggle) · renders still use them");
@@ -3279,8 +3302,9 @@ impl eframe::App for App {
             }
             // Modifiers: the Compare button only holds while its panel is shown, and the caches
             // look at the keys again after an edit or while something is being dragged.
+            // leaving the Modifiers tab turns Compare off, so nobody forgets it's on
             if !self.mods_panel_seen {
-                self.scene.mods_bypass = false;
+                self.scene.mods_bypass = None;
             }
             self.mods_panel_seen_prev = self.mods_panel_seen;
             self.mods_panel_seen = false;
@@ -3303,6 +3327,8 @@ impl eframe::App for App {
                     self.held_dt = (self.held_dt + dt).min(1.0);
                 }
             } else {
+                let keys_held = ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
+                self.scene.set_scrubbing(self.tl.ruler_scrub || self.tl.frame_drag || keys_held);
                 self.scene.update(dt + std::mem::take(&mut self.held_dt));
             }
             self.apply_param_keys(false);
@@ -3513,6 +3539,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Alt+R / Alt+G", "Reset rotation / position of the selected bones"),
     ("Double-click a value's name", "Reset it to its default (Ctrl+Z undoes it; right-click: copy / paste)"),
     ("K", "Toggle auto-key"),
+    ("− / =", "Smaller / bigger move and rotate gizmo (S / M / L)"),
     ("P", "Motion path of the selected bone (dots = keys)"),
     ("Shift+P", "Physics overlay: rigid-body shapes and joints in the view"),
     ("E", "Effects in the view on / off (off: basic lighting and shadows only; renders keep the effects)"),
