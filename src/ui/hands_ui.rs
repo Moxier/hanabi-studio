@@ -37,7 +37,8 @@ impl App {
         }
     }
 
-    /// Key the finger bones (both hands, or the side shown) at the playhead.
+    /// Key the finger bones (both hands, or the side shown) at the playhead, and every other
+    /// unkeyed change on the model (bones, expressions) like Enter elsewhere.
     pub fn key_hands(&mut self) {
         let Some(mi) = self.scene.selected.filter(|&i| i < self.scene.models.len()) else { return };
         let (l, r) = self.hand_rigs(mi);
@@ -49,13 +50,24 @@ impl App {
         let curves = [self.default_curve; 4];
         self.checkpoint();
         let mut n = 0;
+        let m = &mut self.scene.models[mi];
         for h in &sides {
             for b in h.all_bones() {
-                self.scene.models[mi].register_bone_key(b, frame, curves);
+                m.register_bone_key(b, frame, curves);
                 n += 1;
             }
         }
-        self.set_status(format!("Keyed {n} finger bones at frame {frame}"));
+        // what's left unkeyed: other bones (the other hand too) and expressions
+        let bones: Vec<usize> = m.pose_edit.keys().copied().filter(|&b| b < m.data.bones.len()).collect();
+        let morphs: Vec<usize> = m.morph_edit.keys().copied().filter(|&i| i < m.data.morphs.len()).collect();
+        for &b in &bones {
+            m.register_bone_key(b, frame, curves);
+        }
+        for &i in &morphs {
+            m.register_morph_key(i, frame);
+        }
+        let more = bones.len() + morphs.len();
+        self.set_status(if more > 0 { format!("Keyed {n} finger bones and {more} other change(s) at frame {frame}") } else { format!("Keyed {n} finger bones at frame {frame}") });
     }
 
     pub fn hands_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
@@ -117,7 +129,7 @@ impl App {
                         self.set_status(format!("Mirrored the {} hand to the {}", if main.left { "left" } else { "right" }, if main.left { "right" } else { "left" }));
                     }
                 }
-                if crate::ui::icons::key_button(ui, "Key hands", Some("Enter"), "Key the finger bones at this frame · Enter (in this tab)").clicked() {
+                if crate::ui::icons::key_button(ui, "Key hands", Some("Enter"), "Key the finger bones at this frame, and any other unkeyed changes · Enter (in this tab)").clicked() {
                     self.key_hands();
                 }
             });
@@ -236,6 +248,29 @@ fn pick_hand(clicked: usize, has_left: bool, has_right: bool, now: (bool, bool))
 #[cfg(test)]
 mod tests {
     use super::pick_hand;
+    use glam::{Quat, Vec3};
+
+    #[test]
+    fn key_hands_also_keys_other_unkeyed_changes() {
+        // If this fails, Enter in the Hands tab leaves other edits unkeyed (and they vanish on
+        // the next frame change) without saying so.
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        let mut d = crate::hands::test_hand_data();
+        d.bones.push(crate::model::Bone::new("頭", Vec3::new(0.0, 15.0, 0.0), -1));
+        let head = d.bones.len() - 1;
+        let mi = app.scene.add_model(d);
+        app.scene.selected = Some(mi);
+        (app.hands_left, app.hands_both) = (true, false);
+        app.auto_key = false;
+        app.edit_bone(mi, head, Vec3::ZERO, Quat::from_rotation_y(0.3));
+        app.key_hands();
+        let m = &app.scene.models[mi];
+        assert!(m.pose_edit.is_empty(), "nothing is left unkeyed");
+        assert!(m.motion.bone_key_at("頭", app.scene.frame.round() as u32), "the head got a key");
+        assert!(m.motion.bone_key_at("左人指１", app.scene.frame.round() as u32), "the fingers got keys");
+        assert!(app.status.contains("15 finger bones and 1 other"), "status: {}", app.status);
+    }
 
     #[test]
     fn the_hand_picker_is_one_choice_of_three() {

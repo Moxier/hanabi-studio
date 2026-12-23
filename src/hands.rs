@@ -287,29 +287,34 @@ pub fn mirror_rotation(q: Quat) -> Quat {
     Quat::from_xyzw(q.x, -q.y, -q.z, q.w)
 }
 
+/// A made-up straight left hand along +X, palm down, thumb in front and below (for tests).
+#[cfg(test)]
+pub fn test_hand_data() -> ModelData {
+    let mut d = ModelData::default();
+    let mut add = |name: &str, p: Vec3| {
+        d.bones.push(crate::model::Bone::new(name, p, -1));
+    };
+    add("左手首", Vec3::new(0.0, 10.0, 0.0));
+    for (k, (n, z)) in [("人指", -0.3f32), ("中指", 0.0), ("薬指", 0.3), ("小指", 0.6)].iter().enumerate() {
+        let _ = k;
+        for j in 1..=3u32 {
+            let fw = char::from_u32('０' as u32 + j).unwrap();
+            add(&format!("左{n}{fw}"), Vec3::new(1.0 + j as f32 * 0.3, 10.0, *z));
+        }
+    }
+    for j in 0..=2u32 {
+        let fw = char::from_u32('０' as u32 + j).unwrap();
+        add(&format!("左親指{fw}"), Vec3::new(0.4 + j as f32 * 0.3, 9.8, -0.6));
+    }
+    d
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A made-up straight left hand along +X, palm down, thumb in front and below.
     fn test_rig() -> HandRig {
-        let mut d = crate::model::ModelData::default();
-        let mut add = |name: &str, p: Vec3| {
-            d.bones.push(crate::model::Bone::new(name, p, -1));
-        };
-        add("左手首", Vec3::new(0.0, 10.0, 0.0));
-        for (k, (n, z)) in [("人指", -0.3f32), ("中指", 0.0), ("薬指", 0.3), ("小指", 0.6)].iter().enumerate() {
-            let _ = k;
-            for j in 1..=3u32 {
-                let fw = char::from_u32('０' as u32 + j).unwrap();
-                add(&format!("左{n}{fw}"), Vec3::new(1.0 + j as f32 * 0.3, 10.0, *z));
-            }
-        }
-        for j in 0..=2u32 {
-            let fw = char::from_u32('０' as u32 + j).unwrap();
-            add(&format!("左親指{fw}"), Vec3::new(0.4 + j as f32 * 0.3, 9.8, -0.6));
-        }
-        HandRig::find(&d, true).unwrap()
+        HandRig::find(&test_hand_data(), true).unwrap()
     }
 
     /// A pose like one loaded from a motion: the tool's shape plus twists it doesn't model.
