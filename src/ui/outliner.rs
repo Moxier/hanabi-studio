@@ -535,7 +535,7 @@ impl App {
                 }
                 let mut pct = t.volume * 100.0;
                 ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(60.0);
-                let r = ui.add_enabled(!t.muted, egui::Slider::new(&mut pct, 0.0..=200.0).suffix("%").step_by(1.0).trailing_fill(true))
+                let r = ui.add_enabled(!t.muted, crate::ui::theme::slider(&mut pct, 0.0..=200.0).suffix("%").step_by(1.0).trailing_fill(true))
                     .on_hover_text("Song volume for playback and video export. 100% = as recorded.").on_disabled_hover_text("The song is muted: unmute it to change its volume");
                 if r.changed() {
                     t.volume = (pct / 100.0).clamp(0.0, 2.0);

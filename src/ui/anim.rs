@@ -761,7 +761,7 @@ impl App {
             });
             if !m.is_accessory() {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut m.edge_width, 0.0..=3.0));
+                    ui.add(crate::ui::theme::slider(&mut m.edge_width, 0.0..=3.0));
                     vlabel!(ui, fixes, "Outline width", 0.0, m.edge_width, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.edge_width));
                 });
             }
@@ -1004,7 +1004,7 @@ impl App {
                         }
                         let mut w = self.scene.models[mi].morph_weights[i];
                         let old = w;
-                        let resp = ui.add(egui::Slider::new(&mut w, 0.0..=1.0).fixed_decimals(2));
+                        let resp = ui.add(crate::ui::theme::slider(&mut w, 0.0..=1.0).fixed_decimals(2));
                         let mut ch = resp.changed();
                         // with auto key on, one undo step per press of the slider (a whole drag)
                         // or per keyboard change; a reset makes its own
@@ -1133,11 +1133,11 @@ impl App {
                 theme::num(ui, egui::DragValue::new(&mut m.acc_rot.z).speed(0.5).suffix("°"));
             });
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut m.acc_scale, 0.01..=50.0).logarithmic(true));
+                ui.add(crate::ui::theme::slider(&mut m.acc_scale, 0.01..=50.0).logarithmic(true));
                 vlabel!(ui, fixes, "Scale", 0.0, m.acc_scale, 10.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_scale));
             });
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut m.acc_opacity, 0.0..=1.0));
+                ui.add(crate::ui::theme::slider(&mut m.acc_opacity, 0.0..=1.0));
                 vlabel!(ui, fixes, "Opacity", 0.0, m.acc_opacity, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_opacity));
             });
             ui.horizontal(|ui| {
@@ -1326,13 +1326,13 @@ impl App {
             c.rot = rot * (std::f32::consts::PI / 180.0);
             edited |= ui
                 .horizontal(|ui| {
-                    let a = ui.add(egui::Slider::new(&mut c.distance, -400.0..=-1.0)).changed();
+                    let a = ui.add(crate::ui::theme::slider(&mut c.distance, -400.0..=-1.0)).changed();
                     a | vlabel!(ui, fixes, "Distance", 0.0, c.distance, d.distance, [] |a| Some(&mut a.scene.camera.distance))
                 })
                 .inner;
             edited |= ui
                 .horizontal(|ui| {
-                    let a = ui.add(egui::Slider::new(&mut c.fov, 5.0..=120.0)).changed();
+                    let a = ui.add(crate::ui::theme::slider(&mut c.fov, 5.0..=120.0)).changed();
                     a | vlabel!(ui, fixes, "Field of view", 0.0, c.fov, d.fov, [] |a| Some(&mut a.scene.camera.fov))
                 })
                 .inner;
@@ -1549,12 +1549,12 @@ impl App {
                         b.overlay_opacity = d.overlay_opacity;
                     }
                     let r = crate::backdrop::OVERLAY_MIN..=crate::backdrop::OVERLAY_MAX;
-                    ui.add(egui::Slider::new(&mut b.overlay_opacity, r).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                    ui.add(crate::ui::theme::slider(&mut b.overlay_opacity, r).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
                 } else {
                     if theme::reset_name(ui, "Opacity", theme::LABEL_COL, b.video_opacity != d.video_opacity, "100%") {
                         b.video_opacity = d.video_opacity;
                     }
-                    ui.add(egui::Slider::new(&mut b.video_opacity, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                    ui.add(crate::ui::theme::slider(&mut b.video_opacity, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
                 }
             });
             ui.checkbox(&mut b.video_in_render, "Show in render").on_hover_text("Off (the default): the video is only a guide in the view");

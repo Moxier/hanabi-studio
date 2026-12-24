@@ -222,7 +222,7 @@ impl App {
                             want = v;
                         }
                         let mut pct = (want * 100.0).round();
-                        if ui.add(egui::Slider::new(&mut pct, 90.0..=150.0).step_by(5.0).suffix(" %")).on_hover_text("Size of everything in the window: pick a size, then press Apply (Ctrl +/- changes it at once)").changed() {
+                        if ui.add(crate::ui::theme::slider(&mut pct, 90.0..=150.0).step_by(5.0).suffix(" %")).on_hover_text("Size of everything in the window: pick a size, then press Apply (Ctrl +/- changes it at once)").changed() {
                             want = pct / 100.0;
                         }
                         let auto_tip = match screen {
@@ -361,7 +361,7 @@ impl App {
                         if let Some(x) = theme::value_label(ui, name, NAME_W, *v, 1.0) {
                             *v = x;
                         }
-                        ui.add(egui::Slider::new(v, 0.25..=3.0).logarithmic(true).suffix(" ×")).on_hover_text(tip);
+                        ui.add(crate::ui::theme::slider(v, 0.25..=3.0).logarithmic(true).suffix(" ×")).on_hover_text(tip);
                     });
                 }
                 if show("Invert zoom") {
@@ -395,7 +395,7 @@ impl App {
                         if let Some(x) = theme::value_label(ui, "Gizmo size", NAME_W, self.prefs.nav_gizmo_size, d.nav_gizmo_size) {
                             self.prefs.nav_gizmo_size = x;
                         }
-                        ui.add(egui::Slider::new(&mut self.prefs.nav_gizmo_size, crate::ui::navgizmo::SIZE_MIN..=crate::ui::navgizmo::SIZE_MAX).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
+                        ui.add(crate::ui::theme::slider(&mut self.prefs.nav_gizmo_size, crate::ui::navgizmo::SIZE_MIN..=crate::ui::navgizmo::SIZE_MAX).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
                             .on_hover_text("How big the navigation gizmo is in the view (its picture and where it takes clicks)");
                     });
                 }
@@ -441,7 +441,7 @@ impl App {
                         if let Some(x) = theme::value_label(ui, "Grid strength", NAME_W, self.prefs.grid_strength, d.grid_strength) {
                             self.prefs.grid_strength = x;
                         }
-                        ui.add(egui::Slider::new(&mut self.prefs.grid_strength, 0.0..=2.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
+                        ui.add(crate::ui::theme::slider(&mut self.prefs.grid_strength, 0.0..=2.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
                             .on_hover_text("How strong the floor grid lines are in the view (they turn darker on a bright floor and lighter on a dark one by themselves)");
                     });
                 }
@@ -450,7 +450,7 @@ impl App {
                         if let Some(x) = theme::value_label(ui, "Bone size", NAME_W, self.prefs.bone_size, d.bone_size) {
                             self.prefs.bone_size = x;
                         }
-                        ui.add(egui::Slider::new(&mut self.prefs.bone_size, 0.5..=2.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
+                        ui.add(crate::ui::theme::slider(&mut self.prefs.bone_size, 0.5..=2.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)).custom_parser(|t| t.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)))
                             .on_hover_text("How big bones are drawn in the view: their symbols, the links between them and how close a click must be");
                     });
                 }

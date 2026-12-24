@@ -2199,7 +2199,7 @@ impl App {
     /// Timeline zoom slider with the zoom icon.
     fn zoom_slider(&mut self, ui: &mut egui::Ui, width: f32) {
         ui.spacing_mut().slider_width = width;
-        ui.add(egui::Slider::new(&mut self.tl.px_per_frame, 0.6..=40.0).logarithmic(true).show_value(false)).on_hover_text("Timeline zoom · Ctrl+wheel");
+        ui.add(crate::ui::theme::slider(&mut self.tl.px_per_frame, 0.6..=40.0).logarithmic(true).show_value(false)).on_hover_text("Timeline zoom · Ctrl+wheel");
         let (r, _) = ui.allocate_exact_size(vec2(16.0, crate::ui::icons::BUTTON), Sense::hover());
         crate::ui::icons::paint(ui, crate::ui::icons::ZOOM, r, 14.0, theme::TEXT_DIM);
     }

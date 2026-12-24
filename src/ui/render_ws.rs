@@ -298,7 +298,7 @@ impl App {
                 });
                 ui.collapsing(RichText::new("Fine quality setting").size(11.0), |ui| {
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut s.quality, 12..=32)).on_hover_text("Lower = better picture, bigger file");
+                        ui.add(crate::ui::theme::slider(&mut s.quality, 12..=32)).on_hover_text("Lower = better picture, bigger file");
                         vlabel!(ui, fixes, "Quality value", 0.0, s.quality, crate::export::RenderSettings::default().quality, [] |a| Some(&mut a.render_settings.quality));
                     });
                 });
@@ -527,7 +527,7 @@ impl App {
                 .on_hover_text("Shadow map size in pixels: bigger is sharper and uses more graphics memory (extra lights get half this each)");
                 ui.horizontal(|ui| {
                     ui.label("Filter");
-                    ui.add(egui::Slider::new(&mut q.samples, 0..=SHADOW_MAX_RADIUS).custom_formatter(|v, _| {
+                    ui.add(crate::ui::theme::slider(&mut q.samples, 0..=SHADOW_MAX_RADIUS).custom_formatter(|v, _| {
                         let n = 2 * v as usize + 1;
                         format!("{}×{}", n, n)
                     }));
@@ -543,13 +543,13 @@ impl App {
             }
             ui.horizontal(|ui| {
                 ui.label("Edge softness");
-                ui.add(egui::Slider::new(&mut q.softness, 0.0..=1.0));
+                ui.add(crate::ui::theme::slider(&mut q.softness, 0.0..=1.0));
             })
             .response
             .on_hover_text("0: a hard edge · 0.5: the usual edge · 1: soft");
             ui.horizontal(|ui| {
                 ui.label("Max reach");
-                ui.add(egui::Slider::new(dist, 10.0..=300.0));
+                ui.add(crate::ui::theme::slider(dist, 10.0..=300.0));
             })
             .response
             .on_hover_text("Shadow range: the farthest the shadows reach round the camera's target. The map fits what the camera sees inside it, so close-ups get sharp shadows");

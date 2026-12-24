@@ -149,7 +149,7 @@ impl App {
                         changed = true;
                         begin = true;
                     }
-                    let resp = ui.add(egui::Slider::new(&mut fist, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Curl the four fingers together (the thumb stays)");
+                    let resp = ui.add(crate::ui::theme::slider(&mut fist, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Curl the four fingers together (the thumb stays)");
                     track(resp.clone(), &mut changed, &mut begin);
                     if resp.changed() {
                         pose = pose.with_fist(fist / 100.0);
@@ -172,7 +172,7 @@ impl App {
                         }
                         // −20 %: the tool bends fingers a little backwards too (a range that starts at 0 snapped
                         // such a value on the first touch)
-                        let resp = ui.add(egui::Slider::new(&mut c, -20.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bend the finger (spread over its three joints) · below 0 bends it back");
+                        let resp = ui.add(crate::ui::theme::slider(&mut c, -20.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bend the finger (spread over its three joints) · below 0 bends it back");
                         track(resp.clone(), &mut changed, &mut begin);
                         if resp.changed() {
                             edit = HandEdit::Finger(f);
@@ -187,7 +187,7 @@ impl App {
                                 changed = true;
                                 begin = true;
                             }
-                            let resp = ui.add(egui::Slider::new(&mut a, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bring the thumb over the palm");
+                            let resp = ui.add(crate::ui::theme::slider(&mut a, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bring the thumb over the palm");
                             track(resp.clone(), &mut changed, &mut begin);
                             if resp.changed() {
                                 edit = HandEdit::Finger(f);
@@ -200,7 +200,7 @@ impl App {
                                 changed = true;
                                 begin = true;
                             }
-                            let resp = ui.add(egui::Slider::new(&mut s, -100.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Fan the finger away from (+) or toward (−) the middle finger");
+                            let resp = ui.add(crate::ui::theme::slider(&mut s, -100.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Fan the finger away from (+) or toward (−) the middle finger");
                             track(resp.clone(), &mut changed, &mut begin);
                             if resp.changed() {
                                 edit = HandEdit::Finger(f);

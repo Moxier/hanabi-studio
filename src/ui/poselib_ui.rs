@@ -156,7 +156,7 @@ impl App {
             });
             ui.horizontal(|ui| {
                 let mut b = self.pose_blend * 100.0;
-                if ui.add(egui::Slider::new(&mut b, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of the pose to apply").changed() {
+                if ui.add(crate::ui::theme::slider(&mut b, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of the pose to apply").changed() {
                     self.pose_blend = b / 100.0;
                 }
                 if let Some(v) = theme::value_label(ui, "Blend", 0.0, b, 100.0) {

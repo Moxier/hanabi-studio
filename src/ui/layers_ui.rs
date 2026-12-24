@@ -350,7 +350,7 @@ impl App {
                                 l.blend = b;
                             }
                             let mut w = weight * 100.0;
-                            let s = ui.add(egui::Slider::new(&mut w, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of this layer plays");
+                            let s = ui.add(crate::ui::theme::slider(&mut w, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of this layer plays");
                             if s.drag_started() || (s.changed() && !s.dragged()) {
                                 edit_begin = true;
                             }

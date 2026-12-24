@@ -497,6 +497,14 @@ impl Val for [f32; 3] {
     }
 }
 
+/// The app's slider: it changes the value only when the user moves it. egui's default writes
+/// the value back rounded (fixed_decimals / step_by) and clamped on every draw and reports a
+/// change, so an animated 0.333 showed as an edit each frame (auto key then keyed every frame
+/// passed, and unkeyed edits froze playback).
+pub fn slider<Num: egui::emath::Numeric>(value: &mut Num, range: std::ops::RangeInclusive<Num>) -> egui::Slider<'_> {
+    egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits)
+}
+
 /// A value's name that works like a small button: double-click resets it to `default`,
 /// right-click offers reset / copy / paste. It is tinted while the value differs from the
 /// default and flashes for a moment when reset. `width` > 0 gives it a fixed column.

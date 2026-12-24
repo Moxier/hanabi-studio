@@ -76,7 +76,7 @@ fn wheel(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3], range: f32, fixes
         let mut lum = avg;
         ui.horizontal(|ui| {
             ui.spacing_mut().slider_width = 84.0;
-            if ui.add(egui::Slider::new(&mut lum, -range..=range).show_value(false)).on_hover_text("Brightness").changed() {
+            if ui.add(crate::ui::theme::slider(&mut lum, -range..=range).show_value(false)).on_hover_text("Brightness").changed() {
                 let dl = lum - avg;
                 for c in value.iter_mut() {
                     *c += dl;
@@ -139,36 +139,36 @@ impl App {
                 ui.spacing_mut().slider_width = 190.0;
                 ui.label(RichText::new("Tone").strong());
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.exposure, -3.0..=3.0).suffix(" EV"));
+                    ui.add(crate::ui::theme::slider(&mut g.exposure, -3.0..=3.0).suffix(" EV"));
                     vlabel!(ui, fixes, "Exposure", 0.0, g.exposure, d.exposure, [] |a| Some(&mut a.grade.exposure));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.contrast, 0.5..=1.6));
+                    ui.add(crate::ui::theme::slider(&mut g.contrast, 0.5..=1.6));
                     vlabel!(ui, fixes, "Contrast", 0.0, g.contrast, d.contrast, [] |a| Some(&mut a.grade.contrast));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.highlights, -1.0..=1.0));
+                    ui.add(crate::ui::theme::slider(&mut g.highlights, -1.0..=1.0));
                     vlabel!(ui, fixes, "Highlights", 0.0, g.highlights, d.highlights, [] |a| Some(&mut a.grade.highlights));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.shadows, -1.0..=1.0));
+                    ui.add(crate::ui::theme::slider(&mut g.shadows, -1.0..=1.0));
                     vlabel!(ui, fixes, "Shadows", 0.0, g.shadows, d.shadows, [] |a| Some(&mut a.grade.shadows));
                 });
                 ui.label(RichText::new("Colour").strong());
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.temperature, -1.0..=1.0));
+                    ui.add(crate::ui::theme::slider(&mut g.temperature, -1.0..=1.0));
                     vlabel!(ui, fixes, "Temperature", 0.0, g.temperature, d.temperature, [] |a| Some(&mut a.grade.temperature));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.tint, -1.0..=1.0));
+                    ui.add(crate::ui::theme::slider(&mut g.tint, -1.0..=1.0));
                     vlabel!(ui, fixes, "Tint", 0.0, g.tint, d.tint, [] |a| Some(&mut a.grade.tint));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.saturation, 0.0..=2.0));
+                    ui.add(crate::ui::theme::slider(&mut g.saturation, 0.0..=2.0));
                     vlabel!(ui, fixes, "Saturation", 0.0, g.saturation, d.saturation, [] |a| Some(&mut a.grade.saturation));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.vibrance, -1.0..=1.0));
+                    ui.add(crate::ui::theme::slider(&mut g.vibrance, -1.0..=1.0));
                     vlabel!(ui, fixes, "Vibrance", 0.0, g.vibrance, d.vibrance, [] |a| Some(&mut a.grade.vibrance));
                 });
             });
@@ -215,7 +215,7 @@ impl App {
             });
             let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut self.grade.look_strength, 0.0..=1.0));
+                ui.add(crate::ui::theme::slider(&mut self.grade.look_strength, 0.0..=1.0));
                 vlabel!(ui, fixes, "Strength", 0.0, self.grade.look_strength, 1.0, [] |a| Some(&mut a.grade.look_strength));
             });
             self.apply_value_fixes(fixes);
@@ -250,7 +250,7 @@ impl App {
                     let mut pct = self.grade.lut_strength * 100.0;
                     let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
                     ui.horizontal(|ui| {
-                        if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%")).changed() {
+                        if ui.add(crate::ui::theme::slider(&mut pct, 0.0..=100.0).suffix("%")).changed() {
                             self.grade.lut_strength = pct / 100.0;
                         }
                         vlabel!(ui, fixes, "LUT strength", 0.0, self.grade.lut_strength, 1.0, [] |a| Some(&mut a.grade.lut_strength));
