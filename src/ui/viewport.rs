@@ -35,6 +35,8 @@ const G_PLANE: usize = 5;
 const G_SCREEN: usize = 8;
 /// How far from a gizmo line the mouse still grabs it (the line itself stays thin).
 const HIT_PX: f32 = 10.0;
+/// A click this close to a handle line is a slip on the gizmo, not a click on the surface.
+const SLIP_PX: f32 = 4.0;
 /// The move gizmo's centre dot (radius, points).
 const CENTRE_DOT: f32 = 6.0;
 /// Free rotate: radians per point dragged.
@@ -680,6 +682,8 @@ impl App {
         let screen = bone_screen(model, proj);
         // Bones
         let mut hover_bone = None;
+        // the hovered dot's ring and name, drawn last so they show over the gizmo
+        let mut hover_mark: Option<(String, Pos2, f32)> = None;
         if self.scene.stage.show_bones {
             // the symbol plus a few points round it; the nearest bone wins where they overlap
             let size = self.prefs.bone_size.clamp(0.5, 2.0);
@@ -757,20 +761,21 @@ impl App {
                     bm.disc(sp, r * 0.28 + 0.8, theme::KEY);
                 }
                 if hov {
-                    bm.ring(sp, r + 3.0, 1.6, theme::BONE_HOVER);
                     label = Some((i, sp, r));
                 }
             }
             painter.add(egui::Shape::mesh(bm.mesh));
-            // the hovered bone's name beside it
-            if let Some((i, sp, r)) = label {
-                let name = &model.data.bones[i].name;
+            hover_mark = label.map(|(i, sp, r)| (model.data.bones[i].name.clone(), sp, r));
+        }
+        let paint_hover = || {
+            if let Some((name, sp, r)) = &hover_mark {
+                painter.circle_stroke(*sp, r + 3.0, Stroke::new(1.6, theme::BONE_HOVER));
                 let g = painter.layout_no_wrap(name.clone(), egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
-                let at = sp + vec2(r + 7.0, -r - 4.0 - g.size().y);
+                let at = *sp + vec2(r + 7.0, -r - 4.0 - g.size().y);
                 painter.rect_filled(Rect::from_min_size(at - vec2(4.0, 2.0), g.size() + vec2(8.0, 4.0)), theme::R_SM, theme::OVERLAY_BG);
                 painter.galley(at, g, theme::TEXT_HI);
             }
-        }
+        };
 
         // Gizmo
         // a dot under the cursor wins over the surface
@@ -788,6 +793,7 @@ impl App {
         };
         let Some(bi) = self.sel_bone.filter(|&b| b < nb) else {
             plain(self, old_tint);
+            paint_hover();
             return;
         };
         let b = &model.data.bones[bi];
@@ -795,6 +801,7 @@ impl App {
         let center = world.w_axis.truncate();
         let Some((cs, depth)) = proj.project(center) else {
             plain(self, old_tint);
+            paint_hover();
             return;
         };
         // World units per screen pixel at the bone, measured through the actual projection.
@@ -819,6 +826,7 @@ impl App {
             GizmoMode::Move
         } else {
             plain(self, old_tint);
+            paint_hover();
             return;
         };
         let radius_px = crate::prefs::gizmo_radius(self.prefs.gizmo_size);
@@ -903,6 +911,7 @@ impl App {
             }
         }
         painter.text(cs + vec2(0.0, -radius_px - 16.0), egui::Align2::CENTER_CENTER, &b.name, egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
+        paint_hover();
 
         let parent_rot = if b.parent >= 0 {
             let (_, r, _) = model.bone_world(b.parent as usize).to_scale_rotation_translation();
@@ -1013,9 +1022,11 @@ impl App {
             }
         }
         let alt_click = ui.input(|i| i.modifiers.alt);
-        // inside the rings a drag turns freely, but a click still picks (a bone, the surface)
+        // a click selects, a drag uses the gizmo: a click on a dot always picks it, even under a
+        // handle; on the surface only when it isn't right on a handle line (a slip on a ring)
         let on_handle = hover_axis.is_some_and(|h| h != G_BALL);
-        if resp.clicked() && (!on_handle || alt_click) {
+        let near_line = pointer.and_then(|mp| pick_handle(&handles, mp, SLIP_PX, None)).is_some();
+        if resp.clicked() && (!on_handle || alt_click || hover_bone.is_some() || (mesh.is_some() && !near_line)) {
             if let Some(h) = hover_bone.or(mesh) {
                 let mods = ui.input(|i| i.modifiers);
                 self.pick_click(h, mods);
