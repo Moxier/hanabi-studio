@@ -49,6 +49,8 @@ fn odd_app(ctx: &egui::Context) -> App {
     app.sel_bone = Some(app.scene.models[mi].data.bones.len() - 1);
     app.tween_amount = 0.53;
     app.scene.frame = 30.0;
+    // never the owner's own pose library
+    app.pose_lib = Some(Vec::new());
     app.scene.update(0.0);
     app
 }
@@ -67,7 +69,11 @@ fn state(app: &App) -> (String, String, String, String, usize) {
 }
 
 fn draw_inspector(app: &mut App, ctx: &egui::Context, time: f64) {
-    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(380.0, 2400.0))), time: Some(time), ..Default::default() };
+    draw_inspector_with(app, ctx, time, Vec::new());
+}
+
+fn draw_inspector_with(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) {
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(380.0, 2400.0))), events, time: Some(time), ..Default::default() };
     let _ = ctx.run_ui(raw, |ui| {
         egui::CentralPanel::default().show(ui, |ui| app.inspector(ui));
         // what the app does after the panels every frame (the Layers tab's undo needs it)
@@ -453,3 +459,48 @@ fn a_slider_drag_makes_one_undo_step_wherever_it_starts() {
     }
 }
 
+
+#[test]
+fn renaming_a_pose_ends_with_enter_esc_or_a_click_elsewhere() {
+    // If this fails, the pose library's Rename field takes the keyboard back every frame:
+    // Enter, Esc and clicking elsewhere do nothing and shortcuts stop working.
+    use crate::poselib::PoseEntry;
+    use crate::ui::inspector::InspTab;
+    let dir = std::env::temp_dir().join(format!("hanabi-rename-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Body")).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    select(&mut app, InspCtx::Bone);
+    app.set_insp_tab(InspCtx::Bone, InspTab::PoseLib);
+    let mut t = 0.0;
+    let key = |k: egui::Key| vec![egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    let click = |down| vec![egui::Event::PointerMoved(Pos2::new(370.0, 2390.0)), egui::Event::PointerButton { pos: Pos2::new(370.0, 2390.0), button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() }];
+    for (how, events, renamed) in [("Enter", vec![key(egui::Key::Enter)], true), ("Esc", vec![key(egui::Key::Escape)], false), ("a click elsewhere", vec![click(true), click(false)], true)] {
+        let path = dir.join("Body").join("Old.vpd");
+        std::fs::write(&path, "{}").unwrap();
+        let e = PoseEntry { path: path.clone(), name: "Old".into(), category: "Body".into() };
+        app.pose_lib = Some(vec![e.clone()]);
+        app.pose_rename = Some((e, "New".into()));
+        for _ in 0..3 {
+            t += 1.0 / 60.0;
+            draw_inspector(&mut app, &ctx, t);
+        }
+        assert!(ctx.egui_wants_keyboard_input(), "{how}: the field has the keyboard while open");
+        for ev in events {
+            t += 1.0 / 60.0;
+            draw_inspector_with(&mut app, &ctx, t, ev);
+        }
+        for _ in 0..2 {
+            t += 1.0 / 60.0;
+            draw_inspector(&mut app, &ctx, t);
+        }
+        assert!(app.pose_rename.is_none(), "{how}: the field is still open");
+        assert!(!ctx.egui_wants_keyboard_input(), "{how}: the field kept the keyboard");
+        assert_eq!(dir.join("Body").join("New.vpd").exists(), renamed, "{how}: renamed");
+        assert_eq!(path.exists(), !renamed, "{how}");
+        let _ = std::fs::remove_file(dir.join("Body").join("New.vpd"));
+        app.pose_lib = Some(Vec::new());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
