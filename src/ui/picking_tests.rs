@@ -352,7 +352,7 @@ fn opening_or_starting_a_project_empties_the_copied_pose() {
     // opening another one.
     for (src, f) in [(include_str!("home.rs"), "fn new_project"), (include_str!("../app.rs"), "fn load_project(")] {
         let at = src.find(f).unwrap_or_else(|| panic!("{f} is gone"));
-        let body = &src[at..at + src[at..].find("\n    }\n").unwrap()];
+        let body = &src[at..at + src[at..].find("\n    }").unwrap()];
         assert!(body.contains("pose_clip = None"), "{f} keeps the copied pose");
     }
 }
