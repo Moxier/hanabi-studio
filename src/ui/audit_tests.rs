@@ -342,3 +342,57 @@ fn moving_the_playhead_over_keyed_light_settings_makes_no_undo_step() {
     assert!((app.scene.lights[0].light.intensity - 1.0 - 8.0 * 5.0 / 60.0).abs() < 1e-3, "the keys played");
     assert_eq!(app.undo.len(), n);
 }
+
+/// One frame with key `key` pressed: the shortcuts, then (optionally) a modal question drawn.
+fn key_frame(app: &mut App, ctx: &egui::Context, t: &mut f64, key: egui::Key, m: egui::Modifiers, modal: bool) {
+    *t += 1.0 / 60.0;
+    let events = vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m }];
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))), events, time: Some(*t), ..Default::default() };
+    let _ = ctx.run_ui(raw, |ui| {
+        app.handle_shortcuts(ui.ctx());
+        if modal {
+            egui::Modal::new(egui::Id::new("question")).show(ui.ctx(), |ui| ui.label("Load this motion?"));
+        }
+    });
+}
+
+#[test]
+fn shortcuts_leave_open_questions_and_other_pages_alone() {
+    // If this fails, Enter in a question (Load motion, bake…) also keys the bone behind it, or
+    // Delete / Enter / Alt+R / Alt+G / K / Ctrl+V on the Effects, Color, Render or Graph page
+    // edits the animation; or Ctrl+Z / Space stopped working everywhere.
+    use crate::app::Workspace;
+    use egui::{Key, Modifiers};
+    let ctx = egui::Context::default();
+    let (alt, cmd) = (Modifiers::ALT, Modifiers::COMMAND);
+    let presses = [(Key::Enter, Modifiers::NONE), (Key::Delete, Modifiers::NONE), (Key::Backspace, Modifiers::NONE), (Key::R, alt), (Key::G, alt), (Key::K, Modifiers::NONE), (Key::V, cmd)];
+    for (ws, modal) in [(Workspace::Animation, true), (Workspace::Effects, false), (Workspace::Color, false), (Workspace::Render, false), (Workspace::Graph, false)] {
+        for &(key, m) in &presses {
+            let mut app = odd_app(&ctx);
+            let bi = app.sel_bone.unwrap();
+            app.sel_bones = (app.scene.models[0].id, [bi].into());
+            app.scene.models[0].pose_edit.insert(bi, (Vec3::ZERO, Quat::from_rotation_y(0.7)));
+            app.sel_keys = vec![(crate::motion::TrackId::Bone("首".into()), 0)];
+            app.copy_keys_or_pose();
+            app.ws = ws;
+            let mut t = 0.0;
+            key_frame(&mut app, &ctx, &mut t, Key::F12, Modifiers::NONE, modal);
+            let (before, auto) = (state(&app), app.auto_key);
+            let pose = app.scene.models[0].pose_edit.clone();
+            key_frame(&mut app, &ctx, &mut t, key, m, modal);
+            let after = state(&app);
+            assert!(before.1 == after.1 && before.4 == after.4 && auto == app.auto_key && pose == app.scene.models[0].pose_edit, "{ws:?} (question open: {modal}): {m:?}+{key:?} edited the animation");
+        }
+    }
+    // undo, play and the page keys still work on another page
+    let mut app = odd_app(&ctx);
+    app.checkpoint();
+    app.ws = Workspace::Graph;
+    let mut t = 0.0;
+    key_frame(&mut app, &ctx, &mut t, Key::Z, cmd, false);
+    assert!(app.undo.is_empty(), "Ctrl+Z on the Graph page");
+    key_frame(&mut app, &ctx, &mut t, Key::Space, Modifiers::NONE, false);
+    assert!(app.scene.playing, "Space on the Graph page");
+    key_frame(&mut app, &ctx, &mut t, Key::F1, Modifiers::NONE, false);
+    assert!(app.ws == Workspace::Animation, "F1");
+}

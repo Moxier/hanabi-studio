@@ -2726,7 +2726,8 @@ impl App {
     }
 
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        // a question open: its Enter and Esc are its own (egui knows from the last frame)
+        if ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer()).is_some() {
             return;
         }
         use egui::{Key, Modifiers};
@@ -2738,6 +2739,8 @@ impl App {
                 }
             }
         });
+        // keys that edit the animation work on the Animation page only
+        let anim = self.ws == Workspace::Animation && !self.home;
         for (key, m) in ev {
             let cmd = m.command;
             match key {
@@ -2755,6 +2758,7 @@ impl App {
                 Key::ArrowDown => self.jump_key(false),
                 Key::Home => self.scene.user_set_frame(self.scene.play_start as f32),
                 Key::End => self.scene.user_set_frame(self.scene.end_frame() as f32),
+                Key::Enter if !anim => {}
                 Key::Enter if self.tl.scale_open => {
                     if !self.sel_keys.is_empty() {
                         let cur = self.scene.frame.round() as u32;
@@ -2774,7 +2778,7 @@ impl App {
                 Key::S if m.alt && self.ws == Workspace::Animation => self.tl.scale_open = true,
                 Key::O if cmd => self.guard_unsaved(crate::ui::home::ConfirmAction::OpenProjectDialog, "Open another project"),
                 Key::C if cmd => self.copy_keys_or_pose(),
-                Key::V if cmd => self.paste_keys_or_pose(m.shift),
+                Key::V if cmd && anim => self.paste_keys_or_pose(m.shift),
                 Key::G if cmd && self.ws == Workspace::Effects => {
                     if m.shift {
                         if let Some(g) = self.nodes.selected.and_then(|s| self.graph.group_of(s).map(|g| g.id)) {
@@ -2795,7 +2799,7 @@ impl App {
                             }
                         }
                         self.delete_selected_nodes();
-                    } else {
+                    } else if anim {
                         self.delete_selected_keys();
                     }
                 }
@@ -2804,11 +2808,12 @@ impl App {
                 Key::A if !cmd && !m.alt && self.ws == Workspace::Animation => self.select_op(crate::ui::animtools::SelOp::All),
                 Key::I if cmd && self.ws == Workspace::Animation => self.select_op(crate::ui::animtools::SelOp::Invert),
                 Key::G if !cmd && !m.alt && m.shift && self.ws == Workspace::Animation => self.toggle_floor_grid(),
-                Key::R if m.alt => self.reset_selected(false, true),
-                Key::G if m.alt => self.reset_selected(true, false),
+                Key::R if m.alt && anim => self.reset_selected(false, true),
+                Key::G if m.alt && anim => self.reset_selected(true, false),
+                Key::R | Key::G if m.alt => {}
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
-                Key::K if !cmd && !m.alt && !m.shift => self.toggle_auto_key(),
+                Key::K if !cmd && !m.alt && !m.shift && anim => self.toggle_auto_key(),
                 // the move / rotate gizmo's size: S / M / L
                 Key::Minus | Key::Equals | Key::Plus if !cmd && self.ws == Workspace::Animation => {
                     let up = key != Key::Minus;
