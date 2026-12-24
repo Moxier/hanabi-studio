@@ -4,6 +4,9 @@ All notable changes to Hanabi Studio. Newest first.
 
 ## [Unreleased]
 ### Added
+- Clicking the same spot in the view again selects the next bone underneath (bones in the timeline first, then nearest); the hover label shows "左腕 · 1/3".
+- Bones in none of the model's display groups get an "Other bones" group in the timeline; in the view they are smaller and dimmer, and View → "Bones not in the timeline" hides them unless selected or keyed.
+- "Copy whole pose" in the Pose tab.
 - Auto key also keys the camera (while it is selected and already has keys), the light and props (once they have keys), when the drag or zoom ends; turning Auto key on or off says so in the status bar.
 - Lights are scene objects: add them or load a light rig from the Scene list, move them with the gizmo, attach them to a bone (a hand, the head), and give each one its own shadows.
 - Keyframes for every effect and light setting (◆ buttons; Linear, Ease or Step), with Effects and Lights lanes on the timeline and their curves in the Curves view.
@@ -30,6 +33,9 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- A click on a bone dot under the move / rotate gizmo selects it (a drag still uses the gizmo); the hovered dot's ring and name show over the gizmo.
+- Copy pose with bones selected copies only those, so Paste mirrored puts one arm's pose on the other arm instead of swapping the whole body; New project and opening a project empty the copied pose.
+- After typing a number in the Pose tab, Enter says "press Enter to key it" when the bone isn't keyed yet.
 - With the Expressions or Hands tab open, moving the playhead wrote keys by itself (Auto key on) or froze the face during playback (Auto key off). Sliders now change a value only when you move them. Already damaged projects: use an earlier save, or key reduction on the affected expressions and fingers.
 - Auto key: paste, mirror, reset whole pose, Scene list → Reset pose and a library pose's expressions are keyed too (only what changed); a gizmo drag or a typed value is one undo step; re-keying a frame keeps its hand-made curve; deselecting a bone mid-drag no longer stops Auto key.
 - With Auto key off, Ctrl+Z now takes back a pose, expression, camera, light or prop edit that isn't keyed (on the frame it was made).
