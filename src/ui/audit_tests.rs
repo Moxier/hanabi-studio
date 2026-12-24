@@ -357,7 +357,7 @@ fn key_frame(app: &mut App, ctx: &egui::Context, t: &mut f64, key: egui::Key, m:
     let _ = ctx.run_ui(raw, |ui| {
         app.handle_shortcuts(ui.ctx());
         if modal {
-            egui::Modal::new(egui::Id::new("question")).show(ui.ctx(), |ui| ui.label("Load this motion?"));
+            egui::Modal::new(egui::Id::NULL.with("question")).show(ui.ctx(), |ui| ui.label("Load this motion?"));
         }
     });
 }
@@ -555,4 +555,45 @@ fn previous_next_key_drops_an_unkeyed_pose_like_any_playhead_move() {
     app.scene.update(0.0);
     assert!(app.scene.models[0].pose_edit.is_empty(), "the unkeyed pose came along");
     assert_eq!(app.scene.frame, 60.0);
+}
+
+#[test]
+fn a_curve_handle_dragged_across_the_other_stays_the_one_grabbed() {
+    // If this fails, dragging one handle of the Interpolation editor past the other switches to
+    // moving the other one halfway through the drag.
+    let ctx = egui::Context::default();
+    let mut curves = [Curve::LINEAR];
+    let (mut sel, mut link, mut t, mut rect) = (0usize, false, 0.0, Rect::NOTHING);
+    let mut frame = |events: Vec<egui::Event>, curves: &mut [Curve; 1], rect: &mut Rect| {
+        t += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 400.0))), events, time: Some(t), ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = crate::ui::anim::curve_edit(ui, "test", "", curves, &["All"], &mut sel, &mut link, "", "");
+                // the curve area: the widget that senses drags
+                *rect = ui.ctx().viewport(|v| v.this_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag()).map(|w| w.rect).max_by(|a, b| a.area().total_cmp(&b.area())).unwrap_or(Rect::NOTHING));
+            });
+        });
+    };
+    frame(vec![], &mut curves, &mut rect);
+    let r0 = rect;
+    let at = |x: f32, y: f32| Pos2::new(r0.left() + x * r0.width(), r0.bottom() - y * r0.height());
+    let ev = |p: Pos2, b: Option<bool>| {
+        let mut e = vec![egui::Event::PointerMoved(p)];
+        if let Some(d) = b {
+            e.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: d, modifiers: Default::default() });
+        }
+        e
+    };
+    let (a, b) = ((20.0 / 127.0, 20.0 / 127.0), (0.95, 0.95));
+    frame(ev(at(a.0, a.1), None), &mut curves, &mut rect);
+    frame(ev(at(a.0, a.1), Some(true)), &mut curves, &mut rect);
+    for i in 1..=10 {
+        let k = i as f32 / 10.0;
+        frame(ev(at(a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k), None), &mut curves, &mut rect);
+    }
+    frame(ev(at(b.0, b.1), Some(false)), &mut curves, &mut rect);
+    let c = curves[0];
+    assert!((c.x2, c.y2) == (107, 107), "the second handle moved: {c:?}");
+    assert!(c.x1 > 115 && c.y1 > 115, "the first handle stopped on the way: {c:?}");
 }

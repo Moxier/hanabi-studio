@@ -205,7 +205,7 @@ impl App {
             let mut rename_done: Option<(PoseEntry, String)> = None;
             // focus once when it opens (every frame, it could never lose it: Enter, Esc and
             // clicks did nothing)
-            let rename_id = egui::Id::new("pose_rename");
+            let rename_id = egui::Id::NULL.with("pose_rename");
             let opened = ui.ctx().data_mut(|d| {
                 let was = d.get_temp::<bool>(rename_id).unwrap_or(false);
                 d.insert_temp(rename_id, self.pose_rename.is_some());

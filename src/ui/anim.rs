@@ -2062,14 +2062,19 @@ pub fn curve_edit(ui: &mut egui::Ui, id: &str, what: &str, curves: &mut [Curve],
     p.circle_filled(h1, 5.0, theme::ACCENT);
     p.circle_filled(h2, 5.0, theme::ACCENT2);
     let resp = resp.on_hover_text(if *link { "Drag a handle to shape the curve (all channels) · right-click: copy / paste".to_string() } else { format!("Drag a handle to shape the {} curve · right-click: copy / paste", names[*sel]) });
+    // the handle nearest the press, kept until release (nearest each frame swapped handles
+    // when one crossed the other)
+    let handle_id = ui.scope_id().with(id).with("curve_handle");
     if resp.drag_started() {
         begin = true;
+        let o = ui.input(|i| i.pointer.press_origin()).unwrap_or(h1);
+        ui.data_mut(|d| d.insert_temp(handle_id, (o - h1).length() < (o - h2).length()));
     }
     if resp.dragged() {
         if let Some(mp) = resp.interact_pointer_pos() {
             let x = ((mp.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
             let y = ((rect.bottom() - mp.y) / rect.height()).clamp(0.0, 1.0);
-            let first = (mp - h1).length() < (mp - h2).length();
+            let first = ui.data(|d| d.get_temp::<bool>(handle_id)).unwrap_or((mp - h1).length() < (mp - h2).length());
             let (xv, yv) = ((x * 127.0).round() as u8, (y * 127.0).round() as u8);
             let mut cc = curves[*sel];
             if first {
