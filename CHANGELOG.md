@@ -4,6 +4,7 @@ All notable changes to Hanabi Studio. Newest first.
 
 ## [Unreleased]
 ### Added
+- Auto key also keys the camera (while it is selected and already has keys), the light and props (once they have keys), when the drag or zoom ends; turning Auto key on or off says so in the status bar.
 - Lights are scene objects: add them or load a light rig from the Scene list, move them with the gizmo, attach them to a bone (a hand, the head), and give each one its own shadows.
 - Keyframes for every effect and light setting (◆ buttons; Linear, Ease or Step), with Effects and Lights lanes on the timeline and their curves in the Curves view.
 - Per-material looks: realistic skin on a toon model, your own toon ramps, outlines per part, flat or head-following face shading, sphere maps / matcaps, hair shadow on the face, eyes showing through hair, and a one-click Game toon setup.
@@ -29,6 +30,10 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- With the Expressions or Hands tab open, moving the playhead wrote keys by itself (Auto key on) or froze the face during playback (Auto key off). Sliders now change a value only when you move them. Already damaged projects: use an earlier save, or key reduction on the affected expressions and fingers.
+- Auto key: paste, mirror, reset whole pose, Scene list → Reset pose and a library pose's expressions are keyed too (only what changed); a gizmo drag or a typed value is one undo step; re-keying a frame keeps its hand-made curve; deselecting a bone mid-drag no longer stops Auto key.
+- With Auto key off, Ctrl+Z now takes back a pose, expression, camera, light or prop edit that isn't keyed (on the frame it was made).
+- K with Ctrl, Alt or Shift no longer toggles Auto key.
 - Saving a project with a very high shadow sample count froze the app.
 - Hair, lace and leaves with see-through textures threw solid square shadows.
 - Telephoto shots flickered or cut through models (the camera's depth range now fits what's in view).
