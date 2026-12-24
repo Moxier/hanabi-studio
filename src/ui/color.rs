@@ -95,7 +95,7 @@ fn wheel(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3], range: f32, fixes
 impl App {
     pub fn color_ws(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         egui::Panel::right("grade_side").resizable(true).default_size(290.0).size_range(240.0..=420.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| self.grade_side(ui));
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.grade_side(ui));
         });
         egui::Panel::bottom("grade_wheels").resizable(false).exact_size(268.0).show(ui, |ui| {
             self.grade_wheels(ui);

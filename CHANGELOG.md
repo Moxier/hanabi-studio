@@ -17,11 +17,17 @@ All notable changes to Hanabi Studio. Newest first.
 - Video renders show the sample of the current frame and the time left from the first frame on.
 - Timeline → Show → Expressions (on by default): the selected model's expression tracks, grouped Eyebrows / Eyes / Mouth / Other like the Expressions tab; opening the tab or picking an expression scrolls to them.
 - A warning when two expressions of a model share a name (their keys are shared).
+- Animation page: a "Model" tab (first in the right panel) with the model's file, counts, animation (Load motion…) and settings; the panel's top line is just the name and how many bones are selected.
+- A folded group, the folded Scene list and a folded bone group still show what's selected inside, so it stays visible and clickable.
+- Move / rotate gizmo: size S / M / L in Preferences (− / = in the view), free rotate by dragging inside the rings, plane squares and a centre dot for moving, and the change shown by the cursor while dragging.
 ### Changed
 - Shadows are sharp where the camera looks (the shadow area follows the view), and every extra light can throw shadows, not only the first four.
 - Pictures from the Save image button, the AI connection and the pose library no longer freeze the app; they render in the background with a Cancel button.
 - The app stays responsive during long 4K renders.
 - An MME effect file (.x) now says it isn't supported and suggests a built-in effect instead of loading silently.
+- Compare in the Modifiers tab is a click on / click off switch that only affects that model (or the camera); it turns off when you leave the tab, and the status bar says when it's on.
+- The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
+- The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
 - Saving a project with a very high shadow sample count froze the app.
 - Hair, lace and leaves with see-through textures threw solid square shadows.
@@ -31,6 +37,9 @@ All notable changes to Hanabi Studio. Newest first.
 - A PNG sequence that couldn't be written reported success; a very talkative ffmpeg could hang a video export.
 - MP3, OGG, FLAC and M4A songs loaded silent; now the app says only WAV plays for now.
 - Expressions tab: dragging a slider with Auto key on couldn't be undone; now one Ctrl+Z removes the whole drag. The key icon and a click on it always mean the same frame, and long expression lists draw faster.
+- Dragging the playhead stopped following the mouse once it left the ruler; now it follows until you let go and scrolls past the edges.
+- Scrubbing the timeline quickly was slow with physics models (hair settled again on every frame); now it settles once when you let go.
+- The bone list's scrollbar sat right after the longest name instead of at the panel's edge.
 - Hands tab: moving one finger's slider no longer snaps the other fingers or loses the detail of a loaded motion; fingers no longer drift sideways while curling; Curl goes down to −20 % without a jump; Fist leaves the thumb and spread alone; Left / Right / Both is one choice; Enter also keys your other unkeyed changes.
 ### Removed
 

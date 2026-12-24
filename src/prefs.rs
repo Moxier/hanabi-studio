@@ -121,6 +121,8 @@ pub struct Preferences {
     pub nav_gizmo: NavGizmo,
     /// The navigation gizmo's size: 0.6 to 1.5 (60–150%), drawing, labels and click area together.
     pub nav_gizmo_size: f32,
+    /// The move / rotate gizmo's size on screen: 0 small, 1 medium, 2 large (− / = change it).
+    pub gizmo_size: u8,
     /// How strong the floor grid lines are in the view: 0 to 2 (0–200 %), 1 = the usual look.
     pub grid_strength: f32,
     /// How big bones are drawn in the view: 0.5 to 2 (50–200 %): symbols, links and click area.
@@ -176,6 +178,7 @@ impl Default for Preferences {
             feet_pick_ik: true,
             nav_gizmo: NavGizmo::ViewNames,
             nav_gizmo_size: 1.0,
+            gizmo_size: 1,
             grid_strength: 1.0,
             bone_size: 1.0,
             grid_in_renders: false,
@@ -396,4 +399,12 @@ mod tests {
             assert_eq!(auto_ui_scale(bad), 1.0);
         }
     }
+}
+
+/// The move / rotate gizmo's sizes (S, M, L): the label and the ring's radius on screen (points).
+pub const GIZMO_SIZES: [(&str, f32); 3] = [("S", 48.0), ("M", 64.0), ("L", 84.0)];
+
+/// The gizmo's radius on screen for a size setting (anything out of range is the largest).
+pub fn gizmo_radius(size: u8) -> f32 {
+    GIZMO_SIZES[(size as usize).min(GIZMO_SIZES.len() - 1)].1
 }
