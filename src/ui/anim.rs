@@ -1266,15 +1266,21 @@ impl App {
         // starting makes one undo step holding them as they were before it (Auto key on or
         // off), unless the edit made its own step (edit_rev moved)
         let objs = self.scene.unkeyed();
+        // extra lights: any change on the same frame (their keys move them when the frame does,
+        // so those go on first)
+        self.apply_param_keys(false);
+        let lights_changed = self.scene.lights != self.lights_seen;
         let fresh = objs.camera.as_ref().is_some_and(|c| self.obj_seen.camera.as_ref() != Some(c))
             || objs.light.as_ref().is_some_and(|l| self.obj_seen.light.as_ref() != Some(l))
-            || objs.props.iter().any(|p| !self.obj_seen.props.contains(p));
+            || objs.props.iter().any(|p| !self.obj_seen.props.contains(p))
+            || (lights_changed && objs.frame == self.obj_seen.frame && !self.scene.playing);
         if fresh && !self.obj_open {
             self.obj_open = true;
             if self.edit_rev == self.obj_rev {
                 self.checkpoint();
                 if let Some(s) = self.undo.last_mut() {
                     (s.unkeyed.camera, s.unkeyed.light, s.unkeyed.props) = (self.obj_seen.camera.clone(), self.obj_seen.light.clone(), self.obj_seen.props.clone());
+                    s.lights = self.lights_seen.clone();
                 }
             }
         }
@@ -1282,6 +1288,9 @@ impl App {
             self.obj_open = false;
         }
         self.obj_seen = objs;
+        if lights_changed {
+            self.lights_seen = self.scene.lights.clone();
+        }
         self.obj_rev = self.edit_rev;
         let frame = self.scene.frame.round().max(0.0) as u32;
         if self.auto_key && !self.scene.playing {

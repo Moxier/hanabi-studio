@@ -272,3 +272,73 @@ fn reverse_plays_the_same_moves_backwards() {
         assert!((k0.distance - k1.distance).abs() < 0.05 && (k0.fov - k1.fov).abs() < 0.05 && (k0.target.x - k1.target.x).abs() < 0.01, "camera at frame {t}");
     }
 }
+
+/// One frame of the app's per-frame checks, with the mouse button down or up.
+fn tick(app: &mut App, ctx: &egui::Context, t: &mut f64, down: bool) {
+    *t += 1.0 / 60.0;
+    let p = Pos2::new(10.0, 10.0);
+    let events = vec![egui::Event::PointerMoved(p), egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() }];
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))), events, time: Some(*t), ..Default::default() };
+    let _ = ctx.run_ui(raw, |ui| app.auto_key_objects(ui.ctx()));
+}
+
+#[test]
+fn each_extra_light_edit_is_its_own_undo_step() {
+    // If this fails, changing an extra light makes no undo step, so Ctrl+Z after it also throws
+    // away the thing done before (a bone key), or a slider drag takes several Ctrl+Z, or a
+    // deleted light doesn't come back.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    let mut t = 0.0;
+    tick(&mut app, &ctx, &mut t, false);
+    app.checkpoint();
+    app.key_selected_now(0);
+    let keyed = |app: &App| app.scene.models[0].motion.bones["首"].iter().any(|k| k.frame == 30);
+    assert!(keyed(&app));
+    tick(&mut app, &ctx, &mut t, false);
+    // add a light (a button: one click)
+    app.scene.lights.push(crate::lightobj::LightObj::new(crate::material::SceneLight::new(crate::material::LightKind::Point)));
+    tick(&mut app, &ctx, &mut t, false);
+    // drag its intensity slider over several frames
+    for i in 0..5 {
+        app.scene.lights[1].light.intensity = 2.0 + i as f32;
+        tick(&mut app, &ctx, &mut t, true);
+    }
+    tick(&mut app, &ctx, &mut t, false);
+    // delete the first light
+    app.scene.lights.remove(0);
+    tick(&mut app, &ctx, &mut t, false);
+    tick(&mut app, &ctx, &mut t, false);
+    app.do_undo();
+    assert_eq!(app.scene.lights.len(), 2, "the deleted light came back");
+    assert_eq!(app.scene.lights[1].light.intensity, 6.0);
+    app.do_undo();
+    assert_eq!(app.scene.lights.len(), 2);
+    assert_ne!(app.scene.lights[1].light.intensity, 6.0, "one Ctrl+Z undoes the whole drag");
+    app.do_undo();
+    assert_eq!(app.scene.lights.len(), 1, "the added light is gone");
+    assert!(keyed(&app), "the bone key survived undoing the light edits");
+    app.do_undo();
+    assert!(!keyed(&app));
+}
+
+#[test]
+fn moving_the_playhead_over_keyed_light_settings_makes_no_undo_step() {
+    // If this fails, the lights changing because their keys play is taken for an edit and every
+    // frame change adds an undo step.
+    use crate::paramkeys::{Interp, KeyVal, PKey};
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    app.scene.lights[0].keys.insert("light.intensity".into(), vec![PKey { frame: 0, v: KeyVal::F(1.0), interp: Interp::Linear }, PKey { frame: 60, v: KeyVal::F(9.0), interp: Interp::Linear }]);
+    let mut t = 0.0;
+    tick(&mut app, &ctx, &mut t, false);
+    let n = app.undo.len();
+    for f in [10.0, 11.0, 40.0, 5.0] {
+        app.scene.user_set_frame(f);
+        for _ in 0..3 {
+            tick(&mut app, &ctx, &mut t, false);
+        }
+    }
+    assert!((app.scene.lights[0].light.intensity - 1.0 - 8.0 * 5.0 / 60.0).abs() < 1e-3, "the keys played");
+    assert_eq!(app.undo.len(), n);
+}

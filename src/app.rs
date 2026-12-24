@@ -407,6 +407,8 @@ pub struct App {
     pub obj_seen: crate::scene::Unkeyed,
     pub obj_open: bool,
     pub obj_rev: u64,
+    /// The extra lights as last seen (their edits get undo steps the same way).
+    pub lights_seen: Vec<crate::lightobj::LightObj>,
     /// Models already warned that some of their expressions share a name (by model id).
     pub morph_dupes_warned: std::collections::HashSet<u64>,
     /// The model and egui pass the Expressions tab was last drawn for (to tell when it opens).
@@ -866,6 +868,7 @@ impl App {
             obj_seen: crate::scene::Unkeyed { frame: 0.0, models: Vec::new(), camera: None, light: None, props: Vec::new() },
             obj_open: false,
             obj_rev: 0,
+            lights_seen: Vec::new(),
             morph_dupes_warned: Default::default(),
             morph_tab_pass: (0, 0),
             sel_camera: false,
