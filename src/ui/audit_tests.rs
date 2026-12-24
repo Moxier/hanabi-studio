@@ -218,3 +218,23 @@ fn reduce_keys_works_on_the_layer_being_edited() {
     let k = &app.scene.models[0].motion.bones["首"];
     assert!(k.iter().all(|k| k.rot.angle_between(Quat::from_rotation_x(0.7 + k.frame as f32 * 0.01)) < 1e-3), "a stale count was applied");
 }
+
+#[test]
+fn multiply_and_offset_with_auto_key_keys_the_new_pose() {
+    // If this fails, Multiply & offset (Pose) with Auto key on keys the pose from before the
+    // change and the bone snaps back.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    app.auto_key = true;
+    let bi = app.sel_bone.unwrap();
+    app.sel_bones = (app.scene.models[0].id, [bi].into());
+    app.scene.models[0].pose_edit.insert(bi, (Vec3::ZERO, Quat::from_rotation_x(0.4)));
+    app.tool.scope = crate::ui::animtools::Scope::Pose;
+    app.tool.rot_mul = 2.0;
+    app.transform_selected();
+    app.scene.update(0.0);
+    let k = app.scene.models[0].motion.bones["首"].iter().find(|k| k.frame == 30).cloned().expect("no key at frame 30");
+    assert!(k.rot.angle_between(Quat::from_rotation_x(0.8)) < 1e-3, "keyed {:?}", k.rot.to_axis_angle());
+    assert!(app.scene.models[0].bone_pose(bi).1.angle_between(Quat::from_rotation_x(0.8)) < 1e-3, "the pose snapped back");
+    assert!(!app.status.contains("Enter"), "{}", app.status);
+}
