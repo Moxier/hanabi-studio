@@ -386,3 +386,159 @@ fn re_keying_a_frame_keeps_its_curve_and_a_new_key_gets_the_default() {
     app.edit_bone(0, 1, Vec3::ZERO, glam::Quat::from_rotation_z(0.5));
     assert_eq!(key_at(&app, "左腕", 40).unwrap().curves, [Curve::LINEAR; 4], "a new key didn't get the curve chosen for new keys");
 }
+
+/// One frame of the app's auto key check, with these input events at `time`.
+fn tick(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) {
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))), events, time: Some(time), ..Default::default() };
+    let _ = ctx.run_ui(raw, |ui| app.auto_key_objects(ui.ctx()));
+}
+
+fn press(down: bool) -> Vec<egui::Event> {
+    pointer(Pos2::new(400.0, 300.0), Some(down))
+}
+
+/// The camera keyed at 0 and 60, the playhead at 30, Auto key on.
+fn camera_app(ctx: &egui::Context) -> App {
+    let mut app = pose_app(ctx);
+    app.auto_key = true;
+    let k = |f| app.scene.camera.to_key(f, [Curve::LINEAR; 6]);
+    let (a, b) = (k(0), k(60));
+    app.scene.camera_motion.set_camera_key(a);
+    app.scene.camera_motion.set_camera_key(b);
+    app
+}
+
+fn cam_frames(app: &App) -> Vec<u32> {
+    app.scene.camera_motion.camera.iter().map(|k| k.frame).collect()
+}
+
+#[test]
+fn orbiting_the_selected_camera_keys_it_on_release_in_one_undo_step() {
+    // If this fails, moving a keyed, selected camera with Auto key on isn't keyed when the
+    // drag ends (or keys on every mouse move, or takes several Ctrl+Z).
+    let ctx = egui::Context::default();
+    let mut app = camera_app(&ctx);
+    app.sel_camera = true;
+    let undo = app.undo.len();
+    tick(&mut app, &ctx, 0.0, press(true));
+    for i in 0..10 {
+        crate::ui::navgizmo::orbit(&mut app.scene, egui::vec2(5.0, 0.0), 1.0, false);
+        tick(&mut app, &ctx, 0.1 + i as f64 * 0.02, Vec::new());
+    }
+    assert_eq!(cam_frames(&app), vec![0, 60], "keyed before the drag ended");
+    let rot = app.scene.camera.rot;
+    tick(&mut app, &ctx, 0.5, press(false));
+    tick(&mut app, &ctx, 0.6, Vec::new());
+    assert_eq!(cam_frames(&app), vec![0, 30, 60]);
+    assert_eq!(app.scene.camera_motion.camera[1].rot, rot, "the key holds the new view");
+    assert!(!app.scene.camera_edited, "still marked unkeyed");
+    assert_eq!(app.undo.len(), undo + 1);
+    app.do_undo();
+    assert_eq!(cam_frames(&app), vec![0, 60]);
+}
+
+#[test]
+fn zooming_keys_the_camera_a_moment_after_the_wheel_stops() {
+    let ctx = egui::Context::default();
+    let mut app = camera_app(&ctx);
+    app.sel_camera = true;
+    let wheel = || vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: egui::Modifiers::NONE }];
+    for i in 0..3 {
+        app.zoom_view(20.0);
+        tick(&mut app, &ctx, i as f64 * 0.05, wheel());
+    }
+    tick(&mut app, &ctx, 0.2, Vec::new());
+    assert_eq!(cam_frames(&app), vec![0, 60], "keyed while the wheel was still turning");
+    // egui eases the scroll out over a few frames (the zoom follows it): the wait starts after
+    for k in 0..30 {
+        tick(&mut app, &ctx, 0.3 + k as f64 / 30.0, Vec::new());
+    }
+    assert_eq!(cam_frames(&app), vec![0, 30, 60], "not keyed once the wheel had stopped");
+}
+
+#[test]
+fn the_view_never_keys_a_camera_that_isnt_selected_has_no_keys_or_is_free() {
+    // If this fails, orbiting the view while posing a bone (or with a camera that has no keys
+    // yet, or a free view) writes camera keys.
+    let ctx = egui::Context::default();
+    // a bone selected
+    let mut app = camera_app(&ctx);
+    app.sel_bone = Some(1);
+    crate::ui::navgizmo::orbit(&mut app.scene, egui::vec2(30.0, 0.0), 1.0, false);
+    tick(&mut app, &ctx, 0.0, Vec::new());
+    tick(&mut app, &ctx, 1.0, Vec::new());
+    assert_eq!(cam_frames(&app), vec![0, 60], "a bone was selected");
+    // the camera selected but the view free
+    app.sel_camera = true;
+    app.scene.view_free = true;
+    tick(&mut app, &ctx, 2.0, Vec::new());
+    assert_eq!(cam_frames(&app), vec![0, 60], "the view was free");
+    // no camera keys at all: the first one is made with Enter
+    let mut app = pose_app(&ctx);
+    app.auto_key = true;
+    app.sel_camera = true;
+    crate::ui::navgizmo::orbit(&mut app.scene, egui::vec2(30.0, 0.0), 1.0, false);
+    app.zoom_view(20.0);
+    tick(&mut app, &ctx, 0.0, Vec::new());
+    tick(&mut app, &ctx, 1.0, Vec::new());
+    assert!(app.scene.camera_motion.camera.is_empty());
+    // Auto key off
+    let mut app = camera_app(&ctx);
+    app.auto_key = false;
+    app.sel_camera = true;
+    crate::ui::navgizmo::orbit(&mut app.scene, egui::vec2(30.0, 0.0), 1.0, false);
+    tick(&mut app, &ctx, 0.0, Vec::new());
+    tick(&mut app, &ctx, 1.0, Vec::new());
+    assert_eq!(cam_frames(&app), vec![0, 60], "Auto key was off");
+}
+
+#[test]
+fn a_camera_edit_still_waiting_is_keyed_where_it_was_made_when_the_playhead_moves() {
+    // If this fails, moving the playhead (or pressing Play) right after zooming loses the
+    // zoom, or keys it at the new frame.
+    let ctx = egui::Context::default();
+    let mut app = camera_app(&ctx);
+    app.sel_camera = true;
+    let wheel = vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: egui::Modifiers::NONE }];
+    app.zoom_view(40.0);
+    let dist = app.scene.camera.distance;
+    tick(&mut app, &ctx, 0.0, wheel);
+    app.scene.user_set_frame(45.0);
+    tick(&mut app, &ctx, 0.05, Vec::new());
+    assert_eq!(cam_frames(&app), vec![0, 30, 60]);
+    assert_eq!(app.scene.camera_motion.camera[1].distance, dist);
+    // and Play
+    app.zoom_view(40.0);
+    let dist = app.scene.camera.distance;
+    tick(&mut app, &ctx, 1.0, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: egui::Modifiers::NONE }]);
+    app.toggle_play();
+    assert_eq!(cam_frames(&app), vec![0, 30, 45, 60]);
+    assert_eq!(app.scene.camera_motion.camera[2].distance, dist);
+}
+
+#[test]
+fn a_keyed_prop_and_the_keyed_light_are_auto_keyed_and_unkeyed_ones_are_not() {
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = true;
+    let mut d = crate::model::ModelData { name: "Box".into(), is_accessory: true, ..Default::default() };
+    d.bones.clear();
+    let p = app.scene.add_model(d);
+    let pk = |f: u32| crate::attach::PropKey { frame: f, pos: Vec3::ZERO, rot: Vec3::ZERO, scale: 1.0, opacity: 1.0, visible: true };
+    app.scene.models[p].prop_keys = vec![pk(0)];
+    app.scene.models[p].acc_pos = Vec3::new(3.0, 0.0, 0.0);
+    app.scene.models[p].prop_edited = true;
+    app.scene.light_edited = true; // the light has no keys: not keyed
+    let undo = app.undo.len();
+    tick(&mut app, &ctx, 0.0, Vec::new());
+    let m = &app.scene.models[p];
+    assert_eq!(m.prop_keys.iter().map(|k| (k.frame, k.pos.x)).collect::<Vec<_>>(), vec![(0, 0.0), (30, 3.0)]);
+    assert!(app.scene.camera_motion.light.is_empty(), "a light with no keys got one");
+    assert_eq!(app.undo.len(), undo + 1);
+    // the light, once it has a key
+    app.scene.camera_motion.set_light_key(crate::motion::LightKey { frame: 0, color: Vec3::ONE, direction: Vec3::new(0.0, -1.0, 0.0) });
+    app.scene.light.color = Vec3::new(1.0, 0.5, 0.5);
+    app.scene.light_edited = true;
+    tick(&mut app, &ctx, 1.0, Vec::new());
+    assert_eq!(app.scene.camera_motion.light.iter().map(|k| k.frame).collect::<Vec<_>>(), vec![0, 30]);
+}

@@ -394,6 +394,10 @@ pub struct App {
     pub morph_search: String,
     pub tool: crate::ui::animtools::ToolParams,
     pub sel_morph: Option<usize>,
+    /// Auto key: camera / light / prop edits waiting for their gesture to end, and when the
+    /// mouse wheel last turned (see `auto_key_objects`).
+    pub auto_key_pending: Vec<crate::ui::anim::PendingKey>,
+    pub last_wheel: f64,
     /// Models already warned that some of their expressions share a name (by model id).
     pub morph_dupes_warned: std::collections::HashSet<u64>,
     /// The model and egui pass the Expressions tab was last drawn for (to tell when it opens).
@@ -848,6 +852,8 @@ impl App {
             morph_search: String::new(),
             tool: Default::default(),
             sel_morph: None,
+            auto_key_pending: Vec::new(),
+            last_wheel: f64::NEG_INFINITY,
             morph_dupes_warned: Default::default(),
             morph_tab_pass: (0, 0),
             sel_camera: false,
@@ -2116,6 +2122,8 @@ impl App {
     }
 
     pub fn toggle_play(&mut self) {
+        // an auto-key edit still waiting is keyed first, where it was made
+        self.flush_auto_keys();
         if !self.scene.playing {
             // Unregistered edits would freeze what they touch for the whole playback: drop
             // them, with an undo step that brings them back (on their frame, stopped).
@@ -3294,6 +3302,8 @@ impl eframe::App for App {
         crate::ui::theme::HINTS.store(self.prefs.show_hints, std::sync::atomic::Ordering::Relaxed);
         self.check_active_key();
         self.ui_state_tick(&ctx);
+        // before a shortcut or a click can move the playhead and drop the edit
+        self.auto_key_objects(&ctx);
         self.handle_shortcuts(&ctx);
 
         if self.job.is_some() || self.still_job.is_some() {

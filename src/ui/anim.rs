@@ -1247,6 +1247,81 @@ impl App {
         self.set_status(format!("Prop key for {name} at frame {frame}"));
     }
 
+    /// Auto key for the camera, the light and props, once they have keys: an edit becomes a
+    /// key when its gesture ends (mouse up, 0.3 s after the last wheel tick, typing done), at
+    /// the frame it was made on, in one undo step. The camera only while it is selected and
+    /// the view isn't free (moving the view with a bone selected never keys it). Runs at the
+    /// start of each frame.
+    pub fn auto_key_objects(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }))) {
+            self.last_wheel = now;
+        }
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        if self.auto_key && !self.scene.playing {
+            let cm = &self.scene.camera_motion;
+            let mut held = Vec::new();
+            if self.scene.camera_edited && self.sel_camera && !cm.camera.is_empty() && !self.scene.view_free {
+                let curves = cm.camera.iter().find(|k| k.frame == frame).map(|k| k.curves).unwrap_or(self.default_camera_curves);
+                held.push(PendingKey::Camera(self.scene.camera.to_key(frame, curves)));
+            }
+            if self.scene.light_edited && !cm.light.is_empty() {
+                held.push(PendingKey::Light(LightKey { frame, color: self.scene.light.color, direction: self.scene.light.direction }));
+            }
+            for m in self.scene.models.iter().filter(|m| m.is_accessory() && m.prop_edited && !m.prop_keys.is_empty()) {
+                held.push(PendingKey::Prop(m.id, crate::attach::PropKey { frame, pos: m.acc_pos, rot: m.acc_rot, scale: m.acc_scale, opacity: m.acc_opacity, visible: m.visible }));
+            }
+            for k in held {
+                self.auto_key_pending.retain(|p| !p.same_target(&k));
+                self.auto_key_pending.push(k);
+            }
+        }
+        if self.auto_key_pending.is_empty() {
+            return;
+        }
+        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() || now - self.last_wheel < 0.3;
+        let moved = self.scene.playing || self.auto_key_pending.iter().any(|p| p.frame() != frame);
+        if !busy || moved {
+            self.flush_auto_keys();
+        }
+    }
+
+    /// Key the auto-key edits still waiting (one undo step), at the frames they were made on.
+    pub fn flush_auto_keys(&mut self) {
+        let pending = std::mem::take(&mut self.auto_key_pending);
+        let Some(first) = pending.first() else { return };
+        let at = first.frame();
+        let now = self.scene.frame.round().max(0.0) as u32;
+        self.checkpoint();
+        let mut what = Vec::new();
+        for p in pending {
+            let here = p.frame() == now;
+            match p {
+                PendingKey::Camera(k) => {
+                    self.scene.camera_motion.set_camera_key(k);
+                    self.scene.camera_edited &= !here;
+                    what.push("camera".to_string());
+                }
+                PendingKey::Light(k) => {
+                    self.scene.camera_motion.set_light_key(k);
+                    self.scene.light_edited &= !here;
+                    what.push("light".to_string());
+                }
+                PendingKey::Prop(id, k) => {
+                    if let Some(m) = self.scene.models.iter_mut().find(|m| m.id == id) {
+                        match m.prop_keys.binary_search_by_key(&k.frame, |x| x.frame) {
+                            Ok(i) => m.prop_keys[i] = k,
+                            Err(i) => m.prop_keys.insert(i, k),
+                        }
+                        m.prop_edited &= !here;
+                        what.push(m.name().to_string());
+                    }
+                }
+            }
+        }
+        self.set_status(format!("Keyed {} at frame {at}", what.join(", ")));
+    }
+
     pub fn key_camera(&mut self) {
         let frame = self.scene.frame.round() as u32;
         self.checkpoint();
@@ -2197,6 +2272,31 @@ mod pose_tab_tests {
         assert!(!menu.is_empty(), "a 700 px bar has a ⋯ menu");
         assert_eq!(narrow.len() - 1 + menu.len(), 22, "what doesn't fit is in the ⋯ menu ({} on the bar + ⋯, {} in the menu)", narrow.len() - 1, menu.len());
         assert!(narrow.iter().all(|r| r.right() <= 700.0), "nothing runs off the bar");
+    }
+}
+
+/// An auto-key edit of the camera, the light or a prop (by id), waiting for its gesture to end.
+#[derive(Clone, Debug)]
+pub enum PendingKey {
+    Camera(CameraKey),
+    Light(LightKey),
+    Prop(u64, crate::attach::PropKey),
+}
+
+impl PendingKey {
+    fn frame(&self) -> u32 {
+        match self {
+            PendingKey::Camera(k) => k.frame,
+            PendingKey::Light(k) => k.frame,
+            PendingKey::Prop(_, k) => k.frame,
+        }
+    }
+
+    fn same_target(&self, o: &PendingKey) -> bool {
+        match (self, o) {
+            (PendingKey::Prop(a, _), PendingKey::Prop(b, _)) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(o),
+        }
     }
 }
 
