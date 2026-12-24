@@ -631,3 +631,19 @@ fn with_auto_key_on_no_message_says_press_enter() {
     app.transform_morphs();
     check(&app, "multiply expressions");
 }
+
+#[test]
+fn auto_keys_go_to_the_active_layer() {
+    // If this fails, with motion layers an Auto key edit lands on the wrong layer.
+    use crate::layers::{Blend, MotionLayer};
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = true;
+    app.scene.models[0].with_layers(|layers, _| layers.push(MotionLayer::new("Layer 2", Blend::Additive)));
+    app.scene.models[0].set_active_layer(1);
+    app.scene.update(0.0);
+    app.mirror_current_pose();
+    let m = &app.scene.models[0];
+    assert!(m.layer_motion(1).bones.get("右腕").is_some_and(|v| v.iter().any(|k| k.frame == 30)), "no key on the active layer");
+    assert!(!m.layer_motion(0).bones.get("右腕").is_some_and(|v| v.iter().any(|k| k.frame == 30)), "keyed the base layer");
+}
