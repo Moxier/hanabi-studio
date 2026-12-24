@@ -34,6 +34,18 @@ All notable changes to Hanabi Studio. Newest first.
 - Auto key: paste, mirror, reset whole pose, Scene list → Reset pose and a library pose's expressions are keyed too (only what changed); a gizmo drag or a typed value is one undo step; re-keying a frame keeps its hand-made curve; deselecting a bone mid-drag no longer stops Auto key.
 - With Auto key off, Ctrl+Z now takes back a pose, expression, camera, light or prop edit that isn't keyed (on the frame it was made).
 - K with Ctrl, Alt or Shift no longer toggles Auto key.
+- Opening a panel with a colour button no longer marks the project as unsaved.
+- Reduce keys pressed after switching layers (or after editing keys) no longer writes another layer's motion over this one.
+- Tools → Timing → Reverse keeps each move's easing (it played with the wrong easing before); Insert / Delete / Stretch / Reverse also move self-shadow keys and every unlocked layer (the status says how many).
+- Dragging keys left past frame 0 stops the first key at 0 instead of merging keys.
+- Every extra-light edit (add, duplicate, delete, load rig, any setting) is its own undo step, so Ctrl+Z no longer also takes back what was done before it.
+- Shortcuts do nothing behind an open question (Enter in "Load motion" no longer keys the bone), and Enter, Delete, Alt+R, Alt+G, K and Ctrl+V edit animation only on the Animation page.
+- Breakdown and layer weight drags are one undo step (grabbing the handle exactly made none).
+- Clicking a prop's row or key in the timeline keeps the prop selected.
+- Pose library Rename: Enter saves, Esc cancels, clicking elsewhere saves.
+- ◆ Previous / Next key no longer carries an unkeyed pose to another frame.
+- Interpolation editor: dragging a handle across the other one keeps moving the one grabbed.
+- Camera Curves view: handles sit on the line for turns of more than 180°; scrubbing in any Curves view no longer makes physics settle on every jump.
 - Saving a project with a very high shadow sample count froze the app.
 - Hair, lace and leaves with see-through textures threw solid square shadows.
 - Telephoto shots flickered or cut through models (the camera's depth range now fits what's in view).
