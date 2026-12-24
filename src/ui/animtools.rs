@@ -626,19 +626,27 @@ impl App {
         self.checkpoint();
         let only: Option<Vec<String>> = self.tool.only_selected.then(|| self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect());
         let m = &mut self.scene.models[mi];
-        for (name, v) in m.motion.bones.iter_mut() {
-            if only.as_ref().map(|o| o.contains(name)).unwrap_or(true) {
-                if let Some((a, b)) = rev {
-                    reverse_curves(v, a, b, |k| k.frame, |k| &mut k.curves);
+        // "Selected bones" off: every unlocked layer, so they stay in step with each other
+        let layers: Vec<usize> = match only {
+            Some(_) => vec![m.active_layer],
+            None => (0..m.layers.len().max(1)).filter(|&li| li == m.active_layer || !m.layers.get(li).is_some_and(|l| l.lock)).collect(),
+        };
+        for &li in &layers {
+            let mo = m.layer_motion_mut(li);
+            for (name, v) in mo.bones.iter_mut() {
+                if only.as_ref().map(|o| o.contains(name)).unwrap_or(true) {
+                    if let Some((a, b)) = rev {
+                        reverse_curves(v, a, b, |k| k.frame, |k| &mut k.curves);
+                    }
+                    remap(v, |k| k.frame, |k, x| k.frame = x, &f);
                 }
-                remap(v, |k| k.frame, |k, x| k.frame = x, &f);
             }
-        }
-        if only.is_none() {
-            for v in m.motion.morphs.values_mut() {
-                remap(v, |k| k.frame, |k, x| k.frame = x, &f);
+            if only.is_none() {
+                for v in mo.morphs.values_mut() {
+                    remap(v, |k| k.frame, |k, x| k.frame = x, &f);
+                }
+                remap(&mut mo.show_ik, |k| k.frame, |k, x| k.frame = x, &f);
             }
-            remap(&mut m.motion.show_ik, |k| k.frame, |k, x| k.frame = x, &f);
         }
         if self.tool.with_camera {
             let c = &mut self.scene.camera_motion;
@@ -647,9 +655,10 @@ impl App {
             }
             remap(&mut c.camera, |k| k.frame, |k, x| k.frame = x, &f);
             remap(&mut c.light, |k| k.frame, |k, x| k.frame = x, &f);
+            remap(&mut c.shadow, |k| k.frame, |k, x| k.frame = x, &f);
         }
         self.scene.force_reset_physics();
-        self.set_status(label.to_string());
+        self.set_status(if layers.len() > 1 { format!("{label} · {} layers", layers.len()) } else { label.to_string() });
     }
 
     pub fn tools_panel(&mut self, ui: &mut egui::Ui) {

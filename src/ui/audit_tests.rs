@@ -504,3 +504,41 @@ fn renaming_a_pose_ends_with_enter_esc_or_a_click_elsewhere() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn timing_tools_move_self_shadow_keys_and_every_unlocked_layer() {
+    // If this fails, Insert / Delete / Stretch / Reverse frames leave the self-shadow keys or the
+    // other motion layers behind (out of step with the dance), move a locked layer, or with
+    // "Selected bones" on move more than the active layer.
+    use crate::layers::{Blend, MotionLayer};
+    use crate::motion::ShadowKey;
+    let ctx = egui::Context::default();
+    let setup = || {
+        let mut app = odd_app(&ctx);
+        app.scene.models[0].with_layers(|layers, _| layers.push(MotionLayer::new("Locked", Blend::Additive)));
+        for li in 1..=2 {
+            let m = app.scene.models[0].layer_motion_mut(li);
+            m.set_bone_key("首", BoneKey { frame: 40, pos: Vec3::ZERO, rot: Quat::IDENTITY, curves: [Curve::LINEAR; 4] });
+        }
+        app.scene.models[0].layers[2].lock = true;
+        app.scene.camera_motion.shadow = vec![ShadowKey { frame: 40, mode: 1, distance: 0.5 }];
+        app.tool.with_camera = true;
+        app
+    };
+    let frames = |app: &App, li: usize| app.scene.models[0].layer_motion(li).track_frames(&crate::motion::TrackId::Bone("首".into()));
+    let mut app = setup();
+    app.tool.only_selected = false;
+    app.retime("Inserted", |f| Some(if f >= 20 { f + 5 } else { f }));
+    assert_eq!(app.scene.camera_motion.shadow[0].frame, 45, "self-shadow key");
+    assert_eq!(frames(&app, 0), vec![0, 65], "base");
+    assert_eq!(frames(&app, 1), vec![45], "the other unlocked layer");
+    assert_eq!(frames(&app, 2), vec![40], "the locked layer stays");
+    assert!(app.status.contains("2 layers"), "{}", app.status);
+    // Selected bones on: the active layer only
+    let mut app = setup();
+    app.tool.only_selected = true;
+    let bi = app.sel_bone.unwrap();
+    app.sel_bones = (app.scene.models[0].id, [bi].into());
+    app.retime("Inserted", |f| Some(if f >= 20 { f + 5 } else { f }));
+    assert_eq!((frames(&app, 0), frames(&app, 1)), (vec![0, 65], vec![40]));
+}
