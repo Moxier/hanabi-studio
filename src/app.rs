@@ -1591,6 +1591,7 @@ impl App {
             show_rigid: st.show_rigid,
             show_joints: st.show_joints,
             show_physics_bones: st.show_physics_bones,
+            show_other_bones: st.show_other_bones,
             show_floor: st.show_floor,
             show_grid: st.show_grid,
             tl_zoom: self.tl.px_per_frame,
@@ -1687,6 +1688,7 @@ impl App {
         st.show_rigid = u.show_rigid;
         st.show_joints = u.show_joints;
         st.show_physics_bones = u.show_physics_bones;
+        st.show_other_bones = u.show_other_bones;
         st.show_floor = u.show_floor;
         st.show_grid = u.show_grid;
         self.scene.audio_scrub = u.audio_scrub;
@@ -3113,6 +3115,7 @@ impl App {
             let st = &mut self.scene.stage;
             ui.checkbox(&mut st.show_bones, "Bones  (H)");
             ui.checkbox(&mut st.show_physics_bones, "Physics bones (hair, skirt…)");
+            ui.checkbox(&mut st.show_other_bones, "Bones not in the timeline").on_hover_text("Bones in none of the model's display groups (the timeline's \"Other bones\"), drawn smaller · off: only when selected or keyed");
             ui.checkbox(&mut st.show_rigid, "Physics shapes");
             ui.checkbox(&mut st.physics, "Physics simulation");
             ui.checkbox(&mut st.show_floor, "Floor");

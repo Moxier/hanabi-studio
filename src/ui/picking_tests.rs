@@ -194,3 +194,35 @@ fn of_the_bones_on_one_spot_those_in_the_timeline_come_first() {
     click(&mut app, &ctx, &mut t, px(spot), None);
     assert_eq!(app.sel_bone, Some(0));
 }
+
+#[test]
+fn a_bone_in_no_display_group_gets_a_timeline_row_once_selected_or_keyed() {
+    // If this fails, a bone outside every display group can be selected and keyed with Enter
+    // but no row or key ever shows in the timeline, so Enter looks like it did nothing; or the
+    // "Bones not in the timeline" switch doesn't hide them in the view.
+    use crate::motion::TrackId;
+    let ctx = egui::Context::default();
+    let mut app = crate::selftest_tlperf::headless_app(&ctx);
+    let mut d = crate::model::ModelData::default();
+    d.bones.push(Bone::new("grouped", Vec3::new(-6.0, 4.0, 0.0), -1));
+    d.bones.push(Bone::new("loner", Vec3::new(6.0, 4.0, 0.0), -1));
+    d.frames.push(crate::model::DisplayFrame { name: "Body".into(), special: false, items: vec![(false, 0)] });
+    let mi = app.scene.add_model(d);
+    app.scene.selected = Some(mi);
+    app.scene.frame = 12.0;
+    app.scene.update(0.0);
+    let mut t = 0.0;
+    click(&mut app, &ctx, &mut t, px(Vec3::new(6.0, 4.0, 0.0)), None);
+    assert_eq!(app.sel_bone, Some(1), "the loner can be picked");
+    let loner = TrackId::Bone("loner".into());
+    assert!(app.timeline_tracks().contains(&loner), "selected: no row");
+    app.register_selected();
+    assert!(app.scene.models[0].motion.bone_key_at("loner", 12));
+    select(&mut app, 0);
+    assert!(app.timeline_tracks().contains(&loner), "keyed: no row");
+    // the switch off: an unselected, unkeyed loner can't be clicked
+    app.scene.stage.show_other_bones = false;
+    app.scene.models[0].motion.bones.clear();
+    click(&mut app, &ctx, &mut t, px(Vec3::new(6.0, 4.0, 0.0)), None);
+    assert_ne!(app.sel_bone, Some(1), "hidden but clickable");
+}

@@ -678,7 +678,13 @@ impl App {
         let model = &self.scene.models[mi];
         let nb = model.data.bones.len();
         let show_phys = self.scene.stage.show_physics_bones;
-        let hidden = |i: usize| !show_phys && model.physics_bones.get(i).copied().unwrap_or(false);
+        let grouped = model.data.bones_in_groups();
+        // "Bones not in the timeline" off: those are hidden unless selected or keyed
+        let show_other = self.scene.stage.show_other_bones;
+        let hidden = |i: usize| {
+            (!show_phys && model.physics_bones.get(i).copied().unwrap_or(false))
+                || (!show_other && !grouped[i] && !self.is_bone_selected(mi, i) && !model.bone_keyed_any(&model.data.bones[i].name))
+        };
         let screen = bone_screen(model, proj);
         // Bones
         let mut hover_bone = None;
@@ -691,7 +697,6 @@ impl App {
             let size = self.prefs.bone_size.clamp(0.5, 2.0);
             let full_r = BONE_R * size;
             let pick_r = bone_pick_radius(size);
-            let grouped = model.data.bones_in_groups();
             // every dot in reach: bones with a timeline group first, then the rest, nearest first
             let mut under: Vec<(bool, f32, usize)> = Vec::new();
             // the "keyed here" marks (if wanted) only when the playhead is still, unless asked
@@ -727,7 +732,7 @@ impl App {
             let pts: Vec<Pos2> = marks.iter().map(|m| m.1).collect();
             let crowd = crowd_scale(&pts, full_r);
             // drawn by rank so the ones that matter sit on top: plain, moved, selected, hovered
-            let mut order: Vec<(u8, usize, Pos2, BoneShape, BoneState, f32, bool)> = Vec::with_capacity(marks.len());
+            let mut order: Vec<(u8, usize, Pos2, BoneShape, BoneState, f32, bool, f32)> = Vec::with_capacity(marks.len());
             for (k, &(i, sp)) in marks.iter().enumerate() {
                 let b = &model.data.bones[i];
                 let shape = bone_shape(b, model.physics_bones.get(i).copied().unwrap_or(false));
@@ -736,16 +741,18 @@ impl App {
                 // selected and hovered bones always at full size
                 let r = if hov || matches!(state, BoneState::Selected | BoneState::Active) { full_r } else { full_r * crowd[k] };
                 let rank = if hov { 3 } else { match state { BoneState::Selected | BoneState::Active => 2, BoneState::Moved => 1, _ => 0 } };
-                order.push((rank, i, sp, shape, state, r, hov));
+                // a plain bone with no timeline group: smaller and dimmer, under the others
+                let (r, fade) = if rank == 0 && !grouped[i] { (r * 0.7, 0.5) } else { (r, 1.0) };
+                order.push((rank, i, sp, shape, state, r, hov, fade));
             }
-            order.sort_by_key(|o| o.0);
+            order.sort_by_key(|o| (o.0, grouped[o.1]));
             let frame = self.scene.frame.round() as u32;
             let mut bm = BoneMesh::new(ui.ctx().pixels_per_point());
             bm.mesh.reserve_vertices(order.len() * 130);
             bm.mesh.reserve_triangles(order.len() * 170);
             // links first (under the symbols), like MMD: each bone one wedge from itself to its
             // tail, in the bone's own colour (faded for physics bones)
-            for &(_, i, sp, shape, state, r, _) in &order {
+            for &(_, i, sp, shape, state, r, _, fade) in &order {
                 let b = &model.data.bones[i];
                 let tail = match bone_tail(b, model.data.bones.len()) {
                     Tail::Bone(t) => screen[t],
@@ -757,7 +764,7 @@ impl App {
                 };
                 if let Some(tp) = tail {
                     let col = bone_colour(state);
-                    let k = if shape == BoneShape::Physics { 0.45 } else { 1.0 };
+                    let k = if shape == BoneShape::Physics { 0.45 } else { fade };
                     bm.wedge(sp, symbol_outline(shape, r), tp, col.gamma_multiply(0.12 * k), col.gamma_multiply(0.8 * k));
                 }
             }
@@ -772,8 +779,8 @@ impl App {
                 }
             }
             let mut label = None;
-            for &(_, i, sp, shape, state, r, hov) in &order {
-                paint_bone(&mut bm, sp, r, shape, state);
+            for &(_, i, sp, shape, state, r, hov, fade) in &order {
+                paint_bone(&mut bm, sp, r, shape, state, fade);
                 if rings && model.motion.bone_key_at(&model.data.bones[i].name, frame) {
                     // keyed here: a yellow dot in the middle (not a ring: that looked like IK)
                     bm.disc(sp, r * 0.28 + 0.8, theme::KEY);
@@ -1401,10 +1408,10 @@ impl BoneMesh {
 }
 
 /// Add one bone symbol at `c` with radius `r` to the mesh.
-fn paint_bone(m: &mut BoneMesh, c: Pos2, r: f32, shape: BoneShape, state: BoneState) {
+fn paint_bone(m: &mut BoneMesh, c: Pos2, r: f32, shape: BoneShape, state: BoneState, fade: f32) {
     // flat, like MMD: a thin coloured ring (or square) and a small dot, nothing under them; the
     // bone the gizmo works on gets a slightly thicker line
-    let col = bone_colour(state);
+    let col = bone_colour(state).gamma_multiply(fade);
     let w = if state == BoneState::Active { 2.4 } else { 1.6 };
     match shape {
         BoneShape::Physics => {

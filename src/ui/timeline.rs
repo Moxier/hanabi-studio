@@ -259,6 +259,9 @@ const ROW_H: f32 = 22.0;
 /// Height of the marker strip at the top of the ruler.
 const LANE_H: f32 = 14.0;
 
+/// The timeline group of bones in none of the model's display groups.
+const OTHER_BONES: &str = "Other bones";
+
 enum Row {
     /// A folding header. `key` names it for Show → always show / hide; `model` marks a folded
     /// summary of a model that isn't selected (its keys all in one row; click to select it).
@@ -524,6 +527,12 @@ impl App {
         self.scene.models.iter().filter(|m| !m.is_accessory() && m.key_count_all() > 0).any(|m| !shown(&format!("m:{}", m.name())))
     }
 
+    /// The bone and other tracks the timeline lists now (for tests).
+    #[cfg(test)]
+    pub(crate) fn timeline_tracks(&self) -> Vec<TrackId> {
+        self.build_rows().into_iter().filter_map(|r| if let Row::Track { id, .. } = r { Some(id) } else { None }).collect()
+    }
+
     fn build_rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         let everything = self.tl.show_mode == crate::app::ShowMode::Everything;
@@ -578,18 +587,23 @@ impl App {
                 }
                 continue;
             }
-            for (fi, fr) in m.data.frames.iter().enumerate() {
-                let gkey = format!("{mkey}/{}", fr.name);
+            // the display groups' bones, then a last "Other bones" group for bones in none of
+            // them (Enter keys those too; without it their keys never showed)
+            let grouped = m.data.bones_in_groups();
+            let other: Vec<usize> = (0..m.data.bones.len()).filter(|&i| !grouped[i]).collect();
+            let groups = m.data.frames.iter().enumerate().map(|(fi, fr)| {
+                // expressions get their own groups below
+                let bones: Vec<usize> = fr.items.iter().filter(|(is_morph, i)| !is_morph && *i >= 0).map(|&(_, i)| i as usize).collect();
+                (fi.to_string(), fr.name.as_str(), bones)
+            });
+            for (gsuffix, gname, bones) in groups.chain(std::iter::once(("other".to_string(), OTHER_BONES, other))) {
+                let gkey = format!("{mkey}/{gname}");
                 if hidden(&gkey) {
                     continue;
                 }
-                let tracks: Vec<(TrackId, String)> = fr
-                    .items
-                    .iter()
-                    // expressions get their own groups below
-                    .filter(|(is_morph, i)| !is_morph && *i >= 0)
-                    .filter_map(|&(_, i)| {
-                        let i = i as usize;
+                let tracks: Vec<(TrackId, String)> = bones
+                    .into_iter()
+                    .filter_map(|i| {
                         let b = m.data.bones.get(i)?;
                         let keyed = if self.tl.show_other_layers { m.bone_keyed_any(&b.name) } else { m.motion.bones.get(&b.name).is_some_and(|v| !v.is_empty()) };
                         if !self.scene.stage.show_physics_bones && m.physics_bones.get(i).copied().unwrap_or(false) && !m.motion.bones.contains_key(&b.name) {
@@ -605,8 +619,8 @@ impl App {
                 if tracks.is_empty() {
                     continue;
                 }
-                let gid = format!("{}/{fi}", m.id);
-                rows.push(Row::Group { id: gid.clone(), key: gkey, label: fr.name.clone(), tracks: tracks.iter().map(|t| t.0.clone()).collect(), model: None });
+                let gid = format!("{}/{gsuffix}", m.id);
+                rows.push(Row::Group { id: gid.clone(), key: gkey, label: gname.to_string(), tracks: tracks.iter().map(|t| t.0.clone()).collect(), model: None });
                 if !self.tl.collapsed.contains(&gid) {
                     for (t, l) in tracks {
                         rows.push(Row::Track { id: t, label: l });
