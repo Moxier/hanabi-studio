@@ -80,6 +80,8 @@ pub struct GizmoDrag {
     pub last: egui::Pos2,
     /// What the drag has changed so far (degrees or units per axis), shown by the cursor.
     pub total: glam::Vec3,
+    /// The bone being dragged (model id, bone); None for a light.
+    pub bone: Option<(u64, usize)>,
 }
 
 /// A key being dragged in the timeline's Curves mode.

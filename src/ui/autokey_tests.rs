@@ -259,6 +259,7 @@ fn view_frame(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::E
             let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
             let painter = ui.painter_at(rect);
             let proj = crate::ui::viewport::Projector { vp: glam::Mat4::orthographic_rh(-12.0, 12.0, -1.0, 17.0, -100.0, 100.0), rect };
+            app.end_gizmo_drag(ui, &resp);
             app.gizmo_and_bones(ui, &resp, &proj, &painter, rect, None, None);
         });
     });
@@ -541,4 +542,38 @@ fn a_keyed_prop_and_the_keyed_light_are_auto_keyed_and_unkeyed_ones_are_not() {
     app.scene.light_edited = true;
     tick(&mut app, &ctx, 1.0, Vec::new());
     assert_eq!(app.scene.camera_motion.light.iter().map(|k| k.frame).collect::<Vec<_>>(), vec![0, 30]);
+}
+
+#[test]
+fn deselecting_a_bone_mid_drag_ends_the_drag_and_number_fields_still_key() {
+    // If this fails, a gizmo drag interrupted by deselecting its bone stays "running", and
+    // Auto key stops keying the Pose tab's number fields until another gizmo drag ends.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = true;
+    app.gizmo = crate::app::GizmoMode::Rotate;
+    app.sel_bone = Some(1);
+    app.sel_bones = (app.scene.models[0].id, [1].into());
+    let c = Pos2::new((1.0 + 12.0) / 24.0 * 1280.0, (1.0 - 13.0 / 18.0) * 720.0);
+    let a = c + egui::vec2(6.0, 6.0);
+    let mut t = 0.0;
+    for ev in [pointer(a, None), pointer(a, None), pointer(a, Some(true))] {
+        t += 1.0 / 60.0;
+        view_frame(&mut app, &ctx, t, ev);
+    }
+    for i in 1..=4 {
+        t += 1.0 / 60.0;
+        view_frame(&mut app, &ctx, t, pointer(a + egui::vec2(6.0 * i as f32, 2.0 * i as f32), None));
+    }
+    assert!(app.gizmo_drag.is_some(), "the drag didn't start");
+    // the bone is deselected (e.g. Esc) while the button is still down, then let go
+    app.sel_bone = None;
+    app.sel_bones.1.clear();
+    t += 1.0 / 60.0;
+    view_frame(&mut app, &ctx, t, pointer(a + egui::vec2(30.0, 10.0), Some(false)));
+    assert!(app.gizmo_drag.is_none(), "the drag is still running");
+    assert!(key_at(&app, "左腕", 30).is_some(), "the drag's edit wasn't keyed");
+    // a number field edit now keys
+    app.edit_bone(0, 3, Vec3::ZERO, glam::Quat::from_rotation_x(0.3));
+    assert!(key_at(&app, "首", 30).is_some(), "a number field edit after the interrupted drag wasn't keyed");
 }
