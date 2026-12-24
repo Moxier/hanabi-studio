@@ -505,6 +505,18 @@ pub fn slider<Num: egui::emath::Numeric>(value: &mut Num, range: std::ops::Range
     egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits)
 }
 
+/// The app's colour button: it writes the colour only when the user changes it. egui's
+/// converts it to HSV and back on every draw, moving it by ~1e-7, which marked the project
+/// unsaved just from opening a panel.
+pub fn color_button(ui: &mut egui::Ui, rgb: &mut [f32; 3]) -> egui::Response {
+    let mut c = *rgb;
+    let r = ui.color_edit_button_rgb(&mut c);
+    if r.changed() {
+        *rgb = c;
+    }
+    r
+}
+
 /// One undo step per edit gesture: true on the first change of a press, drag or typing
 /// session on `resp`; later changes in the same gesture give false.
 pub fn edit_begins(ui: &egui::Ui, resp: &egui::Response) -> bool {

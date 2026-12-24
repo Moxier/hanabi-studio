@@ -607,7 +607,7 @@ impl App {
                         Ok(())
                     }
                     Some("reverse") => {
-                        self.retime(&format!("Reversed {a0}–{b0}"), move |f| Some(if f >= a0 && f <= b0 { a0 + b0 - f } else { f }));
+                        self.reverse_frames(a0, b0, &format!("Reversed {a0}–{b0}"));
                         Ok(())
                     }
                     _ => Err("action must be insert, delete, stretch or reverse".to_string()),

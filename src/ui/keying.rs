@@ -133,9 +133,8 @@ impl App {
 
     /// Move the playhead to a frame (like clicking the timeline): the keyed values show.
     pub fn go_to_frame(&mut self, f: u32) {
-        self.scene.frame = f as f32;
-        self.scene.seek_rev += 1;
-        self.scene.scrub_pending = true;
+        // like every other playhead move: an edit not keyed stays on its frame
+        self.scene.user_set_frame(f as f32);
         self.apply_param_keys(true);
     }
 

@@ -1266,15 +1266,21 @@ impl App {
         // starting makes one undo step holding them as they were before it (Auto key on or
         // off), unless the edit made its own step (edit_rev moved)
         let objs = self.scene.unkeyed();
+        // extra lights: any change on the same frame (their keys move them when the frame does,
+        // so those go on first)
+        self.apply_param_keys(false);
+        let lights_changed = self.scene.lights != self.lights_seen;
         let fresh = objs.camera.as_ref().is_some_and(|c| self.obj_seen.camera.as_ref() != Some(c))
             || objs.light.as_ref().is_some_and(|l| self.obj_seen.light.as_ref() != Some(l))
-            || objs.props.iter().any(|p| !self.obj_seen.props.contains(p));
+            || objs.props.iter().any(|p| !self.obj_seen.props.contains(p))
+            || (lights_changed && objs.frame == self.obj_seen.frame && !self.scene.playing);
         if fresh && !self.obj_open {
             self.obj_open = true;
             if self.edit_rev == self.obj_rev {
                 self.checkpoint();
                 if let Some(s) = self.undo.last_mut() {
                     (s.unkeyed.camera, s.unkeyed.light, s.unkeyed.props) = (self.obj_seen.camera.clone(), self.obj_seen.light.clone(), self.obj_seen.props.clone());
+                    s.lights = self.lights_seen.clone();
                 }
             }
         }
@@ -1282,6 +1288,9 @@ impl App {
             self.obj_open = false;
         }
         self.obj_seen = objs;
+        if lights_changed {
+            self.lights_seen = self.scene.lights.clone();
+        }
         self.obj_rev = self.edit_rev;
         let frame = self.scene.frame.round().max(0.0) as u32;
         if self.auto_key && !self.scene.playing {
@@ -1530,7 +1539,7 @@ impl App {
             ui.horizontal(|ui| {
                 ch |= vlabel!(ui, fixes, "Colour", theme::LABEL_COL, l.color, ld.color, [] |a| Some(&mut a.scene.light.color));
                 let mut col = l.color.to_array();
-                if ui.color_edit_button_rgb(&mut col).changed() {
+                if crate::ui::theme::color_button(ui, &mut col).changed() {
                     l.color = Vec3::from(col);
                     ch = true;
                 }
@@ -1630,7 +1639,7 @@ impl App {
         let st = &mut self.scene.stage;
         ui.horizontal(|ui| {
             vlabel!(ui, fixes, "Colour", theme::LABEL_COL, st.background, sdef.background, [] |a| Some(&mut a.scene.stage.background));
-            ui.color_edit_button_rgb(&mut st.background).on_hover_text(if st.backdrop.kind == BgKind::Colour { "Background colour" } else { "Shows where the picture doesn't reach (Fit)" });
+            crate::ui::theme::color_button(ui, &mut st.background).on_hover_text(if st.backdrop.kind == BgKind::Colour { "Background colour" } else { "Shows where the picture doesn't reach (Fit)" });
         });
         let b = &mut self.scene.stage.backdrop;
         if b.kind == BgKind::Picture {
@@ -2053,14 +2062,19 @@ pub fn curve_edit(ui: &mut egui::Ui, id: &str, what: &str, curves: &mut [Curve],
     p.circle_filled(h1, 5.0, theme::ACCENT);
     p.circle_filled(h2, 5.0, theme::ACCENT2);
     let resp = resp.on_hover_text(if *link { "Drag a handle to shape the curve (all channels) · right-click: copy / paste".to_string() } else { format!("Drag a handle to shape the {} curve · right-click: copy / paste", names[*sel]) });
+    // the handle nearest the press, kept until release (nearest each frame swapped handles
+    // when one crossed the other)
+    let handle_id = ui.scope_id().with(id).with("curve_handle");
     if resp.drag_started() {
         begin = true;
+        let o = ui.input(|i| i.pointer.press_origin()).unwrap_or(h1);
+        ui.data_mut(|d| d.insert_temp(handle_id, (o - h1).length() < (o - h2).length()));
     }
     if resp.dragged() {
         if let Some(mp) = resp.interact_pointer_pos() {
             let x = ((mp.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
             let y = ((rect.bottom() - mp.y) / rect.height()).clamp(0.0, 1.0);
-            let first = (mp - h1).length() < (mp - h2).length();
+            let first = ui.data(|d| d.get_temp::<bool>(handle_id)).unwrap_or((mp - h1).length() < (mp - h2).length());
             let (xv, yv) = ((x * 127.0).round() as u8, (y * 127.0).round() as u8);
             let mut cc = curves[*sel];
             if first {

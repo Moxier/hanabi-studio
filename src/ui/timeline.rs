@@ -1488,6 +1488,9 @@ impl App {
                                 self.tl.snap_line = Some(s);
                             }
                         }
+                        // the earliest selected key stops at frame 0, so keys keep their spacing
+                        let first = self.sel_keys.iter().map(|k| k.1).chain(drag_sel.iter().flatten().map(|k| k.1)).min().unwrap_or(f0);
+                        self.tl.drag_delta = self.tl.drag_delta.max(-(first.min(f0) as i32));
                     }
                 }
                 if resp.drag_stopped() {
@@ -1693,7 +1696,14 @@ impl App {
                 }
                 TrackId::LightParam(id, _) => self.select_light(id),
                 TrackId::FxParam(..) => {}
-                _ => {
+                // a prop's or object's own rows keep (or select) it
+                TrackId::Prop(id) | TrackId::Attach(id, _) => {
+                    if let Some(mi) = self.scene.model_by_id(id) {
+                        self.scene.selected = Some(mi);
+                    }
+                    (self.sel_camera, self.sel_audio, self.sel_light) = (false, false, None);
+                }
+                TrackId::Camera | TrackId::Light | TrackId::Shadow => {
                     self.sel_camera = true;
                     self.sel_audio = false;
                 }
@@ -1772,6 +1782,7 @@ impl App {
         if let Some(delta) = drag_end {
             self.tl.drag_from = None;
             self.tl.drag_delta = 0;
+            let delta = delta.max(-(self.sel_keys.iter().map(|k| k.1).min().unwrap_or(0) as i32));
             if delta != 0 && !self.sel_keys.is_empty() {
                 self.checkpoint();
                 let mut keys = self.sel_keys.clone();

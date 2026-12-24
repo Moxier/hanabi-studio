@@ -300,6 +300,64 @@ mod tests {
     }
 
     #[test]
+    fn dragging_keys_left_stops_at_frame_0_and_keeps_their_spacing() {
+        // If this fails, keys dragged (or Alt+dragged) left past frame 0 pile up on frame 0 and
+        // merge, losing keys; or the preview shows them further left than they will land.
+        for alt in [false, true] {
+            let (mut d, mut app) = small();
+            app.tl.snap = false;
+            let mi = app.scene.selected.unwrap();
+            let v = &mut app.scene.models[mi].motion.bones.get_mut("bone000").unwrap();
+            let k = v[0].clone();
+            **v = [5, 10, 15].into_iter().map(|f| crate::motion::BoneKey { frame: f, ..k.clone() }).collect();
+            app.sel_keys = [5, 10, 15].into_iter().map(|f| (bone(0), f)).collect();
+            d.idle(&mut app, 1);
+            let m = if alt { Modifiers::ALT } else { Modifiers::NONE };
+            let (a, b) = (key_pos(&app, 1, 10), key_pos(&app, 1, 10) - vec2(12.0 * app.tl.px_per_frame, 0.0));
+            d.move_to(&mut app, a, m);
+            d.press(&mut app, a, true, m);
+            for i in 1..=6 {
+                d.move_to(&mut app, a + (b - a) * (i as f32 / 6.0), m);
+            }
+            assert_eq!(app.tl.drag_delta, -5, "the preview stops the first key at frame 0");
+            d.press(&mut app, b, false, m);
+            d.idle(&mut app, 1);
+            let want = if alt { vec![0, 5, 10, 15] } else { vec![0, 5, 10] };
+            assert_eq!(app.scene.models[mi].motion.track_frames(&bone(0)), want, "alt: {alt}");
+        }
+    }
+
+    #[test]
+    fn clicking_a_props_row_or_key_keeps_the_prop_selected() {
+        // If this fails, clicking a prop's Placement row (or a key on it) in the timeline
+        // selects the camera instead and the prop's rows disappear.
+        let (mut d, mut app) = small();
+        let p = ModelData { name: "Box".into(), is_accessory: true, ..Default::default() };
+        let pi = app.scene.add_model(p);
+        for f in [0u32, 10, 20] {
+            let m = &app.scene.models[pi];
+            let k = crate::attach::PropKey { frame: f, pos: m.acc_pos, rot: m.acc_rot, scale: m.acc_scale, opacity: m.acc_opacity, visible: true };
+            app.scene.models[pi].prop_keys.push(k);
+        }
+        app.scene.selected = Some(pi);
+        d.idle(&mut app, 3);
+        let id = app.scene.models[pi].id;
+        // its group row and its Placement row: the rows whose key at frame 10 is the prop's
+        let mut found = false;
+        for row in 0..12 {
+            (app.scene.selected, app.sel_camera) = (Some(pi), false);
+            d.idle(&mut app, 1);
+            let p = key_pos(&app, row, 10);
+            d.click(&mut app, p, Modifiers::NONE);
+            if app.sel_keys.contains(&(TrackId::Prop(id), 10)) {
+                found = true;
+                assert!(!app.sel_camera && app.scene.selected == Some(pi), "row {row}: the prop stays selected");
+            }
+        }
+        assert!(found, "no row has the prop's key");
+    }
+
+    #[test]
     fn dragging_on_an_empty_part_of_a_row_box_selects_its_keys() {
         // If this fails, a box drag across a row no longer picks the keys inside it.
         let (mut d, mut app) = small();

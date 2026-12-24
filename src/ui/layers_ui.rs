@@ -351,7 +351,7 @@ impl App {
                             }
                             let mut w = weight * 100.0;
                             let s = ui.add(crate::ui::theme::slider(&mut w, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of this layer plays");
-                            if s.drag_started() || (s.changed() && !s.dragged()) {
+                            if crate::ui::theme::edit_begins(ui, &s) {
                                 edit_begin = true;
                             }
                             if s.changed() {

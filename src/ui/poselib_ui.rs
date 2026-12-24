@@ -203,11 +203,21 @@ impl App {
             }
             // rename field
             let mut rename_done: Option<(PoseEntry, String)> = None;
+            // focus once when it opens (every frame, it could never lose it: Enter, Esc and
+            // clicks did nothing)
+            let rename_id = egui::Id::NULL.with("pose_rename");
+            let opened = ui.ctx().data_mut(|d| {
+                let was = d.get_temp::<bool>(rename_id).unwrap_or(false);
+                d.insert_temp(rename_id, self.pose_rename.is_some());
+                !was
+            });
             if let Some((e, text)) = self.pose_rename.as_mut() {
                 ui.horizontal(|ui| {
                     ui.label("Rename");
                     let r = ui.add(egui::TextEdit::singleline(text).desired_width(140.0));
-                    r.request_focus();
+                    if opened {
+                        r.request_focus();
+                    }
                     if r.lost_focus() {
                         rename_done = Some((e.clone(), text.clone()));
                     }

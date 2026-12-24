@@ -407,6 +407,8 @@ pub struct App {
     pub obj_seen: crate::scene::Unkeyed,
     pub obj_open: bool,
     pub obj_rev: u64,
+    /// The extra lights as last seen (their edits get undo steps the same way).
+    pub lights_seen: Vec<crate::lightobj::LightObj>,
     /// Models already warned that some of their expressions share a name (by model id).
     pub morph_dupes_warned: std::collections::HashSet<u64>,
     /// The model and egui pass the Expressions tab was last drawn for (to tell when it opens).
@@ -866,6 +868,7 @@ impl App {
             obj_seen: crate::scene::Unkeyed { frame: 0.0, models: Vec::new(), camera: None, light: None, props: Vec::new() },
             obj_open: false,
             obj_rev: 0,
+            lights_seen: Vec::new(),
             morph_dupes_warned: Default::default(),
             morph_tab_pass: (0, 0),
             sel_camera: false,
@@ -2722,8 +2725,15 @@ impl App {
         }
     }
 
+    /// The playhead is being dragged (ruler, frame field, or empty space in a Curves view):
+    /// physics skips settling on each jump until it lets go.
+    pub(crate) fn timeline_scrubbing(&self) -> bool {
+        self.tl.ruler_scrub || self.tl.frame_drag || self.tl.curve_scrub
+    }
+
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        // a question open: its Enter and Esc are its own (egui knows from the last frame)
+        if ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer()).is_some() {
             return;
         }
         use egui::{Key, Modifiers};
@@ -2735,6 +2745,8 @@ impl App {
                 }
             }
         });
+        // keys that edit the animation work on the Animation page only
+        let anim = self.ws == Workspace::Animation && !self.home;
         for (key, m) in ev {
             let cmd = m.command;
             match key {
@@ -2752,6 +2764,7 @@ impl App {
                 Key::ArrowDown => self.jump_key(false),
                 Key::Home => self.scene.user_set_frame(self.scene.play_start as f32),
                 Key::End => self.scene.user_set_frame(self.scene.end_frame() as f32),
+                Key::Enter if !anim => {}
                 Key::Enter if self.tl.scale_open => {
                     if !self.sel_keys.is_empty() {
                         let cur = self.scene.frame.round() as u32;
@@ -2771,7 +2784,7 @@ impl App {
                 Key::S if m.alt && self.ws == Workspace::Animation => self.tl.scale_open = true,
                 Key::O if cmd => self.guard_unsaved(crate::ui::home::ConfirmAction::OpenProjectDialog, "Open another project"),
                 Key::C if cmd => self.copy_keys_or_pose(),
-                Key::V if cmd => self.paste_keys_or_pose(m.shift),
+                Key::V if cmd && anim => self.paste_keys_or_pose(m.shift),
                 Key::G if cmd && self.ws == Workspace::Effects => {
                     if m.shift {
                         if let Some(g) = self.nodes.selected.and_then(|s| self.graph.group_of(s).map(|g| g.id)) {
@@ -2792,7 +2805,7 @@ impl App {
                             }
                         }
                         self.delete_selected_nodes();
-                    } else {
+                    } else if anim {
                         self.delete_selected_keys();
                     }
                 }
@@ -2801,11 +2814,12 @@ impl App {
                 Key::A if !cmd && !m.alt && self.ws == Workspace::Animation => self.select_op(crate::ui::animtools::SelOp::All),
                 Key::I if cmd && self.ws == Workspace::Animation => self.select_op(crate::ui::animtools::SelOp::Invert),
                 Key::G if !cmd && !m.alt && m.shift && self.ws == Workspace::Animation => self.toggle_floor_grid(),
-                Key::R if m.alt => self.reset_selected(false, true),
-                Key::G if m.alt => self.reset_selected(true, false),
+                Key::R if m.alt && anim => self.reset_selected(false, true),
+                Key::G if m.alt && anim => self.reset_selected(true, false),
+                Key::R | Key::G if m.alt => {}
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
-                Key::K if !cmd && !m.alt && !m.shift => self.toggle_auto_key(),
+                Key::K if !cmd && !m.alt && !m.shift && anim => self.toggle_auto_key(),
                 // the move / rotate gizmo's size: S / M / L
                 Key::Minus | Key::Equals | Key::Plus if !cmd && self.ws == Workspace::Animation => {
                     let up = key != Key::Minus;
@@ -3358,7 +3372,7 @@ impl eframe::App for App {
                 }
             } else {
                 let keys_held = ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
-                self.scene.set_scrubbing(self.tl.ruler_scrub || self.tl.frame_drag || keys_held);
+                self.scene.set_scrubbing(self.timeline_scrubbing() || keys_held);
                 self.scene.update(dt + std::mem::take(&mut self.held_dt));
             }
             self.apply_param_keys(false);

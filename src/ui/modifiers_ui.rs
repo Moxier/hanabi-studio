@@ -399,8 +399,33 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
 
 /// The "1240 → 186 keys" count for Reduce keys, worked out in the background.
 pub struct ReducePreview {
-    key: (u64, u64, u32, u32, Vec<String>),
+    key: ReduceKey,
+    input: std::sync::Arc<ReduceInput>,
     result: std::sync::Arc<std::sync::Mutex<Option<ReduceResult>>>,
+}
+
+type ReduceKey = (u64, u64, u64, u32, u32, Vec<String>);
+
+#[derive(PartialEq)]
+pub enum ReduceInput {
+    Bones(std::collections::BTreeMap<String, Vec<crate::motion::BoneKey>>),
+    Camera(Vec<crate::motion::CameraKey>),
+}
+
+impl ReduceInput {
+    fn reduce(&self, tol: crate::keyfit::Tolerance) -> ReduceResult {
+        match self {
+            ReduceInput::Bones(tracks) => {
+                let (t, a, b) = crate::keyfit::reduce_bones(tracks, tol);
+                ReduceResult::Bones(t, a, b)
+            }
+            ReduceInput::Camera(keys) => {
+                let out = crate::keyfit::reduce_camera(keys, tol);
+                let (a, b) = (keys.len(), out.len());
+                ReduceResult::Camera(out, a, b)
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -479,72 +504,52 @@ impl App {
         if sel.is_empty() { m.motion.bones.keys().cloned().collect() } else { sel }
     }
 
-    fn reduce_key(&self, owner: ModOwner) -> (u64, u64, u32, u32, Vec<String>) {
-        let (id, scope) = match owner {
-            ModOwner::Model(mi) => (self.scene.models[mi].id, self.reduce_scope(mi)),
-            ModOwner::Camera => (u64::MAX, Vec::new()),
+    /// What identifies a Reduce keys count: model, layer, edits, tolerance and bones.
+    fn reduce_key(&self, owner: ModOwner) -> ReduceKey {
+        let (id, layer, scope) = match owner {
+            ModOwner::Model(mi) => {
+                let m = &self.scene.models[mi];
+                (m.id, m.layers.get(m.active_layer).map(|l| l.id).unwrap_or(0), self.reduce_scope(mi))
+            }
+            ModOwner::Camera => (u64::MAX, 0, Vec::new()),
         };
-        (id, self.edit_rev, self.reduce_tol.pos.to_bits(), self.reduce_tol.rot_deg.to_bits(), scope)
+        (id, layer, self.edit_rev, self.reduce_tol.pos.to_bits(), self.reduce_tol.rot_deg.to_bits(), scope)
     }
 
-    fn reduce_now(&self, owner: ModOwner) -> ReduceResult {
-        let tol = self.reduce_tol;
+    /// The keys Reduce keys works on now.
+    fn reduce_input(&self, owner: ModOwner) -> ReduceInput {
         match owner {
             ModOwner::Model(mi) => {
                 let m = &self.scene.models[mi];
-                let tracks: std::collections::BTreeMap<String, Vec<crate::motion::BoneKey>> = self.reduce_scope(mi).into_iter().filter_map(|n| m.motion.bones.get(&n).map(|v| (n, v.clone()))).collect();
-                let (t, a, b) = crate::keyfit::reduce_bones(&tracks, tol);
-                ReduceResult::Bones(t, a, b)
+                ReduceInput::Bones(self.reduce_scope(mi).into_iter().filter_map(|n| m.motion.bones.get(&n).map(|v| (n, v.clone()))).collect())
             }
-            ModOwner::Camera => {
-                let keys = &self.scene.camera_motion.camera;
-                let out = crate::keyfit::reduce_camera(keys, tol);
-                let (a, b) = (keys.len(), out.len());
-                ReduceResult::Camera(out, a, b)
-            }
+            ModOwner::Camera => ReduceInput::Camera(self.scene.camera_motion.camera.clone()),
         }
     }
 
     /// Start (or keep) the background count for the current settings; returns it when ready.
-    fn reduce_preview(&mut self, owner: ModOwner, ctx: &egui::Context) -> Option<ReduceResult> {
+    pub(crate) fn reduce_preview(&mut self, owner: ModOwner, ctx: &egui::Context) -> Option<ReduceResult> {
         let key = self.reduce_key(owner);
         if self.reduce_preview.as_ref().map(|p| p.key != key).unwrap_or(true) {
             let result = std::sync::Arc::new(std::sync::Mutex::new(None));
-            let tol = self.reduce_tol;
-            let job: Box<dyn FnOnce() -> ReduceResult + Send> = match owner {
-                ModOwner::Model(mi) => {
-                    let m = &self.scene.models[mi];
-                    let tracks: std::collections::BTreeMap<String, Vec<crate::motion::BoneKey>> = key.4.iter().filter_map(|n| m.motion.bones.get(n).map(|v| (n.clone(), v.clone()))).collect();
-                    Box::new(move || {
-                        let (t, a, b) = crate::keyfit::reduce_bones(&tracks, tol);
-                        ReduceResult::Bones(t, a, b)
-                    })
-                }
-                ModOwner::Camera => {
-                    let keys = self.scene.camera_motion.camera.clone();
-                    Box::new(move || {
-                        let out = crate::keyfit::reduce_camera(&keys, tol);
-                        ReduceResult::Camera(out, keys.len(), 0).with_after()
-                    })
-                }
-            };
-            let r = result.clone();
-            let c = ctx.clone();
+            let input = std::sync::Arc::new(self.reduce_input(owner));
+            let (r, i, c, tol) = (result.clone(), input.clone(), ctx.clone(), self.reduce_tol);
             std::thread::spawn(move || {
-                let out = job();
+                let out = i.reduce(tol);
                 *r.lock().unwrap() = Some(out);
                 c.request_repaint();
             });
-            self.reduce_preview = Some(ReducePreview { key, result });
+            self.reduce_preview = Some(ReducePreview { key, input, result });
         }
         self.reduce_preview.as_ref().and_then(|p| p.result.lock().ok().and_then(|g| g.clone()))
     }
 
     /// Replace the keys with the reduced ones (one undo step).
     pub fn reduce_keys(&mut self, owner: ModOwner) {
-        let key = self.reduce_key(owner);
-        let ready = self.reduce_preview.as_ref().filter(|p| p.key == key).and_then(|p| p.result.lock().ok().and_then(|g| g.clone()));
-        let r = ready.unwrap_or_else(|| self.reduce_now(owner));
+        let (key, input) = (self.reduce_key(owner), self.reduce_input(owner));
+        // only a count made from exactly these keys (some edits don't move edit_rev)
+        let ready = self.reduce_preview.as_ref().filter(|p| p.key == key && *p.input == input).and_then(|p| p.result.lock().ok().and_then(|g| g.clone()));
+        let r = ready.unwrap_or_else(|| input.reduce(self.reduce_tol));
         let (before, after) = r.counts();
         if after >= before {
             self.set_status("Reduce keys: nothing to save at this tolerance");
@@ -749,18 +754,6 @@ impl App {
                 }
             }
             self.export_active_only = false;
-        }
-    }
-}
-
-impl ReduceResult {
-    fn with_after(self) -> Self {
-        match self {
-            ReduceResult::Camera(c, a, _) => {
-                let n = c.len();
-                ReduceResult::Camera(c, a, n)
-            }
-            x => x,
         }
     }
 }
