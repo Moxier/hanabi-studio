@@ -77,7 +77,7 @@ impl Curve {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BoneKey {
     pub frame: u32,
     pub pos: Vec3,
@@ -92,7 +92,7 @@ pub struct MorphKey {
     pub weight: f32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CameraKey {
     pub frame: u32,
     pub target: Vec3,

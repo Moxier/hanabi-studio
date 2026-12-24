@@ -175,3 +175,46 @@ fn opening_a_panel_with_a_colour_button_leaves_the_colour_alone() {
         }
     }
 }
+
+/// 首 keyed on every frame 0..=60 on a straight turn from `a` (Reduce keys can drop most of them).
+fn ramp(m: &mut crate::motion::Motion, a: f32) {
+    for f in 0..=60 {
+        m.set_bone_key("首", BoneKey { frame: f, pos: Vec3::ZERO, rot: Quat::from_rotation_x(a + f as f32 * 0.01), curves: [Curve::LINEAR; 4] });
+    }
+}
+
+fn wait_for_reduce(app: &mut App, ctx: &egui::Context) {
+    for _ in 0..500 {
+        if app.reduce_preview(crate::ui::modifiers_ui::ModOwner::Model(0), ctx).is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("the Reduce keys count never finished");
+}
+
+#[test]
+fn reduce_keys_works_on_the_layer_being_edited() {
+    // If this fails, Reduce keys pressed after switching layers writes the motion it counted on
+    // the other layer (or keys edited since the count) over the layer being edited.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    ramp(&mut app.scene.models[0].motion, 0.1);
+    app.scene.models[0].set_active_layer(1);
+    ramp(&mut app.scene.models[0].motion, -0.5);
+    app.scene.models[0].set_active_layer(0);
+    wait_for_reduce(&mut app, &ctx);
+    app.scene.models[0].set_active_layer(1);
+    app.reduce_keys(crate::ui::modifiers_ui::ModOwner::Model(0));
+    let k = &app.scene.models[0].motion.bones["首"];
+    assert!(k.len() < 61, "nothing was reduced");
+    assert!(k.iter().all(|k| k.rot.angle_between(Quat::from_rotation_x(-0.5 + k.frame as f32 * 0.01)) < 1e-3), "layer 2 got the Base's motion");
+    // keys edited without an undo step after the count: the old count isn't applied
+    let mut app = odd_app(&ctx);
+    ramp(&mut app.scene.models[0].motion, 0.1);
+    wait_for_reduce(&mut app, &ctx);
+    ramp(&mut app.scene.models[0].motion, 0.7);
+    app.reduce_keys(crate::ui::modifiers_ui::ModOwner::Model(0));
+    let k = &app.scene.models[0].motion.bones["首"];
+    assert!(k.iter().all(|k| k.rot.angle_between(Quat::from_rotation_x(0.7 + k.frame as f32 * 0.01)) < 1e-3), "a stale count was applied");
+}
