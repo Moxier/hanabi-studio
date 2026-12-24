@@ -2108,6 +2108,7 @@ impl App {
         self.render_settings = render;
         self.project_path = Some(path.to_path_buf());
         self.undo.clear();
+        self.pose_clip = None;
         self.redo.clear();
         self.sel_bone = None;
         self.home = false;

@@ -202,6 +202,12 @@ impl App {
     }
 
     pub fn copy_keys_or_pose(&mut self) {
+        self.copy_keys_or(false);
+    }
+
+    /// Copy the selected keys; with none, the selected bones' pose (none selected or `whole`:
+    /// every bone's).
+    pub fn copy_keys_or(&mut self, whole: bool) {
         let Some(mi) = self.scene.selected else { return };
         if !self.sel_keys.is_empty() {
             let base = self.sel_keys.iter().map(|k| k.1).min().unwrap_or(0) as i64;
@@ -225,21 +231,27 @@ impl App {
             self.key_clip = clip;
             self.pose_clip = None;
         } else {
+            let sel = if whole { Vec::new() } else { self.selected_bones() };
             let m = &self.scene.models[mi];
-            let bones = m
+            let bones: Vec<(String, Vec3, Quat)> = m
                 .data
                 .bones
                 .iter()
                 .enumerate()
-                .filter(|(_, b)| b.operable)
+                .filter(|(i, b)| b.operable && (sel.is_empty() || sel.contains(i)))
                 .map(|(i, b)| {
                     let (p, r) = m.bone_pose(i);
                     (b.name.clone(), p, r)
                 })
                 .collect();
+            let status = match bones.len() {
+                _ if sel.is_empty() => "Copied the whole pose".to_string(),
+                1 => format!("Copied {}", bones[0].0),
+                n => format!("Copied {n} bones"),
+            };
             self.pose_clip = Some(PoseClip { bones });
             self.key_clip.clear();
-            self.set_status("Copied the whole pose");
+            self.set_status(status);
         }
     }
 
@@ -282,9 +294,16 @@ impl App {
             }
             self.set_status(format!("Pasted {n} key(s) at frame {frame}"));
         } else if let Some(clip) = self.pose_clip.clone() {
+            // mirrored: each copied bone onto the other side (a middle bone onto itself); the side
+            // it came from stays, unless the whole pose was copied (then both swap)
             let clip = if mirrored { tools::mirror_pose(&clip) } else { clip };
             let m = &self.scene.models[mi];
             let poses: Vec<(usize, Vec3, Quat)> = clip.bones.iter().filter_map(|(n, p, r)| Some((m.data.bone_index(n)?, *p, *r))).collect();
+            if poses.is_empty() {
+                let names: Vec<&str> = clip.bones.iter().take(3).map(|b| b.0.as_str()).collect();
+                self.set_status(format!("Nothing pasted: this model has no {}", names.join(", ")));
+                return;
+            }
             self.checkpoint();
             let n = self.auto_key_edits(mi, &poses, &[]);
             self.set_status(format!("Pasted {}pose{}", if mirrored { "mirrored " } else { "" }, self.keyed_note(n)));
@@ -989,6 +1008,11 @@ impl App {
             selected.iter().any(|&b| m.data.bones.get(b).is_some_and(|x| m.motion.bone_key_at(&x.name, frame)))
         };
         let can_paste = self.pose_clip.is_some();
+        let copy_label = match n {
+            0 => "Copy pose".to_string(),
+            1 => "Copy 1 bone".to_string(),
+            n => format!("Copy {n} bones"),
+        };
         let mut act = 0u8;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -997,16 +1021,17 @@ impl App {
             if g.key(&label, Some("Enter"), "Register a key for the selected bones at this frame · Enter").clicked() {
                 act = 1;
             }
-            let rows: [(bool, egui::ImageSource<'static>, &str, &str); 9] = [
+            let rows: [(bool, egui::ImageSource<'static>, &str, &str); 10] = [
                 (true, ic::KEY_ADD, "Key all bones", "A key for every bone you can pose, at this frame"),
                 (keyed_here, ic::TRASH, "Delete keys here", "Delete the selected bones' keys at this frame"),
                 (n > 0, ic::RESET, "Reset rotation", "Selected bones back to no rotation · Alt+R"),
                 (n > 0, ic::RESET, "Reset position", "Selected bones back to their rest place · Alt+G"),
                 (true, ic::RESET, "Reset whole pose", "Every bone back to the rest pose"),
-                (true, ic::MIRROR, "Mirror pose", "Swap the left and right sides of the pose"),
-                (true, ic::COPY, "Copy pose", "Copy the pose · Ctrl+C with no keys selected"),
+                (true, ic::MIRROR, "Mirror pose", "Swap left and right of the whole pose"),
+                (true, ic::COPY, &copy_label, "Copy the selected bones' pose (none selected: the whole pose) · Ctrl+C with no keys selected"),
+                (true, ic::COPY, "Copy whole pose", "Copy every bone's pose, whatever is selected"),
                 (can_paste, ic::PASTE, "Paste pose", "Paste the copied pose · Ctrl+V"),
-                (can_paste, ic::PASTE_MIRROR, "Paste mirrored", "Paste the copied pose, left ↔ right · Ctrl+Shift+V"),
+                (can_paste, ic::PASTE_MIRROR, "Paste mirrored", "Paste the copied bones onto the other side · Ctrl+Shift+V"),
             ];
             for (k, (on, icon, label, tip)) in rows.into_iter().enumerate() {
                 if g.button(on, icon, label, tip).clicked() {
@@ -1023,12 +1048,12 @@ impl App {
             5 => self.reset_selected(true, false),
             6 => self.reset_pose(false),
             7 => self.mirror_current_pose(),
-            8 => {
+            8 | 9 => {
                 self.sel_keys.clear();
-                self.copy_keys_or_pose();
+                self.copy_keys_or(act == 9);
             }
-            9 => self.paste_keys_or_pose(false),
-            10 => self.paste_keys_or_pose(true),
+            10 => self.paste_keys_or_pose(false),
+            11 => self.paste_keys_or_pose(true),
             _ => {}
         }
     }

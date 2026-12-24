@@ -284,6 +284,7 @@ impl App {
         self.render_settings = crate::export::RenderSettings { path: self.prefs.render_folder_or_home().join("hanabi_render.mp4"), ..Default::default() };
         self.undo.clear();
         self.redo.clear();
+        self.pose_clip = None;
         self.sel_bone = None;
         self.reset_material_view();
         self.home = false;

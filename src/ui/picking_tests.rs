@@ -279,3 +279,80 @@ fn enter_after_typing_a_pose_number_says_the_next_enter_keys_it() {
         assert!(keyed(&app), "the second Enter didn't key it");
     }
 }
+
+#[test]
+fn paste_mirrored_puts_the_copied_bones_on_the_other_side_only() {
+    // If this fails, Copy pose with a bone selected copies the whole body again (so Paste
+    // mirrored swaps every left and right bone instead of copying one arm to the other side),
+    // touches other bones, makes more than one undo step, or Copy with nothing selected no
+    // longer copies the whole pose.
+    use glam::Quat;
+    for auto in [false, true] {
+        let ctx = egui::Context::default();
+        let mut app = super::autokey_tests::pose_app(&ctx);
+        app.auto_key = auto;
+        let left = Quat::from_rotation_z(-30f32.to_radians());
+        app.scene.models[0].pose_edit.insert(1, (Vec3::ZERO, left));
+        let others = |app: &App| [0, 3].map(|b| app.scene.models[0].bone_pose(b));
+        let before = others(&app);
+        select(&mut app, 1);
+        app.copy_keys_or_pose();
+        assert_eq!(app.status, "Copied 左腕");
+        let undo = app.undo.len();
+        app.paste_keys_or_pose(true);
+        app.scene.update(0.0);
+        let m = &app.scene.models[0];
+        let right = crate::tools::mirror_rt(Vec3::ZERO, left).1;
+        // angle_between in f32 reads ~4e-4 rad for equal turns
+        assert!(m.bone_pose(1).1.angle_between(left) < 2e-3, "auto {auto}: the left arm changed");
+        assert!(m.bone_pose(2).1.angle_between(right) < 2e-3, "auto {auto}: the right arm isn't the mirror");
+        assert!((crate::motion::euler_deg(m.bone_pose(2).1).z - 30.0).abs() < 0.01, "right Z +30");
+        assert!(others(&app) == before, "auto {auto}: other bones changed");
+        assert_eq!(app.undo.len(), undo + 1, "auto {auto}: undo steps");
+        assert_eq!(app.scene.models[0].motion.bone_key_at("右腕", 30), auto, "auto {auto}: keyed");
+    }
+    // nothing selected: the whole pose, swapped, as before
+    let ctx = egui::Context::default();
+    let mut app = super::autokey_tests::pose_app(&ctx);
+    let left = Quat::from_rotation_z(-30f32.to_radians());
+    app.scene.models[0].pose_edit.insert(1, (Vec3::ZERO, left));
+    (app.sel_bone, app.sel_bones) = (None, (app.scene.models[0].id, Default::default()));
+    app.copy_keys_or_pose();
+    assert_eq!(app.status, "Copied the whole pose");
+    app.paste_keys_or_pose(true);
+    app.scene.update(0.0);
+    assert!(app.scene.models[0].bone_pose(2).1.angle_between(crate::tools::mirror_rt(Vec3::ZERO, left).1) < 2e-3);
+    assert!(app.scene.models[0].bone_pose(1).1.angle_between(left) > 0.1, "the whole pose swaps sides");
+}
+
+#[test]
+fn pasting_mirrored_onto_a_model_without_the_other_side_changes_nothing_and_says_so() {
+    // If this fails, Paste mirrored onto a model that has no bone for the other side makes an
+    // empty undo step or says it pasted.
+    let ctx = egui::Context::default();
+    let mut app = crate::selftest_tlperf::headless_app(&ctx);
+    let mut d = crate::model::ModelData::default();
+    d.bones.push(Bone::new("センター", Vec3::new(0.0, 8.0, 0.0), -1));
+    d.bones.push(Bone::new("左腕", Vec3::new(1.0, 12.0, 0.0), 0));
+    let mi = app.scene.add_model(d);
+    app.scene.selected = Some(mi);
+    app.scene.update(0.0);
+    select(&mut app, 1);
+    app.scene.models[0].pose_edit.insert(1, (Vec3::ZERO, glam::Quat::from_rotation_z(0.5)));
+    app.copy_keys_or_pose();
+    let undo = app.undo.len();
+    app.paste_keys_or_pose(true);
+    assert_eq!(app.undo.len(), undo, "an undo step for nothing");
+    assert!(app.status.contains("右腕"), "{}", app.status);
+}
+
+#[test]
+fn opening_or_starting_a_project_empties_the_copied_pose() {
+    // If this fails, a pose copied in one project can still be pasted after New project or
+    // opening another one.
+    for (src, f) in [(include_str!("home.rs"), "fn new_project"), (include_str!("../app.rs"), "fn load_project(")] {
+        let at = src.find(f).unwrap_or_else(|| panic!("{f} is gone"));
+        let body = &src[at..at + src[at..].find("\n    }\n").unwrap()];
+        assert!(body.contains("pose_clip = None"), "{f} keeps the copied pose");
+    }
+}
