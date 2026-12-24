@@ -987,8 +987,12 @@ impl App {
             }
         }
         if resp.drag_stopped() {
+            // the drag's undo step was made when it began
             if self.gizmo_drag.take().is_some() && self.auto_key {
-                self.register_selected();
+                if let Some(mi) = self.anim_model() {
+                    let n = self.key_selected_now(mi);
+                    self.set_status(format!("Keyed {n} bone(s) at frame {}", self.scene.frame.round().max(0.0) as u32));
+                }
             }
         }
         let alt_click = ui.input(|i| i.modifiers.alt);

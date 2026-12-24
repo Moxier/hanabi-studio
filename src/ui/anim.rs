@@ -86,15 +86,23 @@ impl App {
             }
             return;
         }
-        let selected = self.selected_bones();
         let Some(mi) = self.scene.selected else { return };
         // a prop: its placement, opacity and visibility
         if self.scene.models.get(mi).is_some_and(|m| m.is_accessory()) {
             self.key_prop(mi);
             return;
         }
-        let curves = [self.default_curve; 4];
         self.checkpoint();
+        let n = self.key_selected_now(mi);
+        self.set_status(format!("Registered {n} key(s) at frame {frame}"));
+    }
+
+    /// Key every edited bone and expression of model `mi` (and the selected bones even if
+    /// untouched) at the playhead, with no undo step of its own. Returns how many keys.
+    pub fn key_selected_now(&mut self, mi: usize) -> usize {
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        let selected = self.selected_bones();
+        let curves = [self.default_curve; 4];
         let m = &mut self.scene.models[mi];
         let mut n = 0;
         // Key every edited bone and morph (and the selected bone even if untouched).
@@ -120,7 +128,7 @@ impl App {
             m.register_morph_key(mo, frame);
             n += 1;
         }
-        self.set_status(format!("Registered {n} key(s) at frame {frame}"));
+        n
     }
 
     pub fn key_all_bones(&mut self) {
@@ -857,6 +865,8 @@ impl App {
         };
         let mut changed = None;
         let mut pose_reset: Option<String> = None;
+        // the first change of a drag / typed value / key press (one undo step with Auto key)
+        let mut begin = false;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let m = &self.scene.models[mi];
@@ -883,7 +893,9 @@ impl App {
                     for (k, c) in [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z].into_iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(["X", "Y", "Z"][k]).color(c).strong());
-                            ch |= theme::num(ui, egui::DragValue::new(&mut e[k]).speed(0.5).fixed_decimals(1)).changed();
+                            let r = theme::num(ui, egui::DragValue::new(&mut e[k]).speed(0.5).fixed_decimals(1));
+                            begin |= theme::edit_begins(ui, &r);
+                            ch |= r.changed();
                         });
                     }
                     if ch {
@@ -900,7 +912,9 @@ impl App {
                     for (k, c) in [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z].into_iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(["X", "Y", "Z"][k]).color(c).strong());
-                            ch |= theme::num(ui, egui::DragValue::new(&mut pp[k]).speed(0.02).fixed_decimals(2)).changed();
+                            let r = theme::num(ui, egui::DragValue::new(&mut pp[k]).speed(0.02).fixed_decimals(2));
+                            begin |= theme::edit_begins(ui, &r);
+                            ch |= r.changed();
                         });
                     }
                     if ch {
@@ -918,6 +932,7 @@ impl App {
                 }
             }
         });
+        let was_reset = pose_reset.is_some();
         if let Some(what) = pose_reset {
             // undo step first (auto-key may write a key), holding the pose from before
             let m = &self.scene.models[mi];
@@ -937,6 +952,10 @@ impl App {
             }]);
         }
         if let Some((p, r)) = changed {
+            // a reset made its own step above
+            if begin && self.auto_key && !was_reset {
+                self.checkpoint();
+            }
             self.edit_bone(mi, bi, p, r);
         }
         self.curve_editor(ui, mi, bi);
@@ -1056,14 +1075,11 @@ impl App {
                         let old = w;
                         let resp = ui.add(crate::ui::theme::slider(&mut w, 0.0..=1.0).fixed_decimals(2));
                         let mut ch = resp.changed();
-                        // with auto key on, one undo step per press of the slider (a whole drag)
-                        // or per keyboard change; a reset makes its own
-                        let held = resp.is_pointer_button_down_on() || resp.dragged();
-                        let open = ui.ctx().data(|d| d.get_temp::<bool>(resp.id)).unwrap_or(false);
-                        if ch && self.auto_key && !open {
+                        // with auto key on, one undo step per press of the slider (a whole drag);
+                        // a reset makes its own
+                        if theme::edit_begins(ui, &resp) && self.auto_key {
                             self.checkpoint();
                         }
-                        ui.ctx().data_mut(|d| d.insert_temp(resp.id, held && (open || ch)));
                         if let Some(v) = theme::value_label(ui, &name, 0.0, w, 0.0) {
                             w = v;
                             ch = true;

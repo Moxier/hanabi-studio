@@ -249,3 +249,117 @@ fn a_library_pose_with_auto_key_keys_its_expressions_too() {
     assert!(k.is_some_and(|w| (w - 0.7).abs() < 1e-4), "the expression keyed {k:?}, expected 0.7");
     assert_eq!(app.undo.len(), undo + 1);
 }
+
+/// The 3D view's gizmo and bones, drawn on their own (1280×720, a fixed front view).
+fn view_frame(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) {
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0));
+    let raw = egui::RawInput { screen_rect: Some(rect), events, time: Some(time), ..Default::default() };
+    let _ = ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+            let painter = ui.painter_at(rect);
+            let proj = crate::ui::viewport::Projector { vp: glam::Mat4::orthographic_rh(-12.0, 12.0, -1.0, 17.0, -100.0, 100.0), rect };
+            app.gizmo_and_bones(ui, &resp, &proj, &painter, rect, None, None);
+        });
+    });
+}
+
+fn pointer(p: Pos2, down: Option<bool>) -> Vec<egui::Event> {
+    let mut v = vec![egui::Event::PointerMoved(p)];
+    if let Some(d) = down {
+        v.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: d, modifiers: egui::Modifiers::NONE });
+    }
+    v
+}
+
+#[test]
+fn a_gizmo_drag_of_ten_mouse_moves_is_one_undo_step() {
+    // If this fails, a gizmo drag with Auto key on makes two undo steps (one when it starts,
+    // one more when the key is written on release), or none, or doesn't key.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = true;
+    app.gizmo = crate::app::GizmoMode::Rotate;
+    app.sel_bone = Some(1);
+    app.sel_bones = (app.scene.models[0].id, [1].into());
+    let before = (motion_text(&app), app.undo.len());
+    // 左腕 at (1, 12): inside its rings a drag turns it freely
+    let c = Pos2::new((1.0 + 12.0) / 24.0 * 1280.0, (1.0 - 13.0 / 18.0) * 720.0);
+    let a = c + egui::vec2(6.0, 6.0);
+    let mut t = 0.0;
+    for ev in [pointer(a, None), pointer(a, None), pointer(a, Some(true))] {
+        t += 1.0 / 60.0;
+        view_frame(&mut app, &ctx, t, ev);
+    }
+    for i in 1..=10 {
+        t += 1.0 / 60.0;
+        view_frame(&mut app, &ctx, t, pointer(a + egui::vec2(3.0 * i as f32, 1.0 * i as f32), None));
+    }
+    t += 1.0 / 60.0;
+    view_frame(&mut app, &ctx, t, pointer(a + egui::vec2(30.0, 10.0), Some(false)));
+    view_frame(&mut app, &ctx, t + 0.1, Vec::new());
+    let k = key_at(&app, "左腕", 30).expect("the drag wasn't keyed");
+    assert!(k.rot.dot(glam::Quat::from_rotation_z(0.6)).abs() < 0.9999, "the key holds the old pose");
+    assert_eq!(app.undo.len(), before.1 + 1, "undo steps for one drag");
+    app.do_undo();
+    assert!(motion_text(&app) == before.0, "one undo didn't remove the drag's key");
+}
+
+/// The Pose tab drawn on its own, 360×900.
+fn pose_frame(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) {
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(360.0, 900.0))), events, time: Some(time), ..Default::default() };
+    let _ = ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| app.pose_tab(ui, 0));
+    });
+}
+
+/// The Pose tab's first number field (rotation X).
+fn first_number_field(ctx: &egui::Context) -> Rect {
+    ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag() && w.rect.width() < 120.0).map(|w| w.rect).min_by(|a, b| a.top().total_cmp(&b.top())).unwrap())
+}
+
+#[test]
+fn pose_number_fields_make_one_undo_step_per_drag_and_per_typed_value() {
+    // If this fails, editing a bone's numbers in the Pose tab with Auto key on makes no undo
+    // step (Ctrl+Z can't remove the key) or one per mouse move / typed character.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = true;
+    app.sel_bone = Some(3);
+    let mut t = 0.0;
+    let mut step = |app: &mut App, ev: Vec<egui::Event>| {
+        t += 1.0 / 60.0;
+        pose_frame(app, &ctx, t, ev);
+    };
+    step(&mut app, Vec::new());
+    step(&mut app, Vec::new());
+    let f = first_number_field(&ctx);
+    // a drag of 10 mouse moves
+    let before = (motion_text(&app), app.undo.len());
+    step(&mut app, pointer(f.center(), None));
+    step(&mut app, pointer(f.center(), Some(true)));
+    for i in 1..=10 {
+        step(&mut app, pointer(f.center() + egui::vec2(4.0 * i as f32, 0.0), None));
+    }
+    step(&mut app, pointer(f.center() + egui::vec2(40.0, 0.0), Some(false)));
+    step(&mut app, Vec::new());
+    assert!(key_at(&app, "首", 30).is_some(), "the drag wasn't keyed");
+    assert_eq!(app.undo.len(), before.1 + 1, "undo steps for one drag");
+    app.do_undo();
+    assert!(motion_text(&app) == before.0, "one undo didn't remove the drag's key");
+    // a typed value: click into the field, type 45, Enter
+    let before = (motion_text(&app), app.undo.len());
+    step(&mut app, pointer(f.center(), Some(true)));
+    step(&mut app, pointer(f.center(), Some(false)));
+    step(&mut app, vec![egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }]);
+    for ch in ["4", "5"] {
+        step(&mut app, vec![egui::Event::Text(ch.into())]);
+    }
+    step(&mut app, vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+    step(&mut app, Vec::new());
+    let k = key_at(&app, "首", 30).expect("the typed value wasn't keyed");
+    assert!((crate::motion::euler_deg(k.rot).x - 45.0).abs() < 0.01, "keyed {:?}", crate::motion::euler_deg(k.rot));
+    assert_eq!(app.undo.len(), before.1 + 1, "undo steps for one typed value");
+    app.do_undo();
+    assert!(motion_text(&app) == before.0, "one undo didn't remove the typed value's key");
+}
