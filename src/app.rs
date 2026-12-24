@@ -2725,6 +2725,12 @@ impl App {
         }
     }
 
+    /// The playhead is being dragged (ruler, frame field, or empty space in a Curves view):
+    /// physics skips settling on each jump until it lets go.
+    pub(crate) fn timeline_scrubbing(&self) -> bool {
+        self.tl.ruler_scrub || self.tl.frame_drag || self.tl.curve_scrub
+    }
+
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         // a question open: its Enter and Esc are its own (egui knows from the last frame)
         if ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer()).is_some() {
@@ -3366,7 +3372,7 @@ impl eframe::App for App {
                 }
             } else {
                 let keys_held = ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
-                self.scene.set_scrubbing(self.tl.ruler_scrub || self.tl.frame_drag || keys_held);
+                self.scene.set_scrubbing(self.timeline_scrubbing() || keys_held);
                 self.scene.update(dt + std::mem::take(&mut self.held_dt));
             }
             self.apply_param_keys(false);

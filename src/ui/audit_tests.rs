@@ -597,3 +597,14 @@ fn a_curve_handle_dragged_across_the_other_stays_the_one_grabbed() {
     assert!((c.x2, c.y2) == (107, 107), "the second handle moved: {c:?}");
     assert!(c.x1 > 115 && c.y1 > 115, "the first handle stopped on the way: {c:?}");
 }
+
+#[test]
+fn scrubbing_in_a_curves_view_counts_as_scrubbing() {
+    // If this fails, dragging empty space in a Curves view to move the playhead isn't treated
+    // as scrubbing, so physics settles on every jump (slow) there.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    assert!(!app.timeline_scrubbing());
+    app.tl.curve_scrub = true;
+    assert!(app.timeline_scrubbing());
+}
