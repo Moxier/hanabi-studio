@@ -105,7 +105,7 @@ fn param_row(ui: &mut egui::Ui, node: &mut Node, pi: usize, fixes: &mut Vec<crat
                 changed |= vlabel!(ui, fixes, spec.name, 0.0, *x, *d, [] |a| param_f(a, id, pi));
             }
             (PKind::Color(d), PVal::C(c)) => {
-                changed |= ui.color_edit_button_rgb(c).changed();
+                changed |= crate::ui::theme::color_button(ui, c).changed();
                 changed |= vlabel!(ui, fixes, spec.name, 0.0, *c, *d, [] |a| param_c(a, id, pi));
             }
             (PKind::Choice(opts, _), PVal::I(i)) => {

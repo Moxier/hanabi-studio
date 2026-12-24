@@ -1530,7 +1530,7 @@ impl App {
             ui.horizontal(|ui| {
                 ch |= vlabel!(ui, fixes, "Colour", theme::LABEL_COL, l.color, ld.color, [] |a| Some(&mut a.scene.light.color));
                 let mut col = l.color.to_array();
-                if ui.color_edit_button_rgb(&mut col).changed() {
+                if crate::ui::theme::color_button(ui, &mut col).changed() {
                     l.color = Vec3::from(col);
                     ch = true;
                 }
@@ -1630,7 +1630,7 @@ impl App {
         let st = &mut self.scene.stage;
         ui.horizontal(|ui| {
             vlabel!(ui, fixes, "Colour", theme::LABEL_COL, st.background, sdef.background, [] |a| Some(&mut a.scene.stage.background));
-            ui.color_edit_button_rgb(&mut st.background).on_hover_text(if st.backdrop.kind == BgKind::Colour { "Background colour" } else { "Shows where the picture doesn't reach (Fit)" });
+            crate::ui::theme::color_button(ui, &mut st.background).on_hover_text(if st.backdrop.kind == BgKind::Colour { "Background colour" } else { "Shows where the picture doesn't reach (Fit)" });
         });
         let b = &mut self.scene.stage.backdrop;
         if b.kind == BgKind::Picture {

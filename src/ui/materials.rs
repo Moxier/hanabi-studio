@@ -101,7 +101,7 @@ pub fn ramp_editor(ui: &mut egui::Ui, id: egui::Id, ramp: &mut Vec<crate::materi
     }
     ui.horizontal(|ui| {
         if let Some(s) = ramp.get_mut(sel) {
-            changed |= ui.color_edit_button_rgb(&mut s.colour).on_hover_text("This colour multiplies the part's own colour (white = unchanged)").changed();
+            changed |= crate::ui::theme::color_button(ui, &mut s.colour).on_hover_text("This colour multiplies the part's own colour (white = unchanged)").changed();
             ui.label(RichText::new(format!("at {:.0} %", s.at * 100.0)).size(theme::TEXT_SM).color(theme::TEXT_DIM));
         }
         ui.menu_button("Start from…", |ui| {
@@ -568,7 +568,7 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                ui.color_edit_button_rgb(&mut fx.tint);
+                crate::ui::theme::color_button(ui, &mut fx.tint);
                 vlabel!(ui, fixes, "Colour tint", 0.0, fx.tint, md.tint, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.tint));
             });
             ui.horizontal(|ui| {
@@ -676,7 +676,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut fx.edge_own_colour, "Own colour").on_hover_text("Off: the colour the model's outline has");
                     if fx.edge_own_colour {
-                        ui.color_edit_button_rgb(&mut fx.edge_colour);
+                        crate::ui::theme::color_button(ui, &mut fx.edge_colour);
                     }
                 });
                 ui.horizontal(|ui| {
@@ -690,7 +690,7 @@ impl App {
         });
         fold(ui, "glow", "Glow", "A part that gives light · its glow spreads with Bloom (Camera & Screen)", has_glow, |ui| {
             ui.horizontal(|ui| {
-                ui.color_edit_button_rgb(&mut fx.emissive_color);
+                crate::ui::theme::color_button(ui, &mut fx.emissive_color);
                 ui.horizontal(|ui| {
                     ui.add(crate::ui::theme::slider(&mut fx.emissive, 0.0..=10.0));
                     vlabel!(ui, fixes, "Glow", 0.0, fx.emissive, md.emissive, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.emissive));
@@ -854,7 +854,7 @@ impl App {
                         }
                         if info.color_param {
                             let mut c = [n.f[0], n.f[1], n.f[2]];
-                            if ui.color_edit_button_rgb(&mut c).changed() {
+                            if crate::ui::theme::color_button(ui, &mut c).changed() {
                                 n.f[0] = c[0];
                                 n.f[1] = c[1];
                                 n.f[2] = c[2];

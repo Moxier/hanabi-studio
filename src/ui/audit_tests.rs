@@ -1,0 +1,177 @@
+//! Animation tools audit (BRIEF-tools-audit-fixes), driven through the real panels with no window.
+
+use crate::app::App;
+use crate::model::{Bone, Morph, MorphKind};
+use crate::motion::{BoneKey, Curve, MorphKey};
+use crate::ui::inspector::{tabs_for, InspCtx};
+use egui::{Pos2, Rect};
+use glam::{Quat, Vec3};
+
+/// A model (bones, expressions, two layers), a prop, an extra light and a keyed camera, with
+/// odd and out-of-range values everywhere a slider shows them.
+fn odd_app(ctx: &egui::Context) -> App {
+    use crate::layers::{Blend, MotionLayer};
+    let mut app = crate::selftest_tlperf::headless_app(ctx);
+    let mut d = crate::hands::test_hand_data();
+    d.bones.push(Bone::new("首", Vec3::new(0.0, 13.0, 0.0), -1));
+    for i in 0..4 {
+        d.morphs.push(Morph { name: format!("e{i}"), name_en: String::new(), panel: 1 + i as u8, kind: MorphKind::Group(Vec::new()) });
+    }
+    let mi = app.scene.add_model(d);
+    let m = &mut app.scene.models[mi];
+    m.edge_width = 5.0;
+    for f in [0, 60] {
+        m.motion.set_bone_key("首", BoneKey { frame: f, pos: Vec3::ZERO, rot: Quat::from_rotation_x(0.1 + f as f32 * 0.013), curves: [Curve::LINEAR; 4] });
+        m.motion.set_morph_key("e0", MorphKey { frame: f, weight: 0.3333 + f as f32 * 0.001 });
+    }
+    m.with_layers(|layers, _| {
+        let mut l = MotionLayer::new("Layer 2", Blend::Additive);
+        l.weight = 0.53;
+        layers.push(l);
+    });
+    // a prop scaled past its slider
+    let mut p = crate::model::ModelData { name: "Box".into(), is_accessory: true, ..Default::default() };
+    p.bones.clear();
+    let pi = app.scene.add_model(p);
+    app.scene.models[pi].acc_scale = 80.0;
+    app.scene.models[pi].acc_opacity = 0.3333;
+    // an extra light past its sliders
+    let mut l = crate::material::SceneLight::new(crate::material::LightKind::Spot);
+    (l.intensity, l.range, l.cone, l.softness) = (30.0, 400.0, 100.0, 0.3333);
+    app.scene.lights.push(crate::lightobj::LightObj::new(l));
+    // a camera keyed outside the sliders (field of view 2, distance −900)
+    app.scene.camera.fov = 2.0;
+    app.scene.camera.distance = -900.0;
+    let k = app.scene.camera.to_key(0, [Curve::LINEAR; 6]);
+    app.scene.camera_motion.set_camera_key(k);
+    app.scene.selected = Some(mi);
+    // 首: keyed at 0 and 60, so Breakdown has keys to work between
+    app.sel_bone = Some(app.scene.models[mi].data.bones.len() - 1);
+    app.tween_amount = 0.53;
+    app.scene.frame = 30.0;
+    app.scene.update(0.0);
+    app
+}
+
+/// Everything a user could lose: the unsaved-changes fingerprint, every key, the camera and the
+/// undo history's length.
+fn state(app: &App) -> (String, String, String, String, usize) {
+    let keys: Vec<String> = app.scene.models.iter().map(|m| serde_json::to_string(&(&m.motion, m.layers.iter().map(|l| (&l.motion, l.weight)).collect::<Vec<_>>(), &m.prop_keys)).unwrap()).collect();
+    (
+        crate::project::fingerprint(&app.scene, &app.graph, &app.grade, &app.render_settings),
+        keys.join("|"),
+        serde_json::to_string(&app.scene.camera_motion).unwrap(),
+        format!("{:?} {}", app.scene.camera, app.scene.camera_edited),
+        app.undo.len(),
+    )
+}
+
+fn draw_inspector(app: &mut App, ctx: &egui::Context, time: f64) {
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(380.0, 2400.0))), time: Some(time), ..Default::default() };
+    let _ = ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| app.inspector(ui));
+        // what the app does after the panels every frame (the Layers tab's undo needs it)
+        app.lock_guard_tick(ui.ctx());
+    });
+}
+
+/// Draw tab `tab` of `c` for a few frames, then again with every section opened.
+fn show_tab(app: &mut App, ctx: &egui::Context, t: &mut f64) {
+    for pass in 0..2 {
+        for _ in 0..3 {
+            *t += 1.0 / 60.0;
+            draw_inspector(app, ctx, *t);
+        }
+        if pass == 0 {
+            let ids: Vec<String> = app.fold_ids.values().flatten().cloned().collect();
+            for id in ids {
+                app.sections_open.insert(id, true);
+            }
+        }
+    }
+}
+
+fn select(app: &mut App, c: InspCtx) {
+    (app.sel_camera, app.sel_light, app.sel_audio) = (false, None, false);
+    match c {
+        InspCtx::Bone => {
+            app.scene.selected = Some(0);
+            app.sel_bone = Some(app.scene.models[0].data.bones.len() - 1);
+        }
+        InspCtx::Accessory => app.scene.selected = Some(1),
+        InspCtx::Camera => app.sel_camera = true,
+        InspCtx::Light => app.sel_light = Some(app.scene.lights[0].id),
+        _ => app.scene.selected = None,
+    }
+}
+
+#[test]
+fn open_panels_never_change_values_by_themselves() {
+    // If this fails, a panel changed something just by being drawn (a slider rounding or
+    // cutting a stored value): an undo step every frame, keys written, a camera clamped to the
+    // slider's range, or the project marked unsaved.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    let mut t = 0.0;
+    for c in [InspCtx::Bone, InspCtx::Accessory, InspCtx::Camera, InspCtx::Light, InspCtx::Scene] {
+        for &tab in tabs_for(c) {
+            select(&mut app, c);
+            app.set_insp_tab(c, tab);
+            let before = state(&app);
+            show_tab(&mut app, &ctx, &mut t);
+            let after = state(&app);
+            assert!(before.0 == after.0, "{c:?} / {tab:?}: the project changed");
+            assert!(before.1 == after.1, "{c:?} / {tab:?}: keys changed");
+            assert!(before.2 == after.2 && before.3 == after.3, "{c:?} / {tab:?}: the camera changed: {} → {}", before.3, after.3);
+            assert_eq!(before.4, after.4, "{c:?} / {tab:?}: undo steps");
+        }
+    }
+}
+
+#[test]
+fn every_whole_percent_of_layer_weight_and_breakdown_stays_put() {
+    // If this fails, the Layers tab or the In-between tool rounds a value it shows: a new undo
+    // step every frame, or the selected bones keyed again at every frame visited.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    let mut t = 0.0;
+    app.set_insp_tab(InspCtx::Bone, crate::ui::inspector::InspTab::Layers);
+    for p in 0..=100 {
+        app.scene.models[0].layers[1].weight = p as f32 / 100.0;
+        let before = state(&app);
+        show_tab(&mut app, &ctx, &mut t);
+        assert!(state(&app) == before, "layer weight {p} %");
+        assert_eq!(app.scene.models[0].layers[1].weight, p as f32 / 100.0);
+    }
+    app.set_insp_tab(InspCtx::Bone, crate::ui::inspector::InspTab::Tools);
+    for p in -50..=150 {
+        app.tween_amount = p as f32 / 100.0;
+        let before = state(&app);
+        show_tab(&mut app, &ctx, &mut t);
+        assert!(state(&app) == before, "Breakdown {p} %");
+        assert_eq!(app.tween_amount, p as f32 / 100.0);
+    }
+}
+
+#[test]
+fn opening_a_panel_with_a_colour_button_leaves_the_colour_alone() {
+    // If this fails, a colour button writes its colour back (moved by ~1e-7 through HSV) on
+    // every draw, marking the project unsaved just from opening the panel; or a raw egui
+    // colour button is back (use theme::color_button).
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    app.scene.stage.background = [0.075, 0.08, 0.1];
+    select(&mut app, InspCtx::Camera);
+    app.set_insp_tab(InspCtx::Camera, crate::ui::inspector::InspTab::Stage);
+    let before = state(&app).0;
+    let mut t = 0.0;
+    show_tab(&mut app, &ctx, &mut t);
+    assert!(state(&app).0 == before, "the background colour moved: {:?}", app.scene.stage.background);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("theme.rs") && !p.ends_with("audit_tests.rs") {
+            assert!(!std::fs::read_to_string(&p).unwrap().contains("color_edit_button_rgb("), "{} uses a raw egui colour button", p.display());
+        }
+    }
+}

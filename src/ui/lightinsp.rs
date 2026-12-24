@@ -206,7 +206,7 @@ impl App {
         ui.horizontal(|ui| {
             dia(ui, "light.color", &mut clicks);
             vlabel!(ui, fixes, "Colour", w, l.color, ld.color, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.color));
-            ui.color_edit_button_rgb(&mut l.color);
+            crate::ui::theme::color_button(ui, &mut l.color);
         });
         ui.horizontal(|ui| {
             dia(ui, "light.intensity", &mut clicks);

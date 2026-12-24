@@ -775,7 +775,7 @@ impl App {
                 let ld = crate::scene::LightState::default();
                 let mut col = l.color.to_array();
                 ui.horizontal(|ui| {
-                    if ui.color_edit_button_rgb(&mut col).changed() {
+                    if crate::ui::theme::color_button(ui, &mut col).changed() {
                         self.scene.light_edited = true;
                     }
                     if vlabel!(ui, pending, "Colour and brightness", 0.0, l.color, ld.color, [] |a| Some(&mut a.scene.light.color)) {
@@ -830,7 +830,7 @@ impl App {
                 ui.checkbox(&mut st.msaa, "Anti-aliasing");
                 ui.horizontal(|ui| {
                     vlabel!(ui, pending, "Background", 0.0, st.background, crate::scene::StageSettings::default().background, [] |a| Some(&mut a.scene.stage.background));
-                    ui.color_edit_button_rgb(&mut st.background);
+                    crate::ui::theme::color_button(ui, &mut st.background);
                 });
                 theme::hint(ui, "Plug looks and stage effects into “Looks & stage”; screen effects run from its output.");
             }
