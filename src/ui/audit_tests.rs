@@ -396,3 +396,60 @@ fn shortcuts_leave_open_questions_and_other_pages_alone() {
     key_frame(&mut app, &ctx, &mut t, Key::F1, Modifiers::NONE, false);
     assert!(app.ws == Workspace::Animation, "F1");
 }
+
+/// Undo steps one mouse drag on a slider makes when `begins` decides where they start: the
+/// press at `from` (0..1 along the slider), then moves to `to`, then the release.
+fn slider_drag_steps(begins: impl Fn(&egui::Ui, &egui::Response) -> bool, from: f32, to: f32) -> usize {
+    let ctx = egui::Context::default();
+    let (mut v, mut steps, mut t, mut rect) = (50.0f32, 0, 0.0, Rect::NOTHING);
+    let mut frame = |events: Vec<egui::Event>, v: &mut f32, steps: &mut usize, rect: &mut Rect| {
+        t += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 100.0))), events, time: Some(t), ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let r = ui.add(crate::ui::theme::slider(v, 0.0..=100.0));
+                *rect = r.rect;
+                if begins(ui, &r) {
+                    *steps += 1;
+                }
+            });
+        });
+    };
+    frame(vec![], &mut v, &mut steps, &mut rect);
+    // the handle's track: the slider minus its value box
+    let r0 = rect;
+    let track = |x: f32| Pos2::new(r0.left() + 8.0 + x * (ui_slider_width() - 16.0), r0.center().y);
+    let ev = |p: Pos2, b: Option<bool>| {
+        let mut e = vec![egui::Event::PointerMoved(p)];
+        if let Some(d) = b {
+            e.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: d, modifiers: Default::default() });
+        }
+        e
+    };
+    frame(ev(track(from), None), &mut v, &mut steps, &mut rect);
+    frame(ev(track(from), Some(true)), &mut v, &mut steps, &mut rect);
+    for i in 1..=4 {
+        frame(ev(track(from + (to - from) * i as f32 / 4.0), None), &mut v, &mut steps, &mut rect);
+    }
+    frame(ev(track(to), Some(false)), &mut v, &mut steps, &mut rect);
+    frame(vec![], &mut v, &mut steps, &mut rect);
+    assert!((v - 100.0 * to).abs() < 3.0, "the drag didn't move the slider: {v}");
+    steps
+}
+
+fn ui_slider_width() -> f32 {
+    egui::Style::default().spacing.slider_width
+}
+
+#[test]
+fn a_slider_drag_makes_one_undo_step_wherever_it_starts() {
+    // If this fails, the edit_begins helper Breakdown, layer weight, Hands and the expressions
+    // use makes 0 steps when the handle is grabbed exactly (Ctrl+Z can't undo the drag) or 2
+    // when the press starts away from the handle.
+    assert_eq!(slider_drag_steps(crate::ui::theme::edit_begins, 0.5, 0.8), 1, "grabbing the handle exactly");
+    assert_eq!(slider_drag_steps(crate::ui::theme::edit_begins, 0.2, 0.7), 1, "starting away from the handle");
+    for (file, src) in [("animtools.rs", include_str!("animtools.rs")), ("layers_ui.rs", include_str!("layers_ui.rs"))] {
+        assert!(!src.contains(&["drag_started() ||", " !r.dragged()"].concat()) && !src.contains(&["s.drag_started() ||", " (s.changed()"].concat()), "{file} has its own drag test again");
+    }
+}
+

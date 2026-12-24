@@ -742,9 +742,10 @@ impl App {
                         self.tween_selected(self.tween_amount, true);
                     }
                     let r = ui.add(crate::ui::theme::slider(&mut t, -50.0..=150.0).suffix(" %").fixed_decimals(0)).on_hover_text("0 % = the previous key's pose, 100 % = the next key's; outside overshoots or anticipates · keys at the playhead on release · hold B and drag in the view");
+                    let begin = theme::edit_begins(ui, &r);
                     if r.changed() {
                         self.tween_amount = t / 100.0;
-                        self.tween_selected(self.tween_amount, r.drag_started() || !r.dragged());
+                        self.tween_selected(self.tween_amount, begin);
                     }
                 });
             });
