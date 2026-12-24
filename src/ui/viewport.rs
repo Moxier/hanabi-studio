@@ -682,13 +682,18 @@ impl App {
         let screen = bone_screen(model, proj);
         // Bones
         let mut hover_bone = None;
+        // a click picks the dot under it: this one of `n` there (clicking the spot again steps on)
+        let mut cycle: Option<PickCycle> = None;
         // the hovered dot's ring and name, drawn last so they show over the gizmo
         let mut hover_mark: Option<(String, Pos2, f32)> = None;
         if self.scene.stage.show_bones {
             // the symbol plus a few points round it; the nearest bone wins where they overlap
             let size = self.prefs.bone_size.clamp(0.5, 2.0);
             let full_r = BONE_R * size;
-            let mut best = bone_pick_radius(size);
+            let pick_r = bone_pick_radius(size);
+            let grouped = model.data.bones_in_groups();
+            // every dot in reach: bones with a timeline group first, then the rest, nearest first
+            let mut under: Vec<(bool, f32, usize)> = Vec::new();
             // the "keyed here" marks (if wanted) only when the playhead is still, unless asked
             // for while playing too (no flicker)
             let rings = keyed_marks_shown(self.prefs.mark_keyed_bones, self.scene.playing, self.prefs.key_rings_while_playing);
@@ -698,11 +703,24 @@ impl App {
                 }
                 if let (Some(sp), Some(mp)) = (screen[i], pointer.filter(|_| self.select_method.dots())) {
                     let d = (sp - mp).length();
-                    if d < best && rect.contains(mp) {
-                        best = d;
-                        hover_bone = Some(i);
+                    if d < pick_r && rect.contains(mp) {
+                        under.push((!grouped[i], d, i));
                     }
                 }
+            }
+            under.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let mods = ui.input(|i| i.modifiers);
+            // Ctrl / Shift / Alt+click keep their meaning on the nearest and don't step
+            let stepping = !mods.command && !mods.shift && !mods.alt;
+            let view = self.scene.camera.view();
+            let n = under.len();
+            let next = match (&self.pick_cycle, pointer) {
+                (Some(c), Some(mp)) if stepping && (mp - c.at).length() <= 4.0 && c.model == model.id && c.frame == self.scene.frame && c.view == view && c.n == n && self.sel_bone == Some(c.bone) && under.get(c.idx).map(|u| u.2) == Some(c.bone) => (c.idx + 1) % n,
+                _ => 0,
+            };
+            hover_bone = under.get(next).map(|u| u.2);
+            if let (Some(bone), Some(at), true) = (hover_bone, pointer, stepping) {
+                cycle = Some(PickCycle { at, model: model.id, frame: self.scene.frame, view, bone, idx: next, n });
             }
             // the symbols to draw, then each one's size where they crowd
             let marks: Vec<(usize, Pos2)> = model.data.bones.iter().enumerate().filter(|(i, b)| b.visible && b.operable && !hidden(*i)).filter_map(|(i, _)| Some((i, screen[i]?))).collect();
@@ -765,8 +783,12 @@ impl App {
                 }
             }
             painter.add(egui::Shape::mesh(bm.mesh));
-            hover_mark = label.map(|(i, sp, r)| (model.data.bones[i].name.clone(), sp, r));
+            hover_mark = label.map(|(i, sp, r)| {
+                let name = &model.data.bones[i].name;
+                (if n > 1 { format!("{name} · {}/{n}", next + 1) } else { name.clone() }, sp, r)
+            });
         }
+        self.bone_hover_label = hover_mark.as_ref().map(|h| h.0.clone());
         let paint_hover = || {
             if let Some((name, sp, r)) = &hover_mark {
                 painter.circle_stroke(*sp, r + 3.0, Stroke::new(1.6, theme::BONE_HOVER));
@@ -786,6 +808,7 @@ impl App {
                 if let Some(h) = hover_bone.or(mesh) {
                     let mods = ui.input(|i| i.modifiers);
                     a.pick_click(h, mods);
+                    a.stepped_pick(cycle.clone().filter(|_| hover_bone.is_some()));
                 }
             } else if !resp.dragged() {
                 a.mesh_hover_feedback(painter, mesh, pointer, old_tint);
@@ -1030,11 +1053,37 @@ impl App {
             if let Some(h) = hover_bone.or(mesh) {
                 let mods = ui.input(|i| i.modifiers);
                 self.pick_click(h, mods);
+                self.stepped_pick(cycle.clone().filter(|_| hover_bone.is_some()));
             }
         } else if !on_handle && self.gizmo_drag.is_none() && !resp.dragged() {
             self.mesh_hover_feedback(painter, mesh, pointer, old_tint);
         }
         let _ = RichText::new("");
+    }
+}
+
+/// The last plain click on a bone dot: where, on what, and which of the `n` dots there it took.
+/// Clicking the same spot again (same model, view and frame, the bone still selected) takes the
+/// next one.
+#[derive(Clone, Debug)]
+pub struct PickCycle {
+    at: Pos2,
+    model: u64,
+    frame: f32,
+    view: glam::Mat4,
+    bone: usize,
+    idx: usize,
+    n: usize,
+}
+
+impl App {
+    /// After a click picked a dot: remember it for the next click, and say which of how many.
+    fn stepped_pick(&mut self, c: Option<PickCycle>) {
+        if let Some(c) = c.as_ref().filter(|c| c.n > 1) {
+            let name = self.scene.models.iter().find(|m| m.id == c.model).and_then(|m| m.data.bones.get(c.bone)).map(|b| b.name.clone()).unwrap_or_default();
+            self.set_status(format!("Selected {name} · {} of {} here · click the same spot for the next", c.idx + 1, c.n));
+        }
+        self.pick_cycle = c;
     }
 }
 

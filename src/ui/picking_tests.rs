@@ -124,3 +124,73 @@ fn a_click_on_the_surface_right_on_a_ring_keeps_the_selection() {
     click(&mut app, &ctx, &mut t, off, Some(1));
     assert_eq!(app.sel_bone, Some(1), "7 px from the ring didn't pick the surface");
 }
+
+#[test]
+fn clicking_the_same_spot_again_selects_the_next_bone_underneath() {
+    // If this fails, two or more bones on one spot can't all be reached by clicking there, the
+    // order isn't nearest first, moving the mouse / camera / playhead or Ctrl+click steps on, or
+    // the hover label and status don't say which of how many.
+    let ctx = egui::Context::default();
+    let spot = Vec3::new(-6.0, 4.0, 0.0);
+    let mut app = crowd_app(&ctx, &[spot, spot + Vec3::new(0.02, 0.0, 0.0), spot + Vec3::new(0.05, 0.0, 0.0)]);
+    let at = px(spot);
+    let mut t = 0.0;
+    let mut got = Vec::new();
+    for _ in 0..4 {
+        click(&mut app, &ctx, &mut t, at, None);
+        got.push(app.sel_bone.unwrap());
+    }
+    assert_eq!(got, vec![1, 2, 3, 1], "each click at the spot takes the next one, nearest first, then starts over");
+    assert!(app.status.contains("1 of 3"), "{}", app.status);
+    // the label shows what the next click picks
+    assert_eq!(app.bone_hover_label.as_deref(), Some("b1 · 2/3"), "bone 2 (named b1) is next");
+    // moving away and back starts over
+    click(&mut app, &ctx, &mut t, at + egui::vec2(30.0, 0.0), None);
+    select(&mut app, 0);
+    click(&mut app, &ctx, &mut t, at, None);
+    assert_eq!(app.sel_bone, Some(1));
+    // the playhead moving starts over
+    app.scene.user_set_frame(10.0);
+    click(&mut app, &ctx, &mut t, at, None);
+    assert_eq!(app.sel_bone, Some(1), "after the playhead moved");
+    // a selection made elsewhere starts over
+    click(&mut app, &ctx, &mut t, at, None);
+    assert_eq!(app.sel_bone, Some(2));
+    select(&mut app, 0);
+    click(&mut app, &ctx, &mut t, at, None);
+    assert_eq!(app.sel_bone, Some(1), "after selecting elsewhere");
+    // Ctrl+click adds the nearest and doesn't step
+    select(&mut app, 0);
+    for _ in 0..2 {
+        for ev in [pointer(at, None), ctrl_press(at, true), ctrl_press(at, false), vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]] {
+            t += 1.0 / 60.0;
+            view_frame_with(&mut app, &ctx, t, ev, None);
+        }
+    }
+    assert!(app.sel_bones.1.contains(&0) && !app.sel_bones.1.contains(&1) && !app.sel_bones.1.contains(&2), "two Ctrl+clicks toggle the nearest on and off: {:?}", app.sel_bones.1);
+}
+
+fn ctrl_press(p: Pos2, down: bool) -> Vec<egui::Event> {
+    vec![egui::Event::ModifiersChanged(egui::Modifiers::COMMAND), egui::Event::PointerMoved(p), egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: down, modifiers: egui::Modifiers::COMMAND }]
+}
+
+#[test]
+fn of_the_bones_on_one_spot_those_in_the_timeline_come_first() {
+    // If this fails, a click on a spot with several bones picks a bone that has no timeline row
+    // before one that has, just because it is a pixel nearer.
+    let ctx = egui::Context::default();
+    let mut app = crate::selftest_tlperf::headless_app(&ctx);
+    let mut d = crate::model::ModelData::default();
+    let spot = Vec3::new(-6.0, 4.0, 0.0);
+    d.bones.push(Bone::new("near", spot, -1));
+    d.bones.push(Bone::new("grouped", spot + Vec3::new(0.04, 0.0, 0.0), -1));
+    d.frames.push(crate::model::DisplayFrame { name: "Body".into(), special: false, items: vec![(false, 1)] });
+    let mi = app.scene.add_model(d);
+    app.scene.selected = Some(mi);
+    app.scene.update(0.0);
+    let mut t = 0.0;
+    click(&mut app, &ctx, &mut t, px(spot), None);
+    assert_eq!(app.sel_bone, Some(1));
+    click(&mut app, &ctx, &mut t, px(spot), None);
+    assert_eq!(app.sel_bone, Some(0));
+}

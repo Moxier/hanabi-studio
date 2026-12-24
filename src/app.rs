@@ -425,6 +425,10 @@ pub struct App {
     pub gizmo_local: bool,
     pub gizmo_drag: Option<GizmoDrag>,
     pub gizmo_hover: Option<usize>,
+    /// Clicking one spot again steps through the bones under it (see `gizmo_and_bones`).
+    pub pick_cycle: Option<crate::ui::viewport::PickCycle>,
+    /// The hovered bone's label in the view ("左腕 · 1/3"), as last drawn.
+    pub bone_hover_label: Option<String>,
     pub auto_key: bool,
     /// Onion skin: ghosts of the pose at the previous and next keys (O).
     pub onion: bool,
@@ -881,6 +885,8 @@ impl App {
             gizmo_local: false,
             gizmo_drag: None,
             gizmo_hover: None,
+            pick_cycle: None,
+            bone_hover_label: None,
             auto_key: false,
             default_curve: prefs.curve(),
             default_camera_curves: [prefs.curve(); 6],
