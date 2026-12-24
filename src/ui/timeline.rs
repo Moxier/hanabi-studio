@@ -1696,7 +1696,14 @@ impl App {
                 }
                 TrackId::LightParam(id, _) => self.select_light(id),
                 TrackId::FxParam(..) => {}
-                _ => {
+                // a prop's or object's own rows keep (or select) it
+                TrackId::Prop(id) | TrackId::Attach(id, _) => {
+                    if let Some(mi) = self.scene.model_by_id(id) {
+                        self.scene.selected = Some(mi);
+                    }
+                    (self.sel_camera, self.sel_audio, self.sel_light) = (false, false, None);
+                }
+                TrackId::Camera | TrackId::Light | TrackId::Shadow => {
                     self.sel_camera = true;
                     self.sel_audio = false;
                 }
