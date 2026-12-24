@@ -542,3 +542,17 @@ fn timing_tools_move_self_shadow_keys_and_every_unlocked_layer() {
     app.retime("Inserted", |f| Some(if f >= 20 { f + 5 } else { f }));
     assert_eq!((frames(&app, 0), frames(&app, 1)), (vec![0, 65], vec![40]));
 }
+
+#[test]
+fn previous_next_key_drops_an_unkeyed_pose_like_any_playhead_move() {
+    // If this fails, ◆ Previous / Next key moves the playhead without dropping the pose that
+    // wasn't keyed, so it shows up on another frame.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    let bi = app.sel_bone.unwrap();
+    app.scene.models[0].pose_edit.insert(bi, (Vec3::ZERO, Quat::from_rotation_y(1.0)));
+    app.go_to_frame(60);
+    app.scene.update(0.0);
+    assert!(app.scene.models[0].pose_edit.is_empty(), "the unkeyed pose came along");
+    assert_eq!(app.scene.frame, 60.0);
+}
