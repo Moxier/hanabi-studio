@@ -109,13 +109,16 @@ impl App {
             }
         }
         let m = &mut self.scene.models[mi];
+        let mut morphs = Vec::new();
         for (name, w) in &pose.morphs {
             if let Some(i) = m.data.morph_index(name) {
                 let cur = m.morph_weights.get(i).copied().unwrap_or(0.0);
                 m.morph_edit.insert(i, cur + (w - cur) * t);
+                morphs.push(i);
                 n += 1;
             }
         }
+        self.auto_key_edits(mi, &[], &morphs);
         self.set_status(format!("Applied “{}”{} at {:.0}% to {n} bone(s) / expression(s){}", e.name, if mirrored { " mirrored" } else { "" }, t * 100.0, if self.auto_key { "" } else { " · Enter keys it" }));
     }
 

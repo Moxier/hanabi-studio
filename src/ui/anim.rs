@@ -27,6 +27,48 @@ impl App {
         }
     }
 
+    /// Put these poses on model `mi` as hand edits. With Auto key on, also key them at the
+    /// playhead: the bones whose pose really changed or that already have keys in the active
+    /// layer (never hundreds of untouched ones), and the expressions in `morphs` (their values
+    /// already in morph_edit). The caller makes the undo step. Returns the number of keys.
+    pub fn auto_key_edits(&mut self, mi: usize, poses: &[(usize, Vec3, Quat)], morphs: &[usize]) -> usize {
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        let curves = [self.default_curve; 4];
+        let auto = self.auto_key;
+        let m = &mut self.scene.models[mi];
+        let mut n = 0;
+        for &(b, p, r) in poses {
+            if b >= m.data.bones.len() {
+                continue;
+            }
+            let (op, or) = m.bone_pose(b);
+            m.pose_edit.insert(b, (p, r));
+            let changed = (op - p).length() > 1e-5 || or.dot(r).abs() < 1.0 - 1e-6;
+            let keyed = m.motion.bones.get(&m.data.bones[b].name).is_some_and(|v| !v.is_empty());
+            if auto && (changed || keyed) {
+                m.register_bone_key(b, frame, curves);
+                n += 1;
+            }
+        }
+        if auto {
+            let count = m.data.morphs.len();
+            for &i in morphs.iter().filter(|&&i| i < count) {
+                m.register_morph_key(i, frame);
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// " · keyed at frame N" with Auto key on, else the hint to press Enter.
+    pub fn keyed_note(&self, n: usize) -> String {
+        if self.auto_key {
+            if n == 0 { " · nothing changed to key".into() } else { format!(" · keyed at frame {}", self.scene.frame.round().max(0.0) as u32) }
+        } else {
+            " · press Enter to key it".into()
+        }
+    }
+
     pub fn register_selected(&mut self) {
         let frame = self.scene.frame.round() as u32;
         if self.sel_camera {
@@ -222,30 +264,30 @@ impl App {
             self.set_status(format!("Pasted {n} key(s) at frame {frame}"));
         } else if let Some(clip) = self.pose_clip.clone() {
             let clip = if mirrored { tools::mirror_pose(&clip) } else { clip };
-            let m = &mut self.scene.models[mi];
-            for (n, p, r) in &clip.bones {
-                if let Some(i) = m.data.bone_index(n) {
-                    m.pose_edit.insert(i, (*p, *r));
-                }
+            let m = &self.scene.models[mi];
+            let poses: Vec<(usize, Vec3, Quat)> = clip.bones.iter().filter_map(|(n, p, r)| Some((m.data.bone_index(n)?, *p, *r))).collect();
+            if self.auto_key {
+                self.checkpoint();
             }
-            self.set_status(if mirrored { "Pasted mirrored pose — press Enter to key it" } else { "Pasted pose — press Enter to key it" });
+            let n = self.auto_key_edits(mi, &poses, &[]);
+            self.set_status(format!("Pasted {}pose{}", if mirrored { "mirrored " } else { "" }, self.keyed_note(n)));
         }
     }
 
     pub fn mirror_current_pose(&mut self) {
         let Some(mi) = self.scene.selected else { return };
-        let m = &mut self.scene.models[mi];
+        let m = &self.scene.models[mi];
         let poses: Vec<(String, Vec3, Quat)> = m.data.bones.iter().enumerate().map(|(i, b)| {
             let (p, r) = m.bone_pose(i);
             (b.name.clone(), p, r)
         }).collect();
         let mirrored = tools::mirror_pose(&PoseClip { bones: poses });
-        for (n, p, r) in mirrored.bones {
-            if let Some(i) = m.data.bone_index(&n) {
-                m.pose_edit.insert(i, (p, r));
-            }
+        let poses: Vec<(usize, Vec3, Quat)> = mirrored.bones.iter().filter_map(|(n, p, r)| Some((m.data.bone_index(n)?, *p, *r))).collect();
+        if self.auto_key {
+            self.checkpoint();
         }
-        self.set_status("Mirrored the pose (left ↔ right). Press Enter to key.");
+        let n = self.auto_key_edits(mi, &poses, &[]);
+        self.set_status(format!("Mirrored the pose (left ↔ right){}", self.keyed_note(n)));
     }
 
     pub fn reset_pose(&mut self, only_selected: bool) {
@@ -254,12 +296,20 @@ impl App {
             self.reset_selected(true, true);
             return;
         }
-        let m = &mut self.scene.models[mi];
-        {
-            for i in 0..m.data.bones.len() {
-                m.pose_edit.insert(i, (Vec3::ZERO, Quat::IDENTITY));
-            }
+        let n = self.reset_model_pose(mi);
+        if self.auto_key {
+            self.set_status(format!("Reset the whole pose{}", self.keyed_note(n)));
         }
+    }
+
+    /// Every bone of model `mi` back to rest (Pose tab "Reset whole pose", Scene list "Reset
+    /// pose"); with Auto key on, one undo step and keys (see auto_key_edits).
+    pub fn reset_model_pose(&mut self, mi: usize) -> usize {
+        let poses: Vec<(usize, Vec3, Quat)> = (0..self.scene.models[mi].data.bones.len()).map(|i| (i, Vec3::ZERO, Quat::IDENTITY)).collect();
+        if self.auto_key {
+            self.checkpoint();
+        }
+        self.auto_key_edits(mi, &poses, &[])
     }
 
     pub fn animation_ws(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

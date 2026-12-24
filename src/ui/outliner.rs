@@ -1133,12 +1133,13 @@ impl App {
                         self.set_status("Duplicated (its motion was copied too)");
                     }
                     "reset" => {
-                        let m = &mut self.scene.models[i];
-                        for b in 0..m.data.bones.len() {
-                            m.pose_edit.insert(b, (Vec3::ZERO, Quat::IDENTITY));
+                        self.scene.models[i].morph_edit.clear();
+                        let n = self.reset_model_pose(i);
+                        if self.auto_key {
+                            self.set_status(format!("Pose reset{}", self.keyed_note(n)));
+                        } else {
+                            self.set_status("Pose reset (press Enter to key it, or change frame to undo)");
                         }
-                        m.morph_edit.clear();
-                        self.set_status("Pose reset (press Enter to key it, or change frame to undo)");
                     }
                     "delete" => {
                         let name = self.scene.models[i].name().to_string();

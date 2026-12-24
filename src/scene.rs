@@ -852,10 +852,14 @@ impl ModelInstance {
     /// change: this is what the value boxes show and what a new key stores, so keying never
     /// bakes a modifier in by accident.
     pub fn bone_pose(&self, i: usize) -> (Vec3, Quat) {
+        // a hand edit is the pose, even before the next evaluation puts it on the skeleton
+        if let Some(&e) = self.pose_edit.get(&i) {
+            return e;
+        }
         let s = &self.skel.states[i];
         // with layers the values show the final pose of all layers; a key on the active layer
         // is worked out from it (layer_key_for)
-        if self.pose_edit.contains_key(&i) || !self.mod_cache.is_active() || self.layered() {
+        if !self.mod_cache.is_active() || self.layered() {
             return (s.anim_pos, s.anim_rot);
         }
         match self.mod_cache.bone_delta(i, self.mod_frame) {

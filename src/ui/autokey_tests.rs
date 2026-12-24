@@ -138,3 +138,114 @@ fn every_slider_changes_its_value_only_when_the_user_moves_it() {
         }
     }
 }
+
+/// A small rig: センター, 左腕 / 右腕 (mirror pair) and 首, one expression; 左腕 keyed at 0 with a
+/// turn, 首 never touched. Playhead at 30.
+fn pose_app(ctx: &egui::Context) -> App {
+    use crate::model::Bone;
+    let mut app = crate::selftest_tlperf::headless_app(ctx);
+    let mut d = crate::model::ModelData::default();
+    d.bones.push(Bone::new("センター", Vec3::new(0.0, 8.0, 0.0), -1));
+    d.bones.push(Bone::new("左腕", Vec3::new(1.0, 12.0, 0.0), 0));
+    d.bones.push(Bone::new("右腕", Vec3::new(-1.0, 12.0, 0.0), 0));
+    d.bones.push(Bone::new("首", Vec3::new(0.0, 13.0, 0.0), 0));
+    d.morphs.push(Morph { name: "あ".into(), name_en: String::new(), panel: 3, kind: MorphKind::Group(Vec::new()) });
+    let mi = app.scene.add_model(d);
+    app.scene.selected = Some(mi);
+    app.scene.models[mi].motion.set_bone_key("左腕", BoneKey { frame: 0, pos: Vec3::ZERO, rot: glam::Quat::from_rotation_z(0.6), curves: [Curve::LINEAR; 4] });
+    app.scene.frame = 30.0;
+    app.scene.update(0.0);
+    app
+}
+
+fn key_at(app: &App, bone: &str, f: u32) -> Option<BoneKey> {
+    app.scene.models[0].motion.bones.get(bone).and_then(|v| v.iter().find(|k| k.frame == f)).cloned()
+}
+
+/// Do `edit` with Auto key on: the bones in `expect` get a key at the playhead holding the new
+/// pose (still there after moving away and back), untouched bones get none, and one undo
+/// removes all of it. With Auto key off the same edit writes no key.
+fn check_route(name: &str, expect: &[(&str, glam::Quat)], untouched: &[&str], edit: impl Fn(&mut App)) {
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = true;
+    let before = (motion_text(&app), app.undo.len());
+    edit(&mut app);
+    for (bone, rot) in expect {
+        let k = key_at(&app, bone, 30).unwrap_or_else(|| panic!("{name}: no key on {bone} at the playhead"));
+        assert!(k.rot.dot(*rot).abs() > 0.9999, "{name}: {bone} keyed {:?}, expected the new pose {:?}", k.rot, rot);
+    }
+    for bone in untouched {
+        assert!(key_at(&app, bone, 30).is_none(), "{name}: keyed {bone}, which it didn't change");
+    }
+    assert_eq!(app.undo.len(), before.1 + 1, "{name}: undo steps");
+    app.scene.user_set_frame(50.0);
+    app.scene.update(0.0);
+    app.scene.user_set_frame(30.0);
+    app.scene.update(0.0);
+    for (bone, rot) in expect {
+        let b = app.scene.models[0].data.bone_index(bone).unwrap();
+        assert!(app.scene.models[0].bone_pose(b).1.dot(*rot).abs() > 0.9999, "{name}: {bone} lost its pose after moving the playhead");
+    }
+    app.do_undo();
+    assert!(motion_text(&app) == before.0, "{name}: one undo didn't remove the keys");
+    // Auto key off: nothing keyed
+    let mut app = pose_app(&ctx);
+    app.auto_key = false;
+    let keys = motion_text(&app);
+    edit(&mut app);
+    assert!(motion_text(&app) == keys, "{name}: keyed with Auto key off");
+}
+
+#[test]
+fn pasting_mirroring_and_resetting_a_pose_with_auto_key_keys_what_changed_in_one_undo_step() {
+    // If this fails, one of these pose edits with Auto key on leaves the pose unkeyed (it
+    // vanishes when the playhead moves), keys the old pose, keys bones it didn't change, or
+    // takes more than one Ctrl+Z.
+    use glam::Quat;
+    let turn = Quat::from_rotation_z(0.6);
+    let copied = |app: &mut App| {
+        app.copy_keys_or_pose();
+        app.scene.models[0].pose_edit.clear();
+    };
+    // the arm at rest at 30 when pasting: change it first, copy, then put it back
+    check_route("paste pose", &[("左腕", Quat::from_rotation_z(0.3))], &["首", "右腕"], |app| {
+        app.scene.models[0].pose_edit.insert(1, (Vec3::ZERO, Quat::from_rotation_z(0.3)));
+        copied(app);
+        app.scene.update(0.0);
+        app.paste_keys_or_pose(false);
+    });
+    let mirrored = crate::tools::mirror_rt(Vec3::ZERO, turn).1;
+    // the right arm (at rest) mirrored onto the left one: the left arm comes back to rest
+    check_route("paste mirrored", &[("右腕", mirrored), ("左腕", Quat::IDENTITY)], &["首", "センター"], |app| {
+        copied(app);
+        app.paste_keys_or_pose(true);
+    });
+    check_route("mirror pose", &[("右腕", mirrored), ("左腕", Quat::IDENTITY)], &["首", "センター"], |app| app.mirror_current_pose());
+    check_route("reset whole pose", &[("左腕", Quat::IDENTITY)], &["首", "右腕", "センター"], |app| app.reset_pose(false));
+    check_route("scene list reset", &[("左腕", Quat::IDENTITY)], &["首", "右腕"], |app| {
+        app.reset_model_pose(0);
+    });
+}
+
+#[test]
+fn a_library_pose_with_auto_key_keys_its_expressions_too() {
+    // If this fails, applying a pose from the library with Auto key on keys the bones but
+    // leaves its expressions unkeyed (they vanish when the playhead moves).
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = true;
+    app.pose_blend = 1.0;
+    let dir = std::env::temp_dir().join(format!("hst-poselib-{}", std::process::id()));
+    let path = dir.join("smile.vpd");
+    let pose = crate::formats::vpd::Pose { model_name: String::new(), bones: vec![("首".into(), Vec3::ZERO, glam::Quat::from_rotation_x(0.2))], morphs: vec![("あ".into(), 0.7)] };
+    crate::poselib::save(&path, &pose).unwrap();
+    let undo = app.undo.len();
+    app.apply_library_pose(&crate::poselib::PoseEntry { path: path.clone(), name: "smile".into(), category: "Face".into() }, false);
+    let _ = std::fs::remove_dir_all(&dir);
+    let m = &app.scene.models[0];
+    assert!(key_at(&app, "首", 30).is_some(), "the bone wasn't keyed");
+    let k = m.motion.morphs.get("あ").and_then(|v| v.iter().find(|k| k.frame == 30)).map(|k| k.weight);
+    assert!(k.is_some_and(|w| (w - 0.7).abs() < 1e-4), "the expression keyed {k:?}, expected 0.7");
+    assert_eq!(app.undo.len(), undo + 1);
+}
