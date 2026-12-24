@@ -54,6 +54,7 @@ pub struct UiState {
     pub tl_always_camera: bool,
     pub tl_show_audio: bool,
     pub tl_show_markers: bool,
+    pub tl_show_morphs: bool,
     /// 0 all tracks, 1 keyed, 2 selected, 3 keyed + selected.
     pub tl_tracks: u8,
     pub tl_always_groups: Vec<String>,
@@ -110,6 +111,7 @@ impl Default for UiState {
             tl_always_camera: false,
             tl_show_audio: true,
             tl_show_markers: true,
+            tl_show_morphs: true,
             tl_tracks: 3,
             tl_always_groups: Vec::new(),
             tl_hidden_groups: Vec::new(),

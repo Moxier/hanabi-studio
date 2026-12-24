@@ -948,25 +948,47 @@ impl App {
     }
 
     pub fn morph_tab(&mut self, ui: &mut egui::Ui, mi: usize) {
-        let frame = self.scene.frame.round() as u32;
-        let kf = self.key_frame();
+        // one frame for the key icons and the key clicks: the playhead (held at the start frame
+        // while playing, like the Pose tab's key state)
+        let frame = self.key_frame();
         crate::ui::icons::search_field(ui, &mut self.morph_search, "Find expression", f32::INFINITY);
         let q = self.morph_search.trim().to_lowercase();
+        // an Arc: shares the model's data, copies nothing
         let data = self.scene.models[mi].data.clone();
         if data.morphs.is_empty() {
             ui.label(RichText::new("This model has no expressions").color(theme::TEXT_DIM));
         }
+        // keys are stored by name: expressions sharing one share their keys (VMD can't tell them apart)
+        if self.morph_dupes_warned.insert(self.scene.models[mi].id) {
+            let dupes = shared_morph_names(&data);
+            if let Some((name, n)) = dupes.first() {
+                let more = if dupes.len() > 1 { format!(" (and {} more names)", dupes.len() - 1) } else { String::new() };
+                self.set_warning(format!("{n} expressions share the name {name}; their keys are shared{more}"));
+            }
+        }
         theme::hint(ui, "Click the key icon to key · double-click a name to reset it to 0");
-        for (panel, title) in [(1u8, "Eyebrows"), (2, "Eyes"), (3, "Mouth"), (4, "Other"), (0, "System")] {
+        // just opened (or another model): the timeline shows the expression tracks
+        let (id, pass) = (self.scene.models[mi].id, ui.ctx().cumulative_pass_nr());
+        if self.morph_tab_pass != (id, pass) && self.morph_tab_pass != (id, pass.wrapping_sub(1)) {
+            self.reveal_morph_rows(mi, self.sel_morph.filter(|&i| i < data.morphs.len()));
+        }
+        self.morph_tab_pass = (id, pass);
+        for (panel, title) in MORPH_PANELS {
             let list: Vec<usize> = (0..data.morphs.len()).filter(|&i| data.morphs[i].panel == panel && (q.is_empty() || data.morphs[i].name.to_lowercase().contains(&q) || data.morphs[i].name_en.to_lowercase().contains(&q))).collect();
             if list.is_empty() {
                 continue;
             }
             egui::CollapsingHeader::new(RichText::new(format!("{title} ({})", list.len())).size(theme::TEXT_SM)).id_salt(("morphs", panel)).default_open(true).show(ui, |ui| {
+                // rows scrolled out of sight only take their room (a model can have hundreds)
+                let mut row_h = 0.0f32;
                 for i in list {
+                    if row_h > 0.0 && !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), row_h))) {
+                        ui.allocate_space(egui::vec2(0.0, row_h));
+                        continue;
+                    }
                     let name = data.morphs[i].name.clone();
-                    ui.horizontal(|ui| {
-                        let keyed = self.scene.models[mi].motion.morph_key_at(&name, kf);
+                    row_h = ui.horizontal(|ui| {
+                        let keyed = self.scene.models[mi].motion.morph_key_at(&name, frame);
                         let (src, tip) = if keyed { (crate::ui::icons::KEY, "Keyed at this frame: click to key again") } else { (crate::ui::icons::KEY_OUTLINE, "Register a key for this expression") };
                         let r = crate::ui::icons::icon_button(ui, src, tip, false);
                         if keyed {
@@ -975,10 +997,23 @@ impl App {
                         if r.clicked() {
                             self.checkpoint();
                             self.scene.models[mi].register_morph_key(i, frame);
+                            if self.sel_morph != Some(i) {
+                                self.sel_morph = Some(i);
+                                self.reveal_morph_rows(mi, Some(i));
+                            }
                         }
                         let mut w = self.scene.models[mi].morph_weights[i];
                         let old = w;
-                        let mut ch = ui.add(egui::Slider::new(&mut w, 0.0..=1.0).fixed_decimals(2)).changed();
+                        let resp = ui.add(egui::Slider::new(&mut w, 0.0..=1.0).fixed_decimals(2));
+                        let mut ch = resp.changed();
+                        // with auto key on, one undo step per press of the slider (a whole drag)
+                        // or per keyboard change; a reset makes its own
+                        let held = resp.is_pointer_button_down_on() || resp.dragged();
+                        let open = ui.ctx().data(|d| d.get_temp::<bool>(resp.id)).unwrap_or(false);
+                        if ch && self.auto_key && !open {
+                            self.checkpoint();
+                        }
+                        ui.ctx().data_mut(|d| d.insert_temp(resp.id, held && (open || ch)));
                         if let Some(v) = theme::value_label(ui, &name, 0.0, w, 0.0) {
                             w = v;
                             ch = true;
@@ -999,6 +1034,9 @@ impl App {
                             }]);
                         }
                         if ch {
+                            if self.sel_morph != Some(i) {
+                                self.reveal_morph_rows(mi, Some(i));
+                            }
                             self.sel_morph = Some(i);
                             self.scene.models[mi].morph_edit.insert(i, w);
                             if self.auto_key {
@@ -1006,10 +1044,26 @@ impl App {
                                 self.scene.models[mi].register_morph_key(i, frame);
                             }
                         }
-                    });
+                    })
+                    .response
+                    .rect
+                    .height();
                 }
             });
         }
+    }
+
+    /// Unfold model `mi`'s expression groups in the timeline (all of them, or expression `i`'s)
+    /// and scroll to them once.
+    pub fn reveal_morph_rows(&mut self, mi: usize, i: Option<usize>) {
+        let m = &self.scene.models[mi];
+        let panel = i.and_then(|i| m.data.morphs.get(i)).map(|x| x.panel);
+        for (p, _) in MORPH_PANELS {
+            if panel.is_none_or(|q| q == p) {
+                self.tl.collapsed.remove(&format!("{}/morphs/{p}", m.id));
+            }
+        }
+        self.tl.reveal_morph = Some((m.id, i));
     }
 
     pub fn generate_motion(&mut self, g: tools::Generator, start: u32, len: u32, bpm: f32) -> usize {
@@ -2077,5 +2131,183 @@ mod pose_tab_tests {
         assert!(!menu.is_empty(), "a 700 px bar has a ⋯ menu");
         assert_eq!(narrow.len() - 1 + menu.len(), 22, "what doesn't fit is in the ⋯ menu ({} on the bar + ⋯, {} in the menu)", narrow.len() - 1, menu.len());
         assert!(narrow.iter().all(|r| r.right() <= 700.0), "nothing runs off the bar");
+    }
+}
+
+/// The expression groups (PMX panel, title), in the order the tab and the timeline list them.
+pub const MORPH_PANELS: [(u8, &str); 5] = [(1, "Eyebrows"), (2, "Eyes"), (3, "Mouth"), (4, "Other"), (0, "System")];
+
+/// Expression names used more than once, with how many share each (in model order).
+fn shared_morph_names(data: &crate::model::ModelData) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for (i, m) in data.morphs.iter().enumerate() {
+        let n = data.morphs.iter().filter(|o| o.name == m.name).count();
+        if n > 1 && !data.morphs[..i].iter().any(|o| o.name == m.name) {
+            out.push((m.name.clone(), n));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod morph_tab_tests {
+    use crate::app::App;
+    use crate::motion::{MorphKey, TrackId};
+    use egui::{Event, Modifiers, PointerButton, Pos2, Rect};
+
+    /// The Expressions tab drawn on its own, with no window.
+    struct Tab {
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Tab {
+        fn frame(&mut self, app: &mut App, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(360.0, 600.0))), events, time: Some(self.time), ..Default::default() };
+            let _ = self.ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| app.morph_tab(ui, 0));
+            });
+        }
+        fn button(&mut self, app: &mut App, p: Pos2, down: bool) {
+            self.frame(app, vec![Event::PointerMoved(p), Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: down, modifiers: Modifiers::NONE }]);
+        }
+        fn click(&mut self, app: &mut App, p: Pos2) {
+            self.button(app, p, true);
+            self.button(app, p, false);
+            self.time += 1.0;
+            self.frame(app, Vec::new());
+        }
+        /// The one listed expression's row: key icon, slider, name (the slider's number sits between).
+        fn row(&self) -> [Rect; 3] {
+            let r: Vec<Rect> = self.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click() || w.sense.senses_drag()).map(|w| w.rect).collect());
+            let n = r.len();
+            [r[n - 4], r[n - 3], r[n - 1]]
+        }
+    }
+
+    /// An app with one model of 10 expressions; the tab lists only "morph03".
+    fn setup() -> (App, Tab) {
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        app.scene.add_model(crate::selftest_tlperf::model(5, 10));
+        app.scene.selected = Some(0);
+        app.morph_search = "morph03".into();
+        let mut t = Tab { ctx, time: 0.0 };
+        t.frame(&mut app, Vec::new());
+        t.frame(&mut app, Vec::new());
+        (app, t)
+    }
+
+    fn keys(app: &App) -> Vec<(u32, f32)> {
+        app.scene.models[0].motion.morphs.get("morph03").map(|v| v.iter().map(|k| (k.frame, k.weight)).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_expression_key_icon_and_its_click_use_the_same_frame() {
+        // If this fails, the key icon shows one frame's state but a click keys another (the
+        // icon followed the key-state frame, the click the moving playhead).
+        let (mut app, mut t) = setup();
+        app.scene.models[0].motion.set_morph_key("morph03", MorphKey { frame: 50, weight: 0.3 });
+        app.sel_keys = vec![(TrackId::Morph("morph03".into()), 50)];
+        app.scene.frame = 100.0;
+        t.frame(&mut app, Vec::new());
+        let [key, _, _] = t.row();
+        t.click(&mut app, key.center());
+        assert_eq!(keys(&app).iter().map(|k| k.0).collect::<Vec<_>>(), vec![50, 100], "a selected key at 50 pulled the click away from the playhead");
+        // playing: the icon holds the frame playback started at, and so does the click
+        app.key_ui_frame = 50;
+        app.scene.playing = true;
+        app.scene.frame = 130.0;
+        t.click(&mut app, key.center());
+        assert_eq!(keys(&app).iter().map(|k| k.0).collect::<Vec<_>>(), vec![50, 100], "the click keyed a frame the icon wasn't showing");
+    }
+
+    #[test]
+    fn an_auto_key_slider_drag_is_one_undo_step_and_keys_the_dragged_value() {
+        // If this fails, an auto-key drag of an expression slider makes no undo step (or one
+        // per mouse move), or keys a stale value instead of the one just set.
+        let (mut app, mut t) = setup();
+        app.auto_key = true;
+        app.scene.frame = 20.0;
+        let before = app.undo.len();
+        let [_, slider, _] = t.row();
+        let (a, b) = (slider.left_center() + egui::vec2(2.0, 0.0), slider.center());
+        t.button(&mut app, a, true);
+        for i in 1..=8 {
+            t.frame(&mut app, vec![Event::PointerMoved(a + (b - a) * (i as f32 / 8.0))]);
+        }
+        t.button(&mut app, b, false);
+        t.frame(&mut app, Vec::new());
+        let k = keys(&app);
+        assert_eq!(k.len(), 1, "keys: {k:?}");
+        assert!(k[0].0 == 20 && (k[0].1 - app.scene.models[0].morph_weights[3]).abs() < 1e-6 && k[0].1 > 0.2, "keyed {k:?}, slider at {}", app.scene.models[0].morph_weights[3]);
+        assert_eq!(app.undo.len(), before + 1, "a drag made {} undo steps", app.undo.len() - before);
+        app.do_undo();
+        assert!(keys(&app).is_empty(), "one Ctrl+Z left {:?}", keys(&app));
+    }
+
+    #[test]
+    fn double_clicking_an_expression_name_with_auto_key_resets_and_keys_it_in_one_undo_step() {
+        // If this fails, resetting an expression with auto key on doesn't key the 0 (or takes
+        // two Ctrl+Z to undo).
+        let (mut app, mut t) = setup();
+        app.auto_key = true;
+        app.scene.frame = 30.0;
+        app.scene.models[0].motion.set_morph_key("morph03", MorphKey { frame: 30, weight: 0.8 });
+        app.scene.models[0].morph_weights[3] = 0.8;
+        t.frame(&mut app, Vec::new());
+        let before = app.undo.len();
+        let [_, _, name] = t.row();
+        t.button(&mut app, name.center(), true);
+        t.button(&mut app, name.center(), false);
+        t.button(&mut app, name.center(), true);
+        t.button(&mut app, name.center(), false);
+        t.frame(&mut app, Vec::new());
+        assert_eq!(keys(&app), vec![(30, 0.0)], "the reset wasn't keyed");
+        assert_eq!(app.undo.len(), before + 1);
+        app.do_undo();
+        assert_eq!(keys(&app), vec![(30, 0.8)], "one Ctrl+Z didn't bring the key back");
+    }
+
+    #[test]
+    fn a_long_expression_list_draws_only_the_rows_in_sight() {
+        // If this fails, the Expressions tab lays out every expression each frame again (a
+        // model with hundreds made it several times slower to draw than the Pose tab).
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        app.scene.add_model(crate::selftest_tlperf::model(5, 300));
+        app.scene.selected = Some(0);
+        let mut content = 0.0;
+        for i in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(360.0, 600.0))), time: Some(i as f64), ..Default::default() };
+            let _ = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| content = egui::ScrollArea::vertical().show(ui, |ui| app.morph_tab(ui, 0)).content_size.y);
+            });
+        }
+        let drawn = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag()).count());
+        assert!(drawn < 40, "{drawn} sliders drawn for a 600 px tall panel");
+        assert!(content > 300.0 * 26.0, "the list is {content} px tall: the scrollbar no longer covers all 300");
+    }
+
+    #[test]
+    fn expressions_sharing_a_name_are_warned_about_once_per_model() {
+        // If this fails, a model with two expressions of the same name (whose keys are shared,
+        // since keys are stored by name) says nothing, or says it every frame.
+        let (mut app, mut t) = setup();
+        assert!(!app.status.contains("share the name"), "warned for a model with no shared names: {}", app.status);
+        let mut d = crate::selftest_tlperf::model(5, 4);
+        for i in [1, 3] {
+            d.morphs[i].name = "あ".into();
+        }
+        assert_eq!(super::shared_morph_names(&d), vec![("あ".to_string(), 2)]);
+        app.scene.models.clear();
+        app.scene.add_model(d);
+        app.morph_search.clear();
+        t.frame(&mut app, Vec::new());
+        assert_eq!(app.status, "2 expressions share the name あ; their keys are shared");
+        app.set_status("something else");
+        t.frame(&mut app, Vec::new());
+        assert_eq!(app.status, "something else", "warned twice for one model");
     }
 }

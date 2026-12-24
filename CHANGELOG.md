@@ -15,6 +15,8 @@ All notable changes to Hanabi Studio. Newest first.
 - Materials page: point at a part in the list or on the model to see which is which, search and group parts by kind, choose several parts, and hide a part in the view, or everywhere including renders.
 - "Casts shadows" for each object and each part (sky domes, roofs, hair that shouldn't throw a shadow).
 - Video renders show the sample of the current frame and the time left from the first frame on.
+- Timeline → Show → Expressions (on by default): the selected model's expression tracks, grouped Eyebrows / Eyes / Mouth / Other like the Expressions tab; opening the tab or picking an expression scrolls to them.
+- A warning when two expressions of a model share a name (their keys are shared).
 - Animation page: a "Model" tab (first in the right panel) with the model's file, counts, animation (Load motion…) and settings; the panel's top line is just the name and how many bones are selected.
 - A folded group, the folded Scene list and a folded bone group still show what's selected inside, so it stays visible and clickable.
 - Move / rotate gizmo: size S / M / L in Preferences (− / = in the view), free rotate by dragging inside the rings, plane squares and a centre dot for moving, and the change shown by the cursor while dragging.
@@ -34,6 +36,7 @@ All notable changes to Hanabi Studio. Newest first.
 - A pose file with an all-zero rotation broke the bone.
 - A PNG sequence that couldn't be written reported success; a very talkative ffmpeg could hang a video export.
 - MP3, OGG, FLAC and M4A songs loaded silent; now the app says only WAV plays for now.
+- Expressions tab: dragging a slider with Auto key on couldn't be undone; now one Ctrl+Z removes the whole drag. The key icon and a click on it always mean the same frame, and long expression lists draw faster.
 - Dragging the playhead stopped following the mouse once it left the ruler; now it follows until you let go and scrolls past the edges.
 - Scrubbing the timeline quickly was slow with physics models (hair settled again on every frame); now it settles once when you let go.
 - The bone list's scrollbar sat right after the longest name instead of at the panel's edge.

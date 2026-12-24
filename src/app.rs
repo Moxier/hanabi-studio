@@ -162,6 +162,9 @@ pub struct TimelineState {
     /// A bone picked in the view: (model id, bone, scroll to it once). Its row shows whatever
     /// Show → Tracks says, while it stays selected.
     pub reveal: Option<(u64, usize, bool)>,
+    /// The Expressions tab opened, or an expression clicked in it: (model id, the expression)
+    /// to scroll to once (no expression: the first expression group).
+    pub reveal_morph: Option<(u64, Option<usize>)>,
     pub px_per_frame: f32,
     pub scroll: f32,
     pub collapsed: std::collections::HashSet<String>,
@@ -196,6 +199,8 @@ pub struct TimelineState {
     pub always_camera: bool,
     pub show_audio: bool,
     pub show_markers: bool,
+    /// Show → Expressions: the selected model's expression tracks, grouped like the tab.
+    pub show_morphs: bool,
     pub tracks: TrackFilter,
     pub always_groups: std::collections::BTreeSet<String>,
     pub hidden_groups: std::collections::BTreeSet<String>,
@@ -240,6 +245,7 @@ impl Default for TimelineState {
             show_other_layers: false,
             layer_rename: None,
             reveal: None,
+            reveal_morph: None,
             px_per_frame: 6.0,
             scroll: 0.0,
             collapsed: Default::default(),
@@ -261,6 +267,7 @@ impl Default for TimelineState {
             always_camera: false,
             show_audio: true,
             show_markers: true,
+            show_morphs: true,
             tracks: TrackFilter::KeyedSelected,
             always_groups: Default::default(),
             hidden_groups: Default::default(),
@@ -387,6 +394,10 @@ pub struct App {
     pub morph_search: String,
     pub tool: crate::ui::animtools::ToolParams,
     pub sel_morph: Option<usize>,
+    /// Models already warned that some of their expressions share a name (by model id).
+    pub morph_dupes_warned: std::collections::HashSet<u64>,
+    /// The model and egui pass the Expressions tab was last drawn for (to tell when it opens).
+    pub morph_tab_pass: (u64, u64),
     pub sel_camera: bool,
     pub sel_keys: Vec<(TrackId, u32)>,
     /// The selected key clicked last (the one the Interpolation editor shows); None when it
@@ -837,6 +848,8 @@ impl App {
             morph_search: String::new(),
             tool: Default::default(),
             sel_morph: None,
+            morph_dupes_warned: Default::default(),
+            morph_tab_pass: (0, 0),
             sel_camera: false,
             sel_keys: Vec::new(),
             active_key: None,
@@ -1569,6 +1582,7 @@ impl App {
             tl_always_camera: self.tl.always_camera,
             tl_show_audio: self.tl.show_audio,
             tl_show_markers: self.tl.show_markers,
+            tl_show_morphs: self.tl.show_morphs,
             tl_tracks: match self.tl.tracks {
                 TrackFilter::All => 0,
                 TrackFilter::Keyed => 1,
@@ -1625,6 +1639,7 @@ impl App {
         self.tl.always_camera = u.tl_always_camera;
         self.tl.show_audio = u.tl_show_audio;
         self.tl.show_markers = u.tl_show_markers;
+        self.tl.show_morphs = u.tl_show_morphs;
         self.tl.tracks = match u.tl_tracks {
             0 => TrackFilter::All,
             1 => TrackFilter::Keyed,
