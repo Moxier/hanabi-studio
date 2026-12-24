@@ -1488,6 +1488,9 @@ impl App {
                                 self.tl.snap_line = Some(s);
                             }
                         }
+                        // the earliest selected key stops at frame 0, so keys keep their spacing
+                        let first = self.sel_keys.iter().map(|k| k.1).chain(drag_sel.iter().flatten().map(|k| k.1)).min().unwrap_or(f0);
+                        self.tl.drag_delta = self.tl.drag_delta.max(-(first.min(f0) as i32));
                     }
                 }
                 if resp.drag_stopped() {
@@ -1772,6 +1775,7 @@ impl App {
         if let Some(delta) = drag_end {
             self.tl.drag_from = None;
             self.tl.drag_delta = 0;
+            let delta = delta.max(-(self.sel_keys.iter().map(|k| k.1).min().unwrap_or(0) as i32));
             if delta != 0 && !self.sel_keys.is_empty() {
                 self.checkpoint();
                 let mut keys = self.sel_keys.clone();

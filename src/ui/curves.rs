@@ -396,6 +396,9 @@ impl App {
                         self.tl.snap_line = Some(s);
                     }
                 }
+                if let Some(d) = self.tl.curve_drag.as_mut() {
+                    d.df = d.df.max(-(d.orig.frame as i32));
+                }
                 self.apply_curve_drag(mi, false);
                 if let Some((bname, h)) = self.tl.bone_handle.as_ref() {
                     let (bottom, height, lo, hi) = h.lane;
@@ -751,7 +754,7 @@ impl App {
                     self.scene.user_set_frame(xf(mp.x).round());
                 }
                 if let Some(d) = self.tl.cam_drag.as_mut() {
-                    d.df = ((mp.x - d.start.x) / ppf).round() as i32;
+                    d.df = (((mp.x - d.start.x) / ppf).round() as i32).max(-(d.orig.frame as i32));
                     d.dv = -(mp.y - d.start.y) * d.units_per_px;
                 }
                 if let Some(h) = self.tl.cam_handle.as_ref() {
