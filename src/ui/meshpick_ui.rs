@@ -95,9 +95,9 @@ impl App {
     fn reveal_in_timeline(&mut self, mi: usize) {
         let Some(b) = self.sel_bone else { return };
         let m = &self.scene.models[mi];
-        if let Some(fi) = m.data.frames.iter().position(|f| f.items.iter().any(|&(is_morph, i)| !is_morph && i == b as i32)) {
-            self.tl.collapsed.remove(&format!("{}/{fi}", m.id));
-        }
+        // its display group, or the timeline's "Other bones"
+        let g = m.data.frames.iter().position(|f| f.items.iter().any(|&(is_morph, i)| !is_morph && i == b as i32)).map_or("other".to_string(), |fi| fi.to_string());
+        self.tl.collapsed.remove(&format!("{}/{g}", m.id));
         self.tl.reveal = Some((m.id, b, true));
     }
 

@@ -425,6 +425,10 @@ pub struct App {
     pub gizmo_local: bool,
     pub gizmo_drag: Option<GizmoDrag>,
     pub gizmo_hover: Option<usize>,
+    /// Clicking one spot again steps through the bones under it (see `gizmo_and_bones`).
+    pub pick_cycle: Option<crate::ui::viewport::PickCycle>,
+    /// The hovered bone's label in the view ("左腕 · 1/3"), as last drawn.
+    pub bone_hover_label: Option<String>,
     pub auto_key: bool,
     /// Onion skin: ghosts of the pose at the previous and next keys (O).
     pub onion: bool,
@@ -881,6 +885,8 @@ impl App {
             gizmo_local: false,
             gizmo_drag: None,
             gizmo_hover: None,
+            pick_cycle: None,
+            bone_hover_label: None,
             auto_key: false,
             default_curve: prefs.curve(),
             default_camera_curves: [prefs.curve(); 6],
@@ -1585,6 +1591,7 @@ impl App {
             show_rigid: st.show_rigid,
             show_joints: st.show_joints,
             show_physics_bones: st.show_physics_bones,
+            show_other_bones: st.show_other_bones,
             show_floor: st.show_floor,
             show_grid: st.show_grid,
             tl_zoom: self.tl.px_per_frame,
@@ -1681,6 +1688,7 @@ impl App {
         st.show_rigid = u.show_rigid;
         st.show_joints = u.show_joints;
         st.show_physics_bones = u.show_physics_bones;
+        st.show_other_bones = u.show_other_bones;
         st.show_floor = u.show_floor;
         st.show_grid = u.show_grid;
         self.scene.audio_scrub = u.audio_scrub;
@@ -2100,6 +2108,7 @@ impl App {
         self.render_settings = render;
         self.project_path = Some(path.to_path_buf());
         self.undo.clear();
+        self.pose_clip = None;
         self.redo.clear();
         self.sel_bone = None;
         self.home = false;
@@ -3107,6 +3116,7 @@ impl App {
             let st = &mut self.scene.stage;
             ui.checkbox(&mut st.show_bones, "Bones  (H)");
             ui.checkbox(&mut st.show_physics_bones, "Physics bones (hair, skirt…)");
+            ui.checkbox(&mut st.show_other_bones, "Bones not in the timeline").on_hover_text("Bones in none of the model's display groups (the timeline's \"Other bones\"), drawn smaller · off: only when selected or keyed");
             ui.checkbox(&mut st.show_rigid, "Physics shapes");
             ui.checkbox(&mut st.physics, "Physics simulation");
             ui.checkbox(&mut st.show_floor, "Floor");

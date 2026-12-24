@@ -35,6 +35,8 @@ const G_PLANE: usize = 5;
 const G_SCREEN: usize = 8;
 /// How far from a gizmo line the mouse still grabs it (the line itself stays thin).
 const HIT_PX: f32 = 10.0;
+/// A click this close to a handle line is a slip on the gizmo, not a click on the surface.
+const SLIP_PX: f32 = 4.0;
 /// The move gizmo's centre dot (radius, points).
 const CENTRE_DOT: f32 = 6.0;
 /// Free rotate: radians per point dragged.
@@ -676,15 +678,27 @@ impl App {
         let model = &self.scene.models[mi];
         let nb = model.data.bones.len();
         let show_phys = self.scene.stage.show_physics_bones;
-        let hidden = |i: usize| !show_phys && model.physics_bones.get(i).copied().unwrap_or(false);
+        let grouped = model.data.bones_in_groups();
+        // "Bones not in the timeline" off: those are hidden unless selected or keyed
+        let show_other = self.scene.stage.show_other_bones;
+        let hidden = |i: usize| {
+            (!show_phys && model.physics_bones.get(i).copied().unwrap_or(false))
+                || (!show_other && !grouped[i] && !self.is_bone_selected(mi, i) && !model.bone_keyed_any(&model.data.bones[i].name))
+        };
         let screen = bone_screen(model, proj);
         // Bones
         let mut hover_bone = None;
+        // a click picks the dot under it: this one of `n` there (clicking the spot again steps on)
+        let mut cycle: Option<PickCycle> = None;
+        // the hovered dot's ring and name, drawn last so they show over the gizmo
+        let mut hover_mark: Option<(String, Pos2, f32)> = None;
         if self.scene.stage.show_bones {
             // the symbol plus a few points round it; the nearest bone wins where they overlap
             let size = self.prefs.bone_size.clamp(0.5, 2.0);
             let full_r = BONE_R * size;
-            let mut best = bone_pick_radius(size);
+            let pick_r = bone_pick_radius(size);
+            // every dot in reach: bones with a timeline group first, then the rest, nearest first
+            let mut under: Vec<(bool, f32, usize)> = Vec::new();
             // the "keyed here" marks (if wanted) only when the playhead is still, unless asked
             // for while playing too (no flicker)
             let rings = keyed_marks_shown(self.prefs.mark_keyed_bones, self.scene.playing, self.prefs.key_rings_while_playing);
@@ -694,18 +708,31 @@ impl App {
                 }
                 if let (Some(sp), Some(mp)) = (screen[i], pointer.filter(|_| self.select_method.dots())) {
                     let d = (sp - mp).length();
-                    if d < best && rect.contains(mp) {
-                        best = d;
-                        hover_bone = Some(i);
+                    if d < pick_r && rect.contains(mp) {
+                        under.push((!grouped[i], d, i));
                     }
                 }
+            }
+            under.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let mods = ui.input(|i| i.modifiers);
+            // Ctrl / Shift / Alt+click keep their meaning on the nearest and don't step
+            let stepping = !mods.command && !mods.shift && !mods.alt;
+            let view = self.scene.camera.view();
+            let n = under.len();
+            let next = match (&self.pick_cycle, pointer) {
+                (Some(c), Some(mp)) if stepping && (mp - c.at).length() <= 4.0 && c.model == model.id && c.frame == self.scene.frame && c.view == view && c.n == n && self.sel_bone == Some(c.bone) && under.get(c.idx).map(|u| u.2) == Some(c.bone) => (c.idx + 1) % n,
+                _ => 0,
+            };
+            hover_bone = under.get(next).map(|u| u.2);
+            if let (Some(bone), Some(at), true) = (hover_bone, pointer, stepping) {
+                cycle = Some(PickCycle { at, model: model.id, frame: self.scene.frame, view, bone, idx: next, n });
             }
             // the symbols to draw, then each one's size where they crowd
             let marks: Vec<(usize, Pos2)> = model.data.bones.iter().enumerate().filter(|(i, b)| b.visible && b.operable && !hidden(*i)).filter_map(|(i, _)| Some((i, screen[i]?))).collect();
             let pts: Vec<Pos2> = marks.iter().map(|m| m.1).collect();
             let crowd = crowd_scale(&pts, full_r);
             // drawn by rank so the ones that matter sit on top: plain, moved, selected, hovered
-            let mut order: Vec<(u8, usize, Pos2, BoneShape, BoneState, f32, bool)> = Vec::with_capacity(marks.len());
+            let mut order: Vec<(u8, usize, Pos2, BoneShape, BoneState, f32, bool, f32)> = Vec::with_capacity(marks.len());
             for (k, &(i, sp)) in marks.iter().enumerate() {
                 let b = &model.data.bones[i];
                 let shape = bone_shape(b, model.physics_bones.get(i).copied().unwrap_or(false));
@@ -714,16 +741,18 @@ impl App {
                 // selected and hovered bones always at full size
                 let r = if hov || matches!(state, BoneState::Selected | BoneState::Active) { full_r } else { full_r * crowd[k] };
                 let rank = if hov { 3 } else { match state { BoneState::Selected | BoneState::Active => 2, BoneState::Moved => 1, _ => 0 } };
-                order.push((rank, i, sp, shape, state, r, hov));
+                // a plain bone with no timeline group: smaller and dimmer, under the others
+                let (r, fade) = if rank == 0 && !grouped[i] { (r * 0.7, 0.5) } else { (r, 1.0) };
+                order.push((rank, i, sp, shape, state, r, hov, fade));
             }
-            order.sort_by_key(|o| o.0);
+            order.sort_by_key(|o| (o.0, grouped[o.1]));
             let frame = self.scene.frame.round() as u32;
             let mut bm = BoneMesh::new(ui.ctx().pixels_per_point());
             bm.mesh.reserve_vertices(order.len() * 130);
             bm.mesh.reserve_triangles(order.len() * 170);
             // links first (under the symbols), like MMD: each bone one wedge from itself to its
             // tail, in the bone's own colour (faded for physics bones)
-            for &(_, i, sp, shape, state, r, _) in &order {
+            for &(_, i, sp, shape, state, r, _, fade) in &order {
                 let b = &model.data.bones[i];
                 let tail = match bone_tail(b, model.data.bones.len()) {
                     Tail::Bone(t) => screen[t],
@@ -735,7 +764,7 @@ impl App {
                 };
                 if let Some(tp) = tail {
                     let col = bone_colour(state);
-                    let k = if shape == BoneShape::Physics { 0.45 } else { 1.0 };
+                    let k = if shape == BoneShape::Physics { 0.45 } else { fade };
                     bm.wedge(sp, symbol_outline(shape, r), tp, col.gamma_multiply(0.12 * k), col.gamma_multiply(0.8 * k));
                 }
             }
@@ -750,27 +779,32 @@ impl App {
                 }
             }
             let mut label = None;
-            for &(_, i, sp, shape, state, r, hov) in &order {
-                paint_bone(&mut bm, sp, r, shape, state);
+            for &(_, i, sp, shape, state, r, hov, fade) in &order {
+                paint_bone(&mut bm, sp, r, shape, state, fade);
                 if rings && model.motion.bone_key_at(&model.data.bones[i].name, frame) {
                     // keyed here: a yellow dot in the middle (not a ring: that looked like IK)
                     bm.disc(sp, r * 0.28 + 0.8, theme::KEY);
                 }
                 if hov {
-                    bm.ring(sp, r + 3.0, 1.6, theme::BONE_HOVER);
                     label = Some((i, sp, r));
                 }
             }
             painter.add(egui::Shape::mesh(bm.mesh));
-            // the hovered bone's name beside it
-            if let Some((i, sp, r)) = label {
+            hover_mark = label.map(|(i, sp, r)| {
                 let name = &model.data.bones[i].name;
+                (if n > 1 { format!("{name} · {}/{n}", next + 1) } else { name.clone() }, sp, r)
+            });
+        }
+        self.bone_hover_label = hover_mark.as_ref().map(|h| h.0.clone());
+        let paint_hover = || {
+            if let Some((name, sp, r)) = &hover_mark {
+                painter.circle_stroke(*sp, r + 3.0, Stroke::new(1.6, theme::BONE_HOVER));
                 let g = painter.layout_no_wrap(name.clone(), egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
-                let at = sp + vec2(r + 7.0, -r - 4.0 - g.size().y);
+                let at = *sp + vec2(r + 7.0, -r - 4.0 - g.size().y);
                 painter.rect_filled(Rect::from_min_size(at - vec2(4.0, 2.0), g.size() + vec2(8.0, 4.0)), theme::R_SM, theme::OVERLAY_BG);
                 painter.galley(at, g, theme::TEXT_HI);
             }
-        }
+        };
 
         // Gizmo
         // a dot under the cursor wins over the surface
@@ -781,6 +815,7 @@ impl App {
                 if let Some(h) = hover_bone.or(mesh) {
                     let mods = ui.input(|i| i.modifiers);
                     a.pick_click(h, mods);
+                    a.stepped_pick(cycle.clone().filter(|_| hover_bone.is_some()));
                 }
             } else if !resp.dragged() {
                 a.mesh_hover_feedback(painter, mesh, pointer, old_tint);
@@ -788,6 +823,7 @@ impl App {
         };
         let Some(bi) = self.sel_bone.filter(|&b| b < nb) else {
             plain(self, old_tint);
+            paint_hover();
             return;
         };
         let b = &model.data.bones[bi];
@@ -795,6 +831,7 @@ impl App {
         let center = world.w_axis.truncate();
         let Some((cs, depth)) = proj.project(center) else {
             plain(self, old_tint);
+            paint_hover();
             return;
         };
         // World units per screen pixel at the bone, measured through the actual projection.
@@ -819,6 +856,7 @@ impl App {
             GizmoMode::Move
         } else {
             plain(self, old_tint);
+            paint_hover();
             return;
         };
         let radius_px = crate::prefs::gizmo_radius(self.prefs.gizmo_size);
@@ -903,6 +941,7 @@ impl App {
             }
         }
         painter.text(cs + vec2(0.0, -radius_px - 16.0), egui::Align2::CENTER_CENTER, &b.name, egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
+        paint_hover();
 
         let parent_rot = if b.parent >= 0 {
             let (_, r, _) = model.bone_world(b.parent as usize).to_scale_rotation_translation();
@@ -1013,17 +1052,45 @@ impl App {
             }
         }
         let alt_click = ui.input(|i| i.modifiers.alt);
-        // inside the rings a drag turns freely, but a click still picks (a bone, the surface)
+        // a click selects, a drag uses the gizmo: a click on a dot always picks it, even under a
+        // handle; on the surface only when it isn't right on a handle line (a slip on a ring)
         let on_handle = hover_axis.is_some_and(|h| h != G_BALL);
-        if resp.clicked() && (!on_handle || alt_click) {
+        let near_line = pointer.and_then(|mp| pick_handle(&handles, mp, SLIP_PX, None)).is_some();
+        if resp.clicked() && (!on_handle || alt_click || hover_bone.is_some() || (mesh.is_some() && !near_line)) {
             if let Some(h) = hover_bone.or(mesh) {
                 let mods = ui.input(|i| i.modifiers);
                 self.pick_click(h, mods);
+                self.stepped_pick(cycle.clone().filter(|_| hover_bone.is_some()));
             }
         } else if !on_handle && self.gizmo_drag.is_none() && !resp.dragged() {
             self.mesh_hover_feedback(painter, mesh, pointer, old_tint);
         }
         let _ = RichText::new("");
+    }
+}
+
+/// The last plain click on a bone dot: where, on what, and which of the `n` dots there it took.
+/// Clicking the same spot again (same model, view and frame, the bone still selected) takes the
+/// next one.
+#[derive(Clone, Debug)]
+pub struct PickCycle {
+    at: Pos2,
+    model: u64,
+    frame: f32,
+    view: glam::Mat4,
+    bone: usize,
+    idx: usize,
+    n: usize,
+}
+
+impl App {
+    /// After a click picked a dot: remember it for the next click, and say which of how many.
+    fn stepped_pick(&mut self, c: Option<PickCycle>) {
+        if let Some(c) = c.as_ref().filter(|c| c.n > 1) {
+            let name = self.scene.models.iter().find(|m| m.id == c.model).and_then(|m| m.data.bones.get(c.bone)).map(|b| b.name.clone()).unwrap_or_default();
+            self.set_status(format!("Selected {name} · {} of {} here · click the same spot for the next", c.idx + 1, c.n));
+        }
+        self.pick_cycle = c;
     }
 }
 
@@ -1341,10 +1408,10 @@ impl BoneMesh {
 }
 
 /// Add one bone symbol at `c` with radius `r` to the mesh.
-fn paint_bone(m: &mut BoneMesh, c: Pos2, r: f32, shape: BoneShape, state: BoneState) {
+fn paint_bone(m: &mut BoneMesh, c: Pos2, r: f32, shape: BoneShape, state: BoneState, fade: f32) {
     // flat, like MMD: a thin coloured ring (or square) and a small dot, nothing under them; the
     // bone the gizmo works on gets a slightly thicker line
-    let col = bone_colour(state);
+    let col = bone_colour(state).gamma_multiply(fade);
     let w = if state == BoneState::Active { 2.4 } else { 1.6 };
     match shape {
         BoneShape::Physics => {

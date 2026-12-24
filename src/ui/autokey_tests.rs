@@ -141,7 +141,7 @@ fn every_slider_changes_its_value_only_when_the_user_moves_it() {
 
 /// A small rig: センター, 左腕 / 右腕 (mirror pair) and 首, one expression; 左腕 keyed at 0 with a
 /// turn, 首 never touched. Playhead at 30.
-fn pose_app(ctx: &egui::Context) -> App {
+pub(super) fn pose_app(ctx: &egui::Context) -> App {
     use crate::model::Bone;
     let mut app = crate::selftest_tlperf::headless_app(ctx);
     let mut d = crate::model::ModelData::default();
@@ -251,7 +251,12 @@ fn a_library_pose_with_auto_key_keys_its_expressions_too() {
 }
 
 /// The 3D view's gizmo and bones, drawn on their own (1280×720, a fixed front view).
-fn view_frame(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) {
+pub(super) fn view_frame(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) {
+    view_frame_with(app, ctx, time, events, None);
+}
+
+/// The same, with `mesh` as the bone under the mouse on the model's surface (On mesh picking).
+pub(super) fn view_frame_with(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>, mesh: Option<usize>) {
     let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0));
     let raw = egui::RawInput { screen_rect: Some(rect), events, time: Some(time), ..Default::default() };
     let _ = ctx.run_ui(raw, |ui| {
@@ -260,12 +265,12 @@ fn view_frame(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::E
             let painter = ui.painter_at(rect);
             let proj = crate::ui::viewport::Projector { vp: glam::Mat4::orthographic_rh(-12.0, 12.0, -1.0, 17.0, -100.0, 100.0), rect };
             app.end_gizmo_drag(ui, &resp);
-            app.gizmo_and_bones(ui, &resp, &proj, &painter, rect, None, None);
+            app.gizmo_and_bones(ui, &resp, &proj, &painter, rect, mesh, None);
         });
     });
 }
 
-fn pointer(p: Pos2, down: Option<bool>) -> Vec<egui::Event> {
+pub(super) fn pointer(p: Pos2, down: Option<bool>) -> Vec<egui::Event> {
     let mut v = vec![egui::Event::PointerMoved(p)];
     if let Some(d) = down {
         v.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: d, modifiers: egui::Modifiers::NONE });

@@ -984,6 +984,8 @@ pub struct StageSettings {
     pub show_joints: bool,
     /// Show bones that physics moves (hair, skirt…). Off by default to keep posing tidy.
     pub show_physics_bones: bool,
+    /// Show bones that are in none of the model's display groups (the timeline's "Other bones").
+    pub show_other_bones: bool,
     pub physics: bool,
     pub physics_substeps: u32,
     pub edges: bool,
@@ -1005,6 +1007,7 @@ impl Default for StageSettings {
             show_rigid: false,
             show_joints: false,
             show_physics_bones: false,
+            show_other_bones: true,
             physics: true,
             physics_substeps: 2,
             edges: true,

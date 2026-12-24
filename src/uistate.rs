@@ -39,6 +39,7 @@ pub struct UiState {
     pub show_rigid: bool,
     pub show_joints: bool,
     pub show_physics_bones: bool,
+    pub show_other_bones: bool,
     /// The Physics tool's own Shapes / Joints chips (missing in older files: shapes on,
     /// joints off, as before).
     pub phys_tool_shapes: bool,
@@ -101,6 +102,7 @@ impl Default for UiState {
             show_rigid: false,
             show_joints: false,
             show_physics_bones: false,
+            show_other_bones: true,
             phys_tool_shapes: true,
             phys_tool_joints: false,
             effects_preview: true,

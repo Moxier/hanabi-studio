@@ -37,6 +37,8 @@ pub mod anim;
 mod autokey_tests;
 #[cfg(test)]
 mod audit_tests;
+#[cfg(test)]
+mod picking_tests;
 pub mod attach_ui;
 pub mod animtools;
 pub mod bonepick;

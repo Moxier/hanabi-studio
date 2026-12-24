@@ -261,6 +261,17 @@ pub struct ModelData {
 }
 
 impl ModelData {
+    /// For each bone: is it in one of the display groups (so it has a timeline group of its own)?
+    pub fn bones_in_groups(&self) -> Vec<bool> {
+        let mut v = vec![false; self.bones.len()];
+        for &(is_morph, i) in self.frames.iter().flat_map(|f| &f.items) {
+            if let Some(x) = usize::try_from(i).ok().filter(|_| !is_morph).and_then(|i| v.get_mut(i)) {
+                *x = true;
+            }
+        }
+        v
+    }
+
     pub fn bone_index(&self, name: &str) -> Option<usize> {
         self.bones.iter().position(|b| b.name == name)
     }
