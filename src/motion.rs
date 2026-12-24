@@ -42,6 +42,11 @@ impl Curve {
         self.x1 == self.y1 && self.x2 == self.y2
     }
 
+    /// The same easing played backwards (for a move reversed in time).
+    pub fn reversed(self) -> Self {
+        Curve { x1: 127 - self.x2, y1: 127 - self.y2, x2: 127 - self.x1, y2: 127 - self.y1 }
+    }
+
     /// Evaluate the curve: given progress x in 0..1 return eased y in 0..1.
     pub fn eval(&self, x: f32) -> f32 {
         if self.is_linear() {

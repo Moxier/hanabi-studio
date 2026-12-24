@@ -67,6 +67,17 @@ impl Default for ToolParams {
 }
 
 /// Change the frame of every key in a track with `f` (None removes the key), keeping it sorted.
+/// Before reversing frames a..=b of a track (sorted by frame): a key's curve shapes the move
+/// into it, so key i takes old key i+1's curves played backwards, and the key that becomes
+/// first takes the old first key's.
+fn reverse_curves<T, const N: usize>(v: &mut [T], a: u32, b: u32, frame: impl Fn(&T) -> u32, curves: impl Fn(&mut T) -> &mut [Curve; N]) {
+    let idx: Vec<usize> = (0..v.len()).filter(|&i| (a..=b).contains(&frame(&v[i]))).collect();
+    let old: Vec<[Curve; N]> = idx.iter().map(|&i| *curves(&mut v[i])).collect();
+    for (j, &i) in idx.iter().enumerate() {
+        *curves(&mut v[i]) = old.get(j + 1).map_or(old[0], |c| c.map(Curve::reversed));
+    }
+}
+
 fn remap<T>(v: &mut Vec<T>, get: impl Fn(&T) -> u32, set: impl Fn(&mut T, u32), f: &impl Fn(u32) -> Option<u32>) {
     let mut out: Vec<T> = Vec::with_capacity(v.len());
     for mut k in v.drain(..) {
@@ -601,12 +612,25 @@ impl App {
 
     /// Apply a frame remapping to the tracks the timing tools work on.
     pub fn retime(&mut self, label: &str, f: impl Fn(u32) -> Option<u32>) {
+        self.retime_keys(label, f, None);
+    }
+
+    /// Play the keys in frames a..=b backwards, easing included.
+    pub fn reverse_frames(&mut self, a: u32, b: u32, label: &str) {
+        self.retime_keys(label, move |f| Some(if f >= a && f <= b { a + b - f } else { f }), Some((a, b)));
+    }
+
+    /// `rev`: the frames being reversed, whose keys' curves move to the reversed moves.
+    fn retime_keys(&mut self, label: &str, f: impl Fn(u32) -> Option<u32>, rev: Option<(u32, u32)>) {
         let Some(mi) = self.anim_model() else { return };
         self.checkpoint();
         let only: Option<Vec<String>> = self.tool.only_selected.then(|| self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect());
         let m = &mut self.scene.models[mi];
         for (name, v) in m.motion.bones.iter_mut() {
             if only.as_ref().map(|o| o.contains(name)).unwrap_or(true) {
+                if let Some((a, b)) = rev {
+                    reverse_curves(v, a, b, |k| k.frame, |k| &mut k.curves);
+                }
                 remap(v, |k| k.frame, |k, x| k.frame = x, &f);
             }
         }
@@ -618,6 +642,9 @@ impl App {
         }
         if self.tool.with_camera {
             let c = &mut self.scene.camera_motion;
+            if let Some((a, b)) = rev {
+                reverse_curves(&mut c.camera, a, b, |k| k.frame, |k| &mut k.curves);
+            }
             remap(&mut c.camera, |k| k.frame, |k, x| k.frame = x, &f);
             remap(&mut c.light, |k| k.frame, |k, x| k.frame = x, &f);
         }
@@ -698,7 +725,7 @@ impl App {
                     });
                 });
                 if reverse {
-                    self.retime(&format!("Reversed frames {a}–{b}"), move |f| Some(if f >= a && f <= b { a + b - f } else { f }));
+                    self.reverse_frames(a, b, &format!("Reversed frames {a}–{b}"));
                 }
             });
         }

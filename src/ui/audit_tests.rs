@@ -238,3 +238,37 @@ fn multiply_and_offset_with_auto_key_keys_the_new_pose() {
     assert!(app.scene.models[0].bone_pose(bi).1.angle_between(Quat::from_rotation_x(0.8)) < 1e-3, "the pose snapped back");
     assert!(!app.status.contains("Enter"), "{}", app.status);
 }
+
+#[test]
+fn reverse_plays_the_same_moves_backwards() {
+    // If this fails, Tools → Timing → Reverse moves the keys but leaves each easing curve on its
+    // key, so the reversed moves ease the wrong way (bones and camera).
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    let curves = [Curve::EASE_IN, Curve::EASE_OUT, Curve::SHARP, Curve { x1: 10, y1: 90, x2: 120, y2: 30 }];
+    let m = &mut app.scene.models[0];
+    m.motion.bones.clear();
+    for (i, f) in [0u32, 12, 30, 40].into_iter().enumerate() {
+        let c = [curves[i], curves[(i + 1) % 4], curves[(i + 2) % 4], curves[(i + 3) % 4]];
+        m.motion.set_bone_key("首", BoneKey { frame: f, pos: Vec3::new(f as f32 * 0.1, 0.0, -(f as f32)), rot: Quat::from_rotation_x(i as f32 * 0.9 - 1.0), curves: c });
+    }
+    app.scene.camera_motion.camera.clear();
+    for (i, f) in [0u32, 25, 40].into_iter().enumerate() {
+        let mut k = app.scene.camera.to_key(f, [curves[i]; 6]);
+        (k.distance, k.fov, k.target.x) = (-30.0 - 20.0 * i as f32, 20.0 + 15.0 * i as f32, i as f32 * 5.0);
+        app.scene.camera_motion.set_camera_key(k);
+    }
+    app.tool.only_selected = false;
+    app.tool.with_camera = true;
+    let before_m = app.scene.models[0].motion.clone();
+    let before_c = app.scene.camera_motion.clone();
+    app.reverse_frames(0, 40, "Reversed");
+    let (m, c) = (&app.scene.models[0].motion, &app.scene.camera_motion);
+    for t in 0..=40 {
+        let (p0, r0) = before_m.eval_bone("首", t as f32).unwrap();
+        let (p1, r1) = m.eval_bone("首", (40 - t) as f32).unwrap();
+        assert!(p0.distance(p1) < 0.05 && r0.angle_between(r1).to_degrees() < 0.5, "bone at frame {t}: {p0:?} {r0:?} vs {p1:?} {r1:?}");
+        let (k0, k1) = (before_c.eval_camera(t as f32).unwrap(), c.eval_camera((40 - t) as f32).unwrap());
+        assert!((k0.distance - k1.distance).abs() < 0.05 && (k0.fov - k1.fov).abs() < 0.05 && (k0.target.x - k1.target.x).abs() < 0.01, "camera at frame {t}");
+    }
+}
