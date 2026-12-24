@@ -634,18 +634,7 @@ impl App {
                 if kb.frame > ka.frame + 1 {
                     for c in (0..8).filter(|&c| self.tl.cam_ch[c]) {
                         let Some(l) = lane_of(c) else { continue };
-                        let (v0, mut v1) = (va[c], vb[c]);
-                        if (3..6).contains(&c) {
-                            while v1 - v0 > 180.0 {
-                                v1 -= 360.0;
-                            }
-                            while v1 - v0 < -180.0 {
-                                v1 += 360.0;
-                            }
-                        }
-                        if (v1 - v0).abs() < 1e-5 {
-                            continue; // flat: the curve has no visible effect
-                        }
+                        let Some((v0, v1)) = cam_span(va[c], vb[c]) else { continue };
                         let ci = CAM_CURVE[c];
                         let cv = kb.curves[ci];
                         let at = |x: u8, y: u8| pos2(fx(f0 + x as f32 / 127.0 * (f1 - f0)), l.y(v0 + y as f32 / 127.0 * (v1 - v0)));
@@ -852,6 +841,21 @@ fn cam_color(c: usize) -> Color32 {
 }
 
 /// The 8 plotted values of a camera key (rotation in degrees).
+/// The values a camera curve's handles sit between: as the keys hold them, turns of more than
+/// 180° included (playback goes the long way round too). None when flat (no visible effect).
+fn cam_span(v0: f32, v1: f32) -> Option<(f32, f32)> {
+    ((v1 - v0).abs() >= 1e-5).then_some((v0, v1))
+}
+
+#[test]
+fn camera_curve_handles_follow_turns_of_more_than_180_degrees() {
+    // If this fails, the camera Curves view wraps a big turn to the short way round, so its
+    // handles don't sit on the line playback follows (a full 360° turn shows none).
+    assert_eq!(cam_span(0.0, 360.0), Some((0.0, 360.0)));
+    assert_eq!(cam_span(10.0, -260.0), Some((10.0, -260.0)));
+    assert_eq!(cam_span(5.0, 5.0), None);
+}
+
 fn cam_values(k: &crate::motion::CameraKey) -> [f32; 8] {
     [k.target.x, k.target.y, k.target.z, k.rot.x.to_degrees(), k.rot.y.to_degrees(), k.rot.z.to_degrees(), k.distance, k.fov]
 }
