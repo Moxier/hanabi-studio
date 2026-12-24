@@ -34,6 +34,9 @@ pub fn headless_app(ctx: &egui::Context) -> App {
     let mut app = App::headless(ctx, args);
     app.scene.models.clear();
     app.scene.selected = None;
+    // the default panel tabs, sections and Show settings, whatever this computer's saved
+    // ui-state says (a test must not depend on the last tab someone used)
+    app.apply_ui_state(&crate::uistate::UiState::default());
     // the timeline's own defaults, whatever the saved preferences say
     app.tl = Default::default();
     app
