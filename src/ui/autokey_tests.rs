@@ -363,3 +363,26 @@ fn pose_number_fields_make_one_undo_step_per_drag_and_per_typed_value() {
     app.do_undo();
     assert!(motion_text(&app) == before.0, "one undo didn't remove the typed value's key");
 }
+
+#[test]
+fn re_keying_a_frame_keeps_its_curve_and_a_new_key_gets_the_default() {
+    // If this fails, touching a bone on a frame that already has a key (with Auto key or
+    // Enter) wipes the key's hand-made interpolation.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    let custom = [Curve::EASE_IN, Curve::SHARP, Curve::STEP, Curve::EASE_OUT];
+    app.scene.models[0].motion.set_bone_key("左腕", BoneKey { frame: 30, pos: Vec3::ZERO, rot: glam::Quat::from_rotation_z(0.2), curves: custom });
+    app.scene.update(0.0);
+    app.auto_key = true;
+    app.default_curve = Curve::LINEAR;
+    app.edit_bone(0, 1, Vec3::ZERO, glam::Quat::from_rotation_z(0.4));
+    let k = key_at(&app, "左腕", 30).unwrap();
+    assert!(k.rot.dot(glam::Quat::from_rotation_z(0.4)).abs() > 0.9999 && k.curves == custom, "auto key: {:?}", k.curves);
+    app.sel_bone = Some(1);
+    app.register_selected();
+    assert_eq!(key_at(&app, "左腕", 30).unwrap().curves, custom, "Enter wiped the curve");
+    app.scene.user_set_frame(40.0);
+    app.scene.update(0.0);
+    app.edit_bone(0, 1, Vec3::ZERO, glam::Quat::from_rotation_z(0.5));
+    assert_eq!(key_at(&app, "左腕", 40).unwrap().curves, [Curve::LINEAR; 4], "a new key didn't get the curve chosen for new keys");
+}

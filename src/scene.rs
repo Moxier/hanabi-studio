@@ -868,12 +868,15 @@ impl ModelInstance {
         }
     }
 
+    /// Key bone `i` at `frame` with its current pose. Re-keying a frame keeps that key's
+    /// curves (hand-made interpolation); a new key gets `curves`.
     pub fn register_bone_key(&mut self, i: usize, frame: u32, curves: [Curve; 4]) {
         let (mut p, mut r) = self.bone_pose(i);
         if self.layered() {
             (p, r) = self.layer_key_for(i, frame as f32, (p, r));
         }
         let name = self.data.bones[i].name.clone();
+        let curves = self.motion.bones.get(&name).and_then(|v| v.binary_search_by_key(&frame, |k| k.frame).ok().map(|j| v[j].curves)).unwrap_or(curves);
         self.motion.set_bone_key(&name, BoneKey { frame, pos: p, rot: r, curves });
         self.pose_edit.remove(&i);
     }
