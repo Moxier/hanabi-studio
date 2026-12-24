@@ -211,7 +211,7 @@ impl App {
         ui.horizontal(|ui| {
             dia(ui, "light.intensity", &mut clicks);
             vlabel!(ui, fixes, "Intensity", w, l.intensity, ld.intensity, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.intensity));
-            ui.add(egui::Slider::new(&mut l.intensity, 0.0..=20.0));
+            ui.add(crate::ui::theme::slider(&mut l.intensity, 0.0..=20.0));
         });
         if l.kind != LightKind::Directional {
             ui.horizontal(|ui| {
@@ -224,31 +224,31 @@ impl App {
             ui.horizontal(|ui| {
                 dia(ui, "light.range", &mut clicks);
                 vlabel!(ui, fixes, "Reach", w, l.range, ld.range, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.range));
-                ui.add(egui::Slider::new(&mut l.range, 2.0..=300.0));
+                ui.add(crate::ui::theme::slider(&mut l.range, 2.0..=300.0));
             });
         }
         if l.kind != LightKind::Point {
             ui.horizontal(|ui| {
                 dia(ui, "light.pitch", &mut clicks);
                 vlabel!(ui, fixes, "Tilt (°)", w, l.pitch, ld.pitch, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.pitch));
-                ui.add(egui::Slider::new(&mut l.pitch, -90.0..=90.0));
+                ui.add(crate::ui::theme::slider(&mut l.pitch, -90.0..=90.0));
             });
             ui.horizontal(|ui| {
                 dia(ui, "light.yaw", &mut clicks);
                 vlabel!(ui, fixes, "Turn (°)", w, l.yaw, ld.yaw, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.yaw));
-                ui.add(egui::Slider::new(&mut l.yaw, -180.0..=180.0));
+                ui.add(crate::ui::theme::slider(&mut l.yaw, -180.0..=180.0));
             });
         }
         if l.kind == LightKind::Spot {
             ui.horizontal(|ui| {
                 dia(ui, "light.cone", &mut clicks);
                 vlabel!(ui, fixes, "Spot angle (°)", w, l.cone, ld.cone, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.cone));
-                ui.add(egui::Slider::new(&mut l.cone, 2.0..=80.0));
+                ui.add(crate::ui::theme::slider(&mut l.cone, 2.0..=80.0));
             });
             ui.horizontal(|ui| {
                 dia(ui, "light.softness", &mut clicks);
                 vlabel!(ui, fixes, "Edge softness", w, l.softness, ld.softness, [k = k] |a| a.scene.lights.get_mut(k).map(|l| &mut l.light.softness));
-                ui.add(egui::Slider::new(&mut l.softness, 0.0..=1.0));
+                ui.add(crate::ui::theme::slider(&mut l.softness, 0.0..=1.0));
             });
         }
         for (pid, c) in clicks {

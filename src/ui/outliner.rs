@@ -7,7 +7,7 @@ use crate::ui::home::ConfirmAction;
 use crate::ui::icons;
 use crate::ui::theme;
 use egui::{vec2, Color32, RichText, Sense, Stroke};
-use glam::{Quat, Vec3};
+use glam::Vec3;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Drag {
@@ -535,7 +535,7 @@ impl App {
                 }
                 let mut pct = t.volume * 100.0;
                 ui.spacing_mut().slider_width = (ui.available_width() - 110.0).max(60.0);
-                let r = ui.add_enabled(!t.muted, egui::Slider::new(&mut pct, 0.0..=200.0).suffix("%").step_by(1.0).trailing_fill(true))
+                let r = ui.add_enabled(!t.muted, crate::ui::theme::slider(&mut pct, 0.0..=200.0).suffix("%").step_by(1.0).trailing_fill(true))
                     .on_hover_text("Song volume for playback and video export. 100% = as recorded.").on_disabled_hover_text("The song is muted: unmute it to change its volume");
                 if r.changed() {
                     t.volume = (pct / 100.0).clamp(0.0, 2.0);
@@ -1133,12 +1133,13 @@ impl App {
                         self.set_status("Duplicated (its motion was copied too)");
                     }
                     "reset" => {
-                        let m = &mut self.scene.models[i];
-                        for b in 0..m.data.bones.len() {
-                            m.pose_edit.insert(b, (Vec3::ZERO, Quat::IDENTITY));
+                        self.scene.models[i].morph_edit.clear();
+                        let n = self.reset_model_pose(i);
+                        if self.auto_key {
+                            self.set_status(format!("Pose reset{}", self.keyed_note(n)));
+                        } else {
+                            self.set_status("Pose reset (press Enter to key it, or change frame to undo)");
                         }
-                        m.morph_edit.clear();
-                        self.set_status("Pose reset (press Enter to key it, or change frame to undo)");
                     }
                     "delete" => {
                         let name = self.scene.models[i].name().to_string();

@@ -98,9 +98,7 @@ impl App {
         let only = (sel.iter().any(|s| names.contains(s))).then_some(sel);
         let t = self.pose_blend;
         let targets = poselib::targets(&pose, mirrored, t, only.as_deref(), |n| m.data.bone_index(n).map(|b| m.bone_pose(b)));
-        if self.auto_key {
-            self.checkpoint();
-        }
+        self.checkpoint();
         let mut n = 0;
         for (name, p, r) in targets {
             if let Some(b) = self.scene.models[mi].data.bone_index(&name) {
@@ -109,14 +107,17 @@ impl App {
             }
         }
         let m = &mut self.scene.models[mi];
+        let mut morphs = Vec::new();
         for (name, w) in &pose.morphs {
             if let Some(i) = m.data.morph_index(name) {
                 let cur = m.morph_weights.get(i).copied().unwrap_or(0.0);
                 m.morph_edit.insert(i, cur + (w - cur) * t);
+                morphs.push(i);
                 n += 1;
             }
         }
-        self.set_status(format!("Applied “{}”{} at {:.0}% to {n} bone(s) / expression(s){}", e.name, if mirrored { " mirrored" } else { "" }, t * 100.0, if self.auto_key { "" } else { " · Enter keys it" }));
+        self.auto_key_edits(mi, &[], &morphs);
+        self.set_status(format!("Applied “{}”{} at {:.0}% to {n} bone(s) / expression(s){}", e.name, if mirrored { " mirrored" } else { "" }, t * 100.0, if self.auto_key { format!(" · keyed at frame {}", self.scene.frame.round().max(0.0) as u32) } else { " · Enter keys it".into() }));
     }
 
     pub fn pose_library_section(&mut self, ui: &mut egui::Ui) {
@@ -156,7 +157,7 @@ impl App {
             });
             ui.horizontal(|ui| {
                 let mut b = self.pose_blend * 100.0;
-                if ui.add(egui::Slider::new(&mut b, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of the pose to apply").changed() {
+                if ui.add(crate::ui::theme::slider(&mut b, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of the pose to apply").changed() {
                     self.pose_blend = b / 100.0;
                 }
                 if let Some(v) = theme::value_label(ui, "Blend", 0.0, b, 100.0) {

@@ -2117,12 +2117,12 @@ impl App {
             theme::toolbar_sep(ui);
             // 6. How new keys get made: Auto key (a record-style red dot while on), then the
             // curve they get (one dropdown showing each curve's shape and name)
-            let r = icons::icon_button(ui, icons::AUTO_KEY, "Auto key: every pose edit becomes a keyframe · K", self.auto_key);
+            let r = icons::icon_button(ui, icons::AUTO_KEY, "Auto key: edits become keyframes at the playhead · K", self.auto_key);
             if self.auto_key {
                 icons::paint(ui, icons::AUTO_KEY, r.rect, icons::ICON, theme::RECORD);
             }
             if r.clicked() {
-                self.auto_key = !self.auto_key;
+                self.toggle_auto_key();
             }
             self.new_key_curve(ui);
             // 7. Right side: snap, zoom (or the ⋯ menu when narrow); the animation fps is on the Render page
@@ -2199,7 +2199,7 @@ impl App {
     /// Timeline zoom slider with the zoom icon.
     fn zoom_slider(&mut self, ui: &mut egui::Ui, width: f32) {
         ui.spacing_mut().slider_width = width;
-        ui.add(egui::Slider::new(&mut self.tl.px_per_frame, 0.6..=40.0).logarithmic(true).show_value(false)).on_hover_text("Timeline zoom · Ctrl+wheel");
+        ui.add(crate::ui::theme::slider(&mut self.tl.px_per_frame, 0.6..=40.0).logarithmic(true).show_value(false)).on_hover_text("Timeline zoom · Ctrl+wheel");
         let (r, _) = ui.allocate_exact_size(vec2(16.0, crate::ui::icons::BUTTON), Sense::hover());
         crate::ui::icons::paint(ui, crate::ui::icons::ZOOM, r, 14.0, theme::TEXT_DIM);
     }

@@ -287,7 +287,7 @@ impl App {
 /// A slider with its value name on the right (double-click the name to reset).
 fn slider_row(ui: &mut egui::Ui, name: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, default: f32, decimals: usize) -> bool {
     ui.horizontal(|ui| {
-        let mut ch = ui.add(egui::Slider::new(v, range).fixed_decimals(decimals)).changed();
+        let mut ch = ui.add(crate::ui::theme::slider(v, range).fixed_decimals(decimals)).changed();
         if let Some(nv) = theme::value_label(ui, name, 0.0, *v, default) {
             *v = nv;
             ch = true;
@@ -353,7 +353,7 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
     ch |= slider_row(ui, "Turn °", &mut p.rot_amp, 0.0..=15.0, d.rot_amp, 1);
     ch |= ui
         .horizontal(|ui| {
-            let mut c = ui.add(egui::Slider::new(&mut p.freq, 0.05..=12.0).logarithmic(true).fixed_decimals(2).suffix(" Hz")).on_hover_text("How quickly it wobbles: times per second").changed();
+            let mut c = ui.add(crate::ui::theme::slider(&mut p.freq, 0.05..=12.0).logarithmic(true).fixed_decimals(2).suffix(" Hz")).on_hover_text("How quickly it wobbles: times per second").changed();
             if let Some(v) = theme::value_label(ui, "Speed", 0.0, p.freq, d.freq) {
                 p.freq = v;
                 c = true;
@@ -363,7 +363,7 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
         .inner;
     ch |= ui
         .horizontal(|ui| {
-            let mut c = ui.add(egui::Slider::new(&mut p.octaves, 1..=3)).on_hover_text("1 = one smooth sway; 2–3 add finer, quicker detail").changed();
+            let mut c = ui.add(crate::ui::theme::slider(&mut p.octaves, 1..=3)).on_hover_text("1 = one smooth sway; 2–3 add finer, quicker detail").changed();
             if let Some(v) = theme::value_label(ui, "Detail", 0.0, p.octaves, d.octaves) {
                 p.octaves = v;
                 c = true;
@@ -643,14 +643,14 @@ impl App {
                     tol.pos = v;
                     ch = true;
                 }
-                ch |= ui.add(egui::Slider::new(&mut tol.pos, 0.005..=0.5).logarithmic(true).fixed_decimals(3)).on_hover_text("Largest allowed difference in position (model units)").changed();
+                ch |= ui.add(crate::ui::theme::slider(&mut tol.pos, 0.005..=0.5).logarithmic(true).fixed_decimals(3)).on_hover_text("Largest allowed difference in position (model units)").changed();
             });
             ui.horizontal(|ui| {
                 if let Some(v) = theme::value_label(ui, "Turn", theme::LABEL_COL, tol.rot_deg, d.rot_deg) {
                     tol.rot_deg = v;
                     ch = true;
                 }
-                ch |= ui.add(egui::Slider::new(&mut tol.rot_deg, 0.05..=3.0).logarithmic(true).fixed_decimals(2).suffix("°")).on_hover_text("Largest allowed difference in angle").changed();
+                ch |= ui.add(crate::ui::theme::slider(&mut tol.rot_deg, 0.05..=3.0).logarithmic(true).fixed_decimals(2).suffix("°")).on_hover_text("Largest allowed difference in angle").changed();
             });
             if ch {
                 fixes_tol = Some(tol);

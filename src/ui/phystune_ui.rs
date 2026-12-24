@@ -336,7 +336,7 @@ impl App {
                 let c = &mut self.scene.physics_cfg;
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Gravity", lc, c.gravity, dflt.gravity, [] |a| Some(&mut a.scene.physics_cfg.gravity));
-                    ui.add(egui::Slider::new(&mut c.gravity, 0.0..=300.0)).on_hover_text("How strongly parts fall (98 = MMD's usual)");
+                    ui.add(crate::ui::theme::slider(&mut c.gravity, 0.0..=300.0)).on_hover_text("How strongly parts fall (98 = MMD's usual)");
                 });
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Direction", lc, c.gravity_dir, dflt.gravity_dir, [] |a| Some(&mut a.scene.physics_cfg.gravity_dir));
@@ -377,17 +377,17 @@ impl App {
                 if c.fixed_step <= 0.0 {
                     ui.horizontal(|ui| {
                         vlabel!(ui, fixes, "Sub-steps", lc, self.scene.stage.physics_substeps, sdef.physics_substeps, [] |a| Some(&mut a.scene.stage.physics_substeps));
-                        ui.add(egui::Slider::new(&mut self.scene.stage.physics_substeps, 1..=8)).on_hover_text("Physics steps per frame: more = steadier, slower");
+                        ui.add(crate::ui::theme::slider(&mut self.scene.stage.physics_substeps, 1..=8)).on_hover_text("Physics steps per frame: more = steadier, slower");
                     });
                 }
                 let c = &mut self.scene.physics_cfg;
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Damping ×", lc, c.damping_mul, dflt.damping_mul, [] |a| Some(&mut a.scene.physics_cfg.damping_mul));
-                    ui.add(egui::Slider::new(&mut c.damping_mul, 0.0..=3.0).step_by(0.05)).on_hover_text("Multiplies every part's damping: higher = calmer, less swinging");
+                    ui.add(crate::ui::theme::slider(&mut c.damping_mul, 0.0..=3.0).step_by(0.05)).on_hover_text("Multiplies every part's damping: higher = calmer, less swinging");
                 });
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Springs ×", lc, c.spring_mul, dflt.spring_mul, [] |a| Some(&mut a.scene.physics_cfg.spring_mul));
-                    ui.add(egui::Slider::new(&mut c.spring_mul, 0.0..=4.0).step_by(0.05)).on_hover_text("Multiplies every joint spring: higher = parts spring back to shape faster");
+                    ui.add(crate::ui::theme::slider(&mut c.spring_mul, 0.0..=4.0).step_by(0.05)).on_hover_text("Multiplies every joint spring: higher = parts spring back to shape faster");
                 });
             });
         }
@@ -405,19 +405,19 @@ impl App {
                 let c = &mut self.scene.physics_cfg;
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Strength", lc, c.wind_strength, dflt.wind_strength, [] |a| Some(&mut a.scene.physics_cfg.wind_strength));
-                    ui.add(egui::Slider::new(&mut c.wind_strength, 0.0..=200.0));
+                    ui.add(crate::ui::theme::slider(&mut c.wind_strength, 0.0..=200.0));
                 });
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Direction °", lc, c.wind_dir, dflt.wind_dir, [] |a| Some(&mut a.scene.physics_cfg.wind_dir));
-                    ui.add(egui::Slider::new(&mut c.wind_dir, -180.0..=180.0)).on_hover_text("Where the wind blows from, round the stage");
+                    ui.add(crate::ui::theme::slider(&mut c.wind_dir, -180.0..=180.0)).on_hover_text("Where the wind blows from, round the stage");
                 });
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Gusts", lc, c.wind_gusts, dflt.wind_gusts, [] |a| Some(&mut a.scene.physics_cfg.wind_gusts));
-                    ui.add(egui::Slider::new(&mut c.wind_gusts, 0.0..=1.0)).on_hover_text("How much the wind comes and goes");
+                    ui.add(crate::ui::theme::slider(&mut c.wind_gusts, 0.0..=1.0)).on_hover_text("How much the wind comes and goes");
                 });
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Air drag", lc, c.air_drag, dflt.air_drag, [] |a| Some(&mut a.scene.physics_cfg.air_drag));
-                    ui.add(egui::Slider::new(&mut c.air_drag, 0.0..=1.0)).on_hover_text("Slows parts moving through the air");
+                    ui.add(crate::ui::theme::slider(&mut c.air_drag, 0.0..=1.0)).on_hover_text("Slows parts moving through the air");
                 });
             });
         }
@@ -435,7 +435,7 @@ impl App {
                 let c = &mut self.scene.physics_cfg;
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Speed limit", lc, c.max_speed, dflt.max_speed, [] |a| Some(&mut a.scene.physics_cfg.max_speed));
-                    ui.add(egui::Slider::new(&mut c.max_speed, 20.0..=1000.0).logarithmic(true)).on_hover_text("Fastest a part may move (stops parts flying off)");
+                    ui.add(crate::ui::theme::slider(&mut c.max_speed, 20.0..=1000.0).logarithmic(true)).on_hover_text("Fastest a part may move (stops parts flying off)");
                 });
                 theme::labelled_row(ui, "Big move", "What hair and cloth do after a sudden big move of the body (a cut or a teleport in the dance)", |ui| {
                     if let Some(i) = theme::chips(ui, &[
@@ -448,11 +448,11 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Big = over", lc, c.big_move_dist, dflt.big_move_dist, [] |a| Some(&mut a.scene.physics_cfg.big_move_dist));
-                    ui.add(egui::Slider::new(&mut c.big_move_dist, 0.5..=30.0)).on_hover_text("A move counts as big above this many units in one frame");
+                    ui.add(crate::ui::theme::slider(&mut c.big_move_dist, 0.5..=30.0)).on_hover_text("A move counts as big above this many units in one frame");
                 });
                 ui.horizontal(|ui| {
                     vlabel!(ui, fixes, "Settle steps", lc, c.settle_steps, dflt.settle_steps, [] |a| Some(&mut a.scene.physics_cfg.settle_steps));
-                    ui.add(egui::Slider::new(&mut c.settle_steps, 0..=200)).on_hover_text("Steps the physics settles for after a jump to another frame");
+                    ui.add(crate::ui::theme::slider(&mut c.settle_steps, 0..=200)).on_hover_text("Steps the physics settles for after a jump to another frame");
                 });
             });
         }

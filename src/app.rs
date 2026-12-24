@@ -80,6 +80,8 @@ pub struct GizmoDrag {
     pub last: egui::Pos2,
     /// What the drag has changed so far (degrees or units per axis), shown by the cursor.
     pub total: glam::Vec3,
+    /// The bone being dragged (model id, bone); None for a light.
+    pub bone: Option<(u64, usize)>,
 }
 
 /// A key being dragged in the timeline's Curves mode.
@@ -343,6 +345,8 @@ pub struct Snapshot {
     pub at: std::time::Instant,
     /// A value reset by a value label (not part of the keys), undone by swapping it back.
     pub value: Option<Box<dyn FnMut(&mut App)>>,
+    /// The edits not keyed yet (with their frame), so Ctrl+Z also takes back an unkeyed edit.
+    pub unkeyed: crate::scene::Unkeyed,
 }
 
 pub enum KeyClip {
@@ -394,6 +398,15 @@ pub struct App {
     pub morph_search: String,
     pub tool: crate::ui::animtools::ToolParams,
     pub sel_morph: Option<usize>,
+    /// Auto key: camera / light / prop edits waiting for their gesture to end, and when the
+    /// mouse wheel last turned (see `auto_key_objects`).
+    pub auto_key_pending: Vec<crate::ui::anim::PendingKey>,
+    pub last_wheel: f64,
+    /// Camera / light / prop edits not keyed, as last seen; a gesture changing them is under
+    /// way; edit_rev then (see `auto_key_objects`).
+    pub obj_seen: crate::scene::Unkeyed,
+    pub obj_open: bool,
+    pub obj_rev: u64,
     /// Models already warned that some of their expressions share a name (by model id).
     pub morph_dupes_warned: std::collections::HashSet<u64>,
     /// The model and egui pass the Expressions tab was last drawn for (to tell when it opens).
@@ -848,6 +861,11 @@ impl App {
             morph_search: String::new(),
             tool: Default::default(),
             sel_morph: None,
+            auto_key_pending: Vec::new(),
+            last_wheel: f64::NEG_INFINITY,
+            obj_seen: crate::scene::Unkeyed { frame: 0.0, models: Vec::new(), camera: None, light: None, props: Vec::new() },
+            obj_open: false,
+            obj_rev: 0,
             morph_dupes_warned: Default::default(),
             morph_tab_pass: (0, 0),
             sel_camera: false,
@@ -1347,20 +1365,7 @@ impl App {
 
     pub fn checkpoint(&mut self) {
         self.edit_rev += 1;
-        let snap = Snapshot {
-            motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
-            layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
-            camera: self.scene.camera_motion.clone(),
-            objects: self.scene.models.iter().map(|m| (m.id, m.attach_tracks.clone(), m.prop_keys.clone(), m.casts_shadow, m.parts.clone())).collect(),
-            markers: self.scene.markers.clone(),
-            beats: (self.scene.bpm, self.scene.beat_offset),
-            lights: self.scene.lights.clone(),
-            fx_keys: self.graph.keys.clone(),
-            label: String::new(),
-            frame: self.scene.frame.round().max(0.0) as u32,
-            at: std::time::Instant::now(),
-            value: None,
-        };
+        let snap = self.current_snapshot();
         self.undo.push(snap);
         // the status message the edit shows next names it in the history
         self.label_pending = true;
@@ -1407,6 +1412,7 @@ impl App {
         self.scene.sync_groups();
         self.graph.keys = s.fx_keys;
         self.param_keys_frame = -1.0;
+        self.scene.restore_unkeyed(&s.unkeyed);
     }
 
     fn current_snapshot(&self) -> Snapshot {
@@ -1423,6 +1429,7 @@ impl App {
             frame: self.scene.frame.round().max(0.0) as u32,
             at: std::time::Instant::now(),
             value: None,
+            unkeyed: self.scene.unkeyed(),
         }
     }
 
@@ -1778,12 +1785,15 @@ impl App {
         if let Some(mut s) = self.undo.pop() {
             let mut cur = self.current_snapshot();
             (cur.label, cur.frame, cur.at) = (s.label.clone(), s.frame, s.at);
-            if let Some(mut sw) = s.value.take() {
+            // the value swap after the restore: it may put back an edit the step's own copy
+            // of the unkeyed edits doesn't have (Play's discard)
+            let sw = s.value.take();
+            self.restore(s);
+            if let Some(mut sw) = sw {
                 sw(self);
                 cur.value = Some(sw);
             }
             self.redo.push(cur);
-            self.restore(s);
             self.set_status("Undo");
         }
     }
@@ -1792,12 +1802,13 @@ impl App {
         if let Some(mut s) = self.redo.pop() {
             let mut cur = self.current_snapshot();
             (cur.label, cur.frame, cur.at) = (s.label.clone(), s.frame, s.at);
-            if let Some(mut sw) = s.value.take() {
+            let sw = s.value.take();
+            self.restore(s);
+            if let Some(mut sw) = sw {
                 sw(self);
                 cur.value = Some(sw);
             }
             self.undo.push(cur);
-            self.restore(s);
             self.set_status("Redo");
         }
     }
@@ -2116,6 +2127,8 @@ impl App {
     }
 
     pub fn toggle_play(&mut self) {
+        // an auto-key edit still waiting is keyed first, where it was made
+        self.flush_auto_keys();
         if !self.scene.playing {
             // Unregistered edits would freeze what they touch for the whole playback: drop
             // them, with an undo step that brings them back (on their frame, stopped).
@@ -2709,7 +2722,7 @@ impl App {
         }
     }
 
-    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+    pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -2792,7 +2805,7 @@ impl App {
                 Key::G if m.alt => self.reset_selected(true, false),
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
-                Key::K => self.auto_key = !self.auto_key,
+                Key::K if !cmd && !m.alt && !m.shift => self.toggle_auto_key(),
                 // the move / rotate gizmo's size: S / M / L
                 Key::Minus | Key::Equals | Key::Plus if !cmd && self.ws == Workspace::Animation => {
                     let up = key != Key::Minus;
@@ -3294,6 +3307,8 @@ impl eframe::App for App {
         crate::ui::theme::HINTS.store(self.prefs.show_hints, std::sync::atomic::Ordering::Relaxed);
         self.check_active_key();
         self.ui_state_tick(&ctx);
+        // before a shortcut or a click can move the playhead and drop the edit
+        self.auto_key_objects(&ctx);
         self.handle_shortcuts(&ctx);
 
         if self.job.is_some() || self.still_job.is_some() {

@@ -497,6 +497,24 @@ impl Val for [f32; 3] {
     }
 }
 
+/// The app's slider: it changes the value only when the user moves it. egui's default writes
+/// the value back rounded (fixed_decimals / step_by) and clamped on every draw and reports a
+/// change, so an animated 0.333 showed as an edit each frame (auto key then keyed every frame
+/// passed, and unkeyed edits froze playback).
+pub fn slider<Num: egui::emath::Numeric>(value: &mut Num, range: std::ops::RangeInclusive<Num>) -> egui::Slider<'_> {
+    egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits)
+}
+
+/// One undo step per edit gesture: true on the first change of a press, drag or typing
+/// session on `resp`; later changes in the same gesture give false.
+pub fn edit_begins(ui: &egui::Ui, resp: &egui::Response) -> bool {
+    // a typed value is applied on the frame the field loses focus (after Enter)
+    let held = resp.is_pointer_button_down_on() || resp.dragged() || resp.has_focus() || resp.lost_focus();
+    let open = ui.ctx().data(|d| d.get_temp::<bool>(resp.id)).unwrap_or(false);
+    ui.ctx().data_mut(|d| d.insert_temp(resp.id, held && (open || resp.changed())));
+    resp.changed() && !open
+}
+
 /// A value's name that works like a small button: double-click resets it to `default`,
 /// right-click offers reset / copy / paste. It is tinted while the value differs from the
 /// default and flashes for a moment when reset. `width` > 0 gives it a fixed column.

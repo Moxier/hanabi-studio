@@ -27,6 +27,59 @@ impl App {
         }
     }
 
+    /// Put these poses on model `mi` as hand edits. With Auto key on, also key them at the
+    /// playhead: the bones whose pose really changed or that already have keys in the active
+    /// layer (never hundreds of untouched ones), and the expressions in `morphs` (their values
+    /// already in morph_edit). The caller makes the undo step. Returns the number of keys.
+    pub fn auto_key_edits(&mut self, mi: usize, poses: &[(usize, Vec3, Quat)], morphs: &[usize]) -> usize {
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        let curves = [self.default_curve; 4];
+        let auto = self.auto_key;
+        let m = &mut self.scene.models[mi];
+        let mut n = 0;
+        for &(b, p, r) in poses {
+            if b >= m.data.bones.len() {
+                continue;
+            }
+            let (op, or) = m.bone_pose(b);
+            m.pose_edit.insert(b, (p, r));
+            let changed = (op - p).length() > 1e-5 || or.dot(r).abs() < 1.0 - 1e-6;
+            let keyed = m.motion.bones.get(&m.data.bones[b].name).is_some_and(|v| !v.is_empty());
+            if auto && (changed || keyed) {
+                m.register_bone_key(b, frame, curves);
+                n += 1;
+            }
+        }
+        if auto {
+            let count = m.data.morphs.len();
+            for &i in morphs.iter().filter(|&&i| i < count) {
+                m.register_morph_key(i, frame);
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// The Auto key button and K.
+    pub fn toggle_auto_key(&mut self) {
+        self.auto_key = !self.auto_key;
+        self.set_status(if self.auto_key { "Auto key on" } else { "Auto key off" });
+    }
+
+    /// Auto key applies to the camera: it is selected, already has keys and the view isn't free.
+    pub fn camera_auto_keys(&self) -> bool {
+        self.auto_key && self.sel_camera && !self.scene.camera_motion.camera.is_empty() && !self.scene.view_free
+    }
+
+    /// " · keyed at frame N" with Auto key on, else the hint to press Enter.
+    pub fn keyed_note(&self, n: usize) -> String {
+        if self.auto_key {
+            if n == 0 { " · nothing changed to key".into() } else { format!(" · keyed at frame {}", self.scene.frame.round().max(0.0) as u32) }
+        } else {
+            " · press Enter to key it".into()
+        }
+    }
+
     pub fn register_selected(&mut self) {
         let frame = self.scene.frame.round() as u32;
         if self.sel_camera {
@@ -44,15 +97,23 @@ impl App {
             }
             return;
         }
-        let selected = self.selected_bones();
         let Some(mi) = self.scene.selected else { return };
         // a prop: its placement, opacity and visibility
         if self.scene.models.get(mi).is_some_and(|m| m.is_accessory()) {
             self.key_prop(mi);
             return;
         }
-        let curves = [self.default_curve; 4];
         self.checkpoint();
+        let n = self.key_selected_now(mi);
+        self.set_status(format!("Registered {n} key(s) at frame {frame}"));
+    }
+
+    /// Key every edited bone and expression of model `mi` (and the selected bones even if
+    /// untouched) at the playhead, with no undo step of its own. Returns how many keys.
+    pub fn key_selected_now(&mut self, mi: usize) -> usize {
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        let selected = self.selected_bones();
+        let curves = [self.default_curve; 4];
         let m = &mut self.scene.models[mi];
         let mut n = 0;
         // Key every edited bone and morph (and the selected bone even if untouched).
@@ -78,7 +139,7 @@ impl App {
             m.register_morph_key(mo, frame);
             n += 1;
         }
-        self.set_status(format!("Registered {n} key(s) at frame {frame}"));
+        n
     }
 
     pub fn key_all_bones(&mut self) {
@@ -222,30 +283,26 @@ impl App {
             self.set_status(format!("Pasted {n} key(s) at frame {frame}"));
         } else if let Some(clip) = self.pose_clip.clone() {
             let clip = if mirrored { tools::mirror_pose(&clip) } else { clip };
-            let m = &mut self.scene.models[mi];
-            for (n, p, r) in &clip.bones {
-                if let Some(i) = m.data.bone_index(n) {
-                    m.pose_edit.insert(i, (*p, *r));
-                }
-            }
-            self.set_status(if mirrored { "Pasted mirrored pose — press Enter to key it" } else { "Pasted pose — press Enter to key it" });
+            let m = &self.scene.models[mi];
+            let poses: Vec<(usize, Vec3, Quat)> = clip.bones.iter().filter_map(|(n, p, r)| Some((m.data.bone_index(n)?, *p, *r))).collect();
+            self.checkpoint();
+            let n = self.auto_key_edits(mi, &poses, &[]);
+            self.set_status(format!("Pasted {}pose{}", if mirrored { "mirrored " } else { "" }, self.keyed_note(n)));
         }
     }
 
     pub fn mirror_current_pose(&mut self) {
         let Some(mi) = self.scene.selected else { return };
-        let m = &mut self.scene.models[mi];
+        let m = &self.scene.models[mi];
         let poses: Vec<(String, Vec3, Quat)> = m.data.bones.iter().enumerate().map(|(i, b)| {
             let (p, r) = m.bone_pose(i);
             (b.name.clone(), p, r)
         }).collect();
         let mirrored = tools::mirror_pose(&PoseClip { bones: poses });
-        for (n, p, r) in mirrored.bones {
-            if let Some(i) = m.data.bone_index(&n) {
-                m.pose_edit.insert(i, (p, r));
-            }
-        }
-        self.set_status("Mirrored the pose (left ↔ right). Press Enter to key.");
+        let poses: Vec<(usize, Vec3, Quat)> = mirrored.bones.iter().filter_map(|(n, p, r)| Some((m.data.bone_index(n)?, *p, *r))).collect();
+        self.checkpoint();
+        let n = self.auto_key_edits(mi, &poses, &[]);
+        self.set_status(format!("Mirrored the pose (left ↔ right){}", self.keyed_note(n)));
     }
 
     pub fn reset_pose(&mut self, only_selected: bool) {
@@ -254,12 +311,18 @@ impl App {
             self.reset_selected(true, true);
             return;
         }
-        let m = &mut self.scene.models[mi];
-        {
-            for i in 0..m.data.bones.len() {
-                m.pose_edit.insert(i, (Vec3::ZERO, Quat::IDENTITY));
-            }
+        let n = self.reset_model_pose(mi);
+        if self.auto_key {
+            self.set_status(format!("Reset the whole pose{}", self.keyed_note(n)));
         }
+    }
+
+    /// Every bone of model `mi` back to rest (Pose tab "Reset whole pose", Scene list "Reset
+    /// pose"); with Auto key on, one undo step and keys (see auto_key_edits).
+    pub fn reset_model_pose(&mut self, mi: usize) -> usize {
+        let poses: Vec<(usize, Vec3, Quat)> = (0..self.scene.models[mi].data.bones.len()).map(|i| (i, Vec3::ZERO, Quat::IDENTITY)).collect();
+        self.checkpoint();
+        self.auto_key_edits(mi, &poses, &[])
     }
 
     pub fn animation_ws(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -761,7 +824,7 @@ impl App {
             });
             if !m.is_accessory() {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut m.edge_width, 0.0..=3.0));
+                    ui.add(crate::ui::theme::slider(&mut m.edge_width, 0.0..=3.0));
                     vlabel!(ui, fixes, "Outline width", 0.0, m.edge_width, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.edge_width));
                 });
             }
@@ -807,6 +870,8 @@ impl App {
         };
         let mut changed = None;
         let mut pose_reset: Option<String> = None;
+        // the first change of a drag / typed value / key press (one undo step with Auto key)
+        let mut begin = false;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let m = &self.scene.models[mi];
@@ -833,7 +898,9 @@ impl App {
                     for (k, c) in [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z].into_iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(["X", "Y", "Z"][k]).color(c).strong());
-                            ch |= theme::num(ui, egui::DragValue::new(&mut e[k]).speed(0.5).fixed_decimals(1)).changed();
+                            let r = theme::num(ui, egui::DragValue::new(&mut e[k]).speed(0.5).fixed_decimals(1));
+                            begin |= theme::edit_begins(ui, &r);
+                            ch |= r.changed();
                         });
                     }
                     if ch {
@@ -850,7 +917,9 @@ impl App {
                     for (k, c) in [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z].into_iter().enumerate() {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(["X", "Y", "Z"][k]).color(c).strong());
-                            ch |= theme::num(ui, egui::DragValue::new(&mut pp[k]).speed(0.02).fixed_decimals(2)).changed();
+                            let r = theme::num(ui, egui::DragValue::new(&mut pp[k]).speed(0.02).fixed_decimals(2));
+                            begin |= theme::edit_begins(ui, &r);
+                            ch |= r.changed();
                         });
                     }
                     if ch {
@@ -868,6 +937,7 @@ impl App {
                 }
             }
         });
+        let was_reset = pose_reset.is_some();
         if let Some(what) = pose_reset {
             // undo step first (auto-key may write a key), holding the pose from before
             let m = &self.scene.models[mi];
@@ -887,6 +957,10 @@ impl App {
             }]);
         }
         if let Some((p, r)) = changed {
+            // a reset made its own step above
+            if begin && !was_reset {
+                self.checkpoint();
+            }
             self.edit_bone(mi, bi, p, r);
         }
         self.curve_editor(ui, mi, bi);
@@ -1004,16 +1078,12 @@ impl App {
                         }
                         let mut w = self.scene.models[mi].morph_weights[i];
                         let old = w;
-                        let resp = ui.add(egui::Slider::new(&mut w, 0.0..=1.0).fixed_decimals(2));
+                        let resp = ui.add(crate::ui::theme::slider(&mut w, 0.0..=1.0).fixed_decimals(2));
                         let mut ch = resp.changed();
-                        // with auto key on, one undo step per press of the slider (a whole drag)
-                        // or per keyboard change; a reset makes its own
-                        let held = resp.is_pointer_button_down_on() || resp.dragged();
-                        let open = ui.ctx().data(|d| d.get_temp::<bool>(resp.id)).unwrap_or(false);
-                        if ch && self.auto_key && !open {
+                        // one undo step per press of the slider (a whole drag); a reset makes its own
+                        if theme::edit_begins(ui, &resp) {
                             self.checkpoint();
                         }
-                        ui.ctx().data_mut(|d| d.insert_temp(resp.id, held && (open || ch)));
                         if let Some(v) = theme::value_label(ui, &name, 0.0, w, 0.0) {
                             w = v;
                             ch = true;
@@ -1133,11 +1203,11 @@ impl App {
                 theme::num(ui, egui::DragValue::new(&mut m.acc_rot.z).speed(0.5).suffix("°"));
             });
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut m.acc_scale, 0.01..=50.0).logarithmic(true));
+                ui.add(crate::ui::theme::slider(&mut m.acc_scale, 0.01..=50.0).logarithmic(true));
                 vlabel!(ui, fixes, "Scale", 0.0, m.acc_scale, 10.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_scale));
             });
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut m.acc_opacity, 0.0..=1.0));
+                ui.add(crate::ui::theme::slider(&mut m.acc_opacity, 0.0..=1.0));
                 vlabel!(ui, fixes, "Opacity", 0.0, m.acc_opacity, 1.0, [id = mid] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.acc_opacity));
             });
             ui.horizontal(|ui| {
@@ -1179,6 +1249,102 @@ impl App {
         m.prop_edited = false;
         let name = m.name().to_string();
         self.set_status(format!("Prop key for {name} at frame {frame}"));
+    }
+
+    /// Auto key for the camera, the light and props, once they have keys: an edit becomes a
+    /// key when its gesture ends (mouse up, 0.3 s after the last wheel tick, typing done), at
+    /// the frame it was made on, in one undo step. The camera only while it is selected and
+    /// the view isn't free (moving the view with a bone selected never keys it). Runs at the
+    /// start of each frame.
+    pub fn auto_key_objects(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }))) {
+            self.last_wheel = now;
+        }
+        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() || now - self.last_wheel < 0.3;
+        // Undo: an edit of the camera, light or a prop (orbit, zoom, a preset, a field...)
+        // starting makes one undo step holding them as they were before it (Auto key on or
+        // off), unless the edit made its own step (edit_rev moved)
+        let objs = self.scene.unkeyed();
+        let fresh = objs.camera.as_ref().is_some_and(|c| self.obj_seen.camera.as_ref() != Some(c))
+            || objs.light.as_ref().is_some_and(|l| self.obj_seen.light.as_ref() != Some(l))
+            || objs.props.iter().any(|p| !self.obj_seen.props.contains(p));
+        if fresh && !self.obj_open {
+            self.obj_open = true;
+            if self.edit_rev == self.obj_rev {
+                self.checkpoint();
+                if let Some(s) = self.undo.last_mut() {
+                    (s.unkeyed.camera, s.unkeyed.light, s.unkeyed.props) = (self.obj_seen.camera.clone(), self.obj_seen.light.clone(), self.obj_seen.props.clone());
+                }
+            }
+        }
+        if !busy {
+            self.obj_open = false;
+        }
+        self.obj_seen = objs;
+        self.obj_rev = self.edit_rev;
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        if self.auto_key && !self.scene.playing {
+            let cm = &self.scene.camera_motion;
+            let mut held = Vec::new();
+            if self.scene.camera_edited && self.camera_auto_keys() {
+                let curves = cm.camera.iter().find(|k| k.frame == frame).map(|k| k.curves).unwrap_or(self.default_camera_curves);
+                held.push(PendingKey::Camera(self.scene.camera.to_key(frame, curves)));
+            }
+            if self.scene.light_edited && !cm.light.is_empty() {
+                held.push(PendingKey::Light(LightKey { frame, color: self.scene.light.color, direction: self.scene.light.direction }));
+            }
+            for m in self.scene.models.iter().filter(|m| m.is_accessory() && m.prop_edited && !m.prop_keys.is_empty()) {
+                held.push(PendingKey::Prop(m.id, crate::attach::PropKey { frame, pos: m.acc_pos, rot: m.acc_rot, scale: m.acc_scale, opacity: m.acc_opacity, visible: m.visible }));
+            }
+            for k in held {
+                self.auto_key_pending.retain(|p| !p.same_target(&k));
+                self.auto_key_pending.push(k);
+            }
+        }
+        if self.auto_key_pending.is_empty() {
+            return;
+        }
+        let moved = self.scene.playing || self.auto_key_pending.iter().any(|p| p.frame() != frame);
+        if !busy || moved {
+            self.flush_auto_keys();
+        }
+    }
+
+    /// Key the auto-key edits still waiting, at the frames they were made on (into the undo
+    /// step their gesture made when it began).
+    pub fn flush_auto_keys(&mut self) {
+        let pending = std::mem::take(&mut self.auto_key_pending);
+        let Some(first) = pending.first() else { return };
+        let at = first.frame();
+        let now = self.scene.frame.round().max(0.0) as u32;
+        let mut what = Vec::new();
+        for p in pending {
+            let here = p.frame() == now;
+            match p {
+                PendingKey::Camera(k) => {
+                    self.scene.camera_motion.set_camera_key(k);
+                    self.scene.camera_edited &= !here;
+                    what.push("camera".to_string());
+                }
+                PendingKey::Light(k) => {
+                    self.scene.camera_motion.set_light_key(k);
+                    self.scene.light_edited &= !here;
+                    what.push("light".to_string());
+                }
+                PendingKey::Prop(id, k) => {
+                    if let Some(m) = self.scene.models.iter_mut().find(|m| m.id == id) {
+                        match m.prop_keys.binary_search_by_key(&k.frame, |x| x.frame) {
+                            Ok(i) => m.prop_keys[i] = k,
+                            Err(i) => m.prop_keys.insert(i, k),
+                        }
+                        m.prop_edited &= !here;
+                        what.push(m.name().to_string());
+                    }
+                }
+            }
+        }
+        self.set_status(format!("Keyed {} at frame {at}", what.join(", ")));
     }
 
     pub fn key_camera(&mut self) {
@@ -1326,13 +1492,13 @@ impl App {
             c.rot = rot * (std::f32::consts::PI / 180.0);
             edited |= ui
                 .horizontal(|ui| {
-                    let a = ui.add(egui::Slider::new(&mut c.distance, -400.0..=-1.0)).changed();
+                    let a = ui.add(crate::ui::theme::slider(&mut c.distance, -400.0..=-1.0)).changed();
                     a | vlabel!(ui, fixes, "Distance", 0.0, c.distance, d.distance, [] |a| Some(&mut a.scene.camera.distance))
                 })
                 .inner;
             edited |= ui
                 .horizontal(|ui| {
-                    let a = ui.add(egui::Slider::new(&mut c.fov, 5.0..=120.0)).changed();
+                    let a = ui.add(crate::ui::theme::slider(&mut c.fov, 5.0..=120.0)).changed();
                     a | vlabel!(ui, fixes, "Field of view", 0.0, c.fov, d.fov, [] |a| Some(&mut a.scene.camera.fov))
                 })
                 .inner;
@@ -1549,12 +1715,12 @@ impl App {
                         b.overlay_opacity = d.overlay_opacity;
                     }
                     let r = crate::backdrop::OVERLAY_MIN..=crate::backdrop::OVERLAY_MAX;
-                    ui.add(egui::Slider::new(&mut b.overlay_opacity, r).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                    ui.add(crate::ui::theme::slider(&mut b.overlay_opacity, r).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
                 } else {
                     if theme::reset_name(ui, "Opacity", theme::LABEL_COL, b.video_opacity != d.video_opacity, "100%") {
                         b.video_opacity = d.video_opacity;
                     }
-                    ui.add(egui::Slider::new(&mut b.video_opacity, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                    ui.add(crate::ui::theme::slider(&mut b.video_opacity, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
                 }
             });
             ui.checkbox(&mut b.video_in_render, "Show in render").on_hover_text("Off (the default): the video is only a guide in the view");
@@ -2131,6 +2297,31 @@ mod pose_tab_tests {
         assert!(!menu.is_empty(), "a 700 px bar has a ⋯ menu");
         assert_eq!(narrow.len() - 1 + menu.len(), 22, "what doesn't fit is in the ⋯ menu ({} on the bar + ⋯, {} in the menu)", narrow.len() - 1, menu.len());
         assert!(narrow.iter().all(|r| r.right() <= 700.0), "nothing runs off the bar");
+    }
+}
+
+/// An auto-key edit of the camera, the light or a prop (by id), waiting for its gesture to end.
+#[derive(Clone, Debug)]
+pub enum PendingKey {
+    Camera(CameraKey),
+    Light(LightKey),
+    Prop(u64, crate::attach::PropKey),
+}
+
+impl PendingKey {
+    fn frame(&self) -> u32 {
+        match self {
+            PendingKey::Camera(k) => k.frame,
+            PendingKey::Light(k) => k.frame,
+            PendingKey::Prop(_, k) => k.frame,
+        }
+    }
+
+    fn same_target(&self, o: &PendingKey) -> bool {
+        match (self, o) {
+            (PendingKey::Prop(a, _), PendingKey::Prop(b, _)) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(o),
+        }
     }
 }
 

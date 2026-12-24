@@ -101,7 +101,7 @@ fn param_row(ui: &mut egui::Ui, node: &mut Node, pi: usize, fixes: &mut Vec<crat
         key_mark(ui, ctx, pi);
         match (&spec.kind, v) {
             (PKind::Float(min, max, d), PVal::F(x)) => {
-                changed |= ui.add(egui::Slider::new(x, *min..=*max).logarithmic(*max / min.max(0.001) > 200.0 && *min > 0.0)).changed();
+                changed |= ui.add(crate::ui::theme::slider(x, *min..=*max).logarithmic(*max / min.max(0.001) > 200.0 && *min > 0.0)).changed();
                 changed |= vlabel!(ui, fixes, spec.name, 0.0, *x, *d, [] |a| param_f(a, id, pi));
             }
             (PKind::Color(d), PVal::C(c)) => {

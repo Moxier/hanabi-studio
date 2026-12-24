@@ -415,6 +415,7 @@ impl App {
                 self.phys_bones_overlay(&proj, &painter);
             }
         }
+        self.end_gizmo_drag(ui, &resp);
         if tools && !phys_tool {
             // extra lights: their handles, and the gizmo of the selected one
             if !picking && !self.light_handles(ui, &resp, &proj, &painter) {
@@ -635,6 +636,31 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A gizmo drag ends when the mouse button is let go, even if its bone or light was
+    /// deselected meanwhile (the gizmo code below then returns early and never saw the
+    /// release, which left Auto key off for number fields). With Auto key on, a bone drag's
+    /// edit is keyed; its undo step was made when it began.
+    pub(crate) fn end_gizmo_drag(&mut self, ui: &egui::Ui, resp: &egui::Response) {
+        if self.gizmo_drag.is_none() || !(resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down())) {
+            return;
+        }
+        let Some((id, b)) = self.gizmo_drag.take().and_then(|d| d.bone) else { return };
+        let Some(mi) = self.scene.model_by_id(id).filter(|_| self.auto_key) else { return };
+        let frame = self.scene.frame.round().max(0.0) as u32;
+        let n = if self.anim_model() == Some(mi) && self.is_bone_selected(mi, b) {
+            self.key_selected_now(mi)
+        } else {
+            let curves = [self.default_curve; 4];
+            let m = &mut self.scene.models[mi];
+            let edited = m.pose_edit.contains_key(&b);
+            if edited {
+                m.register_bone_key(b, frame, curves);
+            }
+            edited as usize
+        };
+        self.set_status(format!("Keyed {n} bone(s) at frame {frame}"));
     }
 
     pub(crate) fn gizmo_and_bones(&mut self, ui: &mut egui::Ui, resp: &egui::Response, proj: &Projector, painter: &egui::Painter, rect: Rect, mesh: Option<usize>, old_tint: Option<(u64, usize, Vec<u32>)>) {
@@ -890,7 +916,7 @@ impl App {
         if resp.drag_started_by(egui::PointerButton::Primary) && !ui.input(|i| i.modifiers.alt) {
             if let (Some(ax), Some(mp)) = (hover_axis, pointer) {
                 self.checkpoint();
-                self.gizmo_drag = Some(GizmoDrag { axis: ax, last: mp, total: Vec3::ZERO });
+                self.gizmo_drag = Some(GizmoDrag { axis: ax, last: mp, total: Vec3::ZERO, bone: Some((self.scene.models[mi].id, bi)) });
             }
         }
         if let (Some(drag), Some(mp)) = (self.gizmo_drag.clone(), pointer) {
@@ -977,18 +1003,13 @@ impl App {
                         }
                     }
                 }
-                self.gizmo_drag = Some(GizmoDrag { axis: drag.axis, last: mp, total });
+                self.gizmo_drag = Some(GizmoDrag { last: mp, total, ..drag });
                 // what the drag has done so far, by the cursor
                 let text = drag_readout(mode, drag.axis, total);
                 let g = painter.layout_no_wrap(text, egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
                 let at = mp + vec2(18.0, 14.0);
                 painter.rect_filled(Rect::from_min_size(at, g.size()).expand2(vec2(6.0, 3.0)), theme::RADIUS, theme::OVERLAY_BG);
                 painter.galley(at, g, theme::TEXT_HI);
-            }
-        }
-        if resp.drag_stopped() {
-            if self.gizmo_drag.take().is_some() && self.auto_key {
-                self.register_selected();
             }
         }
         let alt_click = ui.input(|i| i.modifiers.alt);

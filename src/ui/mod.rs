@@ -33,6 +33,8 @@ macro_rules! vlabel {
 }
 
 pub mod anim;
+#[cfg(test)]
+mod autokey_tests;
 pub mod attach_ui;
 pub mod animtools;
 pub mod bonepick;

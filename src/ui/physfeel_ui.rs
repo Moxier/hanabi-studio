@@ -123,7 +123,7 @@ impl App {
                         pct = v;
                         changed = true;
                     }
-                    let r = ui.add(egui::Slider::new(&mut pct, -100.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text(format!("{tip} · 0 = as the model made it\n{detail}"));
+                    let r = ui.add(crate::ui::theme::slider(&mut pct, -100.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text(format!("{tip} · 0 = as the model made it\n{detail}"));
                     changed |= r.changed();
                     let v = pct / 100.0;
                     match k {

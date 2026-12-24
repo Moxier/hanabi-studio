@@ -572,19 +572,19 @@ impl App {
                 vlabel!(ui, fixes, "Colour tint", 0.0, fx.tint, md.tint, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.tint));
             });
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.rough, 0.02..=1.0));
+                ui.add(crate::ui::theme::slider(&mut fx.rough, 0.02..=1.0));
                 vlabel!(ui, fixes, "Roughness", 0.0, fx.rough, md.rough, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.rough));
             });
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.metal, 0.0..=1.0));
+                ui.add(crate::ui::theme::slider(&mut fx.metal, 0.0..=1.0));
                 vlabel!(ui, fixes, "Metallic", 0.0, fx.metal, md.metal, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.metal));
             });
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.spec, 0.0..=2.0));
+                ui.add(crate::ui::theme::slider(&mut fx.spec, 0.0..=2.0));
                 vlabel!(ui, fixes, "Shine", 0.0, fx.spec, md.spec, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.spec));
             });
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.sss, 0.0..=1.0));
+                ui.add(crate::ui::theme::slider(&mut fx.sss, 0.0..=1.0));
                 vlabel!(ui, fixes, "Skin scattering", 0.0, fx.sss, md.sss, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.sss));
             });
         });
@@ -614,7 +614,7 @@ impl App {
             .response
             .on_hover_text("The fringe's shadow on the face (toon looks)");
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.through_hair, 0.0..=1.0));
+                ui.add(crate::ui::theme::slider(&mut fx.through_hair, 0.0..=1.0));
                 vlabel!(ui, fixes, "Shows through hair", 0.0, fx.through_hair, md.through_hair, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.through_hair));
             })
             .response
@@ -668,7 +668,7 @@ impl App {
             });
             if fx.edge_mode != 2 {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.edge_width, 0.0..=5.0));
+                    ui.add(crate::ui::theme::slider(&mut fx.edge_width, 0.0..=5.0));
                     vlabel!(ui, fixes, "Width", 0.0, fx.edge_width, md.edge_width, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.edge_width));
                 })
                 .response
@@ -680,7 +680,7 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.edge_far_thin, 0.0..=1.0));
+                    ui.add(crate::ui::theme::slider(&mut fx.edge_far_thin, 0.0..=1.0));
                     vlabel!(ui, fixes, "Thinner far away", 0.0, fx.edge_far_thin, md.edge_far_thin, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.edge_far_thin));
                 })
                 .response
@@ -692,14 +692,14 @@ impl App {
             ui.horizontal(|ui| {
                 ui.color_edit_button_rgb(&mut fx.emissive_color);
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.emissive, 0.0..=10.0));
+                    ui.add(crate::ui::theme::slider(&mut fx.emissive, 0.0..=10.0));
                     vlabel!(ui, fixes, "Glow", 0.0, fx.emissive, md.emissive, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.emissive));
                 });
             });
             ui.checkbox(&mut fx.emit_light, "Light up the surroundings (becomes a light source)");
             if fx.emit_light {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.light_range, 2.0..=150.0));
+                    ui.add(crate::ui::theme::slider(&mut fx.light_range, 2.0..=150.0));
                     vlabel!(ui, fixes, "Light reach", 0.0, fx.light_range, md.light_range, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.light_range));
                 });
             }
@@ -716,56 +716,56 @@ impl App {
                 Special::Glass => {
                     ui.label(RichText::new("Glass").strong());
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.glass_opacity, 0.0..=1.0));
+                        ui.add(crate::ui::theme::slider(&mut fx.glass_opacity, 0.0..=1.0));
                         vlabel!(ui, fixes, "Opacity", 0.0, fx.glass_opacity, md.glass_opacity, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.glass_opacity));
                     });
                 }
                 Special::Water => {
                     ui.label(RichText::new("Water").strong());
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.ripple_scale, 0.1..=5.0));
+                        ui.add(crate::ui::theme::slider(&mut fx.ripple_scale, 0.1..=5.0));
                         vlabel!(ui, fixes, "Ripple size", 0.0, fx.ripple_scale, md.ripple_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_scale));
                     });
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.ripple_speed, 0.0..=4.0));
+                        ui.add(crate::ui::theme::slider(&mut fx.ripple_speed, 0.0..=4.0));
                         vlabel!(ui, fixes, "Ripple speed", 0.0, fx.ripple_speed, md.ripple_speed, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_speed));
                     });
                 }
                 Special::Wet => {
                     ui.label(RichText::new("Wet + rain").strong());
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.wet, 0.0..=1.0));
+                        ui.add(crate::ui::theme::slider(&mut fx.wet, 0.0..=1.0));
                         vlabel!(ui, fixes, "Wetness", 0.0, fx.wet, md.wet, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.wet));
                     });
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.rain, 0.0..=1.0));
+                        ui.add(crate::ui::theme::slider(&mut fx.rain, 0.0..=1.0));
                         vlabel!(ui, fixes, "Rain drops", 0.0, fx.rain, md.rain, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.rain));
                     });
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.ripple_scale, 0.1..=5.0));
+                        ui.add(crate::ui::theme::slider(&mut fx.ripple_scale, 0.1..=5.0));
                         vlabel!(ui, fixes, "Drop size", 0.0, fx.ripple_scale, md.ripple_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_scale));
                     });
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.ripple_speed, 0.0..=4.0));
+                        ui.add(crate::ui::theme::slider(&mut fx.ripple_speed, 0.0..=4.0));
                         vlabel!(ui, fixes, "Drop speed", 0.0, fx.ripple_speed, md.ripple_speed, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.ripple_speed));
                     });
                 }
                 Special::Fur | Special::Grass => {
                     ui.label(RichText::new(if fx.special == Special::Fur { "Fur" } else { "Grass" }).strong());
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.fur_length, 0.02..=3.0));
+                        ui.add(crate::ui::theme::slider(&mut fx.fur_length, 0.02..=3.0));
                         vlabel!(ui, fixes, "Length", 0.0, fx.fur_length, md.fur_length, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_length));
                     });
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.fur_density, 10.0..=800.0).logarithmic(true));
+                        ui.add(crate::ui::theme::slider(&mut fx.fur_density, 10.0..=800.0).logarithmic(true));
                         vlabel!(ui, fixes, "Density", 0.0, fx.fur_density, md.fur_density, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_density));
                     });
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.fur_layers, 4..=48));
+                        ui.add(crate::ui::theme::slider(&mut fx.fur_layers, 4..=48));
                         vlabel!(ui, fixes, "Layers (quality)", 0.0, fx.fur_layers, md.fur_layers, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_layers));
                     });
                     ui.horizontal(|ui| {
-                        ui.add(egui::Slider::new(&mut fx.fur_droop, 0.0..=1.0));
+                        ui.add(crate::ui::theme::slider(&mut fx.fur_droop, 0.0..=1.0));
                         vlabel!(ui, fixes, "Droop", 0.0, fx.fur_droop, md.fur_droop, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.fur_droop));
                     });
                 }
@@ -794,21 +794,21 @@ impl App {
             row(ui, "Normal", "Blue-ish normal map: fine bumps and detail", &mut fx.normal_map);
             if fx.normal_map.is_some() {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.normal_strength, 0.0..=3.0));
+                    ui.add(crate::ui::theme::slider(&mut fx.normal_strength, 0.0..=3.0));
                     vlabel!(ui, fixes, "Bump strength", 0.0, fx.normal_strength, md.normal_strength, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.normal_strength));
                 });
             }
             row(ui, "Height", "Grey height / displacement map: carved, deep surfaces", &mut fx.height_map);
             if fx.height_map.is_some() {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut fx.height_scale, 0.0..=0.15));
+                    ui.add(crate::ui::theme::slider(&mut fx.height_scale, 0.0..=0.15));
                     vlabel!(ui, fixes, "Depth", 0.0, fx.height_scale, md.height_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.height_scale));
                 });
             }
             row(ui, "Metallic", "White = metal, black = not metal", &mut fx.metal_map);
             row(ui, "Roughness", "White = rough, black = glossy", &mut fx.rough_map);
             ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut fx.uv_scale, 0.1..=20.0).logarithmic(true));
+                ui.add(crate::ui::theme::slider(&mut fx.uv_scale, 0.1..=20.0).logarithmic(true));
                 vlabel!(ui, fixes, "Map tiling", 0.0, fx.uv_scale, md.uv_scale, [k = name.clone()] |a| a.graph.mat_fx.get_mut(&k).map(|f| &mut f.uv_scale));
             });
             theme::hint(ui, "Maps use the model's own texture layout (UVs).");
@@ -848,7 +848,7 @@ impl App {
                         theme::hint(ui, info.about);
                         for (i, (pn, mn, mx, dv)) in info.params.iter().enumerate() {
                             ui.horizontal(|ui| {
-                                ui.add(egui::Slider::new(&mut n.f[i], *mn..=*mx));
+                                ui.add(crate::ui::theme::slider(&mut n.f[i], *mn..=*mx));
                                 vlabel!(ui, fixes, pn, 0.0, n.f[i], *dv, [k = name.clone(), node = sel] |a| a.graph.mat_fx.get_mut(&k).and_then(|f| f.graph.as_mut()).and_then(|g| g.node_mut(node)).and_then(|n| n.f.get_mut(i)));
                             });
                         }

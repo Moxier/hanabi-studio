@@ -713,7 +713,7 @@ impl App {
                     if !is_acc {
                         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
                         ui.horizontal(|ui| {
-                            ui.add(egui::Slider::new(&mut m.edge_width, 0.0..=3.0));
+                            ui.add(crate::ui::theme::slider(&mut m.edge_width, 0.0..=3.0));
                             vlabel!(ui, fixes, "Outline width", 0.0, m.edge_width, 1.0, [id = id] |a| a.scene.models.iter_mut().find(|m| m.id == id).map(|m| &mut m.edge_width));
                         });
                         pending.extend(fixes);
@@ -840,23 +840,23 @@ impl App {
                 let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
                 ui.checkbox(&mut g.enabled, "On");
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.exposure, -3.0..=3.0));
+                    ui.add(crate::ui::theme::slider(&mut g.exposure, -3.0..=3.0));
                     vlabel!(ui, fixes, "Exposure", 0.0, g.exposure, gd.exposure, [] |a| Some(&mut a.grade.exposure));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.contrast, 0.5..=1.6));
+                    ui.add(crate::ui::theme::slider(&mut g.contrast, 0.5..=1.6));
                     vlabel!(ui, fixes, "Contrast", 0.0, g.contrast, gd.contrast, [] |a| Some(&mut a.grade.contrast));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.saturation, 0.0..=2.0));
+                    ui.add(crate::ui::theme::slider(&mut g.saturation, 0.0..=2.0));
                     vlabel!(ui, fixes, "Saturation", 0.0, g.saturation, gd.saturation, [] |a| Some(&mut a.grade.saturation));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.temperature, -1.0..=1.0));
+                    ui.add(crate::ui::theme::slider(&mut g.temperature, -1.0..=1.0));
                     vlabel!(ui, fixes, "Temperature", 0.0, g.temperature, gd.temperature, [] |a| Some(&mut a.grade.temperature));
                 });
                 ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut g.tint, -1.0..=1.0));
+                    ui.add(crate::ui::theme::slider(&mut g.tint, -1.0..=1.0));
                     vlabel!(ui, fixes, "Tint", 0.0, g.tint, gd.tint, [] |a| Some(&mut a.grade.tint));
                 });
                 pending.extend(fixes);

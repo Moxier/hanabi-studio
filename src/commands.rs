@@ -179,6 +179,14 @@ impl App {
                 if b("key") {
                     let f = self.scene.frame.round() as u32;
                     self.scene.models[mi].register_bone_key(bi, f, [curve; 4]);
+                    // a curve asked for by name replaces the one an existing key had
+                    if s("curve").is_some() {
+                        let m = &mut self.scene.models[mi];
+                        let name = m.data.bones[bi].name.clone();
+                        if let Some(k) = m.motion.bones.get_mut(&name).and_then(|v| v.iter_mut().find(|k| k.frame == f)) {
+                            k.curves = [curve; 4];
+                        }
+                    }
                     return Ok(json!(format!("Posed and keyed {bone} at frame {f}")));
                 }
                 Ok(json!(format!("Posed {bone} (not keyed)")))
