@@ -226,3 +226,56 @@ fn a_bone_in_no_display_group_gets_a_timeline_row_once_selected_or_keyed() {
     click(&mut app, &ctx, &mut t, px(Vec3::new(6.0, 4.0, 0.0)), None);
     assert_ne!(app.sel_bone, Some(1), "hidden but clickable");
 }
+
+/// One frame of the app's shortcuts, then the Pose tab (360×900), like the real order.
+fn pose_step(app: &mut App, ctx: &egui::Context, t: &mut f64, events: Vec<egui::Event>) {
+    *t += 1.0 / 60.0;
+    let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(360.0, 900.0))), events, time: Some(*t), ..Default::default() };
+    let _ = ctx.run_ui(raw, |ui| {
+        app.handle_shortcuts(ui.ctx());
+        egui::CentralPanel::default().show(ui, |ui| app.pose_tab(ui, 0));
+    });
+}
+
+fn key(k: egui::Key, m: egui::Modifiers) -> Vec<egui::Event> {
+    vec![egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m }]
+}
+
+#[test]
+fn enter_after_typing_a_pose_number_says_the_next_enter_keys_it() {
+    // If this fails, typing a value in the Pose tab and pressing Enter changes the pose but
+    // says nothing, so it looks as if Enter didn't key it (the second Enter does), or the
+    // second Enter no longer keys it, or with Auto key on it isn't keyed at once.
+    for auto in [false, true] {
+        let ctx = egui::Context::default();
+        let mut app = super::autokey_tests::pose_app(&ctx);
+        app.auto_key = auto;
+        select(&mut app, 3);
+        let mut t = 0.0;
+        pose_step(&mut app, &ctx, &mut t, Vec::new());
+        pose_step(&mut app, &ctx, &mut t, Vec::new());
+        // the rotation row's fields, left to right: X, Y, Z
+        let mut fields: Vec<egui::Rect> = ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag() && w.rect.width() < 120.0).map(|w| w.rect).collect());
+        fields.sort_by(|a, b| a.top().total_cmp(&b.top()).then(a.left().total_cmp(&b.left())));
+        let z = fields[2].center();
+        pose_step(&mut app, &ctx, &mut t, pointer(z, Some(true)));
+        pose_step(&mut app, &ctx, &mut t, pointer(z, Some(false)));
+        pose_step(&mut app, &ctx, &mut t, key(egui::Key::A, egui::Modifiers::COMMAND));
+        for ch in ["-", "3", "0"] {
+            pose_step(&mut app, &ctx, &mut t, vec![egui::Event::Text(ch.into())]);
+        }
+        pose_step(&mut app, &ctx, &mut t, key(egui::Key::Enter, egui::Modifiers::NONE));
+        pose_step(&mut app, &ctx, &mut t, Vec::new());
+        let z_now = crate::motion::euler_deg(app.scene.models[0].bone_pose(3).1).z;
+        assert!((z_now + 30.0).abs() < 0.01, "the pose: {z_now}");
+        let keyed = |app: &App| app.scene.models[0].motion.bone_key_at("首", 30);
+        if auto {
+            assert!(keyed(&app) && !app.status.contains("press Enter"), "Auto key: “{}”", app.status);
+            continue;
+        }
+        assert!(!keyed(&app));
+        assert_eq!(app.status, "Rotation Z −30 · press Enter to key it");
+        pose_step(&mut app, &ctx, &mut t, key(egui::Key::Enter, egui::Modifiers::NONE));
+        assert!(keyed(&app), "the second Enter didn't key it");
+    }
+}

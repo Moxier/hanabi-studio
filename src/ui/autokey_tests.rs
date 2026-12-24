@@ -141,7 +141,7 @@ fn every_slider_changes_its_value_only_when_the_user_moves_it() {
 
 /// A small rig: センター, 左腕 / 右腕 (mirror pair) and 首, one expression; 左腕 keyed at 0 with a
 /// turn, 首 never touched. Playhead at 30.
-fn pose_app(ctx: &egui::Context) -> App {
+pub(super) fn pose_app(ctx: &egui::Context) -> App {
     use crate::model::Bone;
     let mut app = crate::selftest_tlperf::headless_app(ctx);
     let mut d = crate::model::ModelData::default();

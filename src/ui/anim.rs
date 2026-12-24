@@ -872,6 +872,8 @@ impl App {
         let mut pose_reset: Option<String> = None;
         // the first change of a drag / typed value / key press (one undo step with Auto key)
         let mut begin = false;
+        // a number confirmed with Enter this frame ("Rotation Z −30")
+        let mut typed: Option<String> = None;
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
             let m = &self.scene.models[mi];
@@ -901,6 +903,9 @@ impl App {
                             let r = theme::num(ui, egui::DragValue::new(&mut e[k]).speed(0.5).fixed_decimals(1));
                             begin |= theme::edit_begins(ui, &r);
                             ch |= r.changed();
+                            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                typed = Some(format!("Rotation {} {}", ["X", "Y", "Z"][k], short_num(e[k])));
+                            }
                         });
                     }
                     if ch {
@@ -920,6 +925,9 @@ impl App {
                             let r = theme::num(ui, egui::DragValue::new(&mut pp[k]).speed(0.02).fixed_decimals(2));
                             begin |= theme::edit_begins(ui, &r);
                             ch |= r.changed();
+                            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                typed = Some(format!("Position {} {}", ["X", "Y", "Z"][k], short_num(pp[k])));
+                            }
                         });
                     }
                     if ch {
@@ -962,6 +970,10 @@ impl App {
                 self.checkpoint();
             }
             self.edit_bone(mi, bi, p, r);
+        }
+        // the Enter that confirms a number doesn't key too: say so (Auto key keyed it already)
+        if let Some(what) = typed.filter(|_| self.scene.models[mi].pose_edit.contains_key(&bi)) {
+            self.set_status(format!("{what} · press Enter to key it"));
         }
         self.curve_editor(ui, mi, bi);
         self.attach_section(ui, mi);
@@ -2515,4 +2527,11 @@ mod morph_tab_tests {
         t.frame(&mut app, Vec::new());
         assert_eq!(app.status, "something else", "warned twice for one model");
     }
+}
+
+/// A typed number as people write it: no trailing zeros, a real minus sign ("−30", "12.5").
+fn short_num(v: f32) -> String {
+    let s = format!("{:.2}", v);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.replace('-', "−") }
 }
