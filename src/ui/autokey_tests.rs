@@ -577,3 +577,57 @@ fn deselecting_a_bone_mid_drag_ends_the_drag_and_number_fields_still_key() {
     app.edit_bone(0, 3, Vec3::ZERO, glam::Quat::from_rotation_x(0.3));
     assert!(key_at(&app, "首", 30).is_some(), "a number field edit after the interrupted drag wasn't keyed");
 }
+
+#[test]
+fn only_plain_k_toggles_auto_key_and_both_ways_say_so() {
+    // If this fails, Ctrl+K / Alt+K / Shift+K also flip Auto key, or turning it on or off
+    // (K or the button) says nothing.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = false;
+    let mut press = |app: &mut App, modifiers: egui::Modifiers| {
+        let raw = egui::RawInput { events: vec![egui::Event::Key { key: egui::Key::K, physical_key: None, pressed: true, repeat: false, modifiers }], ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| app.handle_shortcuts(ui.ctx()));
+    };
+    for m in [egui::Modifiers::COMMAND, egui::Modifiers::ALT, egui::Modifiers::SHIFT] {
+        press(&mut app, m);
+        assert!(!app.auto_key, "{m:?}+K turned Auto key on");
+    }
+    press(&mut app, egui::Modifiers::NONE);
+    assert!(app.auto_key && app.status == "Auto key on", "{}", app.status);
+    app.toggle_auto_key(); // the button
+    assert!(!app.auto_key && app.status == "Auto key off");
+    let src = include_str!("timeline.rs");
+    assert!(src.contains("\"Auto key: edits become keyframes at the playhead · K\""));
+}
+
+#[test]
+fn with_auto_key_on_no_message_says_press_enter() {
+    // If this fails, an edit that Auto key already keyed still tells the user to press Enter.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = true;
+    app.sel_bone = Some(1);
+    let check = |app: &App, what: &str| {
+        assert!(app.status.contains("keyed at frame 30") && !app.status.contains("Enter"), "{what}: “{}”", app.status);
+    };
+    app.copy_keys_or_pose();
+    app.scene.models[0].pose_edit.insert(1, (Vec3::ZERO, glam::Quat::from_rotation_z(0.1)));
+    app.paste_keys_or_pose(false);
+    check(&app, "paste");
+    app.mirror_current_pose();
+    check(&app, "mirror");
+    app.reset_pose(false);
+    check(&app, "reset whole pose");
+    app.scene.models[0].pose_edit.insert(1, (Vec3::ZERO, glam::Quat::from_rotation_z(0.1)));
+    app.reset_selected(false, true);
+    check(&app, "reset selected");
+    app.tool.scope = crate::ui::animtools::Scope::Pose;
+    app.tool.rot_mul = 0.5;
+    app.transform_selected();
+    check(&app, "multiply & offset");
+    app.sel_bone = None;
+    app.sel_morph = Some(0);
+    app.transform_morphs();
+    check(&app, "multiply expressions");
+}

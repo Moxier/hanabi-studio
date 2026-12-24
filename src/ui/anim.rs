@@ -60,6 +60,17 @@ impl App {
         n
     }
 
+    /// The Auto key button and K.
+    pub fn toggle_auto_key(&mut self) {
+        self.auto_key = !self.auto_key;
+        self.set_status(if self.auto_key { "Auto key on" } else { "Auto key off" });
+    }
+
+    /// Auto key applies to the camera: it is selected, already has keys and the view isn't free.
+    pub fn camera_auto_keys(&self) -> bool {
+        self.auto_key && self.sel_camera && !self.scene.camera_motion.camera.is_empty() && !self.scene.view_free
+    }
+
     /// " · keyed at frame N" with Auto key on, else the hint to press Enter.
     pub fn keyed_note(&self, n: usize) -> String {
         if self.auto_key {
@@ -1261,7 +1272,7 @@ impl App {
         if self.auto_key && !self.scene.playing {
             let cm = &self.scene.camera_motion;
             let mut held = Vec::new();
-            if self.scene.camera_edited && self.sel_camera && !cm.camera.is_empty() && !self.scene.view_free {
+            if self.scene.camera_edited && self.camera_auto_keys() {
                 let curves = cm.camera.iter().find(|k| k.frame == frame).map(|k| k.curves).unwrap_or(self.default_camera_curves);
                 held.push(PendingKey::Camera(self.scene.camera.to_key(frame, curves)));
             }

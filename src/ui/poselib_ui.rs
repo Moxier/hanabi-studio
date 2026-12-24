@@ -119,7 +119,7 @@ impl App {
             }
         }
         self.auto_key_edits(mi, &[], &morphs);
-        self.set_status(format!("Applied “{}”{} at {:.0}% to {n} bone(s) / expression(s){}", e.name, if mirrored { " mirrored" } else { "" }, t * 100.0, if self.auto_key { "" } else { " · Enter keys it" }));
+        self.set_status(format!("Applied “{}”{} at {:.0}% to {n} bone(s) / expression(s){}", e.name, if mirrored { " mirrored" } else { "" }, t * 100.0, if self.auto_key { format!(" · keyed at frame {}", self.scene.frame.round().max(0.0) as u32) } else { " · Enter keys it".into() }));
     }
 
     pub fn pose_library_section(&mut self, ui: &mut egui::Ui) {

@@ -244,7 +244,8 @@ impl App {
             (true, false) => "position",
             _ => "rotation",
         };
-        self.set_status(format!("Reset the {what} of {} bone(s){}", bones.len(), if auto { "" } else { " — press Enter to key" }));
+        let note = self.keyed_note(bones.len());
+        self.set_status(format!("Reset the {what} of {} bone(s){note}", bones.len()));
     }
 
     /// Multiply and offset the position/rotation of the selected bones, on the pose or on keys.
@@ -298,7 +299,7 @@ impl App {
             }
         }
         self.set_status(match scope {
-            Scope::Pose => format!("Changed the pose of {n} bone(s) — press Enter to key"),
+            Scope::Pose => format!("Changed the pose of {n} bone(s){}", self.keyed_note(n)),
             _ => format!("Changed {n} key(s) on {} bone(s)", bones.len()),
         });
     }
@@ -323,13 +324,17 @@ impl App {
     pub fn transform_camera(&mut self) {
         let x = self.cam_xform();
         let (a, b) = (self.scene.play_start, self.scene.play_end);
-        self.checkpoint();
+        // with Auto key the view change is keyed next frame, in its own single undo step
+        let auto = self.tool.scope == Scope::Pose && self.camera_auto_keys();
+        if !auto {
+            self.checkpoint();
+        }
         match self.tool.scope {
             Scope::Pose => {
                 let c = &mut self.scene.camera;
                 x.apply(&mut c.target, &mut c.rot, &mut c.distance, &mut c.fov);
                 self.scene.camera_edited = true;
-                self.set_status("Changed the camera view — press Enter on the camera to key it");
+                self.set_status(if auto { format!("Changed the camera view{}", self.keyed_note(1)) } else { "Changed the camera view — press Enter on the camera to key it".into() });
             }
             s => {
                 let range = (s == Scope::Range).then_some((a, b));
@@ -368,7 +373,8 @@ impl App {
                         m.register_morph_key(k, frame);
                     }
                 }
-                self.set_status(format!("Changed {} expression(s) ×{mul} — press Enter to key", idx.len()));
+                let note = self.keyed_note(idx.len());
+                self.set_status(format!("Changed {} expression(s) ×{mul}{note}", idx.len()));
             }
             s => {
                 let names: Vec<String> = idx.iter().map(|&k| m.data.morphs[k].name.clone()).collect();

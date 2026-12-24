@@ -2719,7 +2719,7 @@ impl App {
         }
     }
 
-    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+    pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -2802,7 +2802,7 @@ impl App {
                 Key::G if m.alt => self.reset_selected(true, false),
                 Key::R => self.gizmo = GizmoMode::Rotate,
                 Key::T | Key::G => self.gizmo = GizmoMode::Move,
-                Key::K => self.auto_key = !self.auto_key,
+                Key::K if !cmd && !m.alt && !m.shift => self.toggle_auto_key(),
                 // the move / rotate gizmo's size: S / M / L
                 Key::Minus | Key::Equals | Key::Plus if !cmd && self.ws == Workspace::Animation => {
                     let up = key != Key::Minus;

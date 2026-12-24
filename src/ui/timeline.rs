@@ -2117,12 +2117,12 @@ impl App {
             theme::toolbar_sep(ui);
             // 6. How new keys get made: Auto key (a record-style red dot while on), then the
             // curve they get (one dropdown showing each curve's shape and name)
-            let r = icons::icon_button(ui, icons::AUTO_KEY, "Auto key: every pose edit becomes a keyframe · K", self.auto_key);
+            let r = icons::icon_button(ui, icons::AUTO_KEY, "Auto key: edits become keyframes at the playhead · K", self.auto_key);
             if self.auto_key {
                 icons::paint(ui, icons::AUTO_KEY, r.rect, icons::ICON, theme::RECORD);
             }
             if r.clicked() {
-                self.auto_key = !self.auto_key;
+                self.toggle_auto_key();
             }
             self.new_key_curve(ui);
             // 7. Right side: snap, zoom (or the ⋯ menu when narrow); the animation fps is on the Render page
