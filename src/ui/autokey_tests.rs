@@ -647,3 +647,144 @@ fn auto_keys_go_to_the_active_layer() {
     assert!(m.layer_motion(1).bones.get("右腕").is_some_and(|v| v.iter().any(|k| k.frame == 30)), "no key on the active layer");
     assert!(!m.layer_motion(0).bones.get("右腕").is_some_and(|v| v.iter().any(|k| k.frame == 30)), "keyed the base layer");
 }
+
+/// One gizmo drag on 左腕 (inside its rings: a free turn) of `steps` mouse moves.
+fn drag_arm(app: &mut App, ctx: &egui::Context, t: &mut f64, steps: usize) {
+    app.gizmo = crate::app::GizmoMode::Rotate;
+    app.sel_bone = Some(1);
+    app.sel_bones = (app.scene.models[0].id, [1].into());
+    let c = Pos2::new((1.0 + 12.0) / 24.0 * 1280.0, (1.0 - 13.0 / 18.0) * 720.0);
+    let a = c + egui::vec2(6.0, 6.0);
+    let mut step = |app: &mut App, ev| {
+        *t += 1.0 / 60.0;
+        view_frame(app, ctx, *t, ev);
+    };
+    for ev in [pointer(a, None), pointer(a, None), pointer(a, Some(true))] {
+        step(app, ev);
+    }
+    for i in 1..=steps {
+        step(app, pointer(a + egui::vec2(4.0 * i as f32, 1.5 * i as f32), None));
+    }
+    step(app, pointer(a + egui::vec2(4.0 * steps as f32, 1.5 * steps as f32), Some(false)));
+    step(app, Vec::new());
+    // far apart, so two drags never look like a double-click
+    *t += 1.0;
+}
+
+/// Ctrl+Z / Ctrl+Y, then the next frame's update (which puts the pose on the skeleton).
+fn undo(app: &mut App) {
+    app.do_undo();
+    app.scene.update(0.0);
+}
+
+fn redo(app: &mut App) {
+    app.do_redo();
+    app.scene.update(0.0);
+}
+
+fn arm(app: &App) -> glam::Quat {
+    app.scene.models[0].bone_pose(1).1
+}
+
+fn same(a: glam::Quat, b: glam::Quat) -> bool {
+    a.dot(b).abs() > 0.99999
+}
+
+#[test]
+fn with_auto_key_off_ctrl_z_takes_back_a_gizmo_drag_and_ctrl_y_redoes_it() {
+    // If this fails, with Auto key off an unkeyed pose edit can't be undone: the undo step
+    // held only the keys, so the bone stayed where it was dragged.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = false;
+    let mut t = 0.0;
+    let start = arm(&app);
+    drag_arm(&mut app, &ctx, &mut t, 6);
+    let first = arm(&app);
+    assert!(!same(first, start), "the drag didn't turn the arm");
+    drag_arm(&mut app, &ctx, &mut t, 6);
+    let second = arm(&app);
+    assert!(!same(second, first));
+    undo(&mut app);
+    assert!(same(arm(&app), first), "the first Ctrl+Z didn't go back to after the first drag");
+    undo(&mut app);
+    assert!(same(arm(&app), start), "the second Ctrl+Z didn't put the arm back");
+    assert!(!app.scene.has_unkeyed(), "an edit is left after undoing them all");
+    redo(&mut app);
+    assert!(same(arm(&app), first), "Ctrl+Y didn't redo the first drag");
+    redo(&mut app);
+    assert!(same(arm(&app), second), "Ctrl+Y didn't redo the second drag");
+    assert!(app.scene.models[0].motion.bones.get("左腕").is_some_and(|v| v.len() == 1), "keys were written with Auto key off");
+}
+
+#[test]
+fn with_auto_key_off_ctrl_z_takes_back_a_number_field_edit() {
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.auto_key = false;
+    app.sel_bone = Some(3);
+    let mut t = 0.0;
+    let mut step = |app: &mut App, ev: Vec<egui::Event>| {
+        t += 1.0 / 60.0;
+        pose_frame(app, &ctx, t, ev);
+    };
+    step(&mut app, Vec::new());
+    step(&mut app, Vec::new());
+    let f = first_number_field(&ctx);
+    step(&mut app, pointer(f.center(), None));
+    step(&mut app, pointer(f.center(), Some(true)));
+    for i in 1..=10 {
+        step(&mut app, pointer(f.center() + egui::vec2(4.0 * i as f32, 0.0), None));
+    }
+    step(&mut app, pointer(f.center() + egui::vec2(40.0, 0.0), Some(false)));
+    assert!(app.scene.has_unkeyed(), "the field didn't change the bone");
+    assert!(key_at(&app, "首", 30).is_none(), "keyed with Auto key off");
+    undo(&mut app);
+    assert!(!app.scene.has_unkeyed(), "Ctrl+Z left the edit");
+    assert!(same(app.scene.models[0].bone_pose(3).1, glam::Quat::IDENTITY));
+}
+
+#[test]
+fn a_keyed_edit_then_an_unkeyed_one_undo_in_the_right_order() {
+    // If this fails, undoing mixes up a keyed edit and a later unkeyed one.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    let mut t = 0.0;
+    app.auto_key = true;
+    drag_arm(&mut app, &ctx, &mut t, 6);
+    let keyed = arm(&app);
+    assert!(key_at(&app, "左腕", 30).is_some());
+    app.auto_key = false;
+    drag_arm(&mut app, &ctx, &mut t, 6);
+    assert!(!same(arm(&app), keyed));
+    undo(&mut app);
+    assert!(same(arm(&app), keyed) && key_at(&app, "左腕", 30).is_some(), "the first Ctrl+Z should only take back the unkeyed drag");
+    assert!(!app.scene.has_unkeyed());
+    undo(&mut app);
+    assert!(key_at(&app, "左腕", 30).is_none(), "the second Ctrl+Z should take back the key");
+    assert!(same(arm(&app), glam::Quat::from_rotation_z(0.6)), "the arm isn't back on its old key");
+}
+
+#[test]
+fn with_auto_key_off_ctrl_z_takes_back_moving_a_keyed_camera_or_prop() {
+    let ctx = egui::Context::default();
+    let mut app = camera_app(&ctx);
+    app.auto_key = false;
+    app.sel_camera = true;
+    let before = app.scene.camera.clone();
+    tick(&mut app, &ctx, 0.0, press(true));
+    for i in 0..5 {
+        crate::ui::navgizmo::orbit(&mut app.scene, egui::vec2(5.0, 0.0), 1.0, false);
+        tick(&mut app, &ctx, 0.1 + i as f64 * 0.02, Vec::new());
+    }
+    tick(&mut app, &ctx, 0.5, press(false));
+    tick(&mut app, &ctx, 1.0, Vec::new());
+    assert!(app.scene.camera_edited && app.undo.len() == 1, "one undo step for the orbit, unkeyed ({} steps)", app.undo.len());
+    undo(&mut app);
+    assert!(!app.scene.camera_edited, "Ctrl+Z left the orbit");
+    app.scene.update(0.0);
+    assert_eq!(app.scene.camera.rot, before.rot, "the view isn't back");
+    redo(&mut app);
+    assert!(app.scene.camera_edited, "Ctrl+Y didn't bring the orbit back");
+    assert_eq!(cam_frames(&app), vec![0, 60]);
+}

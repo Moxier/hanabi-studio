@@ -224,9 +224,7 @@ impl App {
         let frame = self.scene.frame.round() as u32;
         let curves = [self.default_curve; 4];
         let auto = self.auto_key;
-        if auto {
-            self.checkpoint();
-        }
+        self.checkpoint();
         let m = &mut self.scene.models[mi];
         for &b in &bones {
             let (p, r) = m.bone_pose(b);
@@ -324,9 +322,10 @@ impl App {
     pub fn transform_camera(&mut self) {
         let x = self.cam_xform();
         let (a, b) = (self.scene.play_start, self.scene.play_end);
-        // with Auto key the view change is keyed next frame, in its own single undo step
+        // the view now: its undo step comes with the edit (auto_key_objects), keyed there with
+        // Auto key
         let auto = self.tool.scope == Scope::Pose && self.camera_auto_keys();
-        if !auto {
+        if self.tool.scope != Scope::Pose {
             self.checkpoint();
         }
         match self.tool.scope {

@@ -100,10 +100,9 @@ impl App {
         let mut begin = false;
         // which value moved: only its finger joints are written
         let mut edit = HandEdit::Whole;
-        let mut track = |resp: egui::Response, changed: &mut bool, begin: &mut bool| {
-            if resp.drag_started() || (resp.changed() && !resp.dragged()) {
-                *begin = true;
-            }
+        // one undo step per press, drag or typed value of a slider (Auto key on or off)
+        let track = |ui: &egui::Ui, resp: egui::Response, changed: &mut bool, begin: &mut bool| {
+            *begin |= crate::ui::theme::edit_begins(ui, &resp);
             *changed |= resp.changed();
         };
         // presets
@@ -123,7 +122,7 @@ impl App {
                 let tip = if other.is_some() { "Give the other hand this hand's shape" } else { "This model has no other hand to mirror to" };
                 if ui.add_enabled_ui(other.is_some(), |ui| theme::action_button(ui, icons::MIRROR, "Mirror to other hand", tip)).inner.clicked() {
                     if let Some(o) = &other {
-                        self.checkpoint_if_auto_key();
+                        self.checkpoint();
                         let p = cur;
                         self.apply_hand(mi, o, HandEdit::Whole, &p);
                         self.set_status(format!("Mirrored the {} hand to the {}", if main.left { "left" } else { "right" }, if main.left { "right" } else { "left" }));
@@ -150,7 +149,7 @@ impl App {
                         begin = true;
                     }
                     let resp = ui.add(crate::ui::theme::slider(&mut fist, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Curl the four fingers together (the thumb stays)");
-                    track(resp.clone(), &mut changed, &mut begin);
+                    track(ui, resp.clone(), &mut changed, &mut begin);
                     if resp.changed() {
                         pose = pose.with_fist(fist / 100.0);
                         edit = HandEdit::Fist;
@@ -173,7 +172,7 @@ impl App {
                         // −20 %: the tool bends fingers a little backwards too (a range that starts at 0 snapped
                         // such a value on the first touch)
                         let resp = ui.add(crate::ui::theme::slider(&mut c, -20.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bend the finger (spread over its three joints) · below 0 bends it back");
-                        track(resp.clone(), &mut changed, &mut begin);
+                        track(ui, resp.clone(), &mut changed, &mut begin);
                         if resp.changed() {
                             edit = HandEdit::Finger(f);
                             pose.curl[f] = c / 100.0;
@@ -188,7 +187,7 @@ impl App {
                                 begin = true;
                             }
                             let resp = ui.add(crate::ui::theme::slider(&mut a, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Bring the thumb over the palm");
-                            track(resp.clone(), &mut changed, &mut begin);
+                            track(ui, resp.clone(), &mut changed, &mut begin);
                             if resp.changed() {
                                 edit = HandEdit::Finger(f);
                                 pose.across = a / 100.0;
@@ -201,7 +200,7 @@ impl App {
                                 begin = true;
                             }
                             let resp = ui.add(crate::ui::theme::slider(&mut s, -100.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("Fan the finger away from (+) or toward (−) the middle finger");
-                            track(resp.clone(), &mut changed, &mut begin);
+                            track(ui, resp.clone(), &mut changed, &mut begin);
                             if resp.changed() {
                                 edit = HandEdit::Finger(f);
                                 pose.spread[f] = s / 100.0;
@@ -213,7 +212,7 @@ impl App {
         }
         if changed {
             if begin {
-                self.checkpoint_if_auto_key();
+                self.checkpoint();
             }
             self.apply_hand(mi, &main, edit, &pose);
             if self.hands_both {
@@ -223,13 +222,6 @@ impl App {
                     self.apply_hand(mi, o, edit, &theirs);
                 }
             }
-        }
-    }
-
-    /// With auto key on, an edit writes keys: one undo step for it.
-    fn checkpoint_if_auto_key(&mut self) {
-        if self.auto_key {
-            self.checkpoint();
         }
     }
 }

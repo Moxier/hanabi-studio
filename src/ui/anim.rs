@@ -285,9 +285,7 @@ impl App {
             let clip = if mirrored { tools::mirror_pose(&clip) } else { clip };
             let m = &self.scene.models[mi];
             let poses: Vec<(usize, Vec3, Quat)> = clip.bones.iter().filter_map(|(n, p, r)| Some((m.data.bone_index(n)?, *p, *r))).collect();
-            if self.auto_key {
-                self.checkpoint();
-            }
+            self.checkpoint();
             let n = self.auto_key_edits(mi, &poses, &[]);
             self.set_status(format!("Pasted {}pose{}", if mirrored { "mirrored " } else { "" }, self.keyed_note(n)));
         }
@@ -302,9 +300,7 @@ impl App {
         }).collect();
         let mirrored = tools::mirror_pose(&PoseClip { bones: poses });
         let poses: Vec<(usize, Vec3, Quat)> = mirrored.bones.iter().filter_map(|(n, p, r)| Some((m.data.bone_index(n)?, *p, *r))).collect();
-        if self.auto_key {
-            self.checkpoint();
-        }
+        self.checkpoint();
         let n = self.auto_key_edits(mi, &poses, &[]);
         self.set_status(format!("Mirrored the pose (left ↔ right){}", self.keyed_note(n)));
     }
@@ -325,9 +321,7 @@ impl App {
     /// pose"); with Auto key on, one undo step and keys (see auto_key_edits).
     pub fn reset_model_pose(&mut self, mi: usize) -> usize {
         let poses: Vec<(usize, Vec3, Quat)> = (0..self.scene.models[mi].data.bones.len()).map(|i| (i, Vec3::ZERO, Quat::IDENTITY)).collect();
-        if self.auto_key {
-            self.checkpoint();
-        }
+        self.checkpoint();
         self.auto_key_edits(mi, &poses, &[])
     }
 
@@ -964,7 +958,7 @@ impl App {
         }
         if let Some((p, r)) = changed {
             // a reset made its own step above
-            if begin && self.auto_key && !was_reset {
+            if begin && !was_reset {
                 self.checkpoint();
             }
             self.edit_bone(mi, bi, p, r);
@@ -1086,9 +1080,8 @@ impl App {
                         let old = w;
                         let resp = ui.add(crate::ui::theme::slider(&mut w, 0.0..=1.0).fixed_decimals(2));
                         let mut ch = resp.changed();
-                        // with auto key on, one undo step per press of the slider (a whole drag);
-                        // a reset makes its own
-                        if theme::edit_begins(ui, &resp) && self.auto_key {
+                        // one undo step per press of the slider (a whole drag); a reset makes its own
+                        if theme::edit_begins(ui, &resp) {
                             self.checkpoint();
                         }
                         if let Some(v) = theme::value_label(ui, &name, 0.0, w, 0.0) {
@@ -1268,6 +1261,28 @@ impl App {
         if ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }))) {
             self.last_wheel = now;
         }
+        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() || now - self.last_wheel < 0.3;
+        // Undo: an edit of the camera, light or a prop (orbit, zoom, a preset, a field...)
+        // starting makes one undo step holding them as they were before it (Auto key on or
+        // off), unless the edit made its own step (edit_rev moved)
+        let objs = self.scene.unkeyed();
+        let fresh = objs.camera.as_ref().is_some_and(|c| self.obj_seen.camera.as_ref() != Some(c))
+            || objs.light.as_ref().is_some_and(|l| self.obj_seen.light.as_ref() != Some(l))
+            || objs.props.iter().any(|p| !self.obj_seen.props.contains(p));
+        if fresh && !self.obj_open {
+            self.obj_open = true;
+            if self.edit_rev == self.obj_rev {
+                self.checkpoint();
+                if let Some(s) = self.undo.last_mut() {
+                    (s.unkeyed.camera, s.unkeyed.light, s.unkeyed.props) = (self.obj_seen.camera.clone(), self.obj_seen.light.clone(), self.obj_seen.props.clone());
+                }
+            }
+        }
+        if !busy {
+            self.obj_open = false;
+        }
+        self.obj_seen = objs;
+        self.obj_rev = self.edit_rev;
         let frame = self.scene.frame.round().max(0.0) as u32;
         if self.auto_key && !self.scene.playing {
             let cm = &self.scene.camera_motion;
@@ -1290,20 +1305,19 @@ impl App {
         if self.auto_key_pending.is_empty() {
             return;
         }
-        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() || now - self.last_wheel < 0.3;
         let moved = self.scene.playing || self.auto_key_pending.iter().any(|p| p.frame() != frame);
         if !busy || moved {
             self.flush_auto_keys();
         }
     }
 
-    /// Key the auto-key edits still waiting (one undo step), at the frames they were made on.
+    /// Key the auto-key edits still waiting, at the frames they were made on (into the undo
+    /// step their gesture made when it began).
     pub fn flush_auto_keys(&mut self) {
         let pending = std::mem::take(&mut self.auto_key_pending);
         let Some(first) = pending.first() else { return };
         let at = first.frame();
         let now = self.scene.frame.round().max(0.0) as u32;
-        self.checkpoint();
         let mut what = Vec::new();
         for p in pending {
             let here = p.frame() == now;

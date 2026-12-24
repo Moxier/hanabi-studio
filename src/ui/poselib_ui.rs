@@ -98,9 +98,7 @@ impl App {
         let only = (sel.iter().any(|s| names.contains(s))).then_some(sel);
         let t = self.pose_blend;
         let targets = poselib::targets(&pose, mirrored, t, only.as_deref(), |n| m.data.bone_index(n).map(|b| m.bone_pose(b)));
-        if self.auto_key {
-            self.checkpoint();
-        }
+        self.checkpoint();
         let mut n = 0;
         for (name, p, r) in targets {
             if let Some(b) = self.scene.models[mi].data.bone_index(&name) {

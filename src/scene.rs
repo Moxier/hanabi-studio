@@ -950,9 +950,11 @@ pub struct Unkeyed {
     pub models: Vec<(u64, HashMap<usize, (Vec3, Quat)>, HashMap<usize, f32>)>,
     pub camera: Option<CameraState>,
     pub light: Option<LightState>,
+    /// Props moved by hand on a keyed frame (their placement, as a key with frame 0).
+    pub props: Vec<(u64, crate::attach::PropKey)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LightState {
     pub color: Vec3,
     pub direction: Vec3,
@@ -1536,37 +1538,68 @@ impl Scene {
 
     /// Take the unregistered edits out (for undo), leaving the keys in charge.
     pub fn take_unkeyed(&mut self) -> Unkeyed {
-        let u = Unkeyed {
-            frame: self.frame,
-            models: self.models.iter().map(|m| (m.id, m.pose_edit.clone(), m.morph_edit.clone())).collect(),
-            camera: self.camera_edited.then(|| self.camera.clone()),
-            light: self.light_edited.then(|| self.light.clone()),
-        };
+        let u = self.unkeyed();
         self.discard_unkeyed();
         u
     }
 
+    /// A copy of the unregistered edits (for an undo step), leaving them in place.
+    pub fn unkeyed(&self) -> Unkeyed {
+        Unkeyed {
+            frame: self.frame,
+            models: self.models.iter().map(|m| (m.id, m.pose_edit.clone(), m.morph_edit.clone())).collect(),
+            camera: self.camera_edited.then(|| self.camera.clone()),
+            light: self.light_edited.then(|| self.light.clone()),
+            props: self
+                .models
+                .iter()
+                .filter(|m| m.prop_edited)
+                .map(|m| (m.id, crate::attach::PropKey { frame: 0, pos: m.acc_pos, rot: m.acc_rot, scale: m.acc_scale, opacity: m.acc_opacity, visible: m.visible }))
+                .collect(),
+        }
+    }
+
+    /// Make the unregistered edits these (undo / redo), if they belong to the frame shown: on
+    /// another frame they were dropped when the playhead moved, and stay dropped.
+    pub fn restore_unkeyed(&mut self, u: &Unkeyed) {
+        if (u.frame - self.frame).abs() > 0.0001 {
+            return;
+        }
+        self.discard_unkeyed();
+        for m in &mut self.models {
+            m.prop_edited = false;
+        }
+        for (id, pose, morphs) in &u.models {
+            if let Some(m) = self.models.iter_mut().find(|m| m.id == *id) {
+                m.pose_edit = pose.clone();
+                m.morph_edit = morphs.clone();
+            }
+        }
+        if let Some(c) = &u.camera {
+            self.camera = c.clone();
+            self.camera_edited = true;
+        }
+        if let Some(l) = &u.light {
+            self.light = l.clone();
+            self.light_edited = true;
+        }
+        for (id, k) in &u.props {
+            if let Some(m) = self.models.iter_mut().find(|m| m.id == *id) {
+                (m.acc_pos, m.acc_rot, m.acc_scale, m.acc_opacity, m.visible) = (k.pos, k.rot, k.scale, k.opacity, k.visible);
+                m.prop_edited = true;
+            }
+        }
+        // no re-evaluation from scratch: the next update applies these as it does every frame
+        // (a forced one would reset the physics and drop the props' edits)
+    }
+
     /// Put edits taken by `take_unkeyed` back, on the frame they were made on.
     pub fn put_unkeyed(&mut self, u: Unkeyed) {
-        self.discard_unkeyed();
         if (u.frame - self.frame).abs() > 0.0001 {
             self.seek_rev += 1;
         }
         self.frame = u.frame;
-        for (id, pose, morphs) in u.models {
-            if let Some(m) = self.models.iter_mut().find(|m| m.id == id) {
-                m.pose_edit = pose;
-                m.morph_edit = morphs;
-            }
-        }
-        if let Some(c) = u.camera {
-            self.camera = c;
-            self.camera_edited = true;
-        }
-        if let Some(l) = u.light {
-            self.light = l;
-            self.light_edited = true;
-        }
+        self.restore_unkeyed(&u);
         self.last_eval_frame = -1.0;
     }
 

@@ -7,7 +7,7 @@ use crate::ui::home::ConfirmAction;
 use crate::ui::icons;
 use crate::ui::theme;
 use egui::{vec2, Color32, RichText, Sense, Stroke};
-use glam::{Quat, Vec3};
+use glam::Vec3;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Drag {
