@@ -105,3 +105,73 @@ fn a_file_from_a_newer_app_says_so() {
     let e = crate::motion::load_own(r#"{"format":"hanabi-motion","version":9,"fps":30,"motion":"","future":1}"#).unwrap_err();
     assert!(e.contains("newer Hanabi Studio") && e.contains("format 9"), "{e}");
 }
+
+#[test]
+fn a_layered_model_saved_as_hmo_opens_with_every_layer_and_modifier() {
+    // If this fails, saving a motion as .hmo loses layers (keys, blend, weight, mute / solo /
+    // lock, mask, which one is active) or modifiers, so opening it doesn't give the same motion.
+    let ctx = egui::Context::default();
+    let mut a = layered(&ctx);
+    let want = layers_of(&a);
+    let pose = poses(&mut a);
+    let p = tmp("layered.hmo");
+    let msg = a.save_motion_to(&p, false).unwrap();
+    assert!(msg.starts_with("Saved 3 layers, 2 modifiers, "), "{msg}");
+    let mut b = fresh(&ctx);
+    b.open_path(&p);
+    assert!(!b.status_err, "{}", b.status);
+    assert_eq!(layers_of(&b), want);
+    assert!(close(&poses(&mut b), &pose), "the evaluated pose differs");
+}
+
+#[test]
+fn one_layer_with_a_modifier_round_trips() {
+    // If this fails, a .hmo of a motion with no extra layers drops its modifier (Smooth, Noise…).
+    let ctx = egui::Context::default();
+    let mut a = super::autokey_tests::pose_app(&ctx);
+    a.scene.models[0].motion.modifiers.push(noise());
+    let want = layers_of(&a);
+    let pose = poses(&mut a);
+    let p = tmp("one.hmo");
+    a.save_motion_to(&p, false).unwrap();
+    let mut b = fresh(&ctx);
+    b.open_path(&p);
+    assert_eq!(layers_of(&b), want);
+    assert!(close(&poses(&mut b), &pose));
+}
+
+#[test]
+fn camera_motion_with_a_modifier_round_trips() {
+    // If this fails, saving the camera as .hmo drops its modifiers.
+    let ctx = egui::Context::default();
+    let mut a = super::autokey_tests::pose_app(&ctx);
+    for f in [0, 30] {
+        let mut k = a.scene.camera.to_key(f, [Curve::LINEAR; 6]);
+        k.distance = -30.0 - f as f32;
+        a.scene.camera_motion.set_camera_key(k);
+    }
+    a.scene.camera_motion.modifiers.push(Modifier::new(ModKind::Noise(Default::default()), ModTarget::Camera));
+    let want = serde_json::to_string(&a.scene.camera_motion).unwrap();
+    let p = tmp("camera.hmo");
+    a.save_motion_to(&p, true).unwrap();
+    let mut b = fresh(&ctx);
+    b.open_path(&p);
+    assert!(!b.status_err, "{}", b.status);
+    assert_eq!(serde_json::to_string(&b.scene.camera_motion).unwrap(), want);
+}
+
+#[test]
+fn a_version_2_file_still_opens_the_same() {
+    // If this fails, .hmo files saved before layers were kept (version 2) don't open as before.
+    let ctx = egui::Context::default();
+    let a = super::autokey_tests::pose_app(&ctx);
+    let p = tmp("v2.hmo");
+    // exactly what the app wrote before version 3
+    let v2 = crate::motion::OwnMotionFile { format: "hanabi-motion".into(), version: 2, fps: 30.0, motion: a.scene.models[0].motion.clone(), modifiers: Vec::new(), layers: Vec::new(), active_layer: 0 };
+    std::fs::write(&p, serde_json::to_string(&v2).unwrap()).unwrap();
+    assert!(std::fs::read_to_string(&p).unwrap().contains("\"version\":2"));
+    let mut b = fresh(&ctx);
+    b.open_path(&p);
+    assert!(!b.status_err, "{}", b.status);
+    assert_eq!(serde_json::to_string(&b.scene.models[0].motion.bones).unwrap(), serde_json::to_string(&a.scene.models[0].motion.bones).unwrap());
+}

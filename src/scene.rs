@@ -1843,14 +1843,16 @@ impl Scene {
                 Ok(format!("Loaded accessory {fname}"))
             }
             FileKind::Motion | FileKind::OwnMotion => {
-                let motion = if formats::kind_of(path) == FileKind::Motion {
-                    formats::vmd::read(&data)?
-                } else {
-                    load_own(&String::from_utf8_lossy(&data))?
-                };
-                let keys = motion.key_count();
-                if motion.is_camera_motion() {
+                let mut file = crate::layerops::parse_motion_file(path, &data)?;
+                let keys = file.key_count();
+                if file.layers.is_empty() && file.base.is_camera_motion() {
+                    let motion = file.base;
                     self.camera_motion.merge(&motion, 0);
+                    // the camera's modifiers come back with it (.hmo)
+                    if !motion.modifiers.is_empty() {
+                        self.camera_motion.modifiers = motion.modifiers;
+                        self.mods_check = true;
+                    }
                     self.camera_follows_motion = true;
                     self.force_reset_physics();
                     self.play_end = self.play_end.max(self.end_frame());
@@ -1863,7 +1865,23 @@ impl Scene {
                 if !m.motion_files.iter().any(|p| p == path) {
                     m.motion_files.push(path.to_path_buf());
                 }
-                let mut motion = motion;
+                // a .hmo with layers and modifiers onto a model with no motion: as it was saved
+                if file.v3 && m.key_count_all() == 0 && !m.layered() && m.motion.modifiers.is_empty() {
+                    file.fit_to_model(&m.data);
+                    let cam = file.take_camera_keys();
+                    let n = file.layers.len().max(1);
+                    crate::project::apply_layers(m, file.base, &file.layers, file.active);
+                    if let Some(cam) = cam {
+                        self.camera_motion.merge(&cam, 0);
+                    }
+                    let name = self.models[sel].data.name.clone();
+                    self.mods_check = true;
+                    self.force_reset_physics();
+                    self.play_end = self.play_end.max(self.end_frame());
+                    let layers = if n > 1 { format!("{n} layers, ") } else { String::new() };
+                    return Ok(format!("Applied motion {fname} to “{name}”: {layers}{keys} keys"));
+                }
+                let mut motion = file.base;
                 motion.fit_to_model(&m.data);
                 let matched = motion.bones.keys().filter(|n| m.data.bone_index(n).is_some()).count();
                 let total = motion.bones.len();
