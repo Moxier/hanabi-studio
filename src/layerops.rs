@@ -258,14 +258,52 @@ impl ModelInstance {
     }
 }
 
-/// Read a motion file (.vmd, or Hanabi's own .hmo).
-pub fn read_motion_file(path: &std::path::Path) -> Result<Motion, String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    if crate::formats::kind_of(path) == crate::formats::FileKind::Motion {
-        crate::formats::vmd::read(&data)
-    } else {
-        crate::motion::load_own(&String::from_utf8_lossy(&data))
+/// A motion file read whole: the Base (keys and modifiers) and, from a version 3 .hmo, the
+/// other layers and which one was active.
+pub struct MotionFile {
+    pub base: Motion,
+    pub layers: Vec<crate::project::ProjLayer>,
+    pub active: usize,
+    /// A .hmo of version 3 or later: its layers and modifiers are the whole motion.
+    pub v3: bool,
+}
+
+impl MotionFile {
+    /// Fit every layer's keys to a model's bone names (see Motion::fit_to_model).
+    pub fn fit_to_model(&mut self, data: &crate::model::ModelData) {
+        self.base.fit_to_model(data);
+        for l in &mut self.layers {
+            l.motion.fit_to_model(data);
+        }
     }
+
+    /// Camera, light and self-shadow keys (they belong to the camera), taken out of the Base.
+    pub fn take_camera_keys(&mut self) -> Option<Motion> {
+        let m = &mut self.base;
+        (!m.camera.is_empty() || !m.light.is_empty() || !m.shadow.is_empty()).then(|| Motion { camera: std::mem::take(&mut m.camera), light: std::mem::take(&mut m.light), shadow: std::mem::take(&mut m.shadow), ..Default::default() })
+    }
+
+    pub fn key_count(&self) -> usize {
+        self.base.key_count() + self.layers.iter().map(|l| l.motion.key_count()).sum::<usize>()
+    }
+}
+
+/// Read a motion file's bytes (.vmd, or Hanabi's own .hmo of any version this app knows).
+pub fn parse_motion_file(path: &std::path::Path, data: &[u8]) -> Result<MotionFile, String> {
+    if crate::formats::kind_of(path) == crate::formats::FileKind::Motion {
+        return Ok(MotionFile { base: crate::formats::vmd::read(data)?, layers: Vec::new(), active: 0, v3: false });
+    }
+    let f = crate::motion::load_own_file(&String::from_utf8_lossy(data))?;
+    Ok(MotionFile { base: f.motion, layers: f.layers, active: f.active_layer, v3: f.version >= 3 })
+}
+
+pub fn read_motion_full(path: &std::path::Path) -> Result<MotionFile, String> {
+    parse_motion_file(path, &std::fs::read(path).map_err(|e| e.to_string())?)
+}
+
+/// Read a motion file (.vmd, or Hanabi's own .hmo): the Base layer's keys and modifiers.
+pub fn read_motion_file(path: &std::path::Path) -> Result<Motion, String> {
+    read_motion_full(path).map(|f| f.base)
 }
 
 impl ModelInstance {

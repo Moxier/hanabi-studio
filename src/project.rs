@@ -511,7 +511,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
             name: (m.data.name != m.orig_name).then(|| m.data.name.clone()),
             physics_tweaks: (!m.is_accessory()).then(|| m.phys_tweaks.clone()),
             modifiers: m.layer_motion(0).modifiers.clone(),
-            layers: if m.layered() { (0..m.layers.len()).map(|i| ProjLayer::of(m, i)).collect() } else { Vec::new() },
+            layers: layers_of(m),
             active_layer: m.active_layer,
             rel_path: m.data.path.as_ref().and_then(|p| relative_path(project_dir?, p)),
             attach_keys: m
@@ -799,17 +799,30 @@ fn attach_tracks_of(scene: &Scene, targets: &[AttachTarget], i: usize, saved: &[
     out
 }
 
-pub fn apply_saved(m: &mut crate::scene::ModelInstance, pm: &ProjModel) {
-    m.motion = pm.motion.clone();
-    m.motion.modifiers = pm.modifiers.clone();
-    // layers (older projects: just the Base); the Base's keys are in `motion`
-    if pm.layers.len() > 1 {
-        m.layers = pm.layers.iter().map(|l| l.to_layer()).collect();
+/// A model's layers as saved (projects and .hmo): empty with only the Base; the Base's own
+/// entry holds its settings, its keys and modifiers are saved beside them.
+pub fn layers_of(m: &crate::scene::ModelInstance) -> Vec<ProjLayer> {
+    if m.layered() { (0..m.layers.len()).map(|i| ProjLayer::of(m, i)).collect() } else { Vec::new() }
+}
+
+/// Put saved motion on a model, replacing all of its own: `base` is the Base layer's keys and
+/// modifiers, `layers` as written by `layers_of` (empty: just the Base).
+pub fn apply_layers(m: &mut crate::scene::ModelInstance, base: Motion, layers: &[ProjLayer], active: usize) {
+    m.layers = vec![crate::layers::MotionLayer::base()];
+    m.active_layer = 0;
+    m.layer_caches = vec![Default::default()];
+    m.motion = base;
+    if layers.len() > 1 {
+        m.layers = layers.iter().map(|l| l.to_layer()).collect();
         m.layers[0].motion = Motion::default();
-        m.active_layer = 0;
         m.layer_caches = (0..m.layers.len()).map(|_| Default::default()).collect();
-        m.set_active_layer(pm.active_layer.min(m.layers.len() - 1));
+        m.set_active_layer(active.min(m.layers.len() - 1));
     }
+}
+
+pub fn apply_saved(m: &mut crate::scene::ModelInstance, pm: &ProjModel) {
+    // layers (older projects: just the Base); the Base's keys are in `motion`
+    apply_layers(m, Motion { modifiers: pm.modifiers.clone(), ..pm.motion.clone() }, &pm.layers, pm.active_layer);
     m.visible = pm.visible;
     m.physics_enabled = pm.physics;
     m.edge_width = pm.edge_width;

@@ -442,7 +442,7 @@ impl ReduceResult {
     }
 }
 
-fn thousands(n: usize) -> String {
+pub(crate) fn thousands(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -764,6 +764,8 @@ impl App {
         let Some(path) = self.import_ask.clone() else { return };
         let mut answer: Option<Option<bool>> = None;
         let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        // a version 3 .hmo brings its own layers and modifiers (read once while asking)
+        let v3 = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::NULL.with(("import_v3", &path)), || crate::layerops::read_motion_full(&path).is_ok_and(|f| f.v3)));
         egui::Modal::new(Id::NULL.with("import_layer_ask")).show(ctx, |ui| {
             ui.set_width(400.0);
             ui.label(RichText::new(format!("Load “{name}”")).strong().size(theme::TEXT_LG));
@@ -771,11 +773,13 @@ impl App {
             ui.label("This model already has motion.");
             ui.add_space(theme::SP_4);
             ui.horizontal(|ui| {
-                let yes = theme::main_button(ui, crate::ui::icons::LAYER_ADD, "Add as new layer", Some("Enter"), "On top of the motion, as an Override layer · Enter");
+                let tip = if v3 { "On top of the motion: the file's Base as an Override layer, then its other layers · Enter" } else { "On top of the motion, as an Override layer · Enter" };
+                let yes = theme::main_button(ui, crate::ui::icons::LAYER_ADD, "Add as new layer", Some("Enter"), tip);
                 if yes.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     answer = Some(Some(true));
                 }
-                if theme::action_button(ui, crate::ui::icons::IMPORT, "Replace base", "The Base layer's keys become this motion").clicked() {
+                let (label, tip) = if v3 { ("Replace", "The file's layers and modifiers replace this model's") } else { ("Replace base", "The Base layer's keys become this motion") };
+                if theme::action_button(ui, crate::ui::icons::IMPORT, label, tip).clicked() {
                     answer = Some(Some(false));
                 }
                 if theme::action_button(ui, crate::ui::icons::CLOSE, "Cancel", "Close without doing anything · Esc").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -785,11 +789,34 @@ impl App {
         });
         let Some(a) = answer else { return };
         self.import_ask = None;
-        let Some(as_layer) = a else { return };
+        if let Some(as_layer) = a {
+            self.answer_import(&path, as_layer);
+        }
+    }
+
+    /// The Load question's answer (one undo step): the file as new layer(s) on top, or replacing
+    /// the Base (a version 3 .hmo: replacing every layer and modifier).
+    pub fn answer_import(&mut self, path: &std::path::Path, as_layer: bool) {
+        let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let Some(mi) = self.scene.selected.filter(|&i| i < self.scene.models.len()) else { return };
-        match crate::layerops::read_motion_file(&path) {
-            Ok(mut mo) if as_layer => self.add_motion_layer(mi, &path, &mut mo),
-            Ok(mut mo) => {
+        match crate::layerops::read_motion_full(path) {
+            Ok(mut f) if as_layer => self.add_motion_layer(mi, path, &mut f),
+            Ok(mut f) if f.v3 => {
+                self.checkpoint();
+                f.fit_to_model(&self.scene.models[mi].data);
+                if let Some(cam) = f.take_camera_keys() {
+                    self.scene.camera_motion.merge(&cam, 0);
+                }
+                let (keys, n) = (f.key_count(), f.layers.len().max(1));
+                let m = &mut self.scene.models[mi];
+                crate::project::apply_layers(m, f.base, &f.layers, f.active);
+                m.motion_files.push(path.to_path_buf());
+                self.scene.sources.push(path.to_path_buf());
+                self.scene.mods_check = true;
+                self.set_status(format!("Replaced the motion with {name}: {n} layer{}, {keys} keys", if n == 1 { "" } else { "s" }));
+            }
+            Ok(f) => {
+                let mut mo = f.base;
                 self.checkpoint();
                 let data = self.scene.models[mi].data.clone();
                 mo.fit_to_model(&data);
@@ -801,8 +828,8 @@ impl App {
                 let m = &mut self.scene.models[mi];
                 let mods = std::mem::take(&mut m.layer_motion_mut(0).modifiers);
                 *m.layer_motion_mut(0) = crate::motion::Motion { modifiers: mods, ..mo };
-                m.motion_files.push(path.clone());
-                self.scene.sources.push(path.clone());
+                m.motion_files.push(path.to_path_buf());
+                self.scene.sources.push(path.to_path_buf());
                 self.scene.mods_check = true;
                 self.set_status(format!("Replaced the Base layer with {name} ({keys} keys)"));
             }

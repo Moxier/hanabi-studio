@@ -1938,9 +1938,13 @@ impl App {
     }
 
     /// Save a motion file. A VMD with `bake` gets the modifiers baked into keys (only the file
-    /// changes, not the project); a Hanabi motion (.hmo) keeps them live.
+    /// changes, not the project). A Hanabi motion (.hmo) keeps every layer (keys and settings)
+    /// and every modifier live, like the project does.
     pub fn save_motion_to_opts(&mut self, path: &std::path::Path, camera: bool, bake: bool) -> Result<String, String> {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if ext == "hmo" {
+            return self.save_hmo(path, camera);
+        }
         let to = self.scene.end_frame();
         let fps = self.scene.fps.max(1.0);
         let tol = self.reduce_tol;
@@ -1964,19 +1968,43 @@ impl App {
             m
         };
         let count = motion.key_count();
-        if ext == "hmo" {
-            let s = crate::motion::save_own(&motion, self.scene.fps)?;
-            std::fs::write(path, s).map_err(|e| e.to_string())?;
-        } else {
-            let mut motion = motion;
-            if camera {
-                motion.model_name = "カメラ・照明".into();
-            }
-            std::fs::write(path, crate::formats::vmd::write(&motion)).map_err(|e| e.to_string())?;
+        let mut motion = motion;
+        if camera {
+            motion.model_name = "カメラ・照明".into();
         }
+        std::fs::write(path, crate::formats::vmd::write(&motion)).map_err(|e| e.to_string())?;
         // attach and prop keys have no place in a VMD
-        let objects = ext != "hmo" && self.scene.models.iter().any(|m| !m.attach_tracks.is_empty() || !m.prop_keys.is_empty());
+        let objects = self.scene.models.iter().any(|m| !m.attach_tracks.is_empty() || !m.prop_keys.is_empty());
         Ok(format!("Saved {} keys to {}{}{}", count, path.display(), if baking { " (modifiers baked in)" } else { "" }, if objects { " · " } else { "" }.to_string() + if objects { VMD_OBJECT_NOTE } else { "" }))
+    }
+
+    /// The selected model's every layer and modifier (or the camera's keys and modifiers) as
+    /// .hmo. ("Selected layer only" is a VMD choice.)
+    fn save_hmo(&mut self, path: &std::path::Path, camera: bool) -> Result<String, String> {
+        let (s, layers, mods, keys) = if camera {
+            let c = &self.scene.camera_motion;
+            (crate::motion::save_own(c, self.scene.fps)?, 1, c.modifiers.len(), c.key_count())
+        } else {
+            let i = self.scene.selected.ok_or("Select a model first")?;
+            let md = &self.scene.models[i];
+            let mut base = md.layer_motion(0).clone();
+            base.model_name = md.data.name.clone();
+            let n = md.layers.len();
+            let mods = (0..n).map(|l| md.layer_motion(l).modifiers.len()).sum();
+            let keys = (0..n).map(|l| md.layer_motion(l).key_count()).sum();
+            (crate::motion::save_own_layers(&base, crate::project::layers_of(md), md.active_layer, self.scene.fps)?, n, mods, keys)
+        };
+        std::fs::write(path, s).map_err(|e| e.to_string())?;
+        let plural = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        let mut parts = Vec::new();
+        if layers > 1 {
+            parts.push(plural(layers, "layer"));
+        }
+        if mods > 0 {
+            parts.push(plural(mods, "modifier"));
+        }
+        parts.push(format!("{} key{}", crate::ui::modifiers_ui::thousands(keys), if keys == 1 { "" } else { "s" }));
+        Ok(format!("Saved {} to {}", parts.join(", "), path.display()))
     }
 
     pub fn save_motion_dialog(&mut self, camera: bool) {

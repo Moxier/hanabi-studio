@@ -760,30 +760,66 @@ pub fn quat_from_euler_deg(e: Vec3) -> Quat {
     Quat::from_euler(EulerRot::YXZ, e.y.to_radians(), e.x.to_radians(), e.z.to_radians())
 }
 
-/// The file format of this app's own motions (.hmo): readable JSON.
+/// The newest .hmo version this app writes and reads.
+pub const OWN_VERSION: u32 = 3;
+
+/// The file format of this app's own motions (.hmo): readable JSON. Version 3 keeps every layer
+/// and modifier, stored the way a project stores a model's (`ProjModel`); 1 and 2 hold one
+/// motion's keys.
 #[derive(Serialize, Deserialize)]
 pub struct OwnMotionFile {
     pub format: String,
     pub version: u32,
     pub fps: f32,
-    /// Stored compactly (binary in base64, 48 bytes a key); version 1 files kept it as JSON and
-    /// still open.
+    /// The Base layer's keys, stored compactly (binary in base64, 48 bytes a key); version 1
+    /// files kept it as JSON and still open.
     #[serde(with = "crate::motionbin")]
     pub motion: Motion,
+    /// The Base layer's modifiers (the field above holds keys only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifiers: Vec<crate::modifiers::Modifier>,
+    /// Every layer (empty with only the Base), as in a project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<crate::project::ProjLayer>,
+    #[serde(default)]
+    pub active_layer: usize,
 }
 
-pub fn save_own(m: &Motion, fps: f32) -> Result<String, String> {
-    serde_json::to_string(&OwnMotionFile { format: "hanabi-motion".into(), version: 2, fps, motion: m.clone() })
+/// A motion as .hmo: `base` (keys and modifiers) and the model's other layers (none for the
+/// camera or a model with only the Base).
+pub fn save_own_layers(base: &Motion, layers: Vec<crate::project::ProjLayer>, active_layer: usize, fps: f32) -> Result<String, String> {
+    let motion = Motion { modifiers: Vec::new(), ..base.clone() };
+    serde_json::to_string(&OwnMotionFile { format: "hanabi-motion".into(), version: OWN_VERSION, fps, motion, modifiers: base.modifiers.clone(), layers, active_layer })
         .map_err(|e| e.to_string())
 }
 
-pub fn load_own(s: &str) -> Result<Motion, String> {
-    let f: OwnMotionFile = serde_json::from_str(s).map_err(|e| e.to_string())?;
-    if f.format != "hanabi-motion" {
+pub fn save_own(m: &Motion, fps: f32) -> Result<String, String> {
+    save_own_layers(m, Vec::new(), 0, fps)
+}
+
+/// Read a .hmo: the Base (keys and modifiers in `motion`) and its layers. A file from a newer
+/// app says so instead of failing on some field.
+pub fn load_own_file(s: &str) -> Result<OwnMotionFile, String> {
+    #[derive(Deserialize)]
+    struct Head {
+        format: String,
+        version: u32,
+    }
+    let h: Head = serde_json::from_str(s).map_err(|e| format!("not a Hanabi motion file ({e})"))?;
+    if h.format != "hanabi-motion" {
         return Err("not a Hanabi motion file".into());
     }
-    Ok(f.motion)
+    if h.version > OWN_VERSION {
+        return Err(format!("This motion was saved by a newer Hanabi Studio (format {}); this version opens up to format {OWN_VERSION}. Update the app to open it.", h.version));
+    }
+    let mut f: OwnMotionFile = serde_json::from_str(s).map_err(|e| e.to_string())?;
+    // version 1 kept modifiers inside the motion; 3 beside it
+    if !f.modifiers.is_empty() {
+        f.motion.modifiers = std::mem::take(&mut f.modifiers);
+    }
+    Ok(f)
 }
+
 
 #[cfg(test)]
 mod camera_curve_tests {
