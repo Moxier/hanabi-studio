@@ -820,9 +820,6 @@ pub fn load_own_file(s: &str) -> Result<OwnMotionFile, String> {
     Ok(f)
 }
 
-pub fn load_own(s: &str) -> Result<Motion, String> {
-    load_own_file(s).map(|f| f.motion)
-}
 
 #[cfg(test)]
 mod camera_curve_tests {

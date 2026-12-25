@@ -95,14 +95,14 @@ fn saving_hmo_writes_every_layer_and_modifier() {
     a.scene.camera_motion.modifiers.push(noise());
     let msg = a.save_motion_to(&p, true).unwrap();
     assert!(msg.starts_with("Saved 1 modifier, 0 keys"), "{msg}");
-    assert_eq!(crate::motion::load_own(&std::fs::read_to_string(&p).unwrap()).unwrap().modifiers.len(), 1);
+    assert_eq!(crate::motion::load_own_file(&std::fs::read_to_string(&p).unwrap()).unwrap().motion.modifiers.len(), 1);
 }
 
 #[test]
 fn a_file_from_a_newer_app_says_so() {
     // If this fails, opening a .hmo saved by a newer version gives a confusing serde error
     // instead of saying the app needs updating.
-    let e = crate::motion::load_own(r#"{"format":"hanabi-motion","version":9,"fps":30,"motion":"","future":1}"#).unwrap_err();
+    let e = crate::motion::load_own_file(r#"{"format":"hanabi-motion","version":9,"fps":30,"motion":"","future":1}"#).err().unwrap();
     assert!(e.contains("newer Hanabi Studio") && e.contains("format 9"), "{e}");
 }
 
@@ -217,4 +217,23 @@ fn loading_a_layered_hmo_onto_a_model_that_moves_replaces_or_adds_in_one_undo_st
     assert!(head.mute && head.solo && m.layer_motion(3).bones.contains_key("首"));
     b.do_undo();
     assert_eq!(b.scene.models[0].layers.len(), 1);
+}
+
+#[test]
+fn mcp_save_motion_and_load_file_round_trip_a_layered_model() {
+    // If this fails, the AI connection's save_motion / load_file lose layers or modifiers in a
+    // .hmo, or their descriptions stopped saying so.
+    let ctx = egui::Context::default();
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut a = layered(&ctx);
+    let want = layers_of(&a);
+    let p = tmp("mcp.hmo");
+    let path = p.to_string_lossy().to_string();
+    let msg = a.tool("save_motion", &serde_json::json!({ "path": path }), &mut frame).unwrap();
+    assert!(msg.as_str().unwrap().starts_with("Saved 3 layers, 2 modifiers"), "{msg}");
+    let mut b = fresh(&ctx);
+    b.tool("load_file", &serde_json::json!({ "path": path }), &mut frame).unwrap();
+    assert_eq!(layers_of(&b), want);
+    let tools = include_str!("../mcp.rs");
+    assert!(tools.contains("a .hmo brings back its layers and modifiers") && tools.contains("every layer and modifier kept live"));
 }
