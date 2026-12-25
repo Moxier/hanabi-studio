@@ -555,35 +555,38 @@ impl App {
         self.set_status(format!("Deleted layer “{name}” (Ctrl+Z brings it back)"));
     }
 
-    /// File → a dance or pose as a new Override layer on the selected model.
+    /// File → a dance (VMD or .hmo with its layers) as new layer(s) on the selected model.
     pub fn import_vmd_as_layer(&mut self, mi: usize) {
-        let Some(p) = rfd::FileDialog::new().add_filter("Motion (VMD)", &["vmd", "VMD"]).pick_file() else { return };
-        match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| crate::formats::vmd::read(&b)) {
-            Ok(mut mo) => self.add_motion_layer(mi, &p, &mut mo),
+        let Some(p) = rfd::FileDialog::new().add_filter("Motion", &["vmd", "VMD", "hmo"]).pick_file() else { return };
+        match crate::layerops::read_motion_full(&p) {
+            Ok(mut f) => self.add_motion_layer(mi, &p, &mut f),
             Err(e) => self.set_error(format!("Can't read {}: {e}", p.display())),
         }
     }
 
     /// Put a motion on a model as a new Override layer (camera keys go to the camera).
-    pub fn add_motion_layer(&mut self, mi: usize, path: &std::path::Path, mo: &mut crate::motion::Motion) {
+    /// A motion file on top of the model's motion (one undo step): its Base as an Override
+    /// layer named after the file, then (a version 3 .hmo) its other layers, modifiers kept.
+    pub fn add_motion_layer(&mut self, mi: usize, path: &std::path::Path, f: &mut crate::layerops::MotionFile) {
         self.checkpoint();
         let data = self.scene.models[mi].data.clone();
-        mo.fit_to_model(&data);
-        if !mo.camera.is_empty() || !mo.light.is_empty() || !mo.shadow.is_empty() {
-            let cam = crate::motion::Motion { camera: std::mem::take(&mut mo.camera), light: std::mem::take(&mut mo.light), shadow: std::mem::take(&mut mo.shadow), ..Default::default() };
+        f.fit_to_model(&data);
+        if let Some(cam) = f.take_camera_keys() {
             self.scene.camera_motion.merge(&cam, 0);
         }
         let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Imported".into());
-        let keys = mo.key_count();
-        let motion = std::mem::take(mo);
+        let keys = f.key_count();
+        let mut new = vec![MotionLayer::new(&name, Blend::Override)];
+        new[0].motion = std::mem::take(&mut f.base);
+        new.extend(f.layers.iter().skip(1).map(|l| l.to_layer()));
+        let n = new.len();
         self.scene.models[mi].with_layers(|layers, active| {
-            let mut l = MotionLayer::new(&name, Blend::Override);
-            l.motion = motion;
-            layers.push(l);
+            layers.extend(new);
             *active = layers.len() - 1;
         });
         self.scene.sources.push(path.to_path_buf());
-        self.set_status(format!("Added layer “{name}” ({keys} keys)"));
+        self.scene.mods_check = true;
+        self.set_status(if n > 1 { format!("Added {n} layers from “{name}” ({keys} keys)") } else { format!("Added layer “{name}” ({keys} keys)") });
     }
 
     /// Locked layers: an edit that changed a locked active layer is put back, with a message.

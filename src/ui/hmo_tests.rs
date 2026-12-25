@@ -175,3 +175,46 @@ fn a_version_2_file_still_opens_the_same() {
     assert!(!b.status_err, "{}", b.status);
     assert_eq!(serde_json::to_string(&b.scene.models[0].motion.bones).unwrap(), serde_json::to_string(&a.scene.models[0].motion.bones).unwrap());
 }
+
+#[test]
+fn loading_a_layered_hmo_onto_a_model_that_moves_replaces_or_adds_in_one_undo_step() {
+    // If this fails, the Load question's "Replace" doesn't give the file's layers and modifiers,
+    // "Add as new layer" doesn't put them on top (the file's Base as an Override layer named
+    // after it), the model's own motion is touched by Add, or either makes more than one undo
+    // step.
+    let ctx = egui::Context::default();
+    let mut a = layered(&ctx);
+    let want = layers_of(&a);
+    let p = tmp("dance.hmo");
+    a.save_motion_to(&p, false).unwrap();
+    // Replace
+    let mut b = super::autokey_tests::pose_app(&ctx);
+    let own = layers_of(&b);
+    b.open_path(&p);
+    assert_eq!(b.import_ask.as_deref(), Some(p.as_path()), "the Load question");
+    b.import_ask = None;
+    let undo = b.undo.len();
+    b.answer_import(&p, false);
+    assert_eq!(layers_of(&b), want, "Replace");
+    assert_eq!(b.undo.len(), undo + 1);
+    b.do_undo();
+    assert_eq!(layers_of(&b), own, "one Ctrl+Z brings the model's own motion back");
+    // Add as new layer
+    let mut b = super::autokey_tests::pose_app(&ctx);
+    let base_keys = serde_json::to_string(&b.scene.models[0].motion.bones).unwrap();
+    let undo = b.undo.len();
+    b.answer_import(&p, true);
+    assert_eq!(b.undo.len(), undo + 1);
+    let m = &b.scene.models[0];
+    let names: Vec<&str> = m.layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Base", "dance", "Arms", "Head"]);
+    assert_eq!(serde_json::to_string(&m.layer_motion(0).bones).unwrap(), base_keys, "the model's Base is untouched");
+    assert_eq!(m.layers[1].blend, Blend::Override);
+    assert_eq!(m.layer_motion(1).modifiers.len(), 1, "the file's Base keeps its Smooth");
+    assert!(m.layer_motion(1).bones.contains_key("左腕"));
+    let (arms, head) = (&m.layers[2], &m.layers[3]);
+    assert!(arms.blend == Blend::Additive && arms.weight == 0.6 && arms.lock && arms.mask.is_some() && m.layer_motion(2).modifiers.len() == 1);
+    assert!(head.mute && head.solo && m.layer_motion(3).bones.contains_key("首"));
+    b.do_undo();
+    assert_eq!(b.scene.models[0].layers.len(), 1);
+}
