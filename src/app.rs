@@ -618,6 +618,9 @@ pub struct App {
     pub track: bool,
     /// The free view while a video renders from the camera motion (put back when it ends).
     pub render_view_backup: Option<(crate::scene::CameraState, bool)>,
+    /// Edits that weren't keyed, taken out while a video renders (a video shows the keys only)
+    /// and put back, with the playhead, when it ends; true when the keys override some of them.
+    pub render_unkeyed: Option<(crate::scene::Unkeyed, bool)>,
     /// Follow model / follow bone (the bar above the view): the view's target follows the selected model's master bone / the bone
     /// selected last (view settings, for this session only).
     pub follow_model: bool,
@@ -966,6 +969,7 @@ impl App {
             phys_note: None,
             track: false,
             render_view_backup: None,
+            render_unkeyed: None,
             follow_model: false,
             follow_bone: false,
             follow_anchor: Default::default(),
@@ -2515,6 +2519,13 @@ impl App {
             Ok(j) => {
                 self.scene.playing = false;
                 self.audio.stop();
+                // what the keys override (a camera or light without keys stays where it was put)
+                let sc = &self.scene;
+                let (f, cm) = (sc.frame, &sc.camera_motion);
+                let lost = sc.models.iter().any(|m| !m.pose_edit.is_empty() || !m.morph_edit.is_empty() || (m.prop_edited && !m.prop_keys.is_empty()))
+                    || (sc.camera_edited && sc.camera_follows_motion && cm.eval_camera(f).is_some())
+                    || (sc.light_edited && cm.eval_light(f).is_some());
+                self.render_unkeyed = Some((self.scene.take_unkeyed(), lost));
                 self.scene.frame = j.settings.start as f32;
                 self.scene.force_reset_physics();
                 self.set_status(format!("Rendering {} frames…", j.total()));
@@ -2608,8 +2619,7 @@ impl App {
                 continue;
             }
             if k == 0 {
-                self.scene.frame = tl;
-                self.scene.evaluate();
+                self.show_job_frame(tl);
             }
             if k == 0 && n > 1 {
                 let ft = Instant::now();
@@ -2646,14 +2656,8 @@ impl App {
             if job.error.is_some() {
                 // ffmpeg stopped: collect its own message instead of a generic one.
                 let early = job.error.clone().unwrap_or_default();
-                let res = job.finish();
-                self.job = None;
-                let e = match res {
-                    Err(e) => e,
-                    Ok(_) => early,
-                };
-                self.last_render = Some(Err(e.clone()));
-                self.set_error(e);
+                let e = job.finish().err().unwrap_or(early);
+                self.end_render_job(Err(e), false);
                 break;
             }
             if job.next >= job.total() {
@@ -2662,17 +2666,10 @@ impl App {
                     let p = job.settings.path.clone();
                     if p.is_dir() { p } else { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) }
                 });
-                self.job = None;
-                self.last_render = Some(res.clone());
-                match res {
-                    Ok(m) => {
-                        if let Some(d) = open {
-                            crate::ui::links::open_external(d.as_os_str());
-                        }
-                        self.set_status(m)
-                    }
-                    Err(e) => self.set_error(e),
+                if let (Ok(_), Some(d)) = (&res, open) {
+                    crate::ui::links::open_external(d.as_os_str());
                 }
+                self.end_render_job(res, false);
                 break;
             }
             if t0.elapsed().as_millis() > 45 {
@@ -2680,11 +2677,42 @@ impl App {
             }
         }
         self.scene.view_free = free;
-        if self.job.is_none() {
-            if let Some((c, e)) = self.render_view_backup.take() {
-                self.scene.camera = c;
-                self.scene.camera_edited = e;
-            }
+    }
+
+    /// Put the scene on a video frame: the keys only, also over edits made while it renders (a
+    /// wheel turn on the Render page).
+    pub(crate) fn show_job_frame(&mut self, tl: f32) {
+        self.scene.frame = tl;
+        self.scene.discard_unkeyed();
+        self.scene.evaluate();
+    }
+
+    /// Stop the video job (the Cancel button, MCP `cancel_render`).
+    pub fn cancel_render_job(&mut self) -> Option<String> {
+        let msg = self.job.as_mut()?.cancel();
+        self.end_render_job(Err(msg.clone()), true);
+        Some(msg)
+    }
+
+    /// The video job is over (finished, failed or cancelled): the free view, the edits that
+    /// weren't keyed and the playhead come back, and `res` is told.
+    pub(crate) fn end_render_job(&mut self, res: Result<String, String>, cancelled: bool) {
+        self.job = None;
+        if let Some((c, e)) = self.render_view_backup.take() {
+            self.scene.camera = c;
+            self.scene.camera_edited = e;
+        }
+        let mut had = false;
+        if let Some((u, lost)) = self.render_unkeyed.take() {
+            had = lost;
+            self.scene.put_unkeyed(u);
+        }
+        let note = if had { " · Edits you haven't keyed aren't in the video" } else { "" };
+        self.last_render = Some(res.clone());
+        match res {
+            Ok(m) => self.set_status(format!("{m}{note}")),
+            Err(m) if cancelled => self.set_status(m),
+            Err(e) => self.set_error(format!("{e}{note}")),
         }
     }
 

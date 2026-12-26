@@ -135,10 +135,7 @@ impl App {
                         crate::export::fmt_rate(frames_done / elapsed.max(0.001)),
                     )).fill(theme::ACCENT));
                     if ui.button("Cancel").clicked() {
-                        let msg = self.job.as_mut().map(|j| j.cancel()).unwrap_or_else(|| "Render cancelled".into());
-                        self.job = None;
-                        self.last_render = Some(Err(msg.clone()));
-                        self.set_status(msg);
+                        self.cancel_render_job();
                     }
                 } else {
                     let mut s = self.render_settings.clone();

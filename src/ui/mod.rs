@@ -41,6 +41,8 @@ mod audit_tests;
 mod picking_tests;
 #[cfg(test)]
 mod hmo_tests;
+#[cfg(test)]
+mod render_job_tests;
 pub mod attach_ui;
 pub mod animtools;
 pub mod bonepick;

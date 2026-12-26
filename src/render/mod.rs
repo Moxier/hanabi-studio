@@ -127,6 +127,12 @@ pub struct FrameParams<'a> {
     pub sample: Option<u32>,
 }
 
+/// The Color page's before / after split is an aid for the view: never in a render (video,
+/// picture, thumbnail), which all draw in slot 1.
+fn split_shown(g: &ColorGrade, slot: usize) -> bool {
+    g.split_compare && slot == 0
+}
+
 /// A background picture or video frame to draw (see backdrop.rs).
 #[derive(Clone)]
 pub struct BackdropFrame {
@@ -2433,7 +2439,7 @@ impl Renderer {
         p.f(gl, "u_highlights", g.highlights);
         p.i(gl, "u_look", g.look as i32);
         p.f(gl, "u_look_k", g.look_strength);
-        p.i(gl, "u_split", g.split_compare as i32);
+        p.i(gl, "u_split", split_shown(g, fp.slot) as i32);
         p.f(gl, "u_split_pos", g.split_pos);
         p.v2(gl, "u_texel", texel);
         // The LUT always sits on texture unit 1 (a 3D sampler may not share unit 0 with u_tex).
@@ -2750,6 +2756,20 @@ pub fn face_lit(head: Mat4, p: Vec3, l: Vec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_before_after_split_shows_in_the_view_but_never_in_a_render() {
+        // If this fails, the Color page's "Before / after split" (remembered between launches)
+        // is saved into videos, pictures and thumbnails: a white line and half the picture ungraded.
+        let g = ColorGrade { split_compare: true, ..ColorGrade::default() };
+        assert!(split_shown(&g, 0), "the view shows the split");
+        assert!(!split_shown(&g, 1), "a render never does");
+        // every render (video, picture, thumbnail) draws through render_offline_sample, in slot 1
+        let src = include_str!("../app.rs");
+        let body = &src[src.find("fn render_offline_sample").expect("render_offline_sample")..];
+        let slot = body.find("slot:").expect("its FrameParams");
+        assert!(body[slot..].starts_with("slot: 1,"), "render_offline_sample draws in slot 1");
+    }
 
     #[test]
     fn the_render_area_guide_frames_the_scene_like_a_render() {
