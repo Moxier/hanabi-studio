@@ -176,7 +176,15 @@ impl App {
         };
         let in_render_ws = self.ws == crate::app::Workspace::Render;
         let mode = if in_render_ws { crate::app::FrameMode::Only } else { self.frame_mode };
-        let rect = if mode == crate::app::FrameMode::Only { frame_rect } else { full_rect };
+        let mut rect = if mode == crate::app::FrameMode::Only { frame_rect } else { full_rect };
+        let ppp = ui.ctx().pixels_per_point();
+        if in_render_ws && self.render_100 {
+            // 100 %: one picture pixel per screen pixel, dragged with the left button
+            let size = vec2(self.render_settings.width as f32, self.render_settings.height as f32) / ppp;
+            let room = ((size - full_rect.size()) * 0.5).max(egui::Vec2::ZERO);
+            self.render_pan = self.render_pan.clamp(-room, room);
+            rect = Rect::from_center_size(full_rect.center() + self.render_pan, size);
+        }
         self.view_area = glam::Vec2::ONE;
         self.view_scale = if mode == crate::app::FrameMode::Guide {
             // The output camera maps the frame rect to the full picture; scale it into the viewport.
@@ -191,9 +199,8 @@ impl App {
             ui.painter().rect_filled(full_rect, 0.0, theme::VIEW_EMPTY);
         }
         self.viewport_rect = rect;
-        let ppp = ui.ctx().pixels_per_point();
         let (w, h) = ((rect.width() * ppp).round() as i32, (rect.height() * ppp).round() as i32);
-        let painter = ui.painter_at(rect);
+        let painter = ui.painter_at(rect.intersect(full_rect));
         let shown = self.render_viewport(frame, w.max(16), h.max(16));
         if self.refine.progress().is_some() {
             ui.ctx().request_repaint();
@@ -211,7 +218,10 @@ impl App {
                 painter.text(rect.center(), egui::Align2::CENTER_CENTER, "3D view unavailable", egui::FontId::proportional(theme::TEXT_LG), theme::TEXT_DIM);
             }
         }
-        let resp = ui.interact(rect, ui.scope_id().with("viewport"), Sense::click_and_drag());
+        let resp = ui.interact(rect.intersect(full_rect), ui.scope_id().with("viewport"), Sense::click_and_drag());
+        if in_render_ws && self.render_100 && resp.dragged_by(egui::PointerButton::Primary) && !ui.input(|i| i.modifiers.alt) {
+            self.render_pan += resp.drag_delta();
+        }
         // the hover tint drawn in this picture; set again below while the cursor stays on it
         let old_tint = self.mesh_tint.take();
         // In-between: hold B and drag left / right (the selected bones, keyed at the playhead)
@@ -553,7 +563,9 @@ impl App {
         }
         // HUD
         let hud = format!("Frame {:.0}", self.scene.frame);
-        let hr = painter.text(rect.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(theme::TEXT_MD), theme::HUD_TEXT);
+        // the shown part of the picture (at 100 % on the Render page it may be bigger than the view)
+        let seen = rect.intersect(full_rect);
+        let hr = painter.text(seen.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(theme::TEXT_MD), theme::HUD_TEXT);
         let mut x = hr.right() + 6.0;
         if self.scene.playing {
             let ir = Rect::from_min_size(pos2(x, hr.top()), vec2(14.0, hr.height()));
@@ -602,7 +614,7 @@ impl App {
         };
         if let Some(t) = corner {
             // just above the navigation gizmo (bottom left), never over it; the Render page has none
-            let at = if in_render_ws { rect.left_bottom() + vec2(10.0, -8.0) } else { pos2(corners.gizmo.left() + 2.0, corners.gizmo.top() - 6.0) };
+            let at = if in_render_ws { seen.left_bottom() + vec2(10.0, -8.0) } else { pos2(corners.gizmo.left() + 2.0, corners.gizmo.top() - 6.0) };
             ui.painter_at(full_rect).text(at, egui::Align2::LEFT_BOTTOM, t, egui::FontId::proportional(theme::TEXT_SM), theme::HUD_TEXT);
         }
         if self.scene.models.iter().any(|m| !m.pose_edit.is_empty() || !m.morph_edit.is_empty()) {

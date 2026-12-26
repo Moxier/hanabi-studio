@@ -86,3 +86,33 @@ fn after_a_slow_update_the_scene_is_evaluated_for_the_new_playhead_before_refini
     assert!(!arm(&app).abs_diff_eq(at0, 1e-4), "the arm moved to frame 40's pose");
     assert!(app.hold_scene(), "evaluated: refining may hold it again");
 }
+
+#[test]
+fn render_page_at_100_percent_shows_one_picture_pixel_per_screen_pixel_and_drags_within_limits() {
+    // If this fails, 100 % on the Render page isn't pixel for pixel (the UI scale forgotten), or
+    // the picture can be dragged out of sight.
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.25);
+    let mut app = app(&ctx);
+    app.ws = Workspace::Render;
+    (app.render_settings.width, app.render_settings.height) = (1920, 1080);
+    let mut frame = eframe::Frame::_new_kittest();
+    let area = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(800.0, 500.0));
+    let mut run = |app: &mut App| {
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 700.0))), ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.viewport(ui, &mut frame, area, false));
+        });
+        app.viewport_rect
+    };
+    let fit = run(&mut app);
+    assert!(area.contains_rect(fit), "Fit: the whole picture in the room");
+    app.render_100 = true;
+    let r = run(&mut app);
+    assert!((r.width() - 1920.0 / 1.25).abs() < 0.01 && (r.height() - 1080.0 / 1.25).abs() < 0.01, "{r:?}");
+    assert!((r.center() - area.center()).length() < 0.01, "starts in the middle");
+    app.render_pan = egui::vec2(5000.0, -5000.0);
+    let r = run(&mut app);
+    // dragged right and up: its left and bottom edges stop at the room's
+    assert!((r.left() - area.left()).abs() < 0.01 && (r.bottom() - area.bottom()).abs() < 0.01, "dragged as far as its edge, no further: {r:?}");
+}

@@ -621,6 +621,10 @@ pub struct App {
     /// Edits that weren't keyed, taken out while a video renders (a video shows the keys only)
     /// and put back, with the playhead, when it ends; true when the keys override some of them.
     pub render_unkeyed: Option<(crate::scene::Unkeyed, bool)>,
+    /// The Render page's picture at 100 % (one picture pixel per screen pixel) instead of Fit,
+    /// and how far it has been dragged from the middle (points).
+    pub render_100: bool,
+    pub render_pan: egui::Vec2,
     /// Same as Render draws at this share of the output's size (1 unless it's above the limits).
     pub sar_shown: f32,
     /// Follow model / follow bone (the bar above the view): the view's target follows the selected model's master bone / the bone
@@ -973,6 +977,8 @@ impl App {
             render_view_backup: None,
             render_unkeyed: None,
             sar_shown: 1.0,
+            render_100: false,
+            render_pan: egui::Vec2::ZERO,
             follow_model: false,
             follow_bone: false,
             follow_anchor: Default::default(),
@@ -1152,6 +1158,7 @@ impl App {
             // the resource bar's details window, after a few readings (they come once a second)
             // the Quality popover open, and the top bar with a two-digit fps (its place must not move)
             Some("quality") => app.open_quality_once = true,
+            Some("render-100") => app.render_100 = true,
             Some("fps-24") => app.fps_shown = Some(24.0),
             Some("struggle") => {
                 app.show_resources = true;

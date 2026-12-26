@@ -106,9 +106,12 @@ impl App {
                 h = avail.height() - 70.0;
                 w = h * aspect_r;
             }
-            let rect = Rect::from_center_size(avail.center() - vec2(0.0, 30.0), vec2(w.max(32.0), h.max(32.0)));
+            let fit = Rect::from_center_size(avail.center() - vec2(0.0, 30.0), vec2(w.max(32.0), h.max(32.0)));
+            // 100 %: the picture gets the whole room above the text, and is cut to it
+            let rect = if self.render_100 { Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.max.y - 70.0)) } else { fit };
             ui.painter().rect_filled(rect.expand(3.0), 4.0, Color32::BLACK);
             self.viewport(ui, frame, rect, false);
+            self.render_zoom_buttons(ui, rect);
             let below = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 12.0), vec2(rect.width(), 60.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                 if let Some((p, w, h, k, n)) = self.still_job.clone() {
@@ -151,6 +154,24 @@ impl App {
                     }
                 }
             });
+        });
+    }
+
+    /// Fit / 100 % at the picture's bottom right corner (the top right keeps the "camera moved"
+    /// line).
+    fn render_zoom_buttons(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let size = vec2(92.0, 22.0);
+        let r = Rect::from_min_size(rect.right_bottom() - size - vec2(8.0, 8.0), size);
+        ui.painter().rect_filled(r, theme::RADIUS, theme::OVERLAY_BG);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if ui.selectable_label(!self.render_100, RichText::new("Fit").size(theme::TEXT_SM)).on_hover_text("The whole picture in the room there is").clicked() {
+                self.render_100 = false;
+                self.render_pan = vec2(0.0, 0.0);
+            }
+            if ui.selectable_label(self.render_100, RichText::new("100 %").size(theme::TEXT_SM)).on_hover_text("One picture pixel per screen pixel · drag with the left button to move it").clicked() {
+                self.render_100 = true;
+            }
         });
     }
 
