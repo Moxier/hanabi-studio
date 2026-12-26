@@ -4,6 +4,7 @@ All notable changes to Hanabi Studio. Newest first.
 
 ## [Unreleased]
 ### Added
+- View quality "Same as Render" (Quality menu: Low / Medium / High / Same as Render): the view draws the render's own picture (its size, level, samples, effects, Motion Blur from the previous video frame, Auto Exposure as a still). In "Show render area", effects are worked out for the marked area. A view that was on Ultra opens as Same as Render. The Render page always shows it ("What the render will write"), with Fit / 100 % buttons, and says when the video will use the camera keys instead of the turned view.
 - Clicking the same spot in the view again selects the next bone underneath (bones in the timeline first, then nearest); the hover label shows "左腕 · 1/3".
 - Bones in none of the model's display groups get an "Other bones" group in the timeline; in the view they are smaller and dimmer, and View → "Bones not in the timeline" hides them unless selected or keyed.
 - "Copy whole pose" in the Pose tab.
@@ -33,6 +34,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- The view no longer stays on the old frame after the playhead moves on a slow graphics card. "Save current frame as image" now follows "Smooth edges". Two renders of the same frame with Ambient Occlusion are now identical.
 - Videos follow the keys: a view turned by hand or a bone moved but not keyed is no longer shot on every frame (the edits and the playhead come back after the video, also after Cancel), and the Color page's before/after split is never saved into videos, pictures or thumbnails.
 - Saving a motion as .hmo keeps every layer (keys, blend, weight, mute / solo / lock, mask, the active one) and every modifier, also for the camera; opening it brings them back, and onto a model that already moves the Load question offers Replace or Add as new layer. Older .hmo files open as before; a file from a newer version says so.
 - A click on a bone dot under the move / rotate gizmo selects it (a drag still uses the gizmo); the hovered dot's ring and name show over the gizmo.

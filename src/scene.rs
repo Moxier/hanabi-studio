@@ -1596,6 +1596,15 @@ impl Scene {
         // (a forced one would reset the physics and drop the props' edits)
     }
 
+    /// The camera keys (and the camera's modifiers) at `frame`, None without camera keys.
+    pub fn keyed_camera_at(&self, frame: f32) -> Option<CameraState> {
+        let mut k = self.camera_motion.eval_camera(frame)?;
+        if let Some(d) = self.cam_mod_cache.delta(frame) {
+            crate::modifiers::apply_camera(&mut k, &d);
+        }
+        Some(CameraState::from_key(&k))
+    }
+
     /// Put edits taken by `take_unkeyed` back, on the frame they were made on.
     pub fn put_unkeyed(&mut self, u: Unkeyed) {
         if (u.frame - self.frame).abs() > 0.0001 {
@@ -1648,6 +1657,11 @@ impl Scene {
             self.scrub_unsettled = false;
         }
         self.scrubbing = on;
+    }
+
+    /// The pose, camera and light shown are the playhead's (evaluated since it last moved).
+    pub fn evaluated_now(&self) -> bool {
+        self.last_eval_frame == self.frame
     }
 
     pub fn evaluate(&mut self) {
@@ -1733,11 +1747,8 @@ impl Scene {
             }
         }
         if self.camera_follows_motion && !self.camera_edited && !self.view_free {
-            if let Some(mut k) = self.camera_motion.eval_camera(frame) {
-                if let Some(d) = self.cam_mod_cache.delta(frame) {
-                    crate::modifiers::apply_camera(&mut k, &d);
-                }
-                self.camera = CameraState::from_key(&k);
+            if let Some(c) = self.keyed_camera_at(frame) {
+                self.camera = c;
             }
         }
         if !self.light_edited {

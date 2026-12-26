@@ -45,7 +45,7 @@ impl App {
     pub fn node_ctx(&self) -> NodeCtx {
         let models = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| (m.name().to_string(), m.data.bones.iter().map(|b| b.name.clone()).collect())).collect();
         let datas = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| (m.data.clone(), m.id)).collect();
-        NodeCtx { models, datas, bone_pick: self.bone_pick.clone(), fov: self.scene.camera.fov, pick: false, marks: Vec::new(), key_clicks: Vec::new(), view_quality: self.prefs.view_quality, render_quality: self.render_settings.render_quality }
+        NodeCtx { models, datas, bone_pick: self.bone_pick.clone(), fov: self.scene.camera.fov, pick: false, marks: Vec::new(), key_clicks: Vec::new(), view_quality: self.view_level().0, render_quality: self.render_settings.render_quality }
     }
 
     /// `node_ctx` with the ◆ states of effect `id`'s settings.
@@ -522,7 +522,7 @@ impl App {
                 (c, Some(t), format!("{}: {t:.2} ms of graphics card time each frame in the view (at {fps:.0} fps a frame has {:.1} ms for everything) · information only: lower its Quality if the view gets slow", cap(c.label()), 1000.0 / fps))
             }
             None => {
-                let c = crate::quality::estimate(node, self.prefs.view_quality);
+                let c = crate::quality::estimate(node, self.view_level().0);
                 (c, None, format!("{} (estimated from what the effect does and its quality level; measured once it is drawn in the view)", cap(c.label())))
             }
         })

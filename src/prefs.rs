@@ -130,9 +130,9 @@ pub struct Preferences {
     // ── Rendering
     /// The floor grid in rendered pictures and videos (off: only in the view).
     pub grid_in_renders: bool,
-    /// Picture quality in the view (Low…Ultra; renders use the project's own level). Kept here
-    /// because it depends on the computer.
-    pub view_quality: crate::quality::Tier,
+    /// Picture quality in the view (Low, Medium, High or Same as Render; renders use the
+    /// project's own level). Kept here because it depends on the computer.
+    pub view_quality: crate::quality::ViewQuality,
     /// Refinement samples in the view (0: the level's).
     pub view_samples: u32,
     /// Playback in the view: false = Interactive (smooth, quick frames), true = Full quality
@@ -182,7 +182,7 @@ impl Default for Preferences {
             grid_strength: 1.0,
             bone_size: 1.0,
             grid_in_renders: false,
-            view_quality: crate::quality::Tier::High,
+            view_quality: crate::quality::ViewQuality::High,
             view_samples: 0,
             playback_full: false,
             ffmpeg_path: None,
@@ -355,6 +355,28 @@ pub fn save(p: &Preferences) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{auto_ui_scale, Preferences};
+
+    #[test]
+    fn a_view_set_to_ultra_opens_as_same_as_render_and_save_reopen_keeps_it() {
+        // If this fails, a view that was on Ultra silently drops to High after the update (the
+        // lenient reader falls back without a word), or Same as Render is lost on the next launch.
+        use crate::quality::ViewQuality;
+        let dir = std::env::temp_dir().join(format!("hanabi-prefs-sar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |name: &str, text: &str| -> Preferences {
+            let p = dir.join(name);
+            std::fs::write(&p, text).unwrap();
+            super::load_json::<Preferences>(&p).0
+        };
+        assert_eq!(read("ultra.json", r#"{"view_quality": "Ultra"}"#).view_quality, ViewQuality::SameAsRender);
+        assert_eq!(read("high.json", r#"{"view_quality": "High"}"#).view_quality, ViewQuality::High);
+        assert_eq!(read("odd.json", r#"{"view_quality": "Splendid"}"#).view_quality, ViewQuality::High);
+        let p = Preferences { view_quality: ViewQuality::SameAsRender, ..Default::default() };
+        let path = dir.join("saved.json");
+        super::save_json(&path, &p).unwrap();
+        assert_eq!(super::load_json::<Preferences>(&path).0.view_quality, ViewQuality::SameAsRender);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn an_old_preferences_file_keeps_the_usual_grid_and_leaves_it_out_of_renders() {

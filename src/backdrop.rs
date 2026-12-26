@@ -507,8 +507,10 @@ impl Runtime {
 /// What to draw for the background this frame (None: just the colour). `render`: a final
 /// render, which leaves out what isn't "Show in render" and waits for the exact video frame;
 /// the view never waits. `frame` / `anim_fps`: the timeline's frame and rate (for a video).
-pub fn frame_for(b: &Backdrop, rt: &mut Runtime, render: bool, frame: f32, anim_fps: f32) -> Option<crate::render::BackdropFrame> {
-    if !render {
+/// `render`: the "Show in render" rule applies; `wait`: a video waits for its exact frame (a
+/// render; the view never waits).
+pub fn frame_for(b: &Backdrop, rt: &mut Runtime, render: bool, wait: bool, frame: f32, anim_fps: f32) -> Option<crate::render::BackdropFrame> {
+    if !wait {
         rt.waiting = false;
     }
     match b.kind {
@@ -528,7 +530,7 @@ pub fn frame_for(b: &Backdrop, rt: &mut Runtime, render: bool, frame: f32, anim_
             let path = b.video.clone()?;
             let v = rt.video(&path).ok()?;
             let n = video_frame_at(frame, b.video_offset, anim_fps, v.info.fps, v.frames())?;
-            let (k, image) = if render {
+            let (k, image) = if wait {
                 (n, v.wait(n, std::time::Duration::from_secs(15))?)
             } else {
                 let (k, img, exact) = v.frame(n)?;
@@ -596,19 +598,19 @@ mod tests {
         image::RgbaImage::from_pixel(8, 4, image::Rgba([200, 30, 30, 255])).save(&path).unwrap();
         let mut rt = Runtime::default();
         let mut b = Backdrop { kind: BgKind::Picture, picture: Some(path.clone()), ..Default::default() };
-        let view = frame_for(&b, &mut rt, false, 0.0, 30.0).expect("the picture shows in the view");
+        let view = frame_for(&b, &mut rt, false, false, 0.0, 30.0).expect("the picture shows in the view");
         assert_eq!((view.image.w, view.image.h), (8, 4));
         assert_eq!(&view.image.rgba[..4], &[200, 30, 30, 255]);
-        assert!(frame_for(&b, &mut rt, true, 0.0, 30.0).is_some(), "shown in renders by default");
+        assert!(frame_for(&b, &mut rt, true, true, 0.0, 30.0).is_some(), "shown in renders by default");
         b.picture_in_render = false;
-        assert!(frame_for(&b, &mut rt, false, 0.0, 30.0).is_some());
-        assert!(frame_for(&b, &mut rt, true, 0.0, 30.0).is_none());
+        assert!(frame_for(&b, &mut rt, false, false, 0.0, 30.0).is_some());
+        assert!(frame_for(&b, &mut rt, true, true, 0.0, 30.0).is_none());
         // Colour, or a missing file: just the colour
         b.kind = BgKind::Colour;
-        assert!(frame_for(&b, &mut rt, false, 0.0, 30.0).is_none());
+        assert!(frame_for(&b, &mut rt, false, false, 0.0, 30.0).is_none());
         b.kind = BgKind::Picture;
         b.picture = Some(dir.join("nope.png"));
-        assert!(frame_for(&b, &mut rt, false, 0.0, 30.0).is_none());
+        assert!(frame_for(&b, &mut rt, false, false, 0.0, 30.0).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -709,12 +711,12 @@ mod tests {
         // through the timeline: 30 fps animation, starting at frame 6
         let mut rt = Runtime::default();
         let mut b = Backdrop { kind: BgKind::Video, video: Some(path.clone()), video_offset: 6, ..Default::default() };
-        assert!(frame_for(&b, &mut rt, true, 30.0, 30.0).is_none(), "videos stay out of renders by default");
+        assert!(frame_for(&b, &mut rt, true, true, 30.0, 30.0).is_none(), "videos stay out of renders by default");
         b.video_in_render = true;
-        let f = frame_for(&b, &mut rt, true, 6.0 + 3.0 * 12.0, 30.0).expect("render frame");
+        let f = frame_for(&b, &mut rt, true, true, 6.0 + 3.0 * 12.0, 30.0).expect("render frame");
         assert_eq!((f.key.1, ramp_index(&f.image)), (12, 12));
         assert!(!f.overlay && (f.opacity - 1.0).abs() < 1e-6, "behind the stage, solid");
-        assert!(frame_for(&b, &mut rt, true, 5.0, 30.0).is_none(), "before the start: just the colour");
+        assert!(frame_for(&b, &mut rt, true, true, 5.0, 30.0).is_none(), "before the start: just the colour");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -734,7 +736,7 @@ mod tests {
         // the view never waits: ask until the frame has been decoded
         let t0 = std::time::Instant::now();
         let f = loop {
-            if let Some(f) = frame_for(&b, &mut rt, false, 0.0, 30.0) {
+            if let Some(f) = frame_for(&b, &mut rt, false, false, 0.0, 30.0) {
                 break f;
             }
             assert!(t0.elapsed() < std::time::Duration::from_secs(20), "the first frame never came");

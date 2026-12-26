@@ -43,6 +43,8 @@ mod picking_tests;
 mod hmo_tests;
 #[cfg(test)]
 mod render_job_tests;
+#[cfg(test)]
+mod sar_tests;
 pub mod attach_ui;
 pub mod animtools;
 pub mod bonepick;

@@ -37,6 +37,56 @@ impl Tier {
     }
 }
 
+/// The view's quality menu: three levels of its own, or the render's own picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ViewQuality {
+    Low,
+    Medium,
+    #[default]
+    High,
+    /// The render's picture: its size, level, samples and effects (older versions' view
+    /// "Ultra" opens as this).
+    #[serde(alias = "Ultra")]
+    SameAsRender,
+}
+
+impl ViewQuality {
+    pub const ALL: [ViewQuality; 4] = [ViewQuality::Low, ViewQuality::Medium, ViewQuality::High, ViewQuality::SameAsRender];
+
+    pub fn label(self) -> &'static str {
+        match self.tier() {
+            Some(t) => t.label(),
+            None => "Same as Render",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self.tier() {
+            Some(t) => t.about(),
+            None => "The view shows what the render will write: its size, level, samples and effects (slower while you work)",
+        }
+    }
+
+    /// Its own level; None for Same as Render (the render's).
+    pub fn tier(self) -> Option<Tier> {
+        match self {
+            ViewQuality::Low => Some(Tier::Low),
+            ViewQuality::Medium => Some(Tier::Medium),
+            ViewQuality::High => Some(Tier::High),
+            ViewQuality::SameAsRender => None,
+        }
+    }
+
+    /// From a word (MCP): low, medium, high, "same as render"; "ultra" gives Same as Render.
+    pub fn parse(v: &str) -> Option<ViewQuality> {
+        let w = v.trim().to_ascii_lowercase().replace(['_', '-'], " ");
+        match w.as_str() {
+            "ultra" | "same as render" => Some(ViewQuality::SameAsRender),
+            _ => ViewQuality::ALL.into_iter().find(|q| q.label().eq_ignore_ascii_case(&w)),
+        }
+    }
+}
+
 /// The numbers the renderer uses for one level.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Budget {

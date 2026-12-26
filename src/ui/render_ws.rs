@@ -106,9 +106,12 @@ impl App {
                 h = avail.height() - 70.0;
                 w = h * aspect_r;
             }
-            let rect = Rect::from_center_size(avail.center() - vec2(0.0, 30.0), vec2(w.max(32.0), h.max(32.0)));
+            let fit = Rect::from_center_size(avail.center() - vec2(0.0, 30.0), vec2(w.max(32.0), h.max(32.0)));
+            // 100 %: the picture gets the whole room above the text, and is cut to it
+            let rect = if self.render_100 { Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.max.y - 70.0)) } else { fit };
             ui.painter().rect_filled(rect.expand(3.0), 4.0, Color32::BLACK);
             self.viewport(ui, frame, rect, false);
+            self.render_zoom_buttons(ui, rect);
             let below = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 12.0), vec2(rect.width(), 60.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                 if let Some((p, w, h, k, n)) = self.still_job.clone() {
@@ -140,15 +143,35 @@ impl App {
                 } else {
                     let mut s = self.render_settings.clone();
                     s.anim_fps = self.scene.fps;
-                    ui.label(RichText::new(format!(
-                        "Preview of the final framing · {}×{} · {} fps video · {} long",
-                        s.width,
-                        s.height,
-                        s.fps,
-                        fmt_len(s.seconds())
-                    )).color(theme::TEXT_DIM));
+                    ui.label(RichText::new(format!("What the render will write · {} · {} fps video · {} long", self.sar_summary(), s.fps, fmt_len(s.seconds()))).color(theme::TEXT_DIM));
+                    if self.view_off_camera_keys() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("The video uses the camera keys, not this view").size(theme::TEXT_SM).color(theme::KEY));
+                            if ui.small_button("Back to the camera keys").on_hover_text("Put the view back on the camera keys (the turned view is dropped)").clicked() {
+                                self.back_to_camera_keys();
+                            }
+                        });
+                    }
                 }
             });
+        });
+    }
+
+    /// Fit / 100 % at the picture's bottom right corner (the top right keeps the "camera moved"
+    /// line).
+    fn render_zoom_buttons(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let size = vec2(92.0, 22.0);
+        let r = Rect::from_min_size(rect.right_bottom() - size - vec2(8.0, 8.0), size);
+        ui.painter().rect_filled(r, theme::RADIUS, theme::OVERLAY_BG);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if ui.selectable_label(!self.render_100, RichText::new("Fit").size(theme::TEXT_SM)).on_hover_text("The whole picture in the room there is").clicked() {
+                self.render_100 = false;
+                self.render_pan = vec2(0.0, 0.0);
+            }
+            if ui.selectable_label(self.render_100, RichText::new("100 %").size(theme::TEXT_SM)).on_hover_text("One picture pixel per screen pixel · drag with the left button to move it").clicked() {
+                self.render_100 = true;
+            }
         });
     }
 
@@ -162,7 +185,7 @@ impl App {
         let (pstart, pend, last) = (self.scene.play_start, self.scene.play_end, self.scene.end_frame().max(1));
         let cur = self.scene.frame.round() as u32;
         if !self.effects_preview {
-            ui.label(RichText::new("Effects are off in the viewport · the render still uses them").size(theme::TEXT_SM).color(theme::ACCENT_TEXT));
+            ui.label(RichText::new("Effects are off on the Animation page (E) · this picture and the render use them").size(theme::TEXT_SM).color(theme::ACCENT_TEXT));
         }
         self.render_settings.anim_fps = anim_fps;
 
@@ -463,13 +486,22 @@ pub fn quality_buttons(ui: &mut egui::Ui, t: &mut crate::quality::Tier) {
     }
 }
 
-/// A small "View: High" drop-down (top bar).
-pub fn quality_combo(ui: &mut egui::Ui, id: &str, what: &str, t: &mut crate::quality::Tier, tip: &str) {
+/// Low / Medium / High / Same as Render: the view's choices as a row of buttons.
+pub fn view_quality_buttons(ui: &mut egui::Ui, t: &mut crate::quality::ViewQuality) {
+    for q in crate::quality::ViewQuality::ALL {
+        if ui.selectable_label(*t == q, q.label()).on_hover_text(q.about()).clicked() {
+            *t = q;
+        }
+    }
+}
+
+/// A small "View: High" drop-down (the "This computer" window).
+pub fn quality_combo(ui: &mut egui::Ui, id: &str, what: &str, t: &mut crate::quality::ViewQuality, tip: &str) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(RichText::new(format!("{what}: {}", t.label())).size(theme::TEXT_SM))
-        .width(96.0)
+        .width(150.0)
         .show_ui(ui, |ui| {
-            for q in crate::quality::Tier::ALL {
+            for q in crate::quality::ViewQuality::ALL {
                 ui.selectable_value(t, q, q.label()).on_hover_text(q.about());
             }
         })
@@ -484,8 +516,8 @@ pub fn quality_combo(ui: &mut egui::Ui, id: &str, what: &str, t: &mut crate::qua
 impl App {
     pub fn shadow_quality_box(&mut self, ui: &mut egui::Ui, salt: &str) {
         use crate::quality::{shadows, target_samples, MAX_SAMPLES, MODES, SHADOW_MAX_RADIUS, SHADOW_SIZES, SHADOW_SIZE_LABELS};
-        let (view, render) = (self.prefs.view_quality, self.render_settings.render_quality);
-        let (vset, rset) = (self.prefs.view_samples, self.render_settings.render_samples);
+        let ((view, vn), render) = (self.view_level(), self.render_settings.render_quality);
+        let rset = self.render_settings.render_samples;
         let max_tex = self.renderer.as_ref().map(|r| r.max_texture).unwrap_or(16384);
         let shadow_ms = self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Shadows));
         let st = &mut self.scene.stage;
@@ -551,11 +583,8 @@ impl App {
             .response
             .on_hover_text("Shadow range: the farthest the shadows reach round the camera's target. The map fits what the camera sees inside it, so close-ups get sharp shadows");
             let q = &*q;
-            let line = |t: crate::quality::Tier, set: u32| {
-                let s = shadows(q, t);
-                format!("{} px · {} samples", s.map.min(max_tex), target_samples(t, set, q))
-            };
-            ui.label(RichText::new(format!("View: {} · Render: {}", line(view, vset), line(render, rset))).size(theme::TEXT_SM).color(theme::TEXT_DIM));
+            let line = |t: crate::quality::Tier, n: u32| format!("{} px · {} samples", shadows(q, t).map.min(max_tex), n);
+            ui.label(RichText::new(format!("View: {} · Render: {}", line(view, vn), line(render, target_samples(render, rset, q)))).size(theme::TEXT_SM).color(theme::TEXT_DIM));
         });
     }
 }
@@ -566,7 +595,11 @@ impl App {
     /// the fps, so it never moves.
     pub fn quality_popover(&mut self, ui: &mut egui::Ui) {
         let label = format!("Quality: {}", self.prefs.view_quality.label());
-        let btn = ui.add_sized([118.0, 22.0], egui::Button::new(RichText::new(label).size(theme::TEXT_SM))).on_hover_text("Picture quality: the view's and the render's level, samples, playback and shadows");
+        // a fixed width that fits the longest label, so the bar never moves
+        let font = egui::FontId::proportional(theme::TEXT_SM);
+        let longest = crate::quality::ViewQuality::ALL.iter().map(|q| ui.painter().layout_no_wrap(format!("Quality: {}", q.label()), font.clone(), theme::TEXT_HI).size().x).fold(0.0, f32::max);
+        let bw = longest + ui.spacing().button_padding.x * 2.0 + 4.0;
+        let btn = ui.add_sized([bw, 22.0], egui::Button::new(RichText::new(label).size(theme::TEXT_SM))).on_hover_text("Picture quality: the view's and the render's level, samples, playback and shadows");
         let open = std::mem::take(&mut self.open_quality_once).then_some(egui::SetOpenCommand::Bool(true));
         egui::Popup::from_toggle_button_response(&btn).open_memory(open).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(330.0).show(|ui| {
             ui.set_min_width(330.0);
@@ -575,11 +608,18 @@ impl App {
                 ui.add(egui::DragValue::new(n).range(0..=crate::quality::MAX_SAMPLES).speed(2.0).custom_formatter(|v, _| if v < 1.0 { "level's".into() } else { format!("{v:.0}") })).on_hover_text(tip);
             };
             theme::section(ui, "View");
-            ui.horizontal(|ui| quality_buttons(ui, &mut self.prefs.view_quality));
-            ui.horizontal(|ui| {
-                let lv = crate::quality::budget(self.prefs.view_quality).samples;
-                samples(ui, &mut self.prefs.view_samples, &format!("Samples the view adds up while still (0: the level's, {lv}); you keep working while it does"));
-            });
+            ui.horizontal(|ui| view_quality_buttons(ui, &mut self.prefs.view_quality));
+            match self.prefs.view_quality.tier() {
+                Some(t) => {
+                    ui.horizontal(|ui| {
+                        let lv = crate::quality::budget(t).samples;
+                        samples(ui, &mut self.prefs.view_samples, &format!("Samples the view adds up while still (0: the level's, {lv}); you keep working while it does"));
+                    });
+                }
+                None => {
+                    ui.label(RichText::new(self.sar_summary() + " · from the Render page").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                }
+            }
             ui.horizontal(|ui| {
                 ui.label("Playback");
                 ui.selectable_value(&mut self.prefs.playback_full, false, "Interactive").on_hover_text("Smooth: quick frames while playing, refined when you stop");
