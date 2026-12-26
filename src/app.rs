@@ -2685,6 +2685,9 @@ impl App {
                     || (sc.camera_edited && sc.camera_follows_motion && cm.eval_camera(f).is_some())
                     || (sc.light_edited && cm.eval_light(f).is_some());
                 self.render_unkeyed = Some((self.scene.take_unkeyed(), lost));
+                if let Some(r) = self.renderer.as_mut() {
+                    r.start_render();
+                }
                 self.scene.frame = j.settings.start as f32;
                 self.scene.force_reset_physics();
                 self.set_status(format!("Rendering {} frames…", j.total()));
@@ -2846,6 +2849,13 @@ impl App {
         self.scene.evaluate();
     }
 
+    /// A thumbnail (project, pose) may be drawn now: not while a video or picture renders (it
+    /// would draw in the render's slot and start that frame's samples over), and only once the
+    /// scene shows the playhead again (a video puts the playhead and edits back as it ends).
+    pub(crate) fn thumbnail_now(&self) -> bool {
+        self.job.is_none() && self.still_job.is_none() && self.scene.evaluated_now()
+    }
+
     /// Stop the video job (the Cancel button, MCP `cancel_render`).
     pub fn cancel_render_job(&mut self) -> Option<String> {
         let msg = self.job.as_mut()?.cancel();
@@ -2898,6 +2908,9 @@ impl App {
         self.still_view_backup = free.then(|| (self.scene.camera.clone(), self.scene.camera_edited));
         let n = self.render_samples();
         let msg = format!("Rendering a {w}x{h} picture ({n} samples) → {}", p.display());
+        if let Some(r) = self.renderer.as_mut() {
+            r.start_render();
+        }
         self.still_job = Some((p, w, h, 0, n));
         Ok(msg)
     }

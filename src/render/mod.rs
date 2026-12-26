@@ -789,6 +789,15 @@ impl Renderer {
         }
     }
 
+    /// A video or a still starts: nothing of the last render carries over (its camera would
+    /// blur the first frame, its brightness would hold Auto Exposure). Not between a video's
+    /// own frames: those blur from and ease after the frame before.
+    pub fn start_render(&mut self) {
+        self.prev_vp[1] = None;
+        self.mb_prev[1] = None;
+        self.adapt_first[1] = true;
+    }
+
     fn select_slot(&mut self, slot: usize) {
         if slot == self.slot {
             return;
@@ -2829,6 +2838,26 @@ pub fn face_lit(head: Mat4, p: Vec3, l: Vec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_or_still_starts_without_the_last_renders_camera_or_brightness() {
+        // If this fails, a render started within a second of another one blurs its first frame
+        // with the old render's camera (Motion Blur) or keeps its brightness (Auto Exposure).
+        let src = include_str!("mod.rs");
+        let body = &src[src.find("pub fn start_render(&mut self)").expect("start_render")..];
+        let body = &body[..body.find("fn select_slot").unwrap()];
+        for reset in ["self.prev_vp[1] = None;", "self.mb_prev[1] = None;", "self.adapt_first[1] = true;"] {
+            assert!(body.contains(reset), "start_render does {reset}");
+        }
+        // called when a video starts and when a still starts (not per video frame)
+        let app = include_str!("../app.rs");
+        for (start, end) in [("pub fn start_render_job(&mut self)", "fn gpu_caught_up"), ("pub fn start_still_job(", "pub fn cancel_still_job")] {
+            let f = &app[app.find(start).expect(start)..];
+            assert!(f[..f.find(end).expect(end)].contains("r.start_render()"), "{start} resets the render slot");
+        }
+        let pump = &app[app.find("fn pump_render_job(").unwrap()..app.find("pub fn cancel_render_job").unwrap()];
+        assert!(!pump.contains("start_render()"), "a video's own frames keep their history");
+    }
 
     #[test]
     fn the_before_after_split_shows_in_the_view_but_never_in_a_render() {
