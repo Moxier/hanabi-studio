@@ -2381,7 +2381,7 @@ impl App {
         }
         self.mat_tint.extend(self.mat_pin);
         // progressive view: a quick frame while things change, then samples added while still
-        let target = if sar { self.render_samples() } else { crate::quality::target_samples(self.prefs.view_quality, self.prefs.view_samples, &self.scene.stage.shadow_quality) };
+        let (level, target) = self.view_level();
         let sig = self.refine_sig(w, h, plain, backdrop.as_ref().map(|b| b.key.clone()));
         let step = self.refine.step(Instant::now(), sig, std::mem::take(&mut self.refine_poke), self.scene.playing, self.prefs.playback_full, target);
         let sample = match step {
@@ -2442,7 +2442,7 @@ impl App {
                 ghosts,
                 backdrop,
                 frame_area: self.view_area,
-                quality: self.prefs.view_quality,
+                quality: level,
                 sample,
                 prev_camera: None,
                 adapt_now: false,
@@ -2477,7 +2477,43 @@ impl App {
     /// The view draws the render's own picture: the Render page always, elsewhere the view's
     /// quality "Same as Render".
     pub fn same_as_render(&self) -> bool {
-        self.ws == Workspace::Render || self.prefs.view_quality == crate::quality::Tier::Ultra
+        self.ws == Workspace::Render || self.prefs.view_quality == crate::quality::ViewQuality::SameAsRender
+    }
+
+    /// The view's real level and refinement samples: in Same as Render the render's.
+    pub fn view_level(&self) -> (crate::quality::Tier, u32) {
+        match self.prefs.view_quality.tier().filter(|_| !self.same_as_render()) {
+            Some(t) => (t, crate::quality::target_samples(t, self.prefs.view_samples, &self.scene.stage.shadow_quality)),
+            None => (self.render_settings.render_quality, self.render_samples()),
+        }
+    }
+
+    /// "1920×1080 · High · 16 samples": what the render (and Same as Render) draws.
+    pub fn sar_summary(&self) -> String {
+        let r = &self.render_settings;
+        let n = self.render_samples();
+        format!("{}×{} · {} · {n} sample{}", r.width, r.height, r.render_quality.label(), if n == 1 { "" } else { "s" })
+    }
+
+    /// The project has camera keys and the view isn't on them (turned by hand, or free): a
+    /// video uses the keys, not this view.
+    pub fn view_off_camera_keys(&self) -> bool {
+        let sc = &self.scene;
+        !sc.camera_motion.camera.is_empty() && (sc.camera_edited || sc.view_free || !sc.camera_follows_motion)
+    }
+
+    /// Put the view back on the camera keys (the Render page's button).
+    pub fn back_to_camera_keys(&mut self) {
+        self.scene.camera_edited = false;
+        self.scene.camera_follows_motion = true;
+        if self.scene.view_free {
+            self.track = true;
+            self.scene.view_free = false;
+        }
+        if let Some(c) = self.scene.keyed_camera_at(self.scene.frame) {
+            self.scene.camera = c;
+        }
+        self.refine_poke = true;
     }
 
     /// Same as Render's picture size for a view of `w`×`h` pixels (see sar.rs); the render area
@@ -2509,7 +2545,7 @@ impl App {
     fn refine_sig(&self, w: i32, h: i32, plain: bool, backdrop: Option<(std::path::PathBuf, i64)>) -> crate::refine::Sig {
         use std::hash::{Hash, Hasher};
         let mut hs = std::collections::hash_map::DefaultHasher::new();
-        (self.prefs.view_quality, self.ws as u8, self.frame_mode as u8, plain, self.edit_rev).hash(&mut hs);
+        (self.view_level(), self.same_as_render(), self.ws as u8, self.frame_mode as u8, plain, self.edit_rev).hash(&mut hs);
         (self.scene.stage.show_floor, self.scene.stage.show_grid, self.scene.stage.msaa, self.onion, backdrop).hash(&mut hs);
         // Same as Render follows the render's settings
         let r = &self.render_settings;

@@ -581,8 +581,29 @@ impl App {
         }
         // the view refining a still picture (gone when done)
         // (not while a render runs: its own progress is under the picture)
-        if let Some((n, of)) = self.refine.progress().filter(|p| p.0 > 1 && self.job.is_none() && self.still_job.is_none()) {
-            painter.text(rect.left_bottom() + vec2(10.0, -8.0), egui::Align2::LEFT_BOTTOM, format!("Refining {n} / {of}"), egui::FontId::proportional(theme::TEXT_SM), theme::HUD_TEXT);
+        // Same as Render says so, with the render's size (and the count while refining)
+        let busy = self.job.is_some() || self.still_job.is_some();
+        let count = self.refine.progress().filter(|p| p.0 > 1 && !busy);
+        let corner = if self.same_as_render() && !busy {
+            let r = &self.render_settings;
+            let mut t = format!("Same as Render · {}×{}", r.width, r.height);
+            if self.sar_shown < 1.0 {
+                t += &format!(" · shown at {:.0} %", self.sar_shown * 100.0);
+            }
+            if let Some((n, of)) = count {
+                t += &format!(" · {n} / {of}");
+            }
+            if self.effects_plain() {
+                t += " · effects off (E)";
+            }
+            Some(t)
+        } else {
+            count.map(|(n, of)| format!("Refining {n} / {of}"))
+        };
+        if let Some(t) = corner {
+            // just above the navigation gizmo (bottom left), never over it
+            let at = pos2(corners.gizmo.left() + 2.0, corners.gizmo.top() - 6.0);
+            ui.painter_at(full_rect).text(at, egui::Align2::LEFT_BOTTOM, t, egui::FontId::proportional(theme::TEXT_SM), theme::HUD_TEXT);
         }
         if self.scene.models.iter().any(|m| !m.pose_edit.is_empty() || !m.morph_edit.is_empty()) {
             painter.text(pos2(x + 6.0, hr.top()), egui::Align2::LEFT_TOP, "● unregistered pose — press Enter to key", egui::FontId::proportional(theme::TEXT_MD), theme::HUD_TEXT);

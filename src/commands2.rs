@@ -31,7 +31,7 @@ pub fn tools_more() -> Vec<Value> {
     let tool = |name: &str, desc: &str, props: Value, req: &[&str]| json!({"name": name, "description": desc, "inputSchema": {"type": "object", "properties": props, "required": req}});
     vec![
         // ── App and project
-        tool("get_status", "What the app is doing: workspace, status message, unsaved changes, project file, undo steps (animation and physics), ffmpeg (video export), sound output, and performance (view fps, GPU ms per frame, quality levels, CPU / GPU % and memory, the struggling note if any).", json!({}), &[]),
+        tool("get_status", "What the app is doing: workspace, status message, unsaved changes, project file, undo steps (animation and physics), ffmpeg (video export), sound output, and performance (view fps, GPU ms per frame, quality levels: view_quality as chosen, view_level / view_samples as drawn, same_as_render, CPU / GPU % and memory, the struggling note if any).", json!({}), &[]),
         tool("set_workspace", "Switch workspace: animation | effects | color | render | graph | home (welcome screen).", json!({"name": s("workspace")}), &["name"]),
         tool("new_project", "Start an empty project. Refuses when there are unsaved changes unless discard_unsaved=true.", json!({"discard_unsaved": b("throw away unsaved changes")}), &[]),
         tool("get_credits", "Credits list of every loaded model, stage, motion and song (text for a video description), plus the readme / terms files found next to each.", json!({}), &[]),
@@ -98,8 +98,8 @@ pub fn tools_more() -> Vec<Value> {
             json!({"view": s("front | back | top | bottom | btm | left | right | camera"), "track": b("follow the camera keys while a model is selected"), "follow_model": b("centre on the model's master bone"), "follow_bone": b("centre on the selected bone")}), &[]),
         // ── Render
         tool("get_render_settings", "Current render settings (size, video frame rate vs animation frame rate, range, format, quality, song, path) and whether ffmpeg is available.", json!({}), &[]),
-        tool("set_render_settings", "Change render settings without starting: width, height, fps (video frame rate; the animation keeps its own rate), start, end, format (mp4|webm|mov|png), quality (12..32, lower = better; Best 14, High 18, Balanced 23, Small 28), include_audio, msaa, open_when_done, path, picture_quality (low|medium|high|ultra: the render's picture level), view_quality (the same for the view, kept in the preferences), render_samples / view_samples (refinement samples, 0 = the level's).",
-            json!({"width": n("px"), "height": n("px"), "fps": n("video fps"), "start": n("frame"), "end": n("frame"), "format": s("mp4 | webm | mov | png"), "quality": n("12..32"), "include_audio": b("song"), "msaa": b("smooth edges"), "open_when_done": b("open folder"), "path": s("output file or folder"), "picture_quality": s("low | medium | high | ultra"), "view_quality": s("low | medium | high | ultra"), "render_samples": n("0..4096"), "view_samples": n("0..4096")}), &[]),
+        tool("set_render_settings", "Change render settings without starting: width, height, fps (video frame rate; the animation keeps its own rate), start, end, format (mp4|webm|mov|png), quality (12..32, lower = better; Best 14, High 18, Balanced 23, Small 28), include_audio, msaa, open_when_done, path, picture_quality (low|medium|high|ultra: the render's picture level), view_quality (low|medium|high|same as render: the view's, kept in the preferences; same as render draws the render's own picture, size, level and samples; ultra gives same as render), render_samples / view_samples (refinement samples, 0 = the level's).",
+            json!({"width": n("px"), "height": n("px"), "fps": n("video fps"), "start": n("frame"), "end": n("frame"), "format": s("mp4 | webm | mov | png"), "quality": n("12..32"), "include_audio": b("song"), "msaa": b("smooth edges"), "open_when_done": b("open folder"), "path": s("output file or folder"), "picture_quality": s("low | medium | high | ultra"), "view_quality": s("low | medium | high | same as render"), "render_samples": n("0..4096"), "view_samples": n("0..4096")}), &[]),
         tool("cancel_render", "Stop the running render.", json!({}), &[]),
     ]
 }
@@ -167,6 +167,11 @@ impl App {
                     "gpu_ms_per_frame": self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Frame)),
                     "render_gpu_ms_per_frame": self.renderer.as_ref().and_then(|r| r.render_timer.ms(crate::render::timing::Part::Frame)),
                     "view_quality": self.prefs.view_quality.label(),
+                    // what the view really draws (Same as Render, and always on the Render page: the render's)
+                    "view_level": self.view_level().0.label(),
+                    "view_samples": self.view_level().1,
+                    "same_as_render": self.same_as_render(),
+                    "same_as_render_shown_percent": (self.same_as_render() && self.sar_shown < 1.0).then(|| (self.sar_shown * 100.0).round()),
                     "render_quality": self.render_settings.render_quality.label(),
                     "cpu_percent": self.sysmon.now.cpu,
                     "gpu_busy_percent": self.sysmon.now.gpu_busy,
@@ -1160,7 +1165,7 @@ impl App {
                 if let Some(v) = ob("open_when_done") { r.open_when_done = v; }
                 let tier = |v: String| crate::quality::Tier::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(&v)).ok_or(format!("unknown level {v} (low, medium, high or ultra)"));
                 if let Some(v) = s("picture_quality") { r.render_quality = tier(v)?; }
-                if let Some(v) = s("view_quality") { self.prefs.view_quality = tier(v)?; }
+                if let Some(v) = s("view_quality") { self.prefs.view_quality = crate::quality::ViewQuality::parse(&v).ok_or(format!("unknown view level {v} (low, medium, high or same as render)"))?; }
                 if let Some(v) = n("render_samples") { r.render_samples = (v.max(0.0) as u32).min(crate::quality::MAX_SAMPLES); }
                 if let Some(v) = n("view_samples") { self.prefs.view_samples = (v.max(0.0) as u32).min(crate::quality::MAX_SAMPLES); }
                 if let Some(p) = s("path") {

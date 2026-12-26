@@ -1,0 +1,61 @@
+//! The view's "Same as Render" (BRIEF-render-preview): its level and samples are the render's.
+
+use crate::app::{App, Workspace};
+use crate::quality::{Tier, ViewQuality};
+
+fn app(ctx: &egui::Context) -> App {
+    let mut app = super::autokey_tests::pose_app(ctx);
+    app.ws = Workspace::Animation;
+    app.render_settings.render_quality = Tier::High;
+    app.render_settings.render_samples = 0;
+    app.prefs.view_quality = ViewQuality::Low;
+    app.prefs.view_samples = 0;
+    app
+}
+
+#[test]
+fn same_as_render_takes_the_render_level_and_samples_and_follows_their_changes() {
+    // If this fails, Same as Render draws at the view's own level or a stale sample count, so
+    // the view no longer shows what the render will write.
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    assert_eq!(app.view_level().0, Tier::Low, "Low draws Low");
+    app.prefs.view_quality = ViewQuality::SameAsRender;
+    assert_eq!(app.view_level(), (Tier::High, app.render_samples()));
+    app.render_settings.render_quality = Tier::Ultra;
+    assert_eq!(app.view_level(), (Tier::Ultra, app.render_samples()));
+    app.render_settings.render_samples = 96;
+    assert_eq!(app.view_level(), (Tier::Ultra, 96));
+    app.prefs.view_samples = 3;
+    assert_eq!(app.view_level().1, 96, "the view's own Samples don't count in Same as Render");
+}
+
+#[test]
+fn the_render_page_always_shows_the_render_picture_whatever_the_view_level() {
+    // If this fails, the Render page's picture ("What the render will write") is drawn at the
+    // view's level, e.g. Low with 1 sample while the render is High.
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    app.ws = Workspace::Render;
+    assert!(app.same_as_render());
+    assert_eq!(app.view_level(), (Tier::High, app.render_samples()));
+    app.ws = Workspace::Effects;
+    assert!(!app.same_as_render());
+}
+
+#[test]
+fn mcp_takes_same_as_render_and_ultra_for_the_view() {
+    // If this fails, an AI script can't pick Same as Render, or an old script asking for the
+    // view's "ultra" gets an error instead of Same as Render.
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    let mut frame = eframe::Frame::_new_kittest();
+    for (word, want) in [("same as render", ViewQuality::SameAsRender), ("high", ViewQuality::High), ("ultra", ViewQuality::SameAsRender), ("Same_As_Render", ViewQuality::SameAsRender)] {
+        app.tool("set_render_settings", &serde_json::json!({ "view_quality": word }), &mut frame).unwrap();
+        assert_eq!(app.prefs.view_quality, want, "{word}");
+    }
+    assert!(app.tool("set_render_settings", &serde_json::json!({ "view_quality": "splendid" }), &mut frame).is_err());
+    let st = app.tool("get_status", &serde_json::json!({}), &mut frame).unwrap();
+    assert_eq!(st["performance"]["view_quality"], "Same as Render");
+    assert_eq!(st["performance"]["view_level"], app.render_settings.render_quality.label());
+}
