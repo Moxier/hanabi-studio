@@ -1188,15 +1188,7 @@ impl App {
                 if let Some(m) = self.cancel_still_job() {
                     return Some(Ok(json!(m)));
                 }
-                let msg = self.job.as_mut().map(|j| j.cancel());
-                self.job = None;
-                match msg {
-                    Some(m) => {
-                        self.last_render = Some(Err(m.clone()));
-                        Ok(json!(m))
-                    }
-                    None => Ok(json!("no render running")),
-                }
+                Ok(json!(self.cancel_render_job().unwrap_or_else(|| "no render running".into())))
             }
             _ => return None,
         })
