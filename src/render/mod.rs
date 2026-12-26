@@ -161,6 +161,9 @@ pub struct Ghost {
 }
 
 pub struct Renderer {
+    /// The render area's height as a share of the picture (`FrameParams::frame_area`, 1 in a
+    /// render): model outlines are as thick as in a render of the area alone.
+    area_y: f32,
     model: Program,
     floor: Program,
     water: Program,
@@ -470,6 +473,7 @@ impl Renderer {
                 objid: [None, None],
                 accum: [None, None],
                 mb_prev: [None, None],
+                area_y: 1.0,
                 sample_k: 0,
                 hairmask_live: false,
                 hair_slot: 0,
@@ -1239,7 +1243,7 @@ impl Renderer {
                     if let Some((size, colour)) = outline.filter(|_| mat.index_count > 0 && self.mat_shown(m.id, mi)) {
                         p.v4(gl, "u_edge_color", Vec4::from(colour));
                         p.f(gl, "u_edge_far", fx.edge_far_thin);
-                        p.f(gl, "u_edge_px", size * m.edge_width * (vp.y / 720.0).max(0.5) * 1.7);
+                        p.f(gl, "u_edge_px", size * m.edge_width * (vp.y * self.area_y / 720.0).max(0.5) * 1.7);
                         unsafe {
                             gl.draw_elements(glow::TRIANGLES, mat.index_count as i32, glow::UNSIGNED_INT, (offset * 4) as i32);
                         }
@@ -1709,6 +1713,7 @@ impl Renderer {
         self.stats = RenderStats::default();
         let (w, h) = (fp.width.max(16), fp.height.max(16));
         self.select_slot(fp.slot);
+        self.area_y = fp.frame_area.y;
         // a render's frame is timed apart from the view's (swapped back at the end)
         if fp.slot == 1 {
             std::mem::swap(&mut self.timer, &mut self.render_timer);
@@ -2217,6 +2222,7 @@ impl Renderer {
                 lum.bind(gl);
                 self.lum_prog.use_(gl);
                 self.lum_prog.tex(gl, "u_tex", 0, Some(src));
+                self.lum_prog.v2(gl, "u_area", fp.frame_area);
                 self.draw_fullscreen(gl);
                 let (a, b) = self.adapt[slot].as_ref().unwrap();
                 b.bind(gl);
@@ -2295,6 +2301,7 @@ impl Renderer {
                 p.tex(gl, "u_tex2", 1, Some(input(1, &results)));
                 p.tex(gl, "u_depth", 2, depth);
                 p.v2(gl, "u_texel", texel);
+                p.v2(gl, "u_area", fp.frame_area);
                 p.f(gl, "u_time", fp.time);
                 p.f(gl, "u_near", range.near);
                 p.f(gl, "u_far", range.far);
@@ -2324,13 +2331,15 @@ impl Renderer {
                         let f = dof.focal_mm(scene.camera.fov) / 80.0;
                         let aperture = f / dof.fstop.max(0.5);
                         let sensor = 24.0 / 80.0;
-                        let k = aperture * f / (focus - f).max(0.05) / sensor * h as f32 * 0.5;
+                        // the render area's height (Show render area): the same blur as its render
+                        let ah = h as f32 * fp.frame_area.y;
+                        let k = aperture * f / (focus - f).max(0.05) / sensor * ah * 0.5;
                         let blades = match node.i("Bokeh shape") {
                             1 => 6.0,
                             2 => 8.0,
                             _ => 0.0,
                         };
-                        let maxpx = node.f("Max blur") * (h as f32 / 1080.0).max(0.4);
+                        let maxpx = node.f("Max blur") * (ah / 1080.0).max(0.4);
                         // the focus check tint is for the viewport only, never in a render
                         let show = (fp.aids && node.b("Show focus")) as i32 as f32;
                         (7, Vec4::new(focus, k, maxpx, blades), Vec4::new(node.f("Bokeh brightness"), dof.sharp_zone * 0.5, show, 0.0), Vec4::ZERO)

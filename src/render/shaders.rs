@@ -1044,6 +1044,9 @@ uniform vec4 u_q;
 // and ray patterns differently so the average is smooth
 uniform float u_seed;
 uniform vec2 u_texel;
+// the render area's share of the picture (Show render area; 1 in a render): effects framed by
+// the picture are framed by the area, as its render has them
+uniform vec2 u_area;
 uniform float u_time;
 uniform float u_near;
 uniform float u_far;
@@ -1098,14 +1101,14 @@ void main() {
     if (u_kind == 1) { // tonemap: p0.x curve, p0.y exposure
         c = tonemap(c * exp2(u_p0.y), int(u_p0.x));
     } else if (u_kind == 2) { // vignette: amount, softness, colour
-        float d = length((v_uv - 0.5) * vec2(1.0, 0.8)) * 1.4;
+        float d = length((v_uv - 0.5) / u_area * vec2(1.0, 0.8)) * 1.4;
         float v = smoothstep(1.0 - u_p0.y, 1.0 + u_p0.y * 0.2, d) * u_p0.x;
         c = mix(c, u_p1.rgb, v);
     } else if (u_kind == 3) { // chromatic aberration
         vec2 d = (v_uv - 0.5) * u_p0.x * 0.012;
         c = vec3(texture(u_tex, v_uv + d).r, c.g, texture(u_tex, v_uv - d).b);
     } else if (u_kind == 4) { // film grain
-        vec2 g = floor(v_uv / u_texel / u_p0.y);
+        vec2 g = floor((v_uv - 0.5 * (1.0 - u_area)) / u_texel / u_p0.y);
         float n = hash(g + fract(u_time) * 91.7) - 0.5;
         c += n * u_p0.x * (0.5 + 0.5 * dot(c, vec3(0.33)));
     } else if (u_kind == 5) { // sharpen
@@ -1196,7 +1199,7 @@ void main() {
             c *= 1.0 - clamp(occ / float(ns) * u_p0.y, 0.0, 0.85);
         }
     } else if (u_kind == 9) { // light shafts: strength, length, threshold ; p1 colour ; p2.xy source
-        vec2 src2 = u_p2.xy;
+        vec2 src2 = u_p2.xy * u_area + 0.5 * (1.0 - u_area);
         int ns = int(u_q.x);
         float fn = float(ns);
         vec2 delta = (v_uv - src2) * u_p0.y / fn;
@@ -1232,9 +1235,9 @@ void main() {
         float k = smoothstep(0.02, 0.06, e / max(z, 1.0));
         c = mix(c, u_p1.rgb, k * u_p0.y);
     } else if (u_kind == 12) { // letterbox: aspect
-        float screen = u_texel.y / u_texel.x;
+        float screen = u_texel.y / u_texel.x * u_area.x / u_area.y;
         float h = screen / u_p0.x;
-        if (h < 1.0 && abs(v_uv.y - 0.5) > h * 0.5) c = vec3(0.0);
+        if (h < 1.0 && abs(v_uv.y - 0.5) / u_area.y > h * 0.5) c = vec3(0.0);
     } else if (u_kind == 13) { // posterize: levels, mix
         vec3 q = floor(c * u_p0.x + 0.5) / u_p0.x;
         c = mix(c, q, u_p0.y);
@@ -1249,7 +1252,8 @@ void main() {
         vec4 pp = u_prev_vp * wp;
         vec2 puv = pp.xy / pp.w * 0.5 + 0.5;
         vec2 vel = (v_uv - puv) * u_p0.x;
-        float len = length(vel);
+        // the longest blur: 6 % of the render area
+        float len = length(vel / u_area);
         if (len > 0.06) vel *= 0.06 / len;
         int n = int(u_p0.y);
         vec3 acc = c;
@@ -1407,9 +1411,11 @@ void main() {
 pub const LUM_FS: &str = r#"
 in vec2 v_uv;
 uniform sampler2D u_tex;
+// the render area's share of the picture: only the area is measured
+uniform vec2 u_area;
 out vec4 o;
 void main() {
-    float l = dot(texture(u_tex, v_uv).rgb, vec3(0.2126, 0.7152, 0.0722));
+    float l = dot(texture(u_tex, v_uv * u_area + 0.5 * (1.0 - u_area)).rgb, vec3(0.2126, 0.7152, 0.0722));
     o = vec4(log2(max(l, 1e-4)), 0.0, 0.0, 1.0);
 }
 "#;
