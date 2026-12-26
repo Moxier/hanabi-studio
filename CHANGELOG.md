@@ -34,6 +34,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- A render started less than a second after another no longer blurs its first frame with the old render's camera (Motion Blur), and a picture no longer keeps the old render's brightness (Auto Exposure).
 - The view no longer stays on the old frame after the playhead moves on a slow graphics card. "Save current frame as image" now follows "Smooth edges". Two renders of the same frame with Ambient Occlusion are now identical.
 - Videos follow the keys: a view turned by hand or a bone moved but not keyed is no longer shot on every frame (the edits and the playhead come back after the video, also after Cancel), and the Color page's before/after split is never saved into videos, pictures or thumbnails.
 - Saving a motion as .hmo keeps every layer (keys, blend, weight, mute / solo / lock, mask, the active one) and every modifier, also for the camera; opening it brings them back, and onto a model that already moves the Load question offers Replace or Add as new layer. Older .hmo files open as before; a file from a newer version says so.
