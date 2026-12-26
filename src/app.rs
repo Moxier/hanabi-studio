@@ -2849,6 +2849,13 @@ impl App {
         self.scene.evaluate();
     }
 
+    /// A thumbnail (project, pose) may be drawn now: not while a video or picture renders (it
+    /// would draw in the render's slot and start that frame's samples over), and only once the
+    /// scene shows the playhead again (a video puts the playhead and edits back as it ends).
+    pub(crate) fn thumbnail_now(&self) -> bool {
+        self.job.is_none() && self.still_job.is_none() && self.scene.evaluated_now()
+    }
+
     /// Stop the video job (the Cancel button, MCP `cancel_render`).
     pub fn cancel_render_job(&mut self) -> Option<String> {
         let msg = self.job.as_mut()?.cancel();

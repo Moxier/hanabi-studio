@@ -107,3 +107,42 @@ fn a_video_with_no_unkeyed_edits_says_nothing_about_them() {
     assert_eq!(app.scene.frame, 30.0, "the playhead is back where it was");
     let _ = std::fs::remove_dir_all(&app.render_settings.path);
 }
+
+#[test]
+fn thumbnails_saved_while_a_render_runs_wait_until_it_ends_and_the_scene_is_back() {
+    // If this fails, saving the project (or a pose) during a video draws the thumbnail in the
+    // render's slot: the frame being drawn starts its samples over (jagged edges, no Motion
+    // Blur), or the thumbnail shows the video's last frame instead of the scene.
+    let ctx = egui::Context::default();
+    for still in [false, true] {
+        let mut app = video_app(&ctx, if still { "thumb-still" } else { "thumb-video" });
+        let mut frame = eframe::Frame::_new_kittest();
+        if still {
+            app.start_still_job(app.render_settings.path.join("still.png"), 64, 64).unwrap();
+        } else {
+            app.start_render_job();
+        }
+        app.pending_thumb = Some(std::path::PathBuf::from("/nonexistent/p.hproj"));
+        app.pending_pose_thumb = Some(std::path::PathBuf::from("/nonexistent/pose.png"));
+        if !still {
+            app.show_job_frame(15.0);
+        }
+        app.take_pending_thumbnail(&mut frame);
+        app.take_pending_pose_thumb(&mut frame);
+        assert!(app.pending_thumb.is_some() && app.pending_pose_thumb.is_some(), "still pending while the render runs");
+        if still {
+            app.cancel_still_job();
+        } else {
+            app.cancel_render_job();
+            assert!(!app.thumbnail_now(), "the playhead is back but not evaluated yet: the scene would show the video's frame");
+            app.take_pending_thumbnail(&mut frame);
+            assert!(app.pending_thumb.is_some());
+            app.scene.update(0.0);
+        }
+        assert!(app.thumbnail_now(), "the render is over and the scene shows the playhead");
+        app.take_pending_thumbnail(&mut frame);
+        app.take_pending_pose_thumb(&mut frame);
+        assert!(app.pending_thumb.is_none() && app.pending_pose_thumb.is_none(), "drawn once the render is over");
+        let _ = std::fs::remove_dir_all(&app.render_settings.path);
+    }
+}
