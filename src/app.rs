@@ -621,6 +621,8 @@ pub struct App {
     /// Edits that weren't keyed, taken out while a video renders (a video shows the keys only)
     /// and put back, with the playhead, when it ends; true when the keys override some of them.
     pub render_unkeyed: Option<(crate::scene::Unkeyed, bool)>,
+    /// Same as Render draws at this share of the output's size (1 unless it's above the limits).
+    pub sar_shown: f32,
     /// Follow model / follow bone (the bar above the view): the view's target follows the selected model's master bone / the bone
     /// selected last (view settings, for this session only).
     pub follow_model: bool,
@@ -970,6 +972,7 @@ impl App {
             track: false,
             render_view_backup: None,
             render_unkeyed: None,
+            sar_shown: 1.0,
             follow_model: false,
             follow_bone: false,
             follow_anchor: Default::default(),
@@ -2365,7 +2368,12 @@ impl App {
             ghosts.push(crate::render::Ghost { model_id: g.model_id, skin: g.skin.clone(), color: g.color });
         }
         let gl = frame.gl()?.clone();
-        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, false, self.scene.frame, self.scene.fps);
+        let sar = self.same_as_render();
+        let (w, h) = if sar { self.sar_picture(w, h) } else { (w, h) };
+        // Same as Render leaves a reference background out where a render would, but never
+        // waits for a video's exact frame
+        let render_rule = sar && self.ws != Workspace::Animation;
+        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, render_rule, false, self.scene.frame, self.scene.fps);
         let plain = self.effects_plain();
         // the part under the cursor on the Materials page lights up too
         if let Some(t) = self.mat_surface.filter(|_| self.ws == Workspace::Effects && self.fx_tab == FxTab::Materials) {
@@ -2373,7 +2381,7 @@ impl App {
         }
         self.mat_tint.extend(self.mat_pin);
         // progressive view: a quick frame while things change, then samples added while still
-        let target = crate::quality::target_samples(self.prefs.view_quality, self.prefs.view_samples, &self.scene.stage.shadow_quality);
+        let target = if sar { self.render_samples() } else { crate::quality::target_samples(self.prefs.view_quality, self.prefs.view_samples, &self.scene.stage.shadow_quality) };
         let sig = self.refine_sig(w, h, plain, backdrop.as_ref().map(|b| b.key.clone()));
         let step = self.refine.step(Instant::now(), sig, std::mem::take(&mut self.refine_poke), self.scene.playing, self.prefs.playback_full, target);
         let sample = match step {
@@ -2384,32 +2392,67 @@ impl App {
             crate::refine::Step::Plain => None,
             crate::refine::Step::Sample(k) => Some(k),
         };
-        let r = self.renderer.as_mut()?;
-        let fp = FrameParams {
-            scene: &self.scene,
-            graph: if plain { &self.plain_graph } else { &self.graph },
-            grade: if plain { &self.plain_grade } else { &self.grade },
-            width: w,
-            height: h,
-            // later samples of a still picture don't move particles on
-            dt: if sample.unwrap_or(0) > 0 { 0.0 } else { self.last_render_dt },
-            time: self.scene.frame / self.scene.fps + self.wall_extra,
-            msaa: self.scene.stage.msaa,
-            show_floor: self.scene.stage.show_floor,
-            show_grid: self.scene.stage.show_grid,
-            grid_strength: self.prefs.grid_strength,
-            slot: 0,
-            frame_scale: self.view_scale,
-            pick_tint: self.mesh_tint.as_ref().map(|t| (t.0, t.2.as_slice())),
-            mat_tint: &self.mat_tint,
-            hidden: &self.mat_hidden,
-            ghosts: if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts },
-            backdrop,
-            frame_area: self.view_area,
-            quality: self.prefs.view_quality,
-            sample,
+        let ghosts = if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts };
+        let page_aids = self.ws != Workspace::Render;
+        let mut r = self.renderer.take()?;
+        let dt = if sample.unwrap_or(0) > 0 { 0.0 } else { self.last_render_dt };
+        let fp = if sar {
+            // the render's own picture, with the view's slot and the aids this page shows
+            let mut fp = self.render_frame_params(w, h, dt, self.render_settings.msaa, sample.unwrap_or(0), backdrop);
+            fp.sample = sample;
+            fp.slot = 0;
+            fp.frame_scale = self.view_scale;
+            fp.frame_area = self.view_area;
+            if plain {
+                (fp.graph, fp.grade) = (&self.plain_graph, &self.plain_grade);
+            }
+            if self.ws == Workspace::Animation {
+                fp.show_grid = self.scene.stage.show_grid;
+            }
+            if page_aids {
+                fp.pick_tint = self.mesh_tint.as_ref().map(|t| (t.0, t.2.as_slice()));
+                fp.mat_tint = &self.mat_tint;
+                fp.hidden = &self.mat_hidden;
+                fp.ghosts = ghosts;
+                fp.aids = true;
+            }
+            fp.prev_camera = Some(self.sar_prev_camera());
+            // paused, Auto Exposure adapts at once like a still; playing, it eases as before
+            fp.adapt_now = !self.scene.playing && sample.unwrap_or(0) == 0;
+            fp
+        } else {
+            FrameParams {
+                scene: &self.scene,
+                graph: if plain { &self.plain_graph } else { &self.graph },
+                grade: if plain { &self.plain_grade } else { &self.grade },
+                width: w,
+                height: h,
+                // later samples of a still picture don't move particles on
+                dt,
+                time: self.scene.frame / self.scene.fps + self.wall_extra,
+                msaa: self.scene.stage.msaa,
+                show_floor: self.scene.stage.show_floor,
+                show_grid: self.scene.stage.show_grid,
+                grid_strength: self.prefs.grid_strength,
+                slot: 0,
+                frame_scale: self.view_scale,
+                pick_tint: self.mesh_tint.as_ref().map(|t| (t.0, t.2.as_slice())),
+                mat_tint: &self.mat_tint,
+                hidden: &self.mat_hidden,
+                ghosts,
+                backdrop,
+                frame_area: self.view_area,
+                quality: self.prefs.view_quality,
+                sample,
+                prev_camera: None,
+                adapt_now: false,
+                aids: page_aids,
+            }
         };
         let tex = r.render(&gl, &fp);
+        drop(fp);
+        self.renderer = Some(r);
+        let r = self.renderer.as_mut()?;
         if self.sysmon.gl_due() {
             self.sysmon.gl_vram = r.gl_vram(&gl);
         }
@@ -2431,6 +2474,36 @@ impl App {
         }
     }
 
+    /// The view draws the render's own picture: the Render page always, elsewhere the view's
+    /// quality "Same as Render".
+    pub fn same_as_render(&self) -> bool {
+        self.ws == Workspace::Render || self.prefs.view_quality == crate::quality::Tier::Ultra
+    }
+
+    /// Same as Render's picture size for a view of `w`×`h` pixels (see sar.rs); the render area
+    /// moves onto whole pixels.
+    fn sar_picture(&mut self, w: i32, h: i32) -> (i32, i32) {
+        let only = self.view_scale.is_none() && (self.ws == Workspace::Render || self.frame_mode == FrameMode::Only);
+        let max_tex = self.renderer.as_ref().map_or(16384, |r| r.max_texture);
+        let s = crate::sar::size((self.render_settings.width, self.render_settings.height), (w, h), self.view_scale, only, max_tex);
+        if self.view_scale.is_some() {
+            self.view_scale = Some(s.area);
+            self.view_area = s.area;
+        }
+        self.sar_shown = s.shown;
+        (s.w, s.h)
+    }
+
+    /// Motion Blur in Same as Render: the camera one video frame earlier, as a video has it (from
+    /// the camera keys and modifiers). None on the range's first frame, or while the view isn't
+    /// on the camera keys: the camera itself, so no blur.
+    fn sar_prev_camera(&self) -> crate::scene::CameraState {
+        let sc = &self.scene;
+        let f = sc.frame - sc.fps / self.render_settings.fps.max(1.0);
+        let on_keys = sc.camera_follows_motion && !sc.camera_edited && !sc.view_free;
+        (on_keys && f >= self.render_settings.start as f32).then(|| sc.keyed_camera_at(f)).flatten().unwrap_or_else(|| sc.camera.clone())
+    }
+
     /// What the view's picture depends on, for refining (refine.rs): the camera, frame, size,
     /// bones, and the settings and edits that change the picture.
     fn refine_sig(&self, w: i32, h: i32, plain: bool, backdrop: Option<(std::path::PathBuf, i64)>) -> crate::refine::Sig {
@@ -2438,6 +2511,9 @@ impl App {
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         (self.prefs.view_quality, self.ws as u8, self.frame_mode as u8, plain, self.edit_rev).hash(&mut hs);
         (self.scene.stage.show_floor, self.scene.stage.show_grid, self.scene.stage.msaa, self.onion, backdrop).hash(&mut hs);
+        // Same as Render follows the render's settings
+        let r = &self.render_settings;
+        (r.render_quality, r.render_samples, r.msaa, r.fps.to_bits(), r.start, self.prefs.grid_in_renders, self.prefs.view_samples).hash(&mut hs);
         self.mesh_tint.as_ref().map(|t| (t.0, t.2.len())).hash(&mut hs);
         self.mat_tint.hash(&mut hs);
         // parts' saved settings change the picture and the shadow maps (drawn on sample 0)
@@ -2467,21 +2543,16 @@ impl App {
         crate::quality::target_samples(self.render_settings.render_quality, self.render_settings.render_samples, &self.scene.stage.shadow_quality)
     }
 
-    /// Draw refinement sample k (0 starts the frame) of the current frame offline; with `read`,
-    /// return the picture so far as RGBA pixels.
-    pub fn render_offline_sample(&mut self, gl: &Arc<glow::Context>, w: u32, h: u32, dt: f32, msaa: bool, k: u32, read: bool) -> Option<(u32, u32, Vec<u8>)> {
-        // the keyed effect and light values of this frame (a video frame, a still)
-        if k == 0 {
-            self.apply_param_keys(false);
-        }
-        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, true, self.scene.frame, self.scene.fps);
-        let r = self.renderer.as_mut()?;
-        let fp = FrameParams {
+    /// A render's picture, `w`×`h`, sample `k`: everything a render takes from the project
+    /// (level, the frame's own time, the grid and background rules, no view aids). The view's
+    /// Same as Render starts from it too, so the two can't drift apart.
+    pub(crate) fn render_frame_params(&self, w: i32, h: i32, dt: f32, msaa: bool, k: u32, backdrop: Option<crate::render::BackdropFrame>) -> FrameParams<'_> {
+        FrameParams {
             scene: &self.scene,
             graph: &self.graph,
             grade: &self.grade,
-            width: w as i32,
-            height: h as i32,
+            width: w,
+            height: h,
             dt,
             time: self.scene.frame / self.scene.fps,
             msaa,
@@ -2494,17 +2565,33 @@ impl App {
             ghosts: &[],
             pick_tint: None,
             mat_tint: &[],
-            hidden: &Default::default(),
+            hidden: &crate::render::EMPTY_HIDDEN,
             backdrop,
             frame_area: glam::Vec2::ONE,
             quality: self.render_settings.render_quality,
             sample: Some(k),
-        };
-        r.render(gl, &fp);
+            prev_camera: None,
+            adapt_now: false,
+            aids: false,
+        }
+    }
+
+    /// Draw refinement sample k (0 starts the frame) of the current frame offline; with `read`,
+    /// return the picture so far as RGBA pixels.
+    pub fn render_offline_sample(&mut self, gl: &Arc<glow::Context>, w: u32, h: u32, dt: f32, msaa: bool, k: u32, read: bool) -> Option<(u32, u32, Vec<u8>)> {
+        // the keyed effect and light values of this frame (a video frame, a still)
+        if k == 0 {
+            self.apply_param_keys(false);
+        }
+        let backdrop = crate::backdrop::frame_for(&self.scene.stage.backdrop, &mut self.backdrop_rt, true, true, self.scene.frame, self.scene.fps);
+        let mut r = self.renderer.take()?;
+        r.render(gl, &self.render_frame_params(w as i32, h as i32, dt, msaa, k, backdrop));
+        let out = read.then(|| r.read_output(gl));
+        self.renderer = Some(r);
         for m in &mut self.scene.models {
             m.morph_dirty = false;
         }
-        read.then(|| r.read_output(gl))
+        out
     }
 
     pub fn start_render_job(&mut self) {
@@ -2766,7 +2853,7 @@ impl App {
         let mut sent = 0u32;
         while let Some((p, w, h, k, n)) = self.still_job.clone() {
             let last = k + 1 >= n;
-            let out = self.render_offline_sample(&gl, w, h, 0.0, true, k, last);
+            let out = self.render_offline_sample(&gl, w, h, 0.0, self.render_settings.msaa, k, last);
             sent += 1;
             if !last {
                 self.still_job = Some((p, w, h, k + 1, n));

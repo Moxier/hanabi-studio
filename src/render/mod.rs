@@ -125,12 +125,19 @@ pub struct FrameParams<'a> {
     /// Progressive refinement: None draws one plain frame; Some(k) draws sample k of the same
     /// picture (jittered; 0 is the plain frame and starts over) and shows the average so far.
     pub sample: Option<u32>,
+    /// Motion Blur from this camera (Same as Render: the camera one video frame earlier, or the
+    /// camera itself for none). None: from the last picture drawn in this slot (a video's frames).
+    pub prev_camera: Option<crate::scene::CameraState>,
+    /// Auto Exposure takes this picture's brightness at once instead of easing to it.
+    pub adapt_now: bool,
+    /// The view's aids the user switched on (Show focus, the before / after split): never in a
+    /// render, nor on the Render page.
+    pub aids: bool,
 }
 
-/// The Color page's before / after split is an aid for the view: never in a render (video,
-/// picture, thumbnail), which all draw in slot 1.
-fn split_shown(g: &ColorGrade, slot: usize) -> bool {
-    g.split_compare && slot == 0
+/// The Color page's before / after split is an aid for the view (see `FrameParams::aids`).
+fn split_shown(g: &ColorGrade, aids: bool) -> bool {
+    g.split_compare && aids
 }
 
 /// A background picture or video frame to draw (see backdrop.rs).
@@ -2173,7 +2180,11 @@ impl Renderer {
         let sl = fp.slot.min(1);
         if self.sample_k == 0 {
             let plain = proj_plain * view;
-            self.mb_prev[sl] = Some(self.prev_vp[self.slot].unwrap_or(plain));
+            let prev = match &fp.prev_camera {
+                Some(c) => frame_m * c.proj_range(aspect, range) * c.view(),
+                None => self.prev_vp[self.slot].unwrap_or(plain),
+            };
+            self.mb_prev[sl] = Some(prev);
             self.prev_vp[self.slot] = Some(plain);
         }
         let prev_vp = jitter_m * self.mb_prev[sl].unwrap_or(proj_plain * view);
@@ -2197,6 +2208,9 @@ impl Renderer {
                 let slot = self.slot;
                 if self.adapt[slot].is_none() {
                     self.adapt[slot] = Some((Target::new(gl, 1, 1, glow::RGBA16F, false), Target::new(gl, 1, 1, glow::RGBA16F, false)));
+                    self.adapt_first[slot] = true;
+                }
+                if fp.adapt_now && self.sample_k == 0 {
                     self.adapt_first[slot] = true;
                 }
                 let lum = self.lum.as_ref().unwrap();
@@ -2318,7 +2332,7 @@ impl Renderer {
                         };
                         let maxpx = node.f("Max blur") * (h as f32 / 1080.0).max(0.4);
                         // the focus check tint is for the viewport only, never in a render
-                        let show = (fp.slot == 0 && node.b("Show focus")) as i32 as f32;
+                        let show = (fp.aids && node.b("Show focus")) as i32 as f32;
                         (7, Vec4::new(focus, k, maxpx, blades), Vec4::new(node.f("Bokeh brightness"), dof.sharp_zone * 0.5, show, 0.0), Vec4::ZERO)
                     }
                     NodeKind::Ssao => (8, Vec4::new(node.f("Radius"), node.f("Strength"), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
@@ -2439,7 +2453,7 @@ impl Renderer {
         p.f(gl, "u_highlights", g.highlights);
         p.i(gl, "u_look", g.look as i32);
         p.f(gl, "u_look_k", g.look_strength);
-        p.i(gl, "u_split", split_shown(g, fp.slot) as i32);
+        p.i(gl, "u_split", split_shown(g, fp.aids) as i32);
         p.f(gl, "u_split_pos", g.split_pos);
         p.v2(gl, "u_texel", texel);
         // The LUT always sits on texture unit 1 (a 3D sampler may not share unit 0 with u_tex).
@@ -2613,7 +2627,7 @@ const HAIRMASK_UNIT: u32 = 15;
 const XSHADOW_TILE: i32 = 1024;
 const XSHADOW_UNIT: u32 = 14;
 
-static EMPTY_HIDDEN: std::sync::LazyLock<std::collections::HashSet<(u64, usize)>> = std::sync::LazyLock::new(Default::default);
+pub static EMPTY_HIDDEN: std::sync::LazyLock<std::collections::HashSet<(u64, usize)>> = std::sync::LazyLock::new(Default::default);
 
 impl Renderer {
     /// Material `mi` of model `id` is drawn this frame (not hidden in the view).
@@ -2762,13 +2776,13 @@ mod tests {
         // If this fails, the Color page's "Before / after split" (remembered between launches)
         // is saved into videos, pictures and thumbnails: a white line and half the picture ungraded.
         let g = ColorGrade { split_compare: true, ..ColorGrade::default() };
-        assert!(split_shown(&g, 0), "the view shows the split");
-        assert!(!split_shown(&g, 1), "a render never does");
-        // every render (video, picture, thumbnail) draws through render_offline_sample, in slot 1
+        assert!(split_shown(&g, true), "the view shows the split");
+        assert!(!split_shown(&g, false), "a render never does");
+        // every render (video, picture, thumbnail) draws through render_frame_params, without aids
         let src = include_str!("../app.rs");
-        let body = &src[src.find("fn render_offline_sample").expect("render_offline_sample")..];
-        let slot = body.find("slot:").expect("its FrameParams");
-        assert!(body[slot..].starts_with("slot: 1,"), "render_offline_sample draws in slot 1");
+        let body = &src[src.find("fn render_frame_params").expect("render_frame_params")..];
+        let aids = body.find("aids:").expect("its FrameParams");
+        assert!(body[aids..].starts_with("aids: false,"), "a render's picture has no aids");
     }
 
     #[test]

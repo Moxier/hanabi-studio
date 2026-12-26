@@ -218,11 +218,10 @@ mod tests {
         // If this fails, a video or picture rendered while the view's effects are off (E) comes
         // out flat: only the viewport may use the plain graph.
         let app = include_str!("app.rs");
-        let off = &app[app.find("pub fn render_offline").unwrap()..];
-        let off = &off[..off.find("r.render(gl, &fp)").unwrap()];
+        let off = &app[app.find("fn render_frame_params").unwrap()..app.find("pub fn render_offline").unwrap()];
         assert!(off.contains("graph: &self.graph") && off.contains("grade: &self.grade"));
         assert!(!off.contains("plain_graph") && !off.contains("plain_grade"));
-        let view = &app[app.find("pub fn render_viewport").unwrap()..app.find("pub fn render_offline").unwrap()];
+        let view = &app[app.find("pub fn render_viewport").unwrap()..app.find("fn render_frame_params").unwrap()];
         assert!(view.contains("self.effects_plain()"));
     }
 }

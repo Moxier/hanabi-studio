@@ -52,6 +52,7 @@ mod project;
 mod quality;
 mod refine;
 mod render;
+mod sar;
 mod scene;
 mod selftest;
 mod selftest_mods;
