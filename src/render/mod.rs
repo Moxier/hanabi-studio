@@ -164,6 +164,8 @@ pub struct Renderer {
     /// The render area's height as a share of the picture (`FrameParams::frame_area`, 1 in a
     /// render): model outlines are as thick as in a render of the area alone.
     area_y: f32,
+    /// A small copy of the picture for the Color page's histogram (see `read_output_small`).
+    small_out: Option<Target>,
     model: Program,
     floor: Program,
     water: Program,
@@ -474,6 +476,7 @@ impl Renderer {
                 accum: [None, None],
                 mb_prev: [None, None],
                 area_y: 1.0,
+                small_out: None,
                 sample_k: 0,
                 hairmask_live: false,
                 hair_slot: 0,
@@ -2573,7 +2576,52 @@ impl Renderer {
     }
 
     pub fn read_output(&self, gl: &glow::Context) -> (u32, u32, Vec<u8>) {
+        match &self.output {
+            Some(out) => read_target(gl, out),
+            None => (0, 0, vec![]),
+        }
+    }
+
+    /// The picture shrunk to at most `side` pixels across (the Color page's histogram: the
+    /// whole picture may be 4K in Same as Render).
+    pub fn read_output_small(&mut self, gl: &glow::Context, side: i32) -> (u32, u32, Vec<u8>) {
         let Some(out) = &self.output else { return (0, 0, vec![]) };
+        let k = (side as f32 / out.w.max(out.h) as f32).min(1.0);
+        let (w, h) = (((out.w as f32 * k).round() as i32).max(1), ((out.h as f32 * k).round() as i32).max(1));
+        if self.small_out.as_ref().is_none_or(|t| t.w != w || t.h != h) {
+            if let Some(t) = self.small_out.take() {
+                t.delete(gl);
+            }
+            self.small_out = Some(Target::new(gl, w, h, glow::RGBA8, false));
+        }
+        let small = self.small_out.as_ref().unwrap();
+        unsafe {
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(out.fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(small.fbo));
+            gl.blit_framebuffer(0, 0, out.w, out.h, 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::LINEAR);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
+        read_target(gl, small)
+    }
+
+    /// Shown smaller than drawn: the output picture gets mipmaps so it's averaged down (a 4K
+    /// picture in a small view would otherwise get jagged edges); else plain linear.
+    pub fn set_output_minify(&self, gl: &glow::Context, mipmaps: bool) {
+        let Some(out) = &self.output else { return };
+        unsafe {
+            gl.bind_texture(glow::TEXTURE_2D, Some(out.color));
+            if mipmaps {
+                gl.generate_mipmap(glow::TEXTURE_2D);
+            }
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, if mipmaps { glow::LINEAR_MIPMAP_LINEAR } else { glow::LINEAR } as i32);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+        }
+    }
+}
+
+/// A target's pixels as RGBA, top row first, opaque.
+fn read_target(gl: &glow::Context, out: &Target) -> (u32, u32, Vec<u8>) {
+    {
         let (w, h) = (out.w as usize, out.h as usize);
         let mut px = vec![0u8; w * h * 4];
         unsafe {
@@ -2592,7 +2640,9 @@ impl Renderer {
         }
         (w as u32, h as u32, flipped)
     }
+}
 
+impl Renderer {
     /// Texture `tex` of model `id` as uploaded (for small pictures in the interface).
     pub fn model_texture(&self, id: u64, tex: i32) -> Option<glow::Texture> {
         self.models.get(&id)?.textures.get(usize::try_from(tex).ok()?).copied().flatten()

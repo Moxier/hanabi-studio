@@ -601,8 +601,8 @@ impl App {
             count.map(|(n, of)| format!("Refining {n} / {of}"))
         };
         if let Some(t) = corner {
-            // just above the navigation gizmo (bottom left), never over it
-            let at = pos2(corners.gizmo.left() + 2.0, corners.gizmo.top() - 6.0);
+            // just above the navigation gizmo (bottom left), never over it; the Render page has none
+            let at = if in_render_ws { rect.left_bottom() + vec2(10.0, -8.0) } else { pos2(corners.gizmo.left() + 2.0, corners.gizmo.top() - 6.0) };
             ui.painter_at(full_rect).text(at, egui::Align2::LEFT_BOTTOM, t, egui::FontId::proportional(theme::TEXT_SM), theme::HUD_TEXT);
         }
         if self.scene.models.iter().any(|m| !m.pose_edit.is_empty() || !m.morph_edit.is_empty()) {

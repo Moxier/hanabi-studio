@@ -2368,7 +2368,11 @@ impl App {
             ghosts.push(crate::render::Ghost { model_id: g.model_id, skin: g.skin.clone(), color: g.color });
         }
         let gl = frame.gl()?.clone();
-        let sar = self.same_as_render();
+        // while a video or picture renders, the view goes back to one quick frame (it would
+        // otherwise draw every sample twice and hold a second set of big buffers)
+        let busy = self.job.is_some() || self.still_job.is_some();
+        let sar = self.same_as_render() && !busy;
+        let shown = (w, h);
         let (w, h) = if sar { self.sar_picture(w, h) } else { (w, h) };
         // Same as Render leaves a reference background out where a render would, but never
         // waits for a video's exact frame
@@ -2381,7 +2385,7 @@ impl App {
         }
         self.mat_tint.extend(self.mat_pin);
         // progressive view: a quick frame while things change, then samples added while still
-        let (level, target) = self.view_level();
+        let (level, target) = if busy { (self.view_level().0, 1) } else { self.view_level() };
         let sig = self.refine_sig(w, h, plain, backdrop.as_ref().map(|b| b.key.clone()));
         let step = self.refine.step(Instant::now(), sig, std::mem::take(&mut self.refine_poke), self.scene.playing, self.prefs.playback_full, target);
         let sample = match step {
@@ -2389,14 +2393,27 @@ impl App {
                 Some((_, id)) => return Some(id),
                 None => Some(0),
             },
+            // Same as Render has no plain frame: moving or playing, it draws the render's samples
+            crate::refine::Step::Plain if sar && target > 1 => Some(0),
             crate::refine::Step::Plain => None,
             crate::refine::Step::Sample(k) => Some(k),
         };
+        // Same as Render: as many samples each update as fit in about 25 ms of graphics time
+        let mut samples = vec![sample];
+        if sar && sample.is_some() {
+            let ms = self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Frame)).unwrap_or(8.0);
+            while samples.len() < samples_for(ms) as usize {
+                match self.refine.more() {
+                    Some(k) => samples.push(Some(k)),
+                    None => break,
+                }
+            }
+        }
         let ghosts = if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts };
         let page_aids = self.ws != Workspace::Render;
         let mut r = self.renderer.take()?;
         let dt = if sample.unwrap_or(0) > 0 { 0.0 } else { self.last_render_dt };
-        let fp = if sar {
+        let mut fp = if sar {
             // the render's own picture, with the view's slot and the aids this page shows
             let mut fp = self.render_frame_params(w, h, dt, self.render_settings.msaa, sample.unwrap_or(0), backdrop);
             fp.sample = sample;
@@ -2449,8 +2466,19 @@ impl App {
                 aids: page_aids,
             }
         };
-        let tex = r.render(&gl, &fp);
+        let mut tex = None;
+        for k in samples {
+            fp.sample = k;
+            if k.unwrap_or(0) > 0 {
+                fp.dt = 0.0;
+                fp.adapt_now = false;
+            }
+            tex = Some(r.render(&gl, &fp));
+        }
         drop(fp);
+        let tex = tex?;
+        // a picture bigger than the view is averaged down properly (mipmaps), not sampled
+        r.set_output_minify(&gl, sar && (w > shown.0 || h > shown.1));
         self.renderer = Some(r);
         let r = self.renderer.as_mut()?;
         if self.sysmon.gl_due() {
@@ -2461,7 +2489,8 @@ impl App {
         }
         self.hist_tick += 1;
         if self.ws == Workspace::Color && self.hist_tick % 12 == 0 {
-            let (_, _, px) = r.read_output(&gl);
+            // a small copy: the picture may be 4K in Same as Render
+            let (_, _, px) = r.read_output_small(&gl, 320);
             self.histogram = histogram(&px);
         }
         match self.viewport_tex {
@@ -2910,6 +2939,18 @@ impl App {
                 Ok(m) => self.set_status(m),
                 Err(e) => self.set_error(e),
             }
+        }
+    }
+
+    /// The scene waits this update (no scene.update): paused while the view refines a still
+    /// picture, but only once the playhead's own frame has been evaluated (after a slow update
+    /// the refinement counts as still at once, and the view would keep the old frame); playing
+    /// with Full-quality playback while a frame refines.
+    pub(crate) fn hold_scene(&self) -> bool {
+        if self.scene.playing {
+            self.prefs.playback_full && self.refine.progress().is_some()
+        } else {
+            self.refine.still() && self.scene.evaluated_now()
         }
     }
 
@@ -3554,8 +3595,7 @@ impl eframe::App for App {
             // click, key or AI call resumes it
             // Full-quality playback holds the playhead while a frame refines, then catches up
             // (skipping frames) so it keeps time with the song
-            let hold = if self.scene.playing { self.prefs.playback_full && self.refine.progress().is_some() } else { self.refine.still() };
-            if hold {
+            if self.hold_scene() {
                 if self.scene.playing {
                     self.held_dt = (self.held_dt + dt).min(1.0);
                 }

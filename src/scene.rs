@@ -1659,6 +1659,11 @@ impl Scene {
         self.scrubbing = on;
     }
 
+    /// The pose, camera and light shown are the playhead's (evaluated since it last moved).
+    pub fn evaluated_now(&self) -> bool {
+        self.last_eval_frame == self.frame
+    }
+
     pub fn evaluate(&mut self) {
         let frame = self.frame;
         let jumped = !self.playing && (frame - self.last_eval_frame).abs() > 1.5 || self.last_eval_frame < 0.0;

@@ -85,6 +85,15 @@ impl Refine {
         }
     }
 
+    /// One more sample of the same picture in this update (Same as Render draws several), if
+    /// any are left.
+    pub fn more(&mut self) -> Option<u32> {
+        (self.done >= 1 && self.done < self.target).then(|| {
+            self.done += 1;
+            self.done - 1
+        })
+    }
+
     /// Refining now (for the "Refining 12 / 64" label): started, not finished.
     pub fn progress(&self) -> Option<(u32, u32)> {
         (self.target > 1 && self.done < self.target).then_some((self.done, self.target))
@@ -138,6 +147,11 @@ mod tests {
         assert_eq!(r.step(at(1001), f.clone(), false, true, true, 4), Step::Sample(1));
         f.frame = 1.0;
         assert_eq!(r.step(at(1002), f.clone(), false, true, true, 4), Step::Sample(0), "the next frame starts over");
+        // Same as Render adds several samples in one update, never past the count
+        let mut r = Refine::default();
+        assert_eq!(r.step(at(0), sig(0.0), false, false, false, 3), Step::Sample(0));
+        assert_eq!((r.more(), r.more(), r.more()), (Some(1), Some(2), None));
+        assert_eq!(r.step(at(500), sig(0.0), false, false, false, 3), Step::Keep, "all in");
         // a level without refinement draws plain frames and then keeps them
         let mut r = Refine::default();
         assert_eq!(r.step(at(0), sig(0.0), false, false, false, 1), Step::Plain);

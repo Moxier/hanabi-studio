@@ -59,3 +59,30 @@ fn mcp_takes_same_as_render_and_ultra_for_the_view() {
     assert_eq!(st["performance"]["view_quality"], "Same as Render");
     assert_eq!(st["performance"]["view_level"], app.render_settings.render_quality.label());
 }
+
+#[test]
+fn after_a_slow_update_the_scene_is_evaluated_for_the_new_playhead_before_refining_holds_it() {
+    // If this fails, on a slow graphics card (one update over 150 ms) the view keeps showing the
+    // old frame after the playhead moves: refining already counts as still on the next update,
+    // so scene.update() was skipped and nothing evaluated the new frame.
+    use std::time::{Duration, Instant};
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    app.prefs.view_quality = ViewQuality::High;
+    app.scene.models[0].motion.set_bone_key("左腕", crate::motion::BoneKey { frame: 60, pos: glam::Vec3::ZERO, rot: glam::Quat::IDENTITY, curves: [crate::motion::Curve::LINEAR; 4] });
+    app.scene.frame = 0.0;
+    app.scene.update(0.0);
+    let arm = |app: &App| app.scene.models[0].skel.states[1].global;
+    let at0 = arm(&app);
+    // the view refined frame 0 and has been still for longer than SETTLE
+    let sig = crate::refine::Sig { view: glam::Mat4::IDENTITY, fov: 30.0, frame: 0.0, size: (100, 100), flags: 0, skins: Vec::new() };
+    app.refine.step(Instant::now() - Duration::from_millis(400), sig, false, false, false, 16);
+    assert!(app.refine.still());
+    assert!(app.hold_scene(), "still and evaluated: the scene waits");
+    // the playhead moves (a timeline click, an arrow key, an AI call)
+    app.scene.user_set_frame(40.0);
+    assert!(!app.hold_scene(), "the new frame isn't evaluated yet: the scene must update");
+    app.scene.update(0.0);
+    assert!(!arm(&app).abs_diff_eq(at0, 1e-4), "the arm moved to frame 40's pose");
+    assert!(app.hold_scene(), "evaluated: refining may hold it again");
+}
