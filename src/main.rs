@@ -82,7 +82,12 @@ fn main() -> eframe::Result<()> {
     while let Some(a) = it.next() {
         match a.as_str() {
             // scripted input for automated checks (see app::parse_test_input)
-            "--test-input" => args.test_input = it.next(),
+            "--test-input" => {
+                args.test_input = it.next();
+                commands2::TEST_TOOLS.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            // tools for automated checks over the AI connection (test_input)
+            "--test-tools" => commands2::TEST_TOOLS.store(true, std::sync::atomic::Ordering::Relaxed),
             // window size in points, for layout checks: --window 1280x800
             "--window" => {
                 window = it.next().and_then(|s| {

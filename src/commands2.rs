@@ -22,6 +22,13 @@ fn mode_name(m: RigidMode) -> &'static str {
 }
 
 /// Schemas of the tools in this file (added to the list in mcp.rs).
+/// The app was started with --test-tools (or --test-input): test_input is listed and accepted.
+pub static TEST_TOOLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn test_tools() -> bool {
+    TEST_TOOLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn tools_more() -> Vec<Value> {
     let s = |d: &str| json!({"type": "string", "description": d});
     let n = |d: &str| json!({"type": "number", "description": d});
@@ -29,9 +36,8 @@ pub fn tools_more() -> Vec<Value> {
     let arr = |d: &str| json!({"type": "array", "items": {"type": "number"}, "description": d});
     let sarr = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
     let tool = |name: &str, desc: &str, props: Value, req: &[&str]| json!({"name": name, "description": desc, "inputSchema": {"type": "object", "properties": props, "required": req}});
-    vec![
+    let mut v = vec![
         // ── App and project
-        tool("test_input", "For automated checks: queue mouse and key input as if the user did it, counted in app updates from the next one. Script: \"0 down X Y; 5 move X Y; 300 up X Y (rdown / rup: right button; \"clear\" empties the queue); 0 click X Y; 0 key ctrl+z; 0 scroll X Y DY\" (points from the window's top left).", json!({"script": s("the input script")}), &["script"]),
         tool("get_status", "What the app is doing: workspace, status message, unsaved changes, project file, undo steps (animation and physics), ffmpeg (video export), sound output, and performance (view fps, GPU ms per frame, quality levels: view_quality as chosen, view_level / view_samples as drawn, same_as_render, CPU / GPU % and memory, the struggling note if any).", json!({}), &[]),
         tool("set_workspace", "Switch workspace: animation | effects | color | render | graph | home (welcome screen).", json!({"name": s("workspace")}), &["name"]),
         tool("new_project", "Start an empty project. Refuses when there are unsaved changes unless discard_unsaved=true.", json!({"discard_unsaved": b("throw away unsaved changes")}), &[]),
@@ -102,7 +108,11 @@ pub fn tools_more() -> Vec<Value> {
         tool("set_render_settings", "Change render settings without starting: width, height, fps (video frame rate; the animation keeps its own rate), start, end, format (mp4|webm|mov|png), quality (12..32, lower = better; Best 14, High 18, Balanced 23, Small 28), include_audio, msaa, open_when_done, path, picture_quality (low|medium|high|ultra: the render's picture level), view_quality (low|medium|high|same as render: the view's, kept in the preferences; same as render draws the render's own picture, size, level and samples; ultra gives same as render), render_samples / view_samples (refinement samples, 0 = the level's).",
             json!({"width": n("px"), "height": n("px"), "fps": n("video fps"), "start": n("frame"), "end": n("frame"), "format": s("mp4 | webm | mov | png"), "quality": n("12..32"), "include_audio": b("song"), "msaa": b("smooth edges"), "open_when_done": b("open folder"), "path": s("output file or folder"), "picture_quality": s("low | medium | high | ultra"), "view_quality": s("low | medium | high | same as render"), "render_samples": n("0..4096"), "view_samples": n("0..4096")}), &[]),
         tool("cancel_render", "Stop the running render.", json!({}), &[]),
-    ]
+    ];
+    if test_tools() {
+        v.push(tool("test_input", "For automated checks: queue mouse and key input as if the user did it, counted in app updates from the next one. Script: \"0 down X Y; 5 move X Y; 300 up X Y (rdown / rup: right button; \"clear\" empties the queue and lets go of held buttons and keys); 0 click X Y; 0 key ctrl+z; 0 scroll X Y DY\" (points from the window's top left).", json!({"script": s("the input script")}), &["script"]));
+    }
+    v
 }
 
 impl App {
@@ -150,19 +160,24 @@ impl App {
         let ob = |k: &str| a.get(k).and_then(|v| v.as_bool());
         let b = |k: &str| ob(k).unwrap_or(false);
         Some(match name {
+            "test_input" if !test_tools() => Err("test_input is for automated checks: start the app with --test-tools".into()),
             "test_input" => match s("script") {
                 None => Err("script is required".into()),
                 Some(script) if script.trim() == "clear" => {
-                    self.test_input.clear();
-                    Ok(json!("input queue cleared"))
-                }
-                Some(script) => {
+                    // a button still held from the script is let go too
                     let at = self.frame_count + 1;
-                    let ev = crate::app::parse_test_input(&script);
+                    self.test_input.clear();
+                    let up = crate::app::test_releases(std::mem::take(&mut self.test_held));
+                    let n = up.len();
+                    self.test_input.extend(up.into_iter().map(|e| (at, e)));
+                    Ok(json!(format!("input queue cleared, {n} held button(s) or key(s) released")))
+                }
+                Some(script) => crate::app::parse_test_input(&script).map(|ev| {
+                    let at = self.frame_count + 1;
                     let n = ev.len();
                     self.test_input.extend(ev.into_iter().map(|(f, e)| (f + at, e)));
-                    Ok(json!(format!("{n} input events queued from update {at}")))
-                }
+                    json!(format!("{n} input events queued from update {at}"))
+                }),
             },
             "get_status" => Ok(json!({
                 "workspace": if self.home { "home".to_string() } else { format!("{:?}", self.ws).to_lowercase() },

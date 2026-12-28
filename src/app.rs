@@ -659,6 +659,9 @@ pub struct App {
     pub quit_at: Option<Instant>,
     pub layout_width: Option<f32>,
     pub test_input: Vec<(u64, egui::Event)>,
+    /// Mouse buttons and keys a test_input script pressed and hasn't released, as their press
+    /// events (`clear` sends the matching releases).
+    pub test_held: Vec<egui::Event>,
     /// Pictures of the scene drawn in this update, their running average per update, and the
     /// processor ms per update (get_status → performance, for the fps checks).
     pub perf_pics_now: u32,
@@ -1010,11 +1013,15 @@ impl App {
             phys_pending: None,
             last_render: None,
             layout_width: args.layout_width,
-            test_input: args.test_input.as_deref().map(parse_test_input).unwrap_or_default(),
+            test_input: args.test_input.as_deref().map(|s| parse_test_input(s).unwrap_or_else(|e| {
+                eprintln!("--test-input: {e}");
+                Vec::new()
+            })).unwrap_or_default(),
+            test_held: Vec::new(),
             perf_pics_now: 0,
             perf_pics: 0.0,
             perf_cpu_ms: 0.0,
-            test_input_end: args.test_input.as_deref().map(parse_test_input).and_then(|v| v.iter().map(|e| e.0).max()).unwrap_or(0),
+            test_input_end: args.test_input.as_deref().and_then(|s| parse_test_input(s).ok()).and_then(|v| v.iter().map(|e| e.0).max()).unwrap_or(0),
             quit_at: args.quit_after.map(|s| Instant::now() + std::time::Duration::from_secs_f32(s)),
             phys_edit_open: false,
             phys_warning: None,
@@ -3782,6 +3789,14 @@ impl eframe::App for App {
         let f = self.frame_count;
         let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.test_input).into_iter().partition(|(at, _)| *at <= f);
         self.test_input = later;
+        for (_, e) in &now {
+            if let Some(pressed) = held_press(e) {
+                self.test_held.retain(|h| !same_button(h, e));
+                if pressed {
+                    self.test_held.push(e.clone());
+                }
+            }
+        }
         raw_input.events.extend(now.into_iter().map(|(_, e)| e));
     }
 
@@ -3931,7 +3946,7 @@ pub fn fmt_speed(s: f32) -> String {
 }
 
 /// Parse `--test-input`: "FRAME move X Y; FRAME click X Y; FRAME rclick X Y; FRAME key ctrl+z".
-pub fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
+pub fn parse_test_input(s: &str) -> Result<Vec<(u64, egui::Event)>, String> {
     let mut out = Vec::new();
     for part in s.split(';') {
         let w: Vec<&str> = part.split_whitespace().collect();
@@ -3985,9 +4000,8 @@ pub fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
             }
             // hold a key: "N keydown B; M keyup B"
             Some(b @ ("keydown" | "keyup")) => {
-                if let Some(key) = w.get(2).and_then(|n| egui::Key::from_name(&n.to_uppercase()).or_else(|| egui::Key::from_name(n))) {
-                    out.push((at, egui::Event::Key { key, physical_key: None, pressed: b == "keydown", repeat: false, modifiers: egui::Modifiers::NONE }));
-                }
+                let key = key_named(w.get(2).copied().unwrap_or(""))?;
+                out.push((at, egui::Event::Key { key, physical_key: None, pressed: b == "keydown", repeat: false, modifiers: egui::Modifiers::NONE }));
             }
             Some("key") => {
                 let spec = w.get(2).copied().unwrap_or("");
@@ -4004,21 +4018,73 @@ pub fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                         k => name = k,
                     }
                 }
-                if let Some(key) = egui::Key::from_name(&name.to_uppercase()).or_else(|| egui::Key::from_name(name)) {
-                    for pressed in [true, false] {
-                        out.push((at, egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }));
-                    }
+                let key = key_named(name)?;
+                for pressed in [true, false] {
+                    out.push((at, egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }));
                 }
             }
-            _ => {}
+            other => return Err(format!("unknown input “{}” in “{}”", other.unwrap_or(""), part.trim())),
         }
     }
-    out
+    Ok(out)
+}
+
+fn key_named(name: &str) -> Result<egui::Key, String> {
+    egui::Key::from_name(&name.to_uppercase()).or_else(|| egui::Key::from_name(name)).ok_or_else(|| format!("unknown key “{name}” (egui's key names: Escape, Enter, Tab, Space, ArrowLeft, F1, A…)"))
+}
+
+/// Some(pressed) for a mouse button or key event a test script can leave held.
+fn held_press(e: &egui::Event) -> Option<bool> {
+    match e {
+        egui::Event::PointerButton { pressed, .. } | egui::Event::Key { pressed, .. } => Some(*pressed),
+        _ => None,
+    }
+}
+
+fn same_button(a: &egui::Event, b: &egui::Event) -> bool {
+    match (a, b) {
+        (egui::Event::PointerButton { button: x, .. }, egui::Event::PointerButton { button: y, .. }) => x == y,
+        (egui::Event::Key { key: x, .. }, egui::Event::Key { key: y, .. }) => x == y,
+        _ => false,
+    }
+}
+
+/// The releases for what a test script still holds down.
+pub fn test_releases(held: Vec<egui::Event>) -> Vec<egui::Event> {
+    held.into_iter()
+        .map(|mut e| {
+            if let egui::Event::PointerButton { pressed, .. } | egui::Event::Key { pressed, .. } = &mut e {
+                *pressed = false;
+            }
+            e
+        })
+        .collect()
 }
 
 /// Render samples that fit in about 25 ms of GPU work, `ms` being one sample's time.
 fn samples_for(ms: f32) -> u32 {
     ((25.0 / ms.max(0.05)) as u32).clamp(1, 64)
+}
+
+#[cfg(test)]
+mod test_input_tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_key_name_is_an_error_and_clear_releases_what_is_still_held() {
+        // If this fails, a mistyped key in a test script silently queues nothing and the check
+        // measures the wrong thing.
+        assert!(parse_test_input("0 key escape").is_err());
+        assert!(parse_test_input("0 keydown nokey").is_err());
+        assert!(parse_test_input("0 jump 1 2").is_err());
+        assert!(parse_test_input("0 key Escape; 1 key ctrl+z").is_ok());
+        // If this fails, `clear` leaves a mouse button or key down and the app keeps dragging.
+        let held: Vec<_> = parse_test_input("0 rdown 5 6; 0 keydown Space").unwrap().into_iter().map(|e| e.1).filter(|e| held_press(e) == Some(true)).collect();
+        let up = test_releases(held);
+        assert_eq!(up.len(), 2);
+        assert!(up.iter().all(|e| held_press(e) == Some(false)));
+        assert!(matches!(up[0], egui::Event::PointerButton { button: egui::PointerButton::Secondary, pos, .. } if pos == egui::pos2(5.0, 6.0)));
+    }
 }
 
 #[cfg(test)]
