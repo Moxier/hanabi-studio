@@ -1794,6 +1794,11 @@ impl Renderer {
     }
 
     /// Render one frame of the stage at `width x height`; returns the 8-bit output texture.
+    /// How many textures are loaded, and which LUT: a picture drawn before one arrived is old.
+    pub fn loaded(&self) -> (usize, Option<&std::path::Path>, bool) {
+        (self.tex_cache.len(), self.lut_tex.as_ref().map(|l| l.0.as_path()), self.lut_error.is_some())
+    }
+
     pub fn render(&mut self, gl: &glow::Context, fp: &FrameParams) -> glow::Texture {
         let t0 = std::time::Instant::now();
         self.stats = RenderStats::default();

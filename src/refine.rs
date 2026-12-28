@@ -24,8 +24,8 @@ pub enum Step {
     Keep,
 }
 
-/// What the picture depends on, compared frame to frame (things the user changes through the
-/// interface or the AI connection are caught by `poked` instead).
+/// What the picture depends on, compared frame to frame by value (app.rs `refine_sig`); `poked`
+/// is left for the few changes made outside it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sig {
     pub view: Mat4,
@@ -41,7 +41,7 @@ pub struct Sig {
 impl Sig {
     /// The same picture: equal settings, and no bone moved more than a little (physics near
     /// rest; the app then pauses it while the view refines, see `still`).
-    fn same(&self, o: &Sig) -> bool {
+    pub(crate) fn same(&self, o: &Sig) -> bool {
         self.view.abs_diff_eq(o.view, 1e-5)
             && self.fov == o.fov
             && self.frame == o.frame

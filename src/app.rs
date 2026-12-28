@@ -2645,33 +2645,69 @@ impl App {
 
     /// What the view's picture depends on, for refining (refine.rs): the camera, frame, size,
     /// bones, and the settings and edits that change the picture.
-    fn refine_sig(&self, w: i32, h: i32, plain: bool, backdrop: Option<(std::path::PathBuf, i64)>) -> crate::refine::Sig {
+    /// Everything the view's picture depends on, by value: the refinement starts over when any
+    /// of it differs from the last update, however it changed (a click, a drag, a key, undo, the
+    /// AI connection, a file that finished loading). When unsure a value counts, it's in: a
+    /// wasted picture is better than an old one.
+    pub(crate) fn refine_sig(&self, w: i32, h: i32, plain: bool, backdrop: Option<(std::path::PathBuf, i64)>) -> crate::refine::Sig {
         use std::hash::{Hash, Hasher};
+        struct Into<'a>(&'a mut std::collections::hash_map::DefaultHasher);
+        impl std::io::Write for Into<'_> {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.write(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        fn ser<T: serde::Serialize>(hs: &mut std::collections::hash_map::DefaultHasher, v: &T) {
+            let _ = serde_json::to_writer(Into(hs), v);
+        }
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         (self.view_level(), self.same_as_render(), self.ws as u8, self.frame_mode as u8, plain, self.edit_rev).hash(&mut hs);
-        (self.scene.stage.show_floor, self.scene.stage.show_grid, self.scene.stage.msaa, self.onion, backdrop).hash(&mut hs);
-        // Same as Render follows the render's settings
-        let r = &self.render_settings;
-        (r.render_quality, r.render_samples, r.msaa, r.fps.to_bits(), r.start, self.prefs.grid_in_renders, self.prefs.view_samples).hash(&mut hs);
-        self.mesh_tint.as_ref().map(|t| (t.0, t.2.len())).hash(&mut hs);
+        (self.onion, backdrop).hash(&mut hs);
+        // every saved setting (effects, grade, lights, stage picture, background, models'
+        // place and parts, render settings…), the preferences and the before/after split
+        crate::project::fingerprint(&self.scene, &self.graph, &self.grade, &self.render_settings).hash(&mut hs);
+        ser(&mut hs, &self.prefs);
+        (self.grade.split_compare, self.grade.split_pos.to_bits()).hash(&mut hs);
+        let st = &self.scene.stage;
+        (st.background.map(f32::to_bits), st.show_floor, st.show_grid, st.ground_shadow, st.self_shadow, st.shadow_distance.to_bits(), st.edges, st.msaa).hash(&mut hs);
+        (st.show_bones, st.show_rigid, st.show_joints, st.show_physics_bones, st.show_other_bones, st.physics).hash(&mut hs);
+        ser(&mut hs, &st.shadow_quality);
+        let l = &self.scene.light;
+        (l.color.to_array().map(f32::to_bits), l.direction.to_array().map(f32::to_bits)).hash(&mut hs);
+        ser(&mut hs, &self.scene.camera);
+        // view aids: the picked part, tinted materials, hidden parts, onion and modifier ghosts,
+        // what is selected
+        self.mesh_tint.hash(&mut hs);
         self.mat_tint.hash(&mut hs);
-        // parts' saved settings change the picture and the shadow maps (drawn on sample 0)
-        for m in &self.scene.models {
-            (m.id, m.casts_shadow, &m.parts).hash(&mut hs);
-        }
         let mut hidden: Vec<_> = self.mat_hidden.iter().collect();
         hidden.sort();
         hidden.hash(&mut hs);
+        self.onion_cache.as_ref().map(|c| (&c.0, c.1.len(), c.2, c.3)).hash(&mut hs);
+        self.mod_ghost.as_ref().map(|g| g.0).hash(&mut hs);
+        (self.sel_bone, &self.sel_bones, self.scene.selected, self.sel_light, self.sel_camera).hash(&mut hs);
         for v in [self.view_scale.unwrap_or(glam::Vec2::ONE), self.view_area] {
             (v.x.to_bits(), v.y.to_bits()).hash(&mut hs);
         }
+        // the models: which are shown, their parts, expression weights (by value: the dirty flag
+        // stays set through a whole drag)
+        self.scene.models.len().hash(&mut hs);
+        for m in &self.scene.models {
+            (m.id, m.shown(), m.casts_shadow, &m.parts).hash(&mut hs);
+            m.morph_weights.iter().map(|w| w.to_bits()).for_each(|w| w.hash(&mut hs));
+        }
+        // textures and the LUT the renderer has loaded so far
+        self.renderer.as_ref().map(|r| r.loaded()).hash(&mut hs);
         let models = self.scene.models.iter().filter(|m| m.shown());
         crate::refine::Sig {
             view: self.scene.camera.view(),
             fov: self.scene.camera.fov,
             frame: self.scene.frame,
             size: (w, h),
-            flags: hs.finish() ^ self.scene.models.iter().any(|m| m.morph_dirty) as u64,
+            flags: hs.finish(),
             skins: models.flat_map(|m| m.skin.iter().copied()).collect(),
         }
     }
@@ -3603,10 +3639,6 @@ impl eframe::App for App {
         self.last_tick = now;
         // the Materials page sets this frame's tinted parts while it draws
         self.mat_tint.clear();
-        // anything the user does starts the view's refinement over (refine.rs)
-        if ctx.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::MouseWheel { .. } | egui::Event::Zoom(_)))) {
-            self.refine_poke = true;
-        }
         self.last_render_dt = dt;
         self.fps = self.fps * 0.92 + (1.0 / dt.max(1e-4)) * 0.08;
         self.perf_pics = self.perf_pics * 0.92 + std::mem::take(&mut self.perf_pics_now) as f32 * 0.08;
