@@ -77,7 +77,7 @@ pub fn tools_more() -> Vec<Value> {
             json!({"go_to": n("number of steps to have applied")}), &[]),
         // ── Physics
         tool("get_physics", "Physics settings (gravity, time step, sub-steps, damping and spring multipliers, wind, stability; engine internals under settings.engine), per-model state (on, tweaked parts, blow-ups) and physics undo steps.", json!({}), &[]),
-        tool("set_physics", "Change scene physics (live; undoable with physics_undo). Fields: enabled, gravity, gravity_dir [x,y,z], time_step ('frame' or 60/120/240 for fixed 1/N s), substeps (only used with time_step 'frame'; a fixed step sets the step size itself), damping_multiplier, spring_multiplier, wind_strength, wind_dir (degrees), wind_gusts, air_drag, max_speed, big_move (snap|carry|off), big_move_distance, settle_steps, show_rigid_bodies, show_joints, show_physics_bones, defaults=true resets all.",
+        tool("set_physics", "Change scene physics (live; undoable with physics_undo). Fields: enabled, mode (always: also while paused | while_playing: only while playing or moving the playhead, paused the parts keep their shape and follow the body | off; enabled=false is off, enabled=true keeps while_playing or else always), gravity, gravity_dir [x,y,z], time_step ('frame' or 60/120/240 for fixed 1/N s), substeps (only used with time_step 'frame'; a fixed step sets the step size itself), damping_multiplier, spring_multiplier, wind_strength, wind_dir (degrees), wind_gusts, air_drag, max_speed, big_move (snap|carry|off), big_move_distance, settle_steps, show_rigid_bodies, show_joints, show_physics_bones, defaults=true resets all.",
             json!({"settings": json!({"type": "object"})}), &["settings"]),
         tool("list_rigid_bodies", "Rigid bodies of the selected model (index, name, bone, mode, shape, size, mass, damping, bounce, friction, group, collides_with, changed).", json!({"filter": s("name contains")}), &[]),
         tool("list_joints", "Joints of the selected model (index, name, the two bodies, move/turn limits, springs, changed).", json!({"filter": s("name contains")}), &[]),
@@ -196,6 +196,10 @@ impl App {
                     "view_fps": self.fps,
                     "pictures_per_update": self.perf_pics,
                     "cpu_ms_per_update": self.perf_cpu_ms,
+                    // how far the bones moved on screen at the last update (still below 0.25 px)
+                    "bones_moved_px": self.refine.moved.0.min(1e6),
+                    "bones_moved_units": self.refine.moved.1.min(1e6),
+                    "refining": self.refine.progress().map(|(d, n)| format!("{d}/{n}")),
                     "gpu_ms_per_frame": self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Frame)),
                     "render_gpu_ms_per_frame": self.renderer.as_ref().and_then(|r| r.render_timer.ms(crate::render::timing::Part::Frame)),
                     "view_quality": self.prefs.view_quality.label(),
@@ -731,6 +735,7 @@ impl App {
             }
             "get_physics" => Ok(json!({
                 "enabled": self.scene.stage.physics,
+                "mode": self.scene.stage.physics_mode().key(),
                 "settings": self.scene.physics_cfg,
                 "bullet_experiments": self.prefs.physics_bullet,
                 "substeps": self.scene.stage.physics_substeps,
@@ -811,10 +816,14 @@ impl App {
                 }
                 if let Some(v) = f("substeps") { self.scene.stage.physics_substeps = (v as u32).clamp(1, 8); }
                 if let Some(v) = bo("enabled") { self.scene.stage.physics = v; }
+                if let Some(v) = st.get("mode") {
+                    let m = v.as_str().and_then(crate::scene::PhysicsMode::from_key).ok_or("mode: always | while_playing | off")?;
+                    self.scene.stage.set_physics_mode(m);
+                }
                 if let Some(v) = bo("show_rigid_bodies") { self.scene.stage.show_rigid = v; }
                 if let Some(v) = bo("show_joints") { self.scene.stage.show_joints = v; }
                 if let Some(v) = bo("show_physics_bones") { self.scene.stage.show_physics_bones = v; }
-                Ok(json!({"settings": self.scene.physics_cfg, "substeps": self.scene.stage.physics_substeps, "enabled": self.scene.stage.physics}))
+                Ok(json!({"settings": self.scene.physics_cfg, "substeps": self.scene.stage.physics_substeps, "enabled": self.scene.stage.physics, "mode": self.scene.stage.physics_mode().key()}))
             })(),
             "list_rigid_bodies" => (|| {
                 let mi = self.sel_model()?;

@@ -2698,17 +2698,37 @@ impl App {
         for m in &self.scene.models {
             (m.id, m.shown(), m.casts_shadow, &m.parts).hash(&mut hs);
             m.morph_weights.iter().map(|w| w.to_bits()).for_each(|w| w.hash(&mut hs));
+            // the pose from keys and hand edits, exactly (physics doesn't write it): only the
+            // simulation's own movement is judged by distance on screen below
+            for st in &m.skel.states {
+                (st.anim_pos.to_array().map(f32::to_bits), st.anim_rot.to_array().map(f32::to_bits)).hash(&mut hs);
+            }
         }
         // textures and the LUT the renderer has loaded so far
         self.renderer.as_ref().map(|r| r.loaded()).hash(&mut hs);
-        let models = self.scene.models.iter().filter(|m| m.shown());
+        let mut points = Vec::new();
+        for m in self.scene.models.iter().filter(|m| m.shown()) {
+            let bones = &m.data.bones;
+            for (i, s) in m.skel.states.iter().enumerate() {
+                let to = |b: &crate::model::Bone| match b.tail_bone {
+                    t if t >= 0 && (t as usize) < bones.len() && t as usize != i => bones[t as usize].position - b.position,
+                    _ if b.tail_offset.length() > 1e-4 => b.tail_offset,
+                    _ => glam::Vec3::Y,
+                };
+                let g = m.world * s.global;
+                points.push(g.w_axis.truncate());
+                points.push(g.transform_point3(bones.get(i).map_or(glam::Vec3::Y, to)));
+            }
+        }
+        let view = self.scene.camera.view();
         crate::refine::Sig {
-            view: self.scene.camera.view(),
+            view,
             fov: self.scene.camera.fov,
             frame: self.scene.frame,
             size: (w, h),
             flags: hs.finish(),
-            skins: models.flat_map(|m| m.skin.iter().copied()).collect(),
+            view_proj: self.scene.camera.proj(w as f32 / h.max(1) as f32) * view,
+            points,
         }
     }
 
@@ -3461,13 +3481,13 @@ impl App {
             ui.checkbox(&mut st.show_physics_bones, "Physics bones (hair, skirt…)");
             ui.checkbox(&mut st.show_other_bones, "Bones not in the timeline").on_hover_text("Bones in none of the model's display groups (the timeline's \"Other bones\"), drawn smaller · off: only when selected or keyed");
             ui.checkbox(&mut st.show_rigid, "Physics shapes");
-            ui.checkbox(&mut st.physics, "Physics simulation");
             ui.checkbox(&mut st.show_floor, "Floor");
             ui.checkbox(&mut st.show_grid, "Grid");
             ui.checkbox(&mut st.edges, "Outlines (edges)");
             ui.checkbox(&mut st.self_shadow, "Self shadow");
             ui.checkbox(&mut st.ground_shadow, "Ground shadow");
             ui.checkbox(&mut st.msaa, "Anti-aliasing (4×)");
+            self.physics_choice(ui);
             ui.separator();
             let mut full = self.inspector_full;
             if ui.checkbox(&mut full, "Right panel full height").on_hover_text(format!("Animation page: the right panel uses the whole right side, next to the timeline · {}", crate::ui::anim::FULL_HEIGHT_KEY)).changed() {

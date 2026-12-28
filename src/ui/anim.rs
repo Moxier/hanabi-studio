@@ -2285,7 +2285,6 @@ mod pose_tab_tests {
             ("show_physics_bones", "physics bones"),
             ("show_bones", "bones"),
             ("show_rigid", "physics shapes"),
-            ("physics,", "physics simulation"),
             ("self_shadow", "self shadow"),
             ("ground_shadow", "ground shadow"),
             ("edges", "outlines"),
@@ -2295,6 +2294,7 @@ mod pose_tab_tests {
         ] {
             assert!(view.contains(&format!("st.{field}")), "View menu lacks {what}");
         }
+        assert!(view.contains("self.physics_choice(ui)"), "View menu lacks the Physics choice");
         for item in ["Bones  (H)", "Floor & grid  (Shift+G)", "(Shift+P)", "Effects in viewport  (E)"] {
             assert!(view.contains(item), "View menu item {item}");
         }

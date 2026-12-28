@@ -367,6 +367,9 @@ pub struct Project {
     pub picture: Option<Picture>,
     #[serde(default)]
     pub physics_on: Option<bool>,
+    /// Physics "While playing" (missing in older projects: on meant Always).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub physics_while_playing: bool,
     #[serde(default)]
     pub physics_substeps: Option<u32>,
     #[serde(default)]
@@ -615,6 +618,7 @@ pub fn save(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, render: &c
         camera: Some(scene.camera.clone()),
         picture: Some(Picture::of(&scene.stage)),
         physics_on: Some(scene.stage.physics),
+        physics_while_playing: scene.stage.physics_while_playing,
         physics_substeps: Some(scene.stage.physics_substeps),
         camera_follows_motion: Some(scene.camera_follows_motion),
         camera_modifiers: scene.camera_motion.modifiers.clone(),
@@ -666,7 +670,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         backdrop: &'a crate::backdrop::Backdrop,
         draw_order: &'a [u64],
         object_keys: Vec<String>,
-        physics: (bool, u32, bool),
+        physics: (&'static str, u32, bool),
         fps: f32,
         range: (u32, u32),
         background: [f32; 3],
@@ -696,7 +700,7 @@ pub fn fingerprint(scene: &Scene, effects: &EffectGraph, grade: &ColorGrade, ren
         backdrop: &scene.stage.backdrop,
         draw_order: &scene.draw_order,
         object_keys: scene.models.iter().map(|m| format!("{:?}{:?}", m.attach_tracks, m.prop_keys)).collect(),
-        physics: (scene.stage.physics, scene.stage.physics_substeps, scene.camera_follows_motion),
+        physics: (scene.stage.physics_mode().key(), scene.stage.physics_substeps, scene.camera_follows_motion),
         fps: scene.fps,
         range: (scene.play_start, scene.play_end),
         background: scene.stage.background,
@@ -987,6 +991,7 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     if let Some(v) = p.physics_on {
         scene.stage.physics = v;
     }
+    scene.stage.physics_while_playing = p.physics_while_playing;
     if let Some(v) = p.physics_substeps {
         scene.stage.physics_substeps = v.clamp(1, 8);
     }

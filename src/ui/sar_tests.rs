@@ -75,7 +75,7 @@ fn after_a_slow_update_the_scene_is_evaluated_for_the_new_playhead_before_refini
     let arm = |app: &App| app.scene.models[0].skel.states[1].global;
     let at0 = arm(&app);
     // the view refined frame 0 and has been still for longer than SETTLE
-    let sig = crate::refine::Sig { view: glam::Mat4::IDENTITY, fov: 30.0, frame: 0.0, size: (100, 100), flags: 0, skins: Vec::new() };
+    let sig = crate::refine::Sig { view: glam::Mat4::IDENTITY, fov: 30.0, frame: 0.0, size: (100, 100), flags: 0, view_proj: glam::Mat4::IDENTITY, points: Vec::new() };
     app.refine.step(Instant::now() - Duration::from_millis(400), sig, false, false, false, 16);
     assert!(app.refine.still());
     assert!(app.hold_scene(), "still and evaluated: the scene waits");

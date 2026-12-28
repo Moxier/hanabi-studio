@@ -752,5 +752,5 @@ fn view_check_cost_on_a_real_project() {
         std::hint::black_box(crate::project::fingerprint(&app.scene, &app.graph, &app.grade, &app.render_settings));
     }
     let fp = t1.elapsed().as_secs_f64() * 1e6 / n as f64;
-    println!("view check {per:.0} µs per update (of which the saved-settings fingerprint {fp:.0} µs), {} bone matrices", sig(&app).skins.len());
+    println!("view check {per:.0} µs per update (of which the saved-settings fingerprint {fp:.0} µs), {} bone points", sig(&app).points.len());
 }

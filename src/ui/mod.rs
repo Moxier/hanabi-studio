@@ -53,6 +53,8 @@ pub mod fxstack;
 pub mod fxundo;
 #[cfg(test)]
 mod fxundo_tests;
+#[cfg(test)]
+mod physmode_tests;
 pub mod hands_ui;
 pub mod home;
 pub mod inspector;

@@ -118,6 +118,13 @@ pub struct ModelInstance {
     pub file_key: Option<String>,
     /// Physics is held (bones at the animation pose) while a part value is being dragged.
     pub physics_frozen: bool,
+    /// Physics "While playing", paused: hair and cloth keep their last simulated shape and
+    /// follow their parents rigidly (set by `Scene::evaluate` for its next `evaluate` only).
+    pub physics_hold: bool,
+    /// That shape: each simulated bone with its transform relative to its parent, parents first.
+    phys_held: Vec<(usize, Mat4)>,
+    /// The last evaluation held the shape (the next real step starts from it).
+    phys_holding: bool,
     /// The name in the model file (the scene name can be changed; credits use this one).
     pub orig_name: String,
     /// Motion and pose files loaded onto this model (shown on its card).
@@ -232,6 +239,9 @@ impl ModelInstance {
             phys_tweaks: Default::default(),
             file_key: None,
             physics_frozen: false,
+            physics_hold: false,
+            phys_held: Vec::new(),
+            phys_holding: false,
             orig_name: data.name.clone(),
             motion_files: Vec::new(),
             phys_base_score: None,
@@ -478,8 +488,27 @@ impl ModelInstance {
                 physics_step = None;
             }
         }
+        // for this evaluation only: research runs and other callers always simulate
+        let hold = std::mem::take(&mut self.physics_hold);
+        if !use_phys {
+            self.phys_held.clear();
+            self.phys_holding = false;
+        }
         if let Some(ph) = self.physics.as_mut() {
-            if use_phys {
+            if use_phys && hold && !self.phys_held.is_empty() {
+                // paused in "While playing": no simulation, the last shape rides on the body
+                self.skel.hold_bones(&d.bones, &self.phys_held);
+                self.phys_holding = true;
+                self.skel.refresh_after_physics(&d);
+            } else if use_phys {
+                if std::mem::take(&mut self.phys_holding) && physics_step.is_some() {
+                    // playing again: the simulation goes on from the shape that was held
+                    self.skel.hold_bones(&d.bones, &self.phys_held);
+                    ph.reset(&self.skel);
+                    for s in self.skel.states.iter_mut() {
+                        s.physics_driven = false;
+                    }
+                }
                 match physics_step {
                     Some(dt) => ph.step(&mut self.skel, dt, cfg, time),
                     None => {
@@ -489,6 +518,10 @@ impl ModelInstance {
                             ph.step(&mut self.skel, 1.0 / 60.0, cfg, time - (cfg.settle_steps - k) as f32 / 60.0);
                         }
                     }
+                }
+                let held = self.skel.driven_locals(&d.bones);
+                if !held.is_empty() {
+                    self.phys_held = held;
                 }
                 self.skel.refresh_after_physics(&d);
             }
@@ -987,9 +1020,70 @@ pub struct StageSettings {
     /// Show bones that are in none of the model's display groups (the timeline's "Other bones").
     pub show_other_bones: bool,
     pub physics: bool,
+    /// With `physics` on: simulate only while playing or moving the playhead (see `PhysicsMode`).
+    pub physics_while_playing: bool,
     pub physics_substeps: u32,
     pub edges: bool,
     pub msaa: bool,
+}
+
+/// When hair, skirts and other parts are simulated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhysicsMode {
+    /// Always, also while paused (they settle and react to posing).
+    Always,
+    /// While playing and when the playhead moves; paused, they keep their shape and follow the
+    /// body rigidly.
+    WhilePlaying,
+    Off,
+}
+
+impl PhysicsMode {
+    pub const ALL: [PhysicsMode; 3] = [PhysicsMode::Always, PhysicsMode::WhilePlaying, PhysicsMode::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PhysicsMode::Always => "Always",
+            PhysicsMode::WhilePlaying => "While playing",
+            PhysicsMode::Off => "Off",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            PhysicsMode::Always => "Hair, skirts and other parts move by themselves, also while paused",
+            PhysicsMode::WhilePlaying => "They move while playing or moving the playhead; paused, they keep their shape and follow the body (lighter while you work)",
+            PhysicsMode::Off => "No physics: parts stay on their bones",
+        }
+    }
+
+    /// The name the AI connection uses.
+    pub fn key(self) -> &'static str {
+        match self {
+            PhysicsMode::Always => "always",
+            PhysicsMode::WhilePlaying => "while_playing",
+            PhysicsMode::Off => "off",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.key() == k)
+    }
+}
+
+impl StageSettings {
+    pub fn physics_mode(&self) -> PhysicsMode {
+        match (self.physics, self.physics_while_playing) {
+            (false, _) => PhysicsMode::Off,
+            (true, true) => PhysicsMode::WhilePlaying,
+            (true, false) => PhysicsMode::Always,
+        }
+    }
+
+    pub fn set_physics_mode(&mut self, m: PhysicsMode) {
+        self.physics = m != PhysicsMode::Off;
+        self.physics_while_playing = m == PhysicsMode::WhilePlaying;
+    }
 }
 
 impl Default for StageSettings {
@@ -1009,6 +1103,7 @@ impl Default for StageSettings {
             show_physics_bones: false,
             show_other_bones: true,
             physics: true,
+            physics_while_playing: false,
             physics_substeps: 2,
             edges: true,
             msaa: true,
@@ -1669,6 +1764,7 @@ impl Scene {
         let jumped = !self.playing && (frame - self.last_eval_frame).abs() > 1.5 || self.last_eval_frame < 0.0;
         let step = if jumped { None } else { Some(((frame - self.last_eval_frame).abs() / self.fps).clamp(1.0 / 240.0, 1.0 / 20.0)) };
         let physics = self.stage.physics;
+        let while_playing = self.stage.physics_while_playing;
         let substeps = self.stage.physics_substeps;
         let mut cfg = self.physics_cfg.clone();
         if jumped && self.scrubbing {
@@ -1743,6 +1839,8 @@ impl Scene {
                 }
                 // When paused on the same frame, keep simulating gently so hair settles while posing.
                 let s = if still { Some(self.still_step) } else { step };
+                // "While playing": no simulation while paused on a frame
+                m.physics_hold = while_playing && still;
                 m.evaluate(frame, s, physics, &cfg, frame / fps);
             }
         }
