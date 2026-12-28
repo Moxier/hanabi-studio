@@ -4,6 +4,7 @@ All notable changes to Hanabi Studio. Newest first.
 
 ## [Unreleased]
 ### Added
+- Lighting (Effects → Stage → Lighting): Ray Lighting's Sun mode (Manual / By sun height, with Haze), Shadow strength and colour (models and the floor), Sky light in shade, Sky diffuse and Sky reflection; Ambient Occlusion's "AO affects: Sky light only" (direct sun and extra lights keep their brightness), Distance fade and Max darkness; extra lights' own shadow map size and filter, with the graphics memory they take; Motion Blur up to 128 samples (Ultra and Custom). Old projects keep their picture.
 - View quality "Same as Render" (Quality menu: Low / Medium / High / Same as Render): the view draws the render's own picture (its size, level, samples, effects, Motion Blur from the previous video frame, Auto Exposure as a still). In "Show render area", effects are worked out for the marked area. A view that was on Ultra opens as Same as Render. The Render page always shows it ("What the render will write"), with Fit / 100 % buttons, and says when the video will use the camera keys instead of the turned view.
 - Clicking the same spot in the view again selects the next bone underneath (bones in the timeline first, then nearest); the hover label shows "左腕 · 1/3".
 - Bones in none of the model's display groups get an "Other bones" group in the timeline; in the view they are smaller and dimmer, and View → "Bones not in the timeline" hides them unless selected or keyed.
