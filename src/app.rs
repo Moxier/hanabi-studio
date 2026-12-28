@@ -2470,7 +2470,8 @@ impl App {
             crate::refine::Step::Plain => None,
             crate::refine::Step::Sample(k) => Some(k),
         };
-        // Same as Render: as many samples each update as fit in about 25 ms of graphics time
+        // Same as Render, once the picture is still: as many samples each update as fit in
+        // about 25 ms of graphics time (refine.more gives none while it changes)
         let mut samples = vec![sample];
         if sar && sample.is_some() {
             let ms = self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Frame)).unwrap_or(8.0);

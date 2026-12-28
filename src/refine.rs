@@ -60,6 +60,8 @@ pub struct Refine {
     pub target: u32,
     changed_at: Option<Instant>,
     last: Option<Sig>,
+    /// Full-quality playback: a new frame's samples go at once.
+    full_now: bool,
 }
 
 impl Refine {
@@ -69,6 +71,7 @@ impl Refine {
     pub fn step(&mut self, now: Instant, sig: Sig, poked: bool, playing: bool, full: bool, target: u32) -> Step {
         self.target = target.max(1);
         let quick = playing && !full;
+        self.full_now = playing && full;
         let changed = poked || quick || !self.last.as_ref().is_some_and(|l| l.same(&sig));
         self.last = Some(sig);
         if changed {
@@ -86,9 +89,10 @@ impl Refine {
     }
 
     /// One more sample of the same picture in this update (Same as Render draws several), if
-    /// any are left.
+    /// any are left. Not while the picture is still changing: one picture per update then, so a
+    /// drag or orbit isn't slowed by samples the next update throws away.
     pub fn more(&mut self) -> Option<u32> {
-        (self.done >= 1 && self.done < self.target).then(|| {
+        (self.done < self.target && (self.done > 1 || (self.done == 1 && self.full_now))).then(|| {
             self.done += 1;
             self.done - 1
         })
@@ -147,11 +151,27 @@ mod tests {
         assert_eq!(r.step(at(1001), f.clone(), false, true, true, 4), Step::Sample(1));
         f.frame = 1.0;
         assert_eq!(r.step(at(1002), f.clone(), false, true, true, 4), Step::Sample(0), "the next frame starts over");
-        // Same as Render adds several samples in one update, never past the count
+        // Same as Render adds several samples in one update once settled, never past the count;
+        // while things change (orbiting, dragging, playing) it draws one picture per update
         let mut r = Refine::default();
-        assert_eq!(r.step(at(0), sig(0.0), false, false, false, 3), Step::Sample(0));
-        assert_eq!((r.more(), r.more(), r.more()), (Some(1), Some(2), None));
-        assert_eq!(r.step(at(500), sig(0.0), false, false, false, 3), Step::Keep, "all in");
+        assert_eq!(r.step(at(0), sig(0.0), false, false, false, 4), Step::Sample(0));
+        assert_eq!(r.more(), None, "a changed picture: one per update");
+        assert_eq!(r.step(at(10), sig(1.0), false, false, false, 4), Step::Sample(0));
+        assert_eq!(r.more(), None, "still changing");
+        assert_eq!(r.step(at(20), sig(1.0), true, false, false, 4), Step::Sample(0));
+        assert_eq!(r.more(), None, "a poke");
+        assert_eq!(r.step(at(30), sig(1.0), false, true, false, 4), Step::Plain);
+        assert_eq!(r.more(), None, "playing");
+        assert_eq!(r.step(at(300), sig(1.0), false, false, false, 4), Step::Sample(1), "settled after stopping");
+        assert_eq!((r.more(), r.more(), r.more()), (Some(2), Some(3), None));
+        assert_eq!(r.step(at(700), sig(1.0), false, false, false, 4), Step::Keep, "all in");
+        // Full-quality playback still refines each new frame at once
+        let mut f = sig(0.0);
+        assert_eq!(r.step(at(800), f.clone(), false, true, true, 4), Step::Sample(0));
+        assert_eq!((r.more(), r.more(), r.more()), (Some(1), Some(2), Some(3)));
+        f.frame = 1.0;
+        assert_eq!(r.step(at(801), f.clone(), false, true, true, 4), Step::Sample(0));
+        assert_eq!(r.more(), Some(1));
         // a level without refinement draws plain frames and then keeps them
         let mut r = Refine::default();
         assert_eq!(r.step(at(0), sig(0.0), false, false, false, 1), Step::Plain);
