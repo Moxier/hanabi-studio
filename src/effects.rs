@@ -522,7 +522,7 @@ pub enum PVal {
     B(bool),
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub id: u32,
     pub kind: NodeKind,

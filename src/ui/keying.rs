@@ -42,8 +42,11 @@ impl App {
         if !force && (f - self.param_keys_frame).abs() < 1e-4 {
             return;
         }
+        // an effect edit not recorded yet gets its undo step before the keys change values
+        self.record_look();
         self.param_keys_frame = f;
         apply_keys(&mut self.graph, &mut self.scene.lights, f);
+        self.look_keyed_seen();
     }
 
     /// A setting's value now.

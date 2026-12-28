@@ -68,7 +68,7 @@ pub fn tools() -> Value {
             json!({"kind": s("point | spot | directional"), "color": json!({"type":"array","items":{"type":"number"}}), "intensity": n("brightness"), "position": json!({"type":"array","items":{"type":"number"}}), "pitch": n("degrees"), "yaw": n("degrees"), "cone": n("degrees"), "range": n("reach"), "shadows": b("the light throws shadows"), "rig": s("rig name"), "clear": b("remove all extra lights")}), &[]),
         tool("set_material", "Edit one material (by name): preset (e.g. 'Chrome', 'Wet in rain', 'Short fur', 'Grass', 'Neon tube', 'Clear glass', 'Water + ripples'), special (none|glass|water|wet|fur|grass|glow), roughness, metallic, glow, glow_color [r,g,b], emit_light, normal_map / height_map / metal_map / rough_map (absolute file paths, '' to clear), auto=true returns it to automatic.",
             json!({"material": s("Material name"), "preset": s("Material preset name"), "special": s("special kind"), "roughness": n("0..1"), "metallic": n("0..1"), "glow": n("0..10"), "glow_color": json!({"type":"array","items":{"type":"number"}}), "emit_light": b("lights the surroundings"), "normal_map": s("path"), "height_map": s("path"), "metal_map": s("path"), "rough_map": s("path"), "auto": b("back to automatic")}), &["material"]),
-        tool("undo", "Undo the last animation edit.", json!({}), &[]),
+        tool("undo", "Undo the last edit (animation, effects, colour, materials).", json!({}), &[]),
     ]);
     if let Some(v) = list.as_array_mut() {
         v.extend(crate::commands2::tools_more());

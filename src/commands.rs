@@ -32,8 +32,17 @@ impl App {
                 calls.push(c);
             }
         }
+        // the last update's edits get their undo steps first, then each call its own
+        // shortcut: a call in the middle of a drag splits the drag's step in two
+        if !calls.is_empty() {
+            self.watch_edits(true);
+        }
         for c in calls {
             let r = self.tool(&c.name, &c.args, frame);
+            if !(c.name.starts_with("get_") || c.name.starts_with("list_")) {
+                self.obj_open = false;
+                self.watch_edits(false);
+            }
             if let Some(m) = self.mcp.as_mut() {
                 m.calls += 1;
             }

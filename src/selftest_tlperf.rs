@@ -39,6 +39,7 @@ pub fn headless_app(ctx: &egui::Context) -> App {
     app.apply_ui_state(&crate::uistate::UiState::default());
     // the timeline's own defaults, whatever the saved preferences say
     app.tl = Default::default();
+    app.edits_restart();
     app
 }
 
