@@ -1356,7 +1356,7 @@ impl Renderer {
                         gl.disable(glow::DEPTH_TEST);
                         gl.disable(glow::CULL_FACE);
                         gl.depth_mask(false);
-                        gl.color_mask_draw_buffer(1, false, false, false, false);
+                        aux_mask(gl, false);
                     }
                     let starts: Vec<u32> = d.materials.iter().scan(0u32, |acc, x| {
                         let s = *acc;
@@ -1378,7 +1378,7 @@ impl Renderer {
                     unsafe {
                         gl.enable(glow::DEPTH_TEST);
                         gl.depth_mask(true);
-                        gl.color_mask_draw_buffer(1, true, true, true, true);
+                        aux_mask(gl, true);
                     }
                 }
             }
@@ -1563,7 +1563,7 @@ impl Renderer {
         unsafe {
             gl.disable(glow::CULL_FACE);
             gl.depth_func(glow::LEQUAL);
-            gl.color_mask_draw_buffer(1, false, false, false, false);
+            aux_mask(gl, false);
         }
         for gh in ghosts {
             let Some(m) = scene.models.iter().find(|m| m.id == gh.model_id && m.shown()) else { continue };
@@ -1608,7 +1608,7 @@ impl Renderer {
         unsafe {
             gl.depth_mask(true);
             gl.color_mask_draw_buffer(0, true, true, true, true);
-            gl.color_mask_draw_buffer(1, true, true, true, true);
+            aux_mask(gl, true);
         }
     }
 
@@ -2036,6 +2036,15 @@ impl Renderer {
         }
 
         // ---- main scene
+        // the sky share (each colour's part of sky light per pixel) only while an Ambient
+        // Occlusion darkens sky light only: otherwise nothing more is drawn or kept
+        let share = graph.plan().iter().any(|p| graph.nodes[p.node].kind == NodeKind::Ssao && graph.nodes[p.node].i("AO affects") == 1);
+        if let Some(t) = self.scene_t.as_mut() {
+            t.set_share(gl, share);
+        }
+        if let Some(ms) = self.ms.as_mut() {
+            ms.set_share(gl, share);
+        }
         match &self.ms {
             Some(ms) => ms.bind(gl),
             None => self.scene_t.as_ref().unwrap().bind(gl),
@@ -2044,8 +2053,11 @@ impl Renderer {
             gl.clear_color(bg.x, bg.y, bg.z, 1.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             gl.clear_buffer_f32_slice(glow::COLOR, 1, &[0.0, 0.0, 0.0, 1.0]);
+            if share {
+                gl.clear_buffer_f32_slice(glow::COLOR, 2, &[1.0, 1.0, 1.0, 1.0]);
+            }
             gl.disable(glow::DEPTH_TEST);
-            gl.color_mask_draw_buffer(1, false, false, false, false);
+            aux_mask(gl, false);
         }
         // sky
         self.sky.use_(gl);
@@ -2065,7 +2077,7 @@ impl Renderer {
             gl.enable(glow::BLEND);
             gl.disable_draw_buffer(glow::BLEND, 1);
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
-            gl.color_mask_draw_buffer(1, true, true, true, true);
+            aux_mask(gl, true);
         }
         // floor
         if fp.show_floor && water.is_none() {
@@ -2188,7 +2200,7 @@ impl Renderer {
         let upv = view.row(1).truncate();
         unsafe {
             gl.depth_mask(false);
-            gl.color_mask_draw_buffer(1, false, false, false, false);
+            aux_mask(gl, false);
             // beams and particles don't count for the fitted planes: clamp rather than cut
             gl.enable(glow::DEPTH_CLAMP);
         }
@@ -2247,7 +2259,7 @@ impl Renderer {
         unsafe {
             gl.disable(glow::DEPTH_CLAMP);
             gl.depth_mask(true);
-            gl.color_mask_draw_buffer(1, true, true, true, true);
+            aux_mask(gl, true);
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             gl.disable(glow::BLEND);
             gl.disable(glow::DEPTH_TEST);
@@ -2271,6 +2283,7 @@ impl Renderer {
         let texel = Vec2::new(1.0 / w as f32, 1.0 / h as f32);
         let inv_proj = proj.inverse();
         let gbuf = self.scene_t.as_ref().and_then(|t| t.gbuf);
+        let sky_share = self.scene_t.as_ref().and_then(|t| t.share);
         let cur_vp = proj * view;
         // motion blur: every sample of a picture uses the previous frame's camera (not the
         // previous sample's), moved by the same jitter
@@ -2405,6 +2418,7 @@ impl Renderer {
                 p.m4(gl, "u_prev_vp", &prev_vp);
                 p.tex(gl, "u_gbuf", 3, gbuf);
                 p.i(gl, "u_has_gbuf", gbuf.is_some() as i32);
+                p.tex(gl, "u_share", 4, Some(sky_share.unwrap_or(self.white)));
                 if let Some(t) = adapted {
                     p.tex(gl, "u_tex2", 1, Some(t));
                 }
@@ -2436,7 +2450,8 @@ impl Renderer {
                         let show = (fp.aids && node.b("Show focus")) as i32 as f32;
                         (7, Vec4::new(focus, k, maxpx, blades), Vec4::new(node.f("Bokeh brightness"), dof.sharp_zone * 0.5, show, 0.0), Vec4::ZERO)
                     }
-                    NodeKind::Ssao => (8, Vec4::new(node.f("Radius"), node.f("Strength"), 0.0, 0.0), Vec4::ZERO, Vec4::ZERO),
+                    // p0: radius, strength, max darkness, distance fade (0: off); p1.x: sky light only
+                    NodeKind::Ssao => (8, Vec4::new(node.f("Radius"), node.f("Strength"), node.f("Max darkness"), node.f("Distance fade")), Vec4::new((node.i("AO affects") == 1 && sky_share.is_some()) as i32 as f32, 0.0, 0.0, 0.0), Vec4::ZERO),
                     NodeKind::LightShafts => (
                         9,
                         Vec4::new(node.f("Strength"), node.f("Length"), node.f("Threshold"), 0.0),
@@ -2821,6 +2836,15 @@ fn halton(mut i: u32, b: u32) -> f32 {
 
 /// The shadow atlas's columns and rows for `n` shadowed lights: 2×2 up to four (as before), 4×2
 /// for up to eight.
+/// Let draws write the scene's surface buffers (normal / roughness, and the sky share when it
+/// is on) or not: the sky, background pictures, particles, beams and overlays leave them alone.
+pub(super) fn aux_mask(gl: &glow::Context, on: bool) {
+    unsafe {
+        gl.color_mask_draw_buffer(1, on, on, on, on);
+        gl.color_mask_draw_buffer(2, on, on, on, on);
+    }
+}
+
 fn xshadow_grid(n: usize) -> (i32, i32) {
     if n <= 4 { (2, 2) } else { (4, 2) }
 }
@@ -2956,6 +2980,40 @@ mod tests {
         let u0 = RayUniforms::of(&r0, Vec3::NEG_Y, Vec3::ONE, Vec3::ONE, Vec3::ONE);
         assert_eq!((u0.shadow_fill, u0.sky_shade), (Vec3::ONE, 1.0));
         assert_eq!(FloorShadow::of(0.0, Vec3::ZERO).dark, 0.0);
+    }
+
+    #[test]
+    fn ambient_occlusion_on_sky_light_only_is_whole_picture_where_all_light_is_sky_light() {
+        // If this fails, "AO affects: Sky light only" darkens a pixel lit only by the sky (a toon
+        // model, water, the floor in full shadow) differently from Whole picture, or darkens
+        // direct light. The shader's formula, in linear light: light × (1 − share × (1 − k)),
+        // k = (1 − AO)^2.2; this mirror of it must keep matching the shader's text.
+        let src = shaders::FX_FS;
+        for line in ["float k = pow(1.0 - ao, 2.2);", "c = pow(pow(max(c, 0.0), vec3(2.2)) * (1.0 - sk * (1.0 - k)), vec3(1.0 / 2.2));", "c *= 1.0 - ao;"] {
+            assert!(src.contains(line), "the AO pass has: {line}");
+        }
+        let sky_only = |c: f32, share: f32, ao: f32| {
+            let k = (1.0 - ao).powf(2.2);
+            (c.powf(2.2) * (1.0 - share * (1.0 - k))).powf(1.0 / 2.2)
+        };
+        for c in [0.02f32, 0.2, 0.5, 0.9, 1.0, 3.0] {
+            for ao in [0.0f32, 0.1, 0.5, 0.85, 1.0] {
+                let whole = c * (1.0 - ao);
+                assert!((sky_only(c, 1.0, ao) - whole).abs() < 1e-4 * c.max(1.0), "share 1, c {c}, AO {ao}");
+                assert!((sky_only(c, 0.0, ao) - c).abs() < 1e-5 * c.max(1.0), "share 0 (direct light only) never darkens");
+                let half = sky_only(c, 0.5, ao);
+                assert!(half <= c + 1e-6 && half >= whole - 1e-6, "a part sky-lit pixel lies between");
+            }
+        }
+        // every scene shader that writes the surface buffer writes the sky share too, and the
+        // buffer starts at 1 (all sky light, as Whole picture)
+        for (name, fs) in [("model", shaders::MODEL_FS), ("floor", shaders::FLOOR_FS), ("water", shaders::WATER_FS)] {
+            assert!(fs.contains("layout(location = 2) out vec4 o_share;"), "{name} declares the sky share");
+            assert_eq!(fs.matches("o_gbuf = ").count(), fs.matches("o_share = ").count() - (name == "model") as usize, "{name}: a sky share for each surface write");
+        }
+        let me = include_str!("mod.rs");
+        assert!(me.contains("gl.clear_buffer_f32_slice(glow::COLOR, 2, &[1.0, 1.0, 1.0, 1.0]);"));
+        assert!(!me.contains(&["color_mask_draw_buffer(1", ", false"].concat()), "buffer 1 is masked with aux_mask (buffer 2 with it)");
     }
 
     #[test]

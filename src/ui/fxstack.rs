@@ -312,7 +312,8 @@ fn quality_box(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::V
     egui::CollapsingHeader::new(RichText::new(head).size(theme::TEXT_SM)).id_salt(("fx_quality", node.id)).default_open(mode != 0).show(ui, |ui| {
         changed |= param_row(ui, node, first, fixes, ctx);
         if node.i("Quality") == 5 {
-            for pi in first + 1..info.params.len() {
+            // the box's own numbers (settings added after it are drawn with the others)
+            for pi in (first + 1..info.params.len()).filter(|&pi| info.params[pi].quality) {
                 changed |= param_row(ui, node, pi, fixes, ctx);
             }
         }

@@ -197,3 +197,6 @@ fx.ray_lighting.shadow_colour
 fx.ray_lighting.sky_light_in_shade
 fx.ray_lighting.sky_diffuse
 fx.ray_lighting.sky_reflection
+fx.ssao.affects
+fx.ssao.distance_fade
+fx.ssao.max_darkness

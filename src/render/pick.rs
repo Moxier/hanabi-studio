@@ -11,7 +11,7 @@
 //! each pixel shows (`mat_code`), and tints whole materials.
 
 use super::gl::{compile, Program};
-use super::{GpuModel, Renderer};
+use super::{aux_mask, GpuModel, Renderer};
 use crate::scene::ModelInstance;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use glow::HasContext;
@@ -310,13 +310,13 @@ impl Renderer {
             gl.polygon_offset(-1.0, -2.0);
             gl.enable(glow::BLEND);
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
-            gl.color_mask_draw_buffer(1, false, false, false, false);
+            aux_mask(gl, false);
         }
         self.draw_pick_model(gl, &pk.hl, m, g, id);
         unsafe {
             gl.disable(glow::POLYGON_OFFSET_FILL);
             gl.depth_mask(true);
-            gl.color_mask_draw_buffer(1, true, true, true, true);
+            aux_mask(gl, true);
         }
     }
 }

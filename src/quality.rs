@@ -429,7 +429,10 @@ mod tests {
             let info = k.info();
             let first_q = info.params.iter().position(|p| p.quality).unwrap();
             assert_eq!(info.params[first_q].name, "Quality", "{k:?}: the level comes first in the box");
-            assert!(info.params[first_q..].iter().all(|p| p.quality), "{k:?}: the box's settings come last (values are stored by position)");
+            // values are stored by position: the box was added at the end, and settings added
+            // later come after it (Ambient Occlusion's lighting settings), never inside it
+            let n_q = info.params.iter().filter(|p| p.quality).count();
+            assert!(info.params[first_q..first_q + n_q].iter().all(|p| p.quality), "{k:?}: the box's settings are together");
         }
         assert!(!has_quality_box(NodeKind::Vignette), "light effects have no box");
         let mut n = Node::new(1, NodeKind::LightShafts, [0.0, 0.0]);

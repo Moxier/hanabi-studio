@@ -125,6 +125,9 @@ pub struct Target {
     pub depth: Option<glow::Texture>,
     /// Second colour attachment: surface normal (rgb) and roughness (a, negative = metal).
     pub gbuf: Option<glow::Texture>,
+    /// Third colour attachment, only while Ambient Occlusion darkens sky light only: each
+    /// colour's share of sky light in the pixel (rgb, 1 = all of it).
+    pub share: Option<glow::Texture>,
     pub w: i32,
     pub h: i32,
     pub format: u32,
@@ -181,7 +184,7 @@ impl Target {
                 None
             };
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            Self { fbo, color, depth, gbuf: None, w, h, format }
+            Self { fbo, color, depth, gbuf: None, share: None, w, h, format }
         }
     }
 
@@ -214,6 +217,40 @@ impl Target {
         }
     }
 
+    /// Add or remove the sky-share attachment (colour attachment 2, RGBA8, needs the gbuffer).
+    pub fn set_share(&mut self, gl: &glow::Context, on: bool) {
+        if on == self.share.is_some() || self.gbuf.is_none() {
+            return;
+        }
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+            match self.share.take() {
+                Some(t) => {
+                    gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT2, glow::TEXTURE_2D, None, 0);
+                    gl.delete_texture(t);
+                    gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1]);
+                }
+                None => {
+                    let t = gl.create_texture().unwrap();
+                    gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                    gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, self.w, self.h, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+                    for (k, v) in [
+                        (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+                        (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+                        (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                        (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                    ] {
+                        gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+                    }
+                    gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT2, glow::TEXTURE_2D, Some(t), 0);
+                    gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1, glow::COLOR_ATTACHMENT2]);
+                    self.share = Some(t);
+                }
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
+    }
+
     /// Re-specify storage at a new size, keeping the same texture handles.
     pub fn resize(&mut self, gl: &glow::Context, w: i32, h: i32) {
         if w == self.w && h == self.h {
@@ -235,6 +272,10 @@ impl Target {
                 gl.bind_texture(glow::TEXTURE_2D, Some(g));
                 gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA16F as i32, w, h, 0, glow::RGBA, glow::HALF_FLOAT, glow::PixelUnpackData::Slice(None));
             }
+            if let Some(t) = self.share {
+                gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+            }
         }
         self.w = w;
         self.h = h;
@@ -250,6 +291,9 @@ impl Target {
             if let Some(g) = self.gbuf {
                 gl.delete_texture(g);
             }
+            if let Some(t) = self.share {
+                gl.delete_texture(t);
+            }
         }
     }
 }
@@ -259,6 +303,8 @@ pub struct MsTarget {
     pub fbo: glow::Framebuffer,
     color: glow::Renderbuffer,
     color2: glow::Renderbuffer,
+    /// The sky-share attachment while it's on (see Target::share).
+    share: Option<glow::Renderbuffer>,
     depth: glow::Renderbuffer,
     pub w: i32,
     pub h: i32,
@@ -284,7 +330,32 @@ impl MsTarget {
             gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, glow::DEPTH_COMPONENT24, w, h);
             gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::DEPTH_ATTACHMENT, glow::RENDERBUFFER, Some(depth));
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            Self { fbo, color, color2, depth, w, h, samples }
+            Self { fbo, color, color2, share: None, depth, w, h, samples }
+        }
+    }
+    /// Add or remove the multisampled sky-share attachment (see Target::set_share).
+    pub fn set_share(&mut self, gl: &glow::Context, on: bool) {
+        if on == self.share.is_some() {
+            return;
+        }
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+            match self.share.take() {
+                Some(r) => {
+                    gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT2, glow::RENDERBUFFER, None);
+                    gl.delete_renderbuffer(r);
+                    gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1]);
+                }
+                None => {
+                    let r = gl.create_renderbuffer().unwrap();
+                    gl.bind_renderbuffer(glow::RENDERBUFFER, Some(r));
+                    gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, self.samples, glow::RGBA8, self.w, self.h);
+                    gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT2, glow::RENDERBUFFER, Some(r));
+                    gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1, glow::COLOR_ATTACHMENT2]);
+                    self.share = Some(r);
+                }
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         }
     }
     pub fn bind(&self, gl: &glow::Context) {
@@ -304,7 +375,14 @@ impl MsTarget {
                 gl.read_buffer(glow::COLOR_ATTACHMENT1);
                 gl.draw_buffers(&[glow::NONE, glow::COLOR_ATTACHMENT1]);
                 gl.blit_framebuffer(0, 0, self.w, self.h, 0, 0, dst.w, dst.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
-                gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1]);
+                if self.share.is_some() && dst.share.is_some() {
+                    gl.read_buffer(glow::COLOR_ATTACHMENT2);
+                    gl.draw_buffers(&[glow::NONE, glow::NONE, glow::COLOR_ATTACHMENT2]);
+                    gl.blit_framebuffer(0, 0, self.w, self.h, 0, 0, dst.w, dst.h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+                    gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1, glow::COLOR_ATTACHMENT2]);
+                } else {
+                    gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1]);
+                }
                 gl.read_buffer(glow::COLOR_ATTACHMENT0);
             }
             gl.blit_framebuffer(0, 0, self.w, self.h, 0, 0, dst.w, dst.h, glow::DEPTH_BUFFER_BIT, glow::NEAREST);
@@ -316,6 +394,9 @@ impl MsTarget {
             gl.delete_framebuffer(self.fbo);
             gl.delete_renderbuffer(self.color);
             gl.delete_renderbuffer(self.color2);
+            if let Some(r) = self.share {
+                gl.delete_renderbuffer(r);
+            }
             gl.delete_renderbuffer(self.depth);
         }
     }

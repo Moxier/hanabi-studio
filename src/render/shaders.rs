@@ -163,6 +163,8 @@ uniform vec3 u_sky_bot;
 uniform vec3 u_ground;
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 o_gbuf;
+// each colour's share of sky light (Ambient Occlusion: sky light only), blended by opacity
+layout(location = 2) out vec4 o_share;
 in float v_shell;
 // Material settings
 uniform int u_special;
@@ -315,7 +317,9 @@ float shadow_factor(vec3 n, vec3 l) {
 void main() {
     if (dot(vec4(v_wpos, 1.0), u_clip) < 0.0) discard;
     o_gbuf = vec4(0.0, 0.0, 0.0, 1.0);
-    if (u_mode == 1) { o = u_edge_color; if (o.a < 0.01) discard; return; }
+    o_share = vec4(1.0, 1.0, 1.0, 0.0);
+    // outlines: no sky light in them
+    if (u_mode == 1) { o = u_edge_color; if (o.a < 0.01) discard; o_share = vec4(0.0, 0.0, 0.0, o.a); return; }
     // shadow map: see-through texels (hair strands, lace, leaves) throw no shadow
     if (u_mode == 2) {
         float ta = (u_has_tex == 1 ? texture(u_tex, v_uv).a : 1.0) * u_tex_tint.a;
@@ -432,6 +436,8 @@ void main() {
     vec3 base;
     vec3 col;
     vec3 spec = vec3(0.0);
+    // the sky light in the pixel, in linear light (< 0: a look without a separate sky light)
+    vec3 sky_lin = vec3(-1.0);
     float lit = min(ndl * 0.5 + 0.5, mix(0.5, 1.0, sh) * (ndl > 0.0 ? 1.0 : 0.5));
     if (u_face_mode == 1) lit = 0.85;
     else if (u_face_mode == 2) lit = face_lit(v_wpos, l);
@@ -492,6 +498,7 @@ void main() {
         }
         vec3 emis = to_lin(m_emis);
         vec3 lin = direct + ambient + emis;
+        sky_lin = ambient;
         col = pow(max(lin, 0.0), vec3(1.0 / 2.2));
     } else if (u_style == 2) {
         // Physically-inspired: lambert + hemispheric ambient + GGX-like specular.
@@ -505,6 +512,7 @@ void main() {
         float F = 0.04 + 0.96 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
         vec3 sky = mix(vec3(0.25, 0.22, 0.2), vec3(0.45, 0.5, 0.6), n.y * 0.5 + 0.5) * u_ambient_k;
         vec3 diff = a * (u_light_color * 2.4 * max(ndl, 0.0) * sh + sky);
+        sky_lin = a * sky;
         spec = u_light_color * 2.0 * D * F * max(ndl, 0.0) * sh * u_spec_boost * (0.3 + length(u_specular));
         vec3 rim = u_rim_color * pow(1.0 - ndv, 4.0) * u_rim * 0.5 * a * 3.0;
         col = pow(max(diff + rim, 0.0), vec3(1.0 / 2.2));
@@ -566,6 +574,10 @@ void main() {
     if (u_keep == 0) col = mix(vec3(luma), col, u_sat);
     if (u_mode == 5) alpha *= u_through;
     o = vec4(col, alpha);
+    // the rest (sun, extra lights, glow) is direct light; toon looks count as all sky light
+    vec3 sky_share = vec3(1.0);
+    if (sky_lin.x >= 0.0) sky_share = clamp(sky_lin / max(pow(max(col, 0.0), vec3(2.2)), vec3(1e-6)), 0.0, 1.0);
+    o_share = vec4(sky_share, alpha);
     // Surface info for screen-space reflections: normal and roughness (negative = metal).
     float gr = max(m_rough, 0.02) * (m_metal > 0.5 ? -1.0 : 1.0);
     o_gbuf = vec4(n, alpha > 0.5 ? gr : 1.0);
@@ -669,6 +681,7 @@ vec3 extra_light(int i, vec3 p, out vec3 L) {
 }
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 o_gbuf;
+layout(location = 2) out vec4 o_share;
 float grid(vec2 p, float s, float w) {
     vec2 g = abs(fract(p / s - 0.5) - 0.5) / fwidth(p / s);
     return 1.0 - min(min(g.x, g.y) / w, 1.0);
@@ -717,6 +730,9 @@ void main() {
         float cover = clamp(r.a, 0.0, 1.0) * u_reflect_k;
         c = c * (1.0 - cover) + r.rgb * u_reflect_tint * u_reflect_k;
     }
+    // what is left in full shadow counts as sky light; the rest and the extra lights as direct
+    vec3 full = vec3(1.0 - u_shadow_dark) + u_shadow_col * u_shadow_dark;
+    vec3 sky_g = c * full;
     if (u_use_shadow == 1) {
         vec3 p = v_lpos.xyz / v_lpos.w * 0.5 + 0.5;
         if (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0 && p.z < 1.0) {
@@ -727,7 +743,6 @@ void main() {
                 for (int y = -r; y <= r; y++)
                     s += (p.z - 0.0015 > texture(u_shadow, p.xy + (vec2(x, y) + u_shadow_jit) * ts * u_shadow_spread).r) ? 0.0 : 1.0;
             s /= float((2 * r + 1) * (2 * r + 1));
-            vec3 full = vec3(1.0 - u_shadow_dark) + u_shadow_col * u_shadow_dark;
             c *= mix(full, vec3(1.0), s);
             shade = u_shadow_dark * (1.0 - s);
         }
@@ -740,6 +755,7 @@ void main() {
         float fade_c = 1.0 - smoothstep(120.0, 380.0, dist);
         o = vec4(col, a * fade_c);
         o_gbuf = vec4(0.0, 1.0, 0.0, u_floor_rough);
+        o_share = vec4(1.0, 1.0, 1.0, a * fade_c);
         return;
     }
     for (int i = 0; i < 8; i++) {
@@ -751,6 +767,8 @@ void main() {
     float fade = 1.0 - smoothstep(120.0, 380.0, dist);
     o = vec4(c, fade);
     o_gbuf = vec4(0.0, 1.0, 0.0, u_floor_rough);
+    // the colours are shown as they are: their linear parts are their ratio to the power 2.2
+    o_share = vec4(pow(clamp(sky_g / max(c, vec3(1e-5)), 0.0, 1.0), vec3(2.2)), fade);
 }
 "#;
 
@@ -824,6 +842,7 @@ uniform sampler2D u_reflect;
 uniform vec3 u_sky;
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 o_gbuf;
+layout(location = 2) out vec4 o_share;
 vec2 waveGrad(vec2 p, float t) {
     vec2 g = vec2(0.0);
     vec2 dirs[5] = vec2[5](vec2(1.0, 0.2), vec2(-0.4, 1.0), vec2(0.7, -0.8), vec2(-0.9, -0.3), vec2(0.2, 0.9));
@@ -857,6 +876,8 @@ void main() {
     float a = mix(1.0, 0.55, u_clarity) * (1.0 - smoothstep(250.0, 600.0, dist));
     o = vec4(c, a);
     o_gbuf = vec4(n, 0.04);
+    // water: counted as all sky light (Ambient Occlusion darkens it as the whole picture)
+    o_share = vec4(1.0, 1.0, 1.0, a);
 }
 "#;
 
@@ -1067,6 +1088,8 @@ uniform mat4 u_view;
 uniform mat4 u_inv_vp;
 uniform mat4 u_prev_vp;
 uniform sampler2D u_gbuf;
+// each colour's share of sky light in the pixel (Ambient Occlusion: sky light only)
+uniform sampler2D u_share;
 uniform int u_has_gbuf;
 out vec4 o;
 
@@ -1211,7 +1234,17 @@ void main() {
                 float range = smoothstep(0.0, 1.0, u_p0.x / max(abs(p.z - sz), 1e-3));
                 occ += (sz >= s.z + 0.05 ? 1.0 : 0.0) * range;
             }
-            c *= 1.0 - clamp(occ / float(ns) * u_p0.y, 0.0, 0.85);
+            float ao = clamp(occ / float(ns) * u_p0.y, 0.0, u_p0.z);
+            if (u_p0.w > 0.0) ao *= 1.0 - smoothstep(u_p0.w * 0.5, u_p0.w, -p.z);
+            if (u_p1.x > 0.5) {
+                // sky light only: in light, dim each colour's sky part by what the whole
+                // picture's darkening is in light (k), so a share of 1 is exactly Whole picture
+                vec3 sk = texture(u_share, v_uv).rgb;
+                float k = pow(1.0 - ao, 2.2);
+                c = pow(pow(max(c, 0.0), vec3(2.2)) * (1.0 - sk * (1.0 - k)), vec3(1.0 / 2.2));
+            } else {
+                c *= 1.0 - ao;
+            }
         }
     } else if (u_kind == 9) { // light shafts: strength, length, threshold ; p1 colour ; p2.xy source
         vec2 src2 = whole_area() ? u_p2.xy : u_p2.xy * u_area + 0.5 * (1.0 - u_area);

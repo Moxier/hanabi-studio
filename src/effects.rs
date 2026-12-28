@@ -392,6 +392,10 @@ impl NodeKind {
                     fl("strength", "Strength", 0.0, 3.0, 1.0, ""),
                     q_level(),
                     q(fl("samples", "Samples", 4.0, 64.0, 12.0, "Samples per pixel: more is smoother (less grain) and slower")),
+                    // added 2026-12 (lighting round A; older nodes get the defaults: their old look)
+                    ch("affects", "AO affects", AO_AFFECTS, 0, "Whole picture: creases get darker all over · Sky light only: only the soft light from the sky gets darker, so parts in direct sun or extra lights keep their brightness (Realistic and Realistic light looks; toon looks, the floor in shadow and water darken as the whole picture)"),
+                    fl("distance_fade", "Distance fade", 0.0, 500.0, 0.0, "Creases farther than this from the camera lose their darkening (it fades from half this distance) · 0: off"),
+                    fl("max_darkness", "Max darkness", 0.0, 1.0, 0.85, "The darkest a crease can get (1: black)"),
                 ],
             ),
             DepthOfField => (
