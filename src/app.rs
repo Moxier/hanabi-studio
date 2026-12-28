@@ -659,6 +659,11 @@ pub struct App {
     pub quit_at: Option<Instant>,
     pub layout_width: Option<f32>,
     pub test_input: Vec<(u64, egui::Event)>,
+    /// Pictures of the scene drawn in this update, their running average per update, and the
+    /// processor ms per update (get_status → performance, for the fps checks).
+    pub perf_pics_now: u32,
+    pub perf_pics: f32,
+    pub perf_cpu_ms: f32,
     /// Frame of the last scripted input (the screenshot waits for it).
     pub test_input_end: u64,
     /// How the last video / image-sequence render ended (kept so it can't be missed).
@@ -1004,6 +1009,9 @@ impl App {
             last_render: None,
             layout_width: args.layout_width,
             test_input: args.test_input.as_deref().map(parse_test_input).unwrap_or_default(),
+            perf_pics_now: 0,
+            perf_pics: 0.0,
+            perf_cpu_ms: 0.0,
             test_input_end: args.test_input.as_deref().map(parse_test_input).and_then(|v| v.iter().map(|e| e.0).max()).unwrap_or(0),
             quit_at: args.quit_after.map(|s| Instant::now() + std::time::Duration::from_secs_f32(s)),
             phys_edit_open: false,
@@ -2464,6 +2472,7 @@ impl App {
                 }
             }
         }
+        self.perf_pics_now += samples.len() as u32;
         let ghosts = if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts };
         let page_aids = self.ws != Workspace::Render;
         let mut r = self.renderer.take()?;
@@ -3590,6 +3599,10 @@ impl eframe::App for App {
         }
         self.last_render_dt = dt;
         self.fps = self.fps * 0.92 + (1.0 / dt.max(1e-4)) * 0.08;
+        self.perf_pics = self.perf_pics * 0.92 + std::mem::take(&mut self.perf_pics_now) as f32 * 0.08;
+        if let Some(c) = frame.info().cpu_usage {
+            self.perf_cpu_ms = self.perf_cpu_ms * 0.92 + c * 1000.0 * 0.08;
+        }
         self.frame_count += 1;
         if !self.scene.playing {
             self.key_ui_frame = self.scene.frame.round() as u32;
@@ -3916,7 +3929,7 @@ pub fn fmt_speed(s: f32) -> String {
 }
 
 /// Parse `--test-input`: "FRAME move X Y; FRAME click X Y; FRAME rclick X Y; FRAME key ctrl+z".
-fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
+pub fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
     let mut out = Vec::new();
     for part in s.split(';') {
         let w: Vec<&str> = part.split_whitespace().collect();
@@ -3948,10 +3961,12 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                 }
             }
             // a drag: "N down X Y; N+5 move X2 Y2; N+10 up X2 Y2"
-            Some(b @ ("down" | "up")) => {
+            // "rdown" / "rup": the right button (orbits the view)
+            Some(b @ ("down" | "up" | "rdown" | "rup")) => {
                 if let Some(p) = pos(2) {
+                    let button = if b.starts_with('r') { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
                     out.push((at, egui::Event::PointerMoved(p)));
-                    out.push((at, egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: b == "down", modifiers: egui::Modifiers::NONE }));
+                    out.push((at, egui::Event::PointerButton { pos: p, button, pressed: b.ends_with("down"), modifiers: egui::Modifiers::NONE }));
                 }
             }
             // the mouse wheel over a point: "N scroll X Y DY" (negative DY scrolls down)
