@@ -1307,7 +1307,7 @@ void main() {
         int n = int(u_p0.y);
         vec3 acc = c;
         float wsum = 1.0;
-        for (int i = 1; i < 24; i++) {
+        for (int i = 1; i < 128; i++) {
             if (i >= n) break;
             float t = float(i) / float(max(n - 1, 1)) - 0.5;
             acc += texture(u_tex, v_uv + vel * t).rgb;

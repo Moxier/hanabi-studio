@@ -275,7 +275,7 @@ impl NodeKind {
                 "Blur from camera movement, like a real shutter.",
                 img(),
                 Some(Socket::Image),
-                vec![fl("shutter", "Shutter", 0.0, 2.0, 0.5, "Amount of blur"), fl("samples", "Samples", 4.0, 24.0, 12.0, "More is smoother (lower quality levels use at most 6 or 12)"), q_level()],
+                vec![fl("shutter", "Shutter", 0.0, 2.0, 0.5, "Amount of blur"), fl("samples", "Samples", 4.0, 128.0, 12.0, "More is smoother and slower: Low uses at most 6, Medium 12, High 24, Ultra and Custom up to 128"), q_level()],
             ),
             Particles => (
                 "Particles",

@@ -184,13 +184,15 @@ pub fn budget(t: Tier) -> Budget {
             ao_samples: 12,
             dof_samples: 64,
             ssr_steps: 40,
-            blur_samples: 24,
+            blur_samples: MAX_BLUR_SAMPLES,
             particle_share: 1.0,
             particle_cap: usize::MAX,
         },
     }
 }
 
+/// Most Motion Blur samples (Ultra and Custom; the shader's loop goes this far).
+pub const MAX_BLUR_SAMPLES: i32 = 128;
 /// Most bloom levels any setting can ask for (the renderer keeps this many).
 pub const BLOOM_MAX_LEVELS: usize = 8;
 
@@ -269,8 +271,8 @@ pub fn node_budget(node: &crate::effects::Node, overall: Tier) -> Budget {
         K::Ssao => b.ao_samples = n("Samples", 4.0, 64.0) as i32,
         K::DepthOfField => b.dof_samples = n("Samples", 16.0, 256.0) as i32,
         K::ScreenReflections => b.ssr_steps = n("Ray steps", 8.0, 256.0) as i32,
-        // its own Samples setting, uncapped
-        K::MotionBlur => b.blur_samples = 24,
+        // its own Samples setting, up to the most there is
+        K::MotionBlur => b.blur_samples = MAX_BLUR_SAMPLES,
         K::Particles => {
             b.particle_share = 1.0;
             b.particle_cap = n("Max drawn", 0.0, 1e7) as usize;
@@ -499,6 +501,26 @@ mod tests {
         q.softness = 0.0;
         assert_eq!(shadows(&q, Tier::High).spread, 0.25, "softness 0 is a hard edge, not a broken filter");
     }
+    #[test]
+    fn motion_blur_reaches_128_samples_at_ultra_and_custom_and_its_line_shows_what_is_used() {
+        // If this fails, Motion Blur's 128 samples don't reach the picture (the shader's loop or
+        // a level's cap stops earlier), High's picture changes (it stays at 24), or the line under
+        // Quality shows the slider's number instead of the level's cap.
+        use crate::effects::{Node, NodeKind, PVal};
+        assert!(crate::render::shaders::FX_FS.contains("for (int i = 1; i < 128; i++) {"), "the blur loop goes to 128");
+        let mut n = Node::new(1, NodeKind::MotionBlur, [0.0, 0.0]);
+        n.set("Samples", PVal::F(100.0));
+        assert_eq!(node_summary(&n, Tier::High), "24 samples", "High caps at 24, and the line says so");
+        assert_eq!(node_summary(&n, Tier::Ultra), "100 samples");
+        n.set("Quality", PVal::I(5));
+        n.set("Samples", PVal::F(128.0));
+        assert_eq!(node_budget(&n, Tier::Low).blur_samples, MAX_BLUR_SAMPLES, "Custom: up to 128 whatever the overall level");
+        assert_eq!(node_summary(&n, Tier::Low), "128 samples");
+        assert_eq!(budget(Tier::High).blur_samples, 24, "High's picture as before");
+        let p = NodeKind::MotionBlur.info().params.into_iter().find(|p| p.name == "Samples").unwrap();
+        assert!(matches!(p.kind, crate::effects::PKind::Float(_, max, _) if max == MAX_BLUR_SAMPLES as f32), "the slider reaches 128");
+    }
+
     #[test]
     fn extra_lights_shadows_are_the_suns_unless_set_and_old_projects_keep_theirs() {
         // If this fails, extra lights' shadows change size or edge in projects that never set
