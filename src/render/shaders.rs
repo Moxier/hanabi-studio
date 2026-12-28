@@ -151,8 +151,12 @@ uniform float u_sss;
 uniform float u_emis;
 uniform float u_matspec;
 uniform int u_mat_toon;
-uniform float u_sun;
+uniform vec3 u_sun;
 uniform float u_skylight;
+uniform float u_sky_shade;
+uniform float u_sky_diff;
+uniform float u_sky_refl;
+uniform vec3 u_shadow_fill;
 uniform vec3 u_sky_top;
 uniform vec3 u_sky_hor;
 uniform vec3 u_sky_bot;
@@ -461,15 +465,15 @@ void main() {
         float diff_term = mix(nl, wrap, u_sss);
         vec3 scatter = u_sss * vec3(1.0, 0.32, 0.22) * smoothstep(-0.35, 0.25, ndl) * (1.0 - smoothstep(0.2, 0.75, ndl)) * 0.35;
         vec3 kd = (1.0 - F) * (1.0 - metal);
-        float shadow = mix(0.0, 1.0, sh);
+        vec3 shadow = mix(u_shadow_fill, vec3(1.0), sh);
         vec3 direct = (kd * base_col * (diff_term + scatter * shadow) + spec_d * u_matspec * u_spec_boost) * radiance * shadow;
         // sky light from all around, specular from the reflected direction
         vec3 r = reflect(-v, n);
         vec2 eb = env_brdf(nv, rough);
         vec3 amb_d = to_lin(sky_env(n, 1.0)) * base_col * kd;
         vec3 amb_s = to_lin(sky_env(r, rough)) * (f0 * eb.x + eb.y) * u_matspec;
-        float sky_occ = mix(0.55, 1.0, sh) * (0.6 + 0.4 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-        vec3 ambient = (amb_d + amb_s) * u_skylight * u_ambient_k * sky_occ;
+        float sky_occ = mix(u_sky_shade, 1.0, sh) * (0.6 + 0.4 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+        vec3 ambient = (amb_d * u_sky_diff + amb_s * u_sky_refl) * u_skylight * u_ambient_k * sky_occ;
         // extra lights
         for (int i = 0; i < 8; i++) {
             if (i >= u_nlights) break;
@@ -610,6 +614,8 @@ uniform float u_reflect_k;
 uniform float u_reflect_blur;
 uniform vec3 u_reflect_tint;
 uniform float u_shadow_dark;
+// the colour that still reaches the floor in full shadow (Ray Lighting's Shadow colour)
+uniform vec3 u_shadow_col;
 uniform float u_floor_rough;
 // 1: a background picture is behind: the floor shows only its grid lines and shadows
 uniform int u_catcher;
@@ -721,13 +727,15 @@ void main() {
                 for (int y = -r; y <= r; y++)
                     s += (p.z - 0.0015 > texture(u_shadow, p.xy + (vec2(x, y) + u_shadow_jit) * ts * u_shadow_spread).r) ? 0.0 : 1.0;
             s /= float((2 * r + 1) * (2 * r + 1));
-            c *= mix(1.0 - u_shadow_dark, 1.0, s);
+            vec3 full = vec3(1.0 - u_shadow_dark) + u_shadow_col * u_shadow_dark;
+            c *= mix(full, vec3(1.0), s);
             shade = u_shadow_dark * (1.0 - s);
         }
     }
     if (u_catcher == 1) {
         // only the grid lines and the shadows, over the background picture
-        vec3 col = mix(line_c, vec3(0.0), shade / max(line_a + shade, 1e-4));
+        // the shadow colour over the picture: tinted by the picture's average brightness
+        vec3 col = mix(line_c, u_shadow_col * u_bg_luma, shade / max(line_a + shade, 1e-4));
         float a = 1.0 - (1.0 - line_a) * (1.0 - shade);
         float fade_c = 1.0 - smoothstep(120.0, 380.0, dist);
         o = vec4(col, a * fade_c);

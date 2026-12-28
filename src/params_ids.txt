@@ -190,3 +190,10 @@ fx.depth_of_field.samples
 fx.light_shafts.quality
 fx.light_shafts.steps
 fx.light_shafts.jitter
+fx.ray_lighting.sun_mode
+fx.ray_lighting.haze
+fx.ray_lighting.shadow_strength
+fx.ray_lighting.shadow_colour
+fx.ray_lighting.sky_light_in_shade
+fx.ray_lighting.sky_diffuse
+fx.ray_lighting.sky_reflection

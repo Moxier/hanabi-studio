@@ -127,6 +127,10 @@ const fn tg(key: &'static str, name: &'static str, d: bool, help: &'static str) 
 }
 
 pub const STYLES: &[&str] = &["Classic toon", "Polished toon", "Realistic light", "Bright anime"];
+/// Ray Lighting's sun: as set, or from how high the sun is.
+pub const SUN_MODES: &[&str] = &["Manual", "By sun height"];
+/// Ambient Occlusion: what it darkens.
+pub const AO_AFFECTS: &[&str] = &["Whole picture", "Sky light only"];
 /// Depth of field: what stays sharp.
 pub const FOCUS_MODES: &[&str] = &["Model", "Camera target", "Fixed distance"];
 
@@ -227,6 +231,14 @@ impl NodeKind {
                     fl("specular", "Specular", 0.0, 2.0, 1.0, "Strength of reflections and highlights"),
                     fl("emissive", "Emissive", 0.0, 10.0, 2.0, "Brightness of glowing materials"),
                     tg("auto_materials", "Auto materials", true, "Guess skin, hair, eyes, metal and glass from material names"),
+                    // added 2026-12 (lighting round A; older nodes get the defaults: their old look)
+                    ch("sun_mode", "Sun mode", SUN_MODES, 0, "Manual: the light's own colour and Sun strength · By sun height: a low sun turns warm and gentle, a high sun white and strong (Sun strength is the noon sun)"),
+                    fl("haze", "Haze", 0.0, 1.0, 0.25, "By sun height: more haze makes a low sun redder and weaker"),
+                    fl("shadow_strength", "Shadow strength", 0.0, 1.0, 1.0, "How much sunlight the shadows hold back, on models and on the floor (0: no shadows)"),
+                    col("shadow_colour", "Shadow colour", [0.0, 0.0, 0.0], "The colour of the sunlight that still reaches shaded parts (black: none)"),
+                    fl("sky_light_in_shade", "Sky light in shade", 0.0, 1.0, 0.55, "How much sky light reaches parts in the sun's shadow (1: as much as in the sun)"),
+                    fl("sky_diffuse", "Sky diffuse", 0.0, 2.0, 1.0, "The soft light the sky spreads on surfaces"),
+                    fl("sky_reflection", "Sky reflection", 0.0, 2.0, 1.0, "The sky seen in glossy surfaces"),
                 ],
             ),
             ScreenReflections => (

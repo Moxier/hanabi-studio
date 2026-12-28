@@ -67,13 +67,81 @@ struct TargetSet {
 /// Uniforms for the physically based Ray Lighting path.
 #[derive(Clone, Copy, Debug)]
 struct RayUniforms {
-    sun: f32,
+    /// The sun's strength per colour (Manual: Sun strength in all three).
+    sun: Vec3,
     skylight: f32,
+    /// Sky light left in the sun's shadow (after Shadow strength), and the sky's two parts.
+    sky_shade: f32,
+    sky_diff: f32,
+    sky_refl: f32,
+    /// What reaches a part in full shadow, per colour (0: nothing, the usual shadow).
+    shadow_fill: Vec3,
     sky_top: Vec3,
     sky_hor: Vec3,
     ground: Vec3,
     spec: f32,
     emissive: f32,
+}
+
+/// The floor's shadow: how dark it gets in full shadow (0.55 at Shadow strength 1) and the
+/// colour that still reaches it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FloorShadow {
+    dark: f32,
+    colour: Vec3,
+}
+
+impl RayUniforms {
+    /// From a Ray Lighting node, the light's direction and the sky's colours.
+    fn of(r: &Node, light_dir: Vec3, sky_top: Vec3, sky_hor: Vec3, ground: Vec3) -> Self {
+        let sun = match r.i("Sun mode") {
+            1 => sun_through_air(light_dir, r.f("Haze")) * r.f("Sun strength"),
+            _ => Vec3::splat(r.f("Sun strength")),
+        };
+        let k = r.f("Shadow strength").clamp(0.0, 1.0);
+        let shade = r.f("Sky light in shade");
+        RayUniforms {
+            sun,
+            skylight: r.f("Sky light"),
+            // weaker shadows leave more sky light in them too (all of it at 0)
+            sky_shade: shade + (1.0 - shade) * (1.0 - k),
+            sky_diff: r.f("Sky diffuse"),
+            sky_refl: r.f("Sky reflection"),
+            shadow_fill: Vec3::ONE.lerp(r.c("Shadow colour"), k),
+            sky_top,
+            sky_hor,
+            ground,
+            spec: r.f("Specular"),
+            emissive: r.f("Emissive"),
+        }
+    }
+}
+
+impl FloorShadow {
+    fn of(strength: f32, colour: Vec3) -> Self {
+        Self { dark: 0.55 * strength.clamp(0.0, 1.0), colour }
+    }
+}
+
+/// By sun height: the sun's colour and brightness after its way through the air, 1 in each colour
+/// straight overhead (so Sun strength is the noon sun). Relative air mass from Kasten & Young
+/// (1989); the air's optical depth at 680 / 550 / 440 nm from Rayleigh scattering (Bucholtz 1995)
+/// and haze (Ångström's formula, α = 1.3, turbidity β = 0.4 × Haze). Fades out just below the
+/// horizon. `dir` is the way the light travels.
+pub fn sun_through_air(dir: Vec3, haze: f32) -> Vec3 {
+    let up = -dir.normalize_or(Vec3::NEG_Y).y;
+    let el = up.clamp(-1.0, 1.0).asin().to_degrees();
+    let air = |h: f32| 1.0 / (h.to_radians().sin() + 0.50572 * (h + 6.07995).powf(-1.6364));
+    // the air above the noon sun is already in Sun strength
+    let mass = air(el.max(0.0)) - air(90.0);
+    let beta = 0.4 * haze.clamp(0.0, 1.0);
+    let t = |l: f32| {
+        let rayleigh = 0.008569 * l.powi(-4) * (1.0 + 0.0113 * l.powi(-2) + 0.00013 * l.powi(-4));
+        let aerosol = beta * l.powf(-1.3);
+        (-(rayleigh + aerosol) * mass).exp()
+    };
+    let fade = ((el + 2.0) / 2.0).clamp(0.0, 1.0);
+    Vec3::new(t(0.68), t(0.55), t(0.44)) * fade * fade * (3.0 - 2.0 * fade)
 }
 
 #[derive(Default, Clone, Debug)]
@@ -268,6 +336,7 @@ pub struct Renderer {
     /// picking and depth reads use these, never a camera that may have moved since.
     shown: [Option<(Mat4, crate::depthfit::DepthRange, bool)>; 2],
     ray: Option<RayUniforms>,
+    floor_shadow: FloorShadow,
     mat_table: HashMap<u64, Vec<MaterialFx>>,
     /// Compiled material node graphs (key = hash of generated code) and their texture files.
     variants: HashMap<u64, (Program, Vec<String>)>,
@@ -504,6 +573,7 @@ impl Renderer {
                 prev_vp: [None, None],
                 shown: [None, None],
                 ray: None,
+                floor_shadow: FloorShadow::of(1.0, Vec3::ZERO),
                 mat_table: HashMap::new(),
                 variants: HashMap::new(),
                 mat_variant: HashMap::new(),
@@ -976,8 +1046,12 @@ impl Renderer {
         p.i(gl, "u_hairmask_on", hm.is_some() as i32);
         p.tex(gl, "u_hairmask", HAIRMASK_UNIT, Some(hm.map(|t| t.color).unwrap_or(self.white)));
         if let Some(r) = &self.ray {
-            p.f(gl, "u_sun", r.sun);
+            p.v3(gl, "u_sun", r.sun);
             p.f(gl, "u_skylight", r.skylight);
+            p.f(gl, "u_sky_shade", r.sky_shade);
+            p.f(gl, "u_sky_diff", r.sky_diff);
+            p.f(gl, "u_sky_refl", r.sky_refl);
+            p.v3(gl, "u_shadow_fill", r.shadow_fill);
             p.v3(gl, "u_sky_top", r.sky_top);
             p.v3(gl, "u_sky_hor", r.sky_hor);
             p.v3(gl, "u_ground", r.ground);
@@ -1819,8 +1893,13 @@ impl Renderer {
                 Some(s) => (s.c("Top"), s.c("Horizon"), s.c("Bottom").lerp(r.c("Ground colour"), 0.5)),
                 None => (r.c("Sky colour"), r.c("Sky colour").lerp(Vec3::splat(0.85), 0.45), r.c("Ground colour")),
             };
-            RayUniforms { sun: r.f("Sun strength"), skylight: r.f("Sky light"), sky_top: top, sky_hor: hor, ground, spec: r.f("Specular"), emissive: r.f("Emissive") }
+            RayUniforms::of(r, scene.light.direction, top, hor, ground)
         });
+        // the floor's shadow: 0.55 black, or Ray Lighting's Shadow strength and colour
+        self.floor_shadow = match &ray_node {
+            Some(r) => FloorShadow::of(r.f("Shadow strength"), r.c("Shadow colour")),
+            None => FloorShadow::of(1.0, Vec3::ZERO),
+        };
         let default_rough = ray_node.as_ref().map(|r| r.f("Roughness")).unwrap_or(0.55);
         let auto = ray_node.as_ref().map(|r| r.b("Auto materials")).unwrap_or(true);
         let skin_k = ray_node.as_ref().map(|r| r.f("Skin scattering")).unwrap_or(0.6);
@@ -2011,7 +2090,8 @@ impl Renderer {
             f.f(gl, "u_shadow_spread", self.shadow_q.spread);
             f.v2(gl, "u_shadow_jit", shadow_jitter(self.sample_k));
             f.i(gl, "u_use_shadow", scene.stage.ground_shadow as i32);
-            f.f(gl, "u_shadow_dark", 0.55);
+            f.f(gl, "u_shadow_dark", self.floor_shadow.dark);
+            f.v3(gl, "u_shadow_col", self.floor_shadow.colour);
             let floor_rough = match &mirror_floor {
                 Some(mf) => (0.6 - mf.f("Reflection") * 0.6).max(0.04),
                 None => 0.85,
@@ -2745,6 +2825,16 @@ fn xshadow_grid(n: usize) -> (i32, i32) {
     if n <= 4 { (2, 2) } else { (4, 2) }
 }
 
+/// Graphics memory the extra lights' shadow atlas takes for `n` lights with shadows, `tile`
+/// pixels each: the atlas always holds 4 or 8 tiles, one byte of map and four of depth per pixel.
+pub fn xshadow_bytes(n: usize, tile: i32) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let (c, r) = xshadow_grid(n.min(XSHADOW_MAX));
+    (c * r) as u64 * (tile as u64).pow(2) * 5
+}
+
 /// The view and projection an extra light's shadow map is drawn with. A spot looks along its
 /// beam (a little wider than its cone); a directional light covers the area round `target` like
 /// the main light; a point light (which shines every way) looks at `target`, so the shadows
@@ -2838,6 +2928,56 @@ pub fn face_lit(head: Mat4, p: Vec3, l: Vec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Ray Lighting node as a project saved before lighting round A has it (its first 9 values).
+    fn old_ray_node() -> Node {
+        let mut n = Node::new(1, NodeKind::RayLighting, [0.0, 0.0]);
+        n.values.truncate(9);
+        n.upgrade();
+        n
+    }
+
+    #[test]
+    fn an_old_ray_lighting_node_lights_and_shades_exactly_as_before() {
+        // If this fails, projects saved before the Sun / Sky / Shadows settings change their
+        // picture: the shader's old numbers were sky light 0.55 in shade, no light in full shadow,
+        // the sky's diffuse and reflection at full and the sun at Sun strength in every colour.
+        let r = old_ray_node();
+        let u = RayUniforms::of(&r, Vec3::new(-0.3, -0.8, 0.5), Vec3::ONE, Vec3::ONE, Vec3::ONE);
+        assert_eq!(u.sky_shade, 0.55);
+        assert_eq!(u.shadow_fill, Vec3::ZERO);
+        assert_eq!((u.sky_diff, u.sky_refl), (1.0, 1.0));
+        assert_eq!(u.sun, Vec3::splat(r.f("Sun strength")));
+        // the floor keeps its 0.55 black shadow, with or without Ray Lighting
+        assert_eq!(FloorShadow::of(r.f("Shadow strength"), r.c("Shadow colour")), FloorShadow { dark: 0.55, colour: Vec3::ZERO });
+        // no shadow at strength 0: full light and all the sky light in shade
+        let mut r0 = r.clone();
+        r0.set("Shadow strength", crate::effects::PVal::F(0.0));
+        let u0 = RayUniforms::of(&r0, Vec3::NEG_Y, Vec3::ONE, Vec3::ONE, Vec3::ONE);
+        assert_eq!((u0.shadow_fill, u0.sky_shade), (Vec3::ONE, 1.0));
+        assert_eq!(FloorShadow::of(0.0, Vec3::ZERO).dark, 0.0);
+    }
+
+    #[test]
+    fn by_sun_height_gives_a_white_noon_sun_and_a_warm_weak_evening_sun() {
+        // If this fails, "By sun height" lights a scene wrongly: the noon sun must be exactly
+        // Manual's (Sun strength is the noon sun), a low sun warmer (red > green > blue) and
+        // weaker, the sun gone below the horizon, and more haze a weaker low sun.
+        let at = |deg: f32| {
+            let e = deg.to_radians();
+            Vec3::new(e.cos(), -e.sin(), 0.0)
+        };
+        let noon = sun_through_air(Vec3::NEG_Y, 0.25);
+        assert!((noon - Vec3::ONE).abs().max_element() < 1e-5, "noon {noon}");
+        let morning = sun_through_air(at(20.0), 0.25);
+        let evening = sun_through_air(at(5.0), 0.25);
+        for s in [morning, evening] {
+            assert!(s.x > s.y && s.y > s.z, "warm: {s}");
+        }
+        assert!(evening.x < morning.x && morning.x < 1.0, "lower is weaker: {evening} {morning}");
+        assert_eq!(sun_through_air(at(-5.0), 0.25), Vec3::ZERO, "below the horizon");
+        assert!(sun_through_air(at(10.0), 1.0).y < sun_through_air(at(10.0), 0.0).y, "haze dims a low sun");
+    }
 
     #[test]
     fn a_video_or_still_starts_without_the_last_renders_camera_or_brightness() {

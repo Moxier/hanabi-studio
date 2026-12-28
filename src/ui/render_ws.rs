@@ -520,6 +520,7 @@ impl App {
         let rset = self.render_settings.render_samples;
         let max_tex = self.renderer.as_ref().map(|r| r.max_texture).unwrap_or(16384);
         let shadow_ms = self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Shadows));
+        let lit = self.scene.lights.iter().filter(|o| o.shown() && o.shadows && o.light.enabled).count();
         let st = &mut self.scene.stage;
         let (q, dist) = (&mut st.shadow_quality, &mut st.shadow_distance);
         theme::card(ui, |ui| {
@@ -570,6 +571,42 @@ impl App {
                 .response
                 .on_hover_text("Refinement samples added up while the view is still, and in renders: more gives smoother soft edges (0: the level's)");
             }
+            // extra lights: their own size and filter, or the sun's (at any level)
+            use crate::quality::LIGHT_SIZES;
+            let tile_of = |q: &crate::quality::ShadowQuality, t| shadows(q, t).light_tile.min(max_tex / 4);
+            let mb = |tile: i32, n: usize| crate::render::xshadow_bytes(n, tile) as f64 / 1048576.0;
+            let (vt, rt) = (tile_of(q, view), tile_of(q, render));
+            let mem = if lit == 0 {
+                format!("No extra light throws shadows now; one would take {:.0} MB of graphics memory at {} px", mb(vt.max(rt), 1), vt.max(rt))
+            } else {
+                format!("{lit} extra light(s) with shadows: {:.0} MB of graphics memory in the view ({vt} px), {:.0} MB in renders ({rt} px). The maps are kept in sets of 4 or 8, so 8 lights at 4096 take several hundred MB", mb(vt, lit), mb(rt, lit))
+            };
+            ui.horizontal(|ui| {
+                ui.label("Extra lights");
+                let label = |i: usize| if i == 0 { "Same as sun".to_string() } else { LIGHT_SIZES[i - 1].to_string() };
+                egui::ComboBox::from_id_salt((salt, "shadow_q_light")).selected_text(label(q.light_size.min(LIGHT_SIZES.len()))).show_ui(ui, |ui| {
+                    for i in 0..=LIGHT_SIZES.len() {
+                        let ok = i == 0 || LIGHT_SIZES[i - 1] * 4 <= max_tex;
+                        ui.add_enabled_ui(ok, |ui| ui.selectable_value(&mut q.light_size, i, label(i))).inner.on_disabled_hover_text(format!("This graphics card takes at most {} per light", max_tex / 4));
+                    }
+                });
+                ui.label(RichText::new(format!("≈ {:.0} MB", mb(vt.max(rt), lit.max(1)))).size(theme::TEXT_SM).color(theme::TEXT_DIM));
+            })
+            .response
+            .on_hover_text(format!("Shadow map size of each extra light (Same as sun: half the sun's map): bigger is sharper and uses more graphics memory. {mem}"));
+            ui.horizontal(|ui| {
+                ui.label("Extra light filter");
+                ui.add(crate::ui::theme::slider(&mut q.light_filter, 0..=SHADOW_MAX_RADIUS + 1).custom_formatter(|v, _| {
+                    if v < 0.5 {
+                        "Same as sun".into()
+                    } else {
+                        let n = 2 * v as usize - 1;
+                        format!("{n}×{n}")
+                    }
+                }));
+            })
+            .response
+            .on_hover_text("Taps read along the edge of extra lights' shadows each frame: wider is smoother, and slower (Same as sun: the sun's filter)");
             ui.horizontal(|ui| {
                 ui.label("Edge softness");
                 ui.add(crate::ui::theme::slider(&mut q.softness, 0.0..=1.0));
