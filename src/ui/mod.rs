@@ -50,6 +50,9 @@ pub mod animtools;
 pub mod bonepick;
 pub mod color;
 pub mod fxstack;
+pub mod fxundo;
+#[cfg(test)]
+mod fxundo_tests;
 pub mod hands_ui;
 pub mod home;
 pub mod inspector;

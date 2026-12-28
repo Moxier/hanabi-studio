@@ -1293,33 +1293,44 @@ impl App {
     /// the frame it was made on, in one undo step. The camera only while it is selected and
     /// the view isn't free (moving the view with a bone selected never keys it). Runs at the
     /// start of each frame.
-    pub fn auto_key_objects(&mut self, ctx: &egui::Context) {
-        let now = ctx.input(|i| i.time);
-        if ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }))) {
-            self.last_wheel = now;
+    /// Undo steps for edits that don't make their own: the camera, the light, a prop, the
+    /// extra lights and the look (effects, Color page, materials, Shadow quality). A change
+    /// starts one step holding them as they were; while `busy` (a drag, typing) the rest of the
+    /// gesture joins it. Edits that made their own step (edit_rev moved) get none.
+    pub fn watch_edits(&mut self, busy: bool) {
+        // effect settings presets or older files bring in the old way (done every frame anyway)
+        self.graph.upgrade();
+        if crate::lightobj::take_old_lights(&mut self.scene, &mut self.graph) > 0 {
+            self.scene.sync_groups();
         }
-        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() || now - self.last_wheel < 0.3;
-        // Undo: an edit of the camera, light or a prop (orbit, zoom, a preset, a field...)
-        // starting makes one undo step holding them as they were before it (Auto key on or
-        // off), unless the edit made its own step (edit_rev moved)
         let objs = self.scene.unkeyed();
-        // extra lights: any change on the same frame (their keys move them when the frame does,
-        // so those go on first)
+        // the keys move values when the frame does: a look edit not recorded yet gets its step
+        // before they do (in apply_param_keys); extra lights: any change on the same frame
         self.apply_param_keys(false);
         let lights_changed = self.scene.lights != self.lights_seen;
+        let look_changed = !self.look_seen.matches(self);
         let fresh = objs.camera.as_ref().is_some_and(|c| self.obj_seen.camera.as_ref() != Some(c))
             || objs.light.as_ref().is_some_and(|l| self.obj_seen.light.as_ref() != Some(l))
             || objs.props.iter().any(|p| !self.obj_seen.props.contains(p))
             || (lights_changed && objs.frame == self.obj_seen.frame && !self.scene.playing);
-        if fresh && !self.obj_open {
+        if (fresh || look_changed) && !self.obj_open {
             self.obj_open = true;
-            if self.edit_rev == self.obj_rev {
-                self.checkpoint();
-                if let Some(s) = self.undo.last_mut() {
+            let objs_own = fresh && self.edit_rev == self.obj_rev;
+            let look_own = look_changed && self.edit_rev == self.look_rev;
+            // one step for all of it (a preset that also brings extra lights)
+            if objs_own || look_own {
+                self.push_step();
+                if let Some(s) = self.undo.last_mut().filter(|_| objs_own) {
                     (s.unkeyed.camera, s.unkeyed.light, s.unkeyed.props) = (self.obj_seen.camera.clone(), self.obj_seen.light.clone(), self.obj_seen.props.clone());
                     s.lights = self.lights_seen.clone();
                 }
+                if look_own {
+                    self.look_step = self.edit_rev;
+                }
             }
+        }
+        if look_changed {
+            self.look_seen_now();
         }
         if !busy {
             self.obj_open = false;
@@ -1329,6 +1340,16 @@ impl App {
             self.lights_seen = self.scene.lights.clone();
         }
         self.obj_rev = self.edit_rev;
+        self.look_rev = self.edit_rev;
+    }
+
+    pub fn auto_key_objects(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }))) {
+            self.last_wheel = now;
+        }
+        let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() || now - self.last_wheel < 0.3;
+        self.watch_edits(busy);
         let frame = self.scene.frame.round().max(0.0) as u32;
         if self.auto_key && !self.scene.playing {
             let cm = &self.scene.camera_motion;

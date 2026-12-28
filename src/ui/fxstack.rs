@@ -325,11 +325,33 @@ fn quality_box(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::V
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum SceneLook {
+pub(crate) enum SceneLook {
     Classic,
     Polished,
     Bright,
     Realistic,
+}
+
+fn scene_look_of(g: &crate::effects::EffectGraph) -> SceneLook {
+    if g.fx_of(NodeKind::RayLighting).is_some() {
+        return SceneLook::Realistic;
+    }
+    match g.fx_of(NodeKind::ShadingStyle).map(|n| n.i("Style")) {
+        Some(1) => SceneLook::Polished,
+        Some(3) => SceneLook::Bright,
+        Some(2) => SceneLook::Realistic,
+        _ => SceneLook::Classic,
+    }
+}
+
+/// The lighting style's name, as its button says (for the Undo history).
+pub fn lighting_style_name(g: &crate::effects::EffectGraph) -> &'static str {
+    match scene_look_of(g) {
+        SceneLook::Classic => "Classic toon",
+        SceneLook::Polished => "Polished toon",
+        SceneLook::Bright => "Bright anime",
+        SceneLook::Realistic => "Realistic",
+    }
 }
 
 impl App {
@@ -539,7 +561,7 @@ impl App {
     }
 
     /// Rows for settings `names` of effect `id`, with their ◆ keys and double-click resets.
-    fn lighting_rows(&mut self, ui: &mut egui::Ui, id: u32, names: &[&str]) -> bool {
+    pub(crate) fn lighting_rows(&mut self, ui: &mut egui::Ui, id: u32, names: &[&str]) -> bool {
         let mut fixes = Vec::new();
         let mut nctx = self.node_ctx_keyed(id);
         let Some(node) = self.graph.node_mut(id) else { return false };
@@ -557,18 +579,10 @@ impl App {
     }
 
     fn scene_look(&self) -> SceneLook {
-        if self.graph.fx_of(NodeKind::RayLighting).is_some() {
-            return SceneLook::Realistic;
-        }
-        match self.graph.fx_of(NodeKind::ShadingStyle).map(|n| n.i("Style")) {
-            Some(1) => SceneLook::Polished,
-            Some(3) => SceneLook::Bright,
-            Some(2) => SceneLook::Realistic,
-            _ => SceneLook::Classic,
-        }
+        scene_look_of(&self.graph)
     }
 
-    fn set_scene_look(&mut self, look: SceneLook) {
+    pub(crate) fn set_scene_look(&mut self, look: SceneLook) {
         let g = &mut self.graph;
         let ray_ids: Vec<u32> = g.nodes.iter().filter(|n| n.kind == NodeKind::RayLighting).map(|n| n.id).collect();
         if look == SceneLook::Realistic {

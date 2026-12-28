@@ -336,8 +336,9 @@ pub struct Snapshot {
     pub beats: (f32, f32),
     /// The extra lights (their settings and keys).
     pub lights: Vec<crate::lightobj::LightObj>,
-    /// The effects' keys.
-    pub fx_keys: std::collections::BTreeMap<u32, crate::paramkeys::Tracks>,
+    /// The effects (with their keys), the Color page, the materials and the Shadow quality box
+    /// (shared with the other steps until it changes).
+    pub look: std::sync::Arc<crate::ui::fxundo::Look>,
     /// For the history list: what the edit next to this state was (in the undo list: the edit
     /// made after it; in the redo list: the edit that produced it), the frame and the time.
     pub label: String,
@@ -409,6 +410,11 @@ pub struct App {
     pub obj_rev: u64,
     /// The extra lights as last seen (their edits get undo steps the same way).
     pub lights_seen: Vec<crate::lightobj::LightObj>,
+    /// The look (effects, Color page, materials, Shadow quality) as last seen, edit_rev then,
+    /// and the edit_rev of the undo step a look edit made last (see ui/fxundo.rs).
+    pub look_seen: std::sync::Arc<crate::ui::fxundo::Look>,
+    pub look_rev: u64,
+    pub look_step: u64,
     /// Models already warned that some of their expressions share a name (by model id).
     pub morph_dupes_warned: std::collections::HashSet<u64>,
     /// The model and egui pass the Expressions tab was last drawn for (to tell when it opens).
@@ -882,6 +888,9 @@ impl App {
             obj_open: false,
             obj_rev: 0,
             lights_seen: Vec::new(),
+            look_seen: std::sync::Arc::new(crate::ui::fxundo::Look { graph: EffectGraph::empty(), grade: Default::default(), shadow_quality: Default::default(), shadow_distance: 0.0, graph_pos: Default::default() }),
+            look_rev: 0,
+            look_step: 0,
             morph_dupes_warned: Default::default(),
             morph_tab_pass: (0, 0),
             sel_camera: false,
@@ -1334,6 +1343,7 @@ impl App {
             }
             app.scene.playing = false;
         }
+        app.edits_restart();
         app
     }
 
@@ -1400,6 +1410,13 @@ impl App {
     }
 
     pub fn checkpoint(&mut self) {
+        // a look edit made before this one gets its own step, so undoing this one keeps it
+        self.record_look();
+        self.push_step();
+    }
+
+    /// A new undo step holding the project as it is now (and the look as last seen).
+    pub fn push_step(&mut self) {
         self.edit_rev += 1;
         let snap = self.current_snapshot();
         self.undo.push(snap);
@@ -1446,7 +1463,8 @@ impl App {
         (self.scene.bpm, self.scene.beat_offset) = s.beats;
         self.scene.lights = s.lights;
         self.scene.sync_groups();
-        self.graph.keys = s.fx_keys;
+        s.look.put(self);
+        self.look_seen = s.look;
         self.param_keys_frame = -1.0;
         self.scene.restore_unkeyed(&s.unkeyed);
     }
@@ -1460,7 +1478,7 @@ impl App {
             markers: self.scene.markers.clone(),
             beats: (self.scene.bpm, self.scene.beat_offset),
             lights: self.scene.lights.clone(),
-            fx_keys: self.graph.keys.clone(),
+            look: self.look_seen.clone(),
             label: String::new(),
             frame: self.scene.frame.round().max(0.0) as u32,
             at: std::time::Instant::now(),
@@ -1807,6 +1825,11 @@ impl App {
 
     /// Record value resets / pastes from value labels: one undo step each, named by its status.
     pub fn apply_value_fixes(&mut self, fixes: Vec<ValueFix>) {
+        // the reset or pasted value is already in place: its step's swap undoes it, so the look
+        // as it is now is the one seen (not a second step)
+        if !fixes.is_empty() {
+            self.look_sync();
+        }
         for f in fixes {
             self.checkpoint();
             self.label_pending = false;
@@ -1819,6 +1842,8 @@ impl App {
     }
 
     pub fn do_undo(&mut self) {
+        // an edit not recorded yet gets its step first (so Undo takes it back)
+        self.record_look();
         self.edit_rev += 1;
         if let Some(mut s) = self.undo.pop() {
             let mut cur = self.current_snapshot();
@@ -1834,8 +1859,13 @@ impl App {
             self.redo.push(cur);
             self.set_status("Undo");
         }
+        // what was put back is the look seen (not a new edit); keyed settings show their keys
+        self.look_sync();
+        self.apply_param_keys(true);
     }
     pub fn do_redo(&mut self) {
+        // an edit not recorded yet gets its step first (so Undo takes it back)
+        self.record_look();
         self.edit_rev += 1;
         if let Some(mut s) = self.redo.pop() {
             let mut cur = self.current_snapshot();
@@ -1849,6 +1879,9 @@ impl App {
             self.undo.push(cur);
             self.set_status("Redo");
         }
+        // what was put back is the look seen (not a new edit); keyed settings show their keys
+        self.look_sync();
+        self.apply_param_keys(true);
     }
 
     pub fn open_path(&mut self, p: &std::path::Path) {
@@ -2113,13 +2146,14 @@ impl App {
         });
     }
 
-    fn open_autosave(&mut self, auto: std::path::PathBuf) {
+    pub(crate) fn open_autosave(&mut self, auto: std::path::PathBuf) {
         let keep = self.project_path.clone();
         match self.load_project(&auto) {
             Ok(_) => {
                 // Keep working on the real project file; the next save replaces it.
                 self.project_path = keep;
                 self.edit_rev += 1;
+                self.edits_restart();
                 self.set_status("Opened the last autosave. Save to keep it.");
             }
             Err(e) => self.set_error(e),
@@ -2168,6 +2202,7 @@ impl App {
         self.sel_bone = None;
         self.home = false;
         self.mark_saved();
+        self.edits_restart();
         self.add_recent(path);
         // files that weren't found: the window to find them (nothing missing: no window)
         self.missing = Default::default();

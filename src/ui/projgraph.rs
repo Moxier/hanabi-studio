@@ -253,6 +253,10 @@ impl App {
                 }
             };
             self.pg.pos.insert(nd.key.clone(), pos);
+            // placed automatically: not an edit to undo
+            if !self.look_seen.graph_pos.contains_key(&nd.key) {
+                std::sync::Arc::make_mut(&mut self.look_seen).graph_pos.insert(nd.key.clone(), pos);
+            }
         }
     }
 

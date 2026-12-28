@@ -290,6 +290,7 @@ impl App {
         self.home = false;
         self.ws = Workspace::Animation;
         self.mark_saved();
+        self.edits_restart();
         self.set_status("New project. Load a model with Add (Scene panel), then a motion and a song.");
     }
 
