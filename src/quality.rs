@@ -184,13 +184,15 @@ pub fn budget(t: Tier) -> Budget {
             ao_samples: 12,
             dof_samples: 64,
             ssr_steps: 40,
-            blur_samples: 24,
+            blur_samples: MAX_BLUR_SAMPLES,
             particle_share: 1.0,
             particle_cap: usize::MAX,
         },
     }
 }
 
+/// Most Motion Blur samples (Ultra and Custom; the shader's loop goes this far).
+pub const MAX_BLUR_SAMPLES: i32 = 128;
 /// Most bloom levels any setting can ask for (the renderer keeps this many).
 pub const BLOOM_MAX_LEVELS: usize = 8;
 
@@ -198,6 +200,8 @@ pub const BLOOM_MAX_LEVELS: usize = 8;
 /// takes, GL_MAX_TEXTURE_SIZE).
 pub const SHADOW_SIZES: [i32; 5] = [1024, 2048, 4096, 8192, 16384];
 pub const SHADOW_SIZE_LABELS: &[&str] = &["1024", "2048", "4096", "8192", "16384"];
+/// Extra lights' shadow map sizes (each light's tile of the atlas, four tiles wide).
+pub const LIGHT_SIZES: [i32; 4] = [512, 1024, 2048, 4096];
 /// Custom's widest filter radius (15×15 taps a frame; refinement samples add up beyond that).
 pub const SHADOW_MAX_RADIUS: usize = 7;
 /// Most refinement samples a setting can ask for.
@@ -217,11 +221,15 @@ pub struct ShadowQuality {
     pub refine: u32,
     /// Edge softness, 0–1 (0.5: the usual edge). Applies at every level.
     pub softness: f32,
+    /// Extra lights' shadow map size: 0 = same as the sun's (half its size), else LIGHT_SIZES[n - 1].
+    pub light_size: usize,
+    /// Extra lights' filter: 0 = same as the sun's, else radius n - 1 (0: one sample, 1: 3×3…).
+    pub light_filter: usize,
 }
 
 impl Default for ShadowQuality {
     fn default() -> Self {
-        Self { mode: 0, size: 1, samples: 1, refine: 0, softness: 0.5 }
+        Self { mode: 0, size: 1, samples: 1, refine: 0, softness: 0.5, light_size: 0, light_filter: 0 }
     }
 }
 
@@ -263,8 +271,8 @@ pub fn node_budget(node: &crate::effects::Node, overall: Tier) -> Budget {
         K::Ssao => b.ao_samples = n("Samples", 4.0, 64.0) as i32,
         K::DepthOfField => b.dof_samples = n("Samples", 16.0, 256.0) as i32,
         K::ScreenReflections => b.ssr_steps = n("Ray steps", 8.0, 256.0) as i32,
-        // its own Samples setting, uncapped
-        K::MotionBlur => b.blur_samples = 24,
+        // its own Samples setting, up to the most there is
+        K::MotionBlur => b.blur_samples = MAX_BLUR_SAMPLES,
         K::Particles => {
             b.particle_share = 1.0;
             b.particle_cap = n("Max drawn", 0.0, 1e7) as usize;
@@ -345,7 +353,7 @@ impl Shadows {
 }
 
 pub fn shadows(q: &ShadowQuality, overall: Tier) -> Shadows {
-    let (map, taps, tile, ltaps) = match mode_tier(q.mode, overall) {
+    let (map, taps, mut tile, mut ltaps) = match mode_tier(q.mode, overall) {
         Some(t) => {
             let b = budget(t);
             (b.shadow_map, b.shadow_taps, b.light_tile, b.light_taps)
@@ -356,6 +364,13 @@ pub fn shadows(q: &ShadowQuality, overall: Tier) -> Shadows {
             (map, taps, map / 2, taps)
         }
     };
+    // the extra lights' own size and filter, at any level
+    if q.light_size > 0 {
+        tile = LIGHT_SIZES[(q.light_size - 1).min(LIGHT_SIZES.len() - 1)];
+    }
+    if q.light_filter > 0 {
+        ltaps = (q.light_filter - 1).min(SHADOW_MAX_RADIUS) as i32;
+    }
     // softness 0.5 = 1.5 pixels of a 2048 map (the usual edge); never below a quarter pixel
     let s = q.softness.clamp(0.0, 1.0) * 3.0;
     Shadows {
@@ -416,7 +431,10 @@ mod tests {
             let info = k.info();
             let first_q = info.params.iter().position(|p| p.quality).unwrap();
             assert_eq!(info.params[first_q].name, "Quality", "{k:?}: the level comes first in the box");
-            assert!(info.params[first_q..].iter().all(|p| p.quality), "{k:?}: the box's settings come last (values are stored by position)");
+            // values are stored by position: the box was added at the end, and settings added
+            // later come after it (Ambient Occlusion's lighting settings), never inside it
+            let n_q = info.params.iter().filter(|p| p.quality).count();
+            assert!(info.params[first_q..first_q + n_q].iter().all(|p| p.quality), "{k:?}: the box's settings are together");
         }
         assert!(!has_quality_box(NodeKind::Vignette), "light effects have no box");
         let mut n = Node::new(1, NodeKind::LightShafts, [0.0, 0.0]);
@@ -440,7 +458,7 @@ mod tests {
     fn custom_values_reach_past_the_levels_and_set_the_refinement_count() {
         // If this fails, Custom is capped below what it offers (the old hidden 3-tap limit, a
         // 4096 map at most) or its sample count is ignored.
-        let q = ShadowQuality { mode: 5, size: 4, samples: SHADOW_MAX_RADIUS, refine: 512, softness: 0.5 };
+        let q = ShadowQuality { mode: 5, size: 4, samples: SHADOW_MAX_RADIUS, refine: 512, softness: 0.5, ..ShadowQuality::default() };
         let s = shadows(&q, Tier::Low);
         assert_eq!((s.map, s.taps), (16384, 7));
         assert_eq!(target_samples(Tier::Low, 0, &q), 512, "Custom shadows' samples win over Low's 1");
@@ -453,7 +471,7 @@ mod tests {
     fn maps_cut_down_to_the_cards_limit_keep_their_edge_in_the_scene() {
         // If this fails, on a card that takes smaller textures than asked for, the extra lights'
         // (or main light's) shadow edges come out wider or blurrier than set.
-        let q = ShadowQuality { mode: 5, size: 4, samples: 1, refine: 0, softness: 0.5 };
+        let q = ShadowQuality { mode: 5, size: 4, samples: 1, refine: 0, softness: 0.5, ..ShadowQuality::default() };
         let mut s = shadows(&q, Tier::High);
         let (map, tile, spread, lspread) = (s.map, s.light_tile, s.spread, s.light_spread);
         s.fit_card(8192);
@@ -482,5 +500,45 @@ mod tests {
         assert!((s.spread / s.map as f32 - shadows(&ShadowQuality::default(), Tier::Ultra).spread / 4096.0).abs() < 1e-6);
         q.softness = 0.0;
         assert_eq!(shadows(&q, Tier::High).spread, 0.25, "softness 0 is a hard edge, not a broken filter");
+    }
+    #[test]
+    fn motion_blur_reaches_128_samples_at_ultra_and_custom_and_its_line_shows_what_is_used() {
+        // If this fails, Motion Blur's 128 samples don't reach the picture (the shader's loop or
+        // a level's cap stops earlier), High's picture changes (it stays at 24), or the line under
+        // Quality shows the slider's number instead of the level's cap.
+        use crate::effects::{Node, NodeKind, PVal};
+        assert!(crate::render::shaders::FX_FS.contains("for (int i = 1; i < 128; i++) {"), "the blur loop goes to 128");
+        let mut n = Node::new(1, NodeKind::MotionBlur, [0.0, 0.0]);
+        n.set("Samples", PVal::F(100.0));
+        assert_eq!(node_summary(&n, Tier::High), "24 samples", "High caps at 24, and the line says so");
+        assert_eq!(node_summary(&n, Tier::Ultra), "100 samples");
+        n.set("Quality", PVal::I(5));
+        n.set("Samples", PVal::F(128.0));
+        assert_eq!(node_budget(&n, Tier::Low).blur_samples, MAX_BLUR_SAMPLES, "Custom: up to 128 whatever the overall level");
+        assert_eq!(node_summary(&n, Tier::Low), "128 samples");
+        assert_eq!(budget(Tier::High).blur_samples, 24, "High's picture as before");
+        let p = NodeKind::MotionBlur.info().params.into_iter().find(|p| p.name == "Samples").unwrap();
+        assert!(matches!(p.kind, crate::effects::PKind::Float(_, max, _) if max == MAX_BLUR_SAMPLES as f32), "the slider reaches 128");
+    }
+
+    #[test]
+    fn extra_lights_shadows_are_the_suns_unless_set_and_old_projects_keep_theirs() {
+        // If this fails, extra lights' shadows change size or edge in projects that never set
+        // them (Same as sun: half the sun's map, its filter), or their own size / filter is ignored.
+        let old: ShadowQuality = serde_json::from_str(r#"{"mode":5,"size":2,"samples":2,"refine":0,"softness":0.5}"#).unwrap();
+        assert_eq!((old.light_size, old.light_filter), (0, 0), "a project saved before has Same as sun");
+        for t in Tier::ALL {
+            let b = budget(t);
+            let s = shadows(&ShadowQuality::default(), t);
+            assert_eq!((s.light_tile, s.light_taps), (b.light_tile, b.light_taps), "{t:?}: the level's numbers");
+        }
+        let s = shadows(&old, Tier::High);
+        assert_eq!((s.light_tile, s.light_taps), (2048, 2), "Custom: half the sun's 4096 and its filter");
+        let mut q = ShadowQuality { light_size: 4, light_filter: 1, ..ShadowQuality::default() };
+        let s = shadows(&q, Tier::Low);
+        assert_eq!((s.light_tile, s.light_taps), (4096, 0), "own size and a one-sample filter at any level");
+        assert_eq!((s.map, s.taps), (1024, 1), "the sun keeps the level's");
+        q.light_filter = 99;
+        assert_eq!(shadows(&q, Tier::High).light_taps, SHADOW_MAX_RADIUS as i32, "never past the widest filter");
     }
 }

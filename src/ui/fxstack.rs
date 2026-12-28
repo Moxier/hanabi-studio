@@ -312,7 +312,8 @@ fn quality_box(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::V
     egui::CollapsingHeader::new(RichText::new(head).size(theme::TEXT_SM)).id_salt(("fx_quality", node.id)).default_open(mode != 0).show(ui, |ui| {
         changed |= param_row(ui, node, first, fixes, ctx);
         if node.i("Quality") == 5 {
-            for pi in first + 1..info.params.len() {
+            // the box's own numbers (settings added after it are drawn with the others)
+            for pi in (first + 1..info.params.len()).filter(|&pi| info.params[pi].quality) {
                 changed |= param_row(ui, node, pi, fixes, ctx);
             }
         }
@@ -361,7 +362,7 @@ impl App {
                     self.materials_list(ui, frame);
                 }
                 FxTab::Stage => {
-                    self.shadow_quality_box(ui, "fx_stage");
+                    self.lighting_group(ui);
                     self.fx_section(ui, FxTab::Stage);
                 }
                 FxTab::Screen => self.fx_section(ui, FxTab::Screen),
@@ -458,6 +459,101 @@ impl App {
             self.graph.append_before_output(NodeKind::Sky);
         }
         self.apply_fx_actions(actions, &[]);
+    }
+
+    /// Effects → Stage → Lighting: the sun, sky light, shadows and Ambient Occlusion in one place.
+    /// Rows of the settings that already exist (Ray Lighting's, the Shadow quality box, the
+    /// Ambient Occlusion effect's): no second set of values.
+    fn lighting_group(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new(RichText::new("Lighting").strong()).id_salt("fx_lighting").default_open(true).show(ui, |ui| {
+            let mut edited = false;
+            let head = |ui: &mut egui::Ui, t: &str| ui.label(RichText::new(t).size(theme::TEXT_SM).strong().color(theme::TEXT_DIM));
+            match self.graph.fx_of(NodeKind::RayLighting).map(|n| n.id) {
+                Some(id) => {
+                    head(ui, "Sun");
+                    let by_height = self.graph.node(id).is_some_and(|n| n.i("Sun mode") == 1);
+                    edited |= self.lighting_rows(ui, id, if by_height { &["Sun mode", "Sun strength", "Haze"] } else { &["Sun mode", "Sun strength"] });
+                    head(ui, "Sky");
+                    edited |= self.lighting_rows(ui, id, &["Sky light", "Sky light in shade"]);
+                    egui::CollapsingHeader::new(RichText::new("Advanced").size(theme::TEXT_SM)).id_salt("fx_lighting_sky_adv").show(ui, |ui| {
+                        edited |= self.lighting_rows(ui, id, &["Sky diffuse", "Sky reflection"]);
+                    });
+                    head(ui, "Shadows");
+                    edited |= self.lighting_rows(ui, id, &["Shadow strength", "Shadow colour"]);
+                }
+                None => {
+                    theme::hint(ui, "Sun, sky light and shadow strength / colour work with the Realistic lighting style");
+                    if ui.button("Use Realistic lighting").on_hover_text("Ray Lighting: physically based light and materials (Materials tab → Lighting style)").clicked() {
+                        self.set_scene_look(SceneLook::Realistic);
+                    }
+                    head(ui, "Shadows");
+                }
+            }
+            self.shadow_quality_box(ui, "fx_stage");
+            head(ui, "Ambient Occlusion");
+            // the first Ambient Occlusion in the screen effects (on or off)
+            let ao_of = |g: &crate::effects::EffectGraph| g.chain_ids().into_iter().find_map(|id| g.node(id).filter(|n| n.kind == NodeKind::Ssao).map(|n| (n.id, n.enabled)));
+            let ao = ao_of(&self.graph);
+            let mut on = ao.is_some_and(|a| a.1);
+            if ui.checkbox(&mut on, "Contact shadows in creases").on_hover_text(theme::one_line(NodeKind::Ssao.info().about)).changed() {
+                match ao {
+                    Some((id, _)) => {
+                        if let Some(n) = self.graph.node_mut(id) {
+                            n.enabled = on;
+                        }
+                    }
+                    None => {
+                        // first in the screen effects, as in every preset (it reads the scene's light)
+                        let id = self.graph.append_before_output(NodeKind::Ssao);
+                        let mut chain = self.graph.chain_ids();
+                        if let Some(i) = chain.iter().position(|c| *c == id) {
+                            chain.remove(i);
+                            chain.insert(0, id);
+                            self.graph.set_chain(&chain);
+                        }
+                    }
+                }
+                self.graph.preset_name = "Custom".into();
+            }
+            if let Some((id, true)) = ao_of(&self.graph) {
+                edited |= self.lighting_rows(ui, id, &["AO affects", "Radius", "Strength"]);
+                egui::CollapsingHeader::new(RichText::new("Advanced").size(theme::TEXT_SM)).id_salt("fx_lighting_ao_adv").show(ui, |ui| {
+                    edited |= self.lighting_rows(ui, id, &["Distance fade", "Max darkness"]);
+                });
+                let mut fixes = Vec::new();
+                let mut nctx = self.node_ctx_keyed(id);
+                if let Some(n) = self.graph.node_mut(id) {
+                    edited |= quality_box(ui, n, &mut fixes, &mut nctx);
+                }
+                self.apply_key_clicks(&mut nctx, id);
+                if !fixes.is_empty() {
+                    self.apply_value_fixes(fixes);
+                    edited = true;
+                }
+            }
+            if edited {
+                self.apply_fx_actions(vec![FxAction::Edited], &[]);
+            }
+        });
+        ui.add_space(4.0);
+    }
+
+    /// Rows for settings `names` of effect `id`, with their ◆ keys and double-click resets.
+    fn lighting_rows(&mut self, ui: &mut egui::Ui, id: u32, names: &[&str]) -> bool {
+        let mut fixes = Vec::new();
+        let mut nctx = self.node_ctx_keyed(id);
+        let Some(node) = self.graph.node_mut(id) else { return false };
+        node.upgrade();
+        let mut changed = false;
+        for name in names {
+            changed |= param_row(ui, node, pidx(node, name), &mut fixes, &mut nctx);
+        }
+        self.apply_key_clicks(&mut nctx, id);
+        if !fixes.is_empty() {
+            self.apply_value_fixes(fixes);
+            changed = true;
+        }
+        changed
     }
 
     fn scene_look(&self) -> SceneLook {

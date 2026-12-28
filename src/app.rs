@@ -1181,6 +1181,19 @@ impl App {
                     n.set("Jitter", PVal::B(true));
                 }
             }
+            // Effects → Stage → Lighting with Realistic lighting, By sun height and Ambient
+            // Occlusion on sky light only (for pictures): with --workspace effects:stage
+            Some("lighting") => {
+                use crate::effects::{NodeKind, PVal};
+                let ray = app.graph.append_before_output(NodeKind::RayLighting);
+                let ao = app.graph.append_before_output(NodeKind::Ssao);
+                if let Some(n) = app.graph.node_mut(ray) {
+                    n.set("Sun mode", PVal::I(1));
+                }
+                if let Some(n) = app.graph.node_mut(ao) {
+                    n.set("AO affects", PVal::I(1));
+                }
+            }
             // the first built-in light rig, its first light selected (for pictures)
             Some("lights") => {
                 if let Some((_, rig)) = crate::material::builtin_light_rigs().into_iter().next() {
