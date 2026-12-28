@@ -65,8 +65,8 @@ pub fn tools_more() -> Vec<Value> {
         tool("pose_tools", "Pose helpers: action mirror (swap left/right) | copy (copy the pose) | paste | paste_mirrored | smooth (smooth the selected bones' keys) | delete_keys_here (selected bones' keys at the playhead) | auto_key_on | auto_key_off.",
             json!({"action": s("mirror | copy | paste | paste_mirrored | smooth | delete_keys_here | auto_key_on | auto_key_off")}), &["action"]),
         tool("key_camera_light", "Register a camera key and/or a light key at the current frame (camera/light true).", json!({"camera": b("key the camera"), "light": b("key the light")}), &[]),
-        tool("redo", "Redo the last undone animation edit.", json!({}), &[]),
-        tool("undo_history", "The animation undo history: every kept step with its name and frame, and which step is current. go_to=N undoes or redoes until N steps are applied (0 = before all of them).",
+        tool("redo", "Redo the last undone edit.", json!({}), &[]),
+        tool("undo_history", "The undo history: every kept step with its name and frame, and which step is current. go_to=N undoes or redoes until N steps are applied (0 = before all of them).",
             json!({"go_to": n("number of steps to have applied")}), &[]),
         // ── Physics
         tool("get_physics", "Physics settings (gravity, time step, sub-steps, damping and spring multipliers, wind, stability; engine internals under settings.engine), per-model state (on, tweaked parts, blow-ups) and physics undo steps.", json!({}), &[]),
