@@ -637,7 +637,8 @@ impl App {
         let longest = crate::quality::ViewQuality::ALL.iter().map(|q| ui.painter().layout_no_wrap(format!("Quality: {}", q.label()), font.clone(), theme::TEXT_HI).size().x).fold(0.0, f32::max);
         let bw = longest + ui.spacing().button_padding.x * 2.0 + 4.0;
         let btn = ui.add_sized([bw, 22.0], egui::Button::new(RichText::new(label).size(theme::TEXT_SM))).on_hover_text("Picture quality: the view's and the render's level, samples, playback and shadows");
-        let open = std::mem::take(&mut self.open_quality_once).then_some(egui::SetOpenCommand::Bool(true));
+        // open_memory replaces the toggle from_toggle_button_response set up, so the click goes in too
+        let open = std::mem::take(&mut self.open_quality_once).then_some(egui::SetOpenCommand::Bool(true)).or_else(|| btn.clicked().then_some(egui::SetOpenCommand::Toggle));
         egui::Popup::from_toggle_button_response(&btn).open_memory(open).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(330.0).show(|ui| {
             ui.set_min_width(330.0);
             let samples = |ui: &mut egui::Ui, n: &mut u32, tip: &str| {
@@ -689,6 +690,69 @@ fn group_digits(n: u32) -> String {
         out.push(c);
     }
     out
+}
+
+#[cfg(test)]
+mod quality_button_tests {
+    use egui::{Pos2, Rect};
+
+    fn frame(app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, events: Vec<egui::Event>) {
+        *t += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 700.0))), events, time: Some(*t), ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| {
+            egui::Panel::top("bar").show(ui, |ui| ui.horizontal(|ui| app.quality_popover(ui)));
+        });
+    }
+
+    fn click(app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, p: Pos2) {
+        for ev in [vec![egui::Event::PointerMoved(p)], press(p, true), press(p, false), vec![]] {
+            frame(app, ctx, t, ev);
+        }
+        *t += 0.5;
+    }
+
+    fn press(p: Pos2, down: bool) -> Vec<egui::Event> {
+        vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: down, modifiers: egui::Modifiers::NONE }]
+    }
+
+    /// Clickable widgets drawn in a popup (not the main layer).
+    fn popup_widgets(ctx: &egui::Context) -> Vec<Rect> {
+        ctx.viewport(|v| v.this_pass.widgets.layers().filter(|(l, _)| l.order != egui::Order::Background).flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click()).map(|w| w.rect).collect())
+    }
+
+    #[test]
+    fn the_quality_button_opens_on_a_click_closes_on_a_second_click_or_outside_and_sets_the_level() {
+        // If this fails, clicking Quality in the top bar does nothing (the popover never
+        // opens), it won't close, or picking a level in it doesn't change the view's level.
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        app.prefs.view_quality = crate::quality::ViewQuality::SameAsRender;
+        let mut t = 0.0;
+        frame(&mut app, &ctx, &mut t, vec![]);
+        frame(&mut app, &ctx, &mut t, vec![]);
+        let button = ctx.viewport(|v| v.this_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click()).map(|w| w.rect).next()).expect("button").center();
+        click(&mut app, &ctx, &mut t, button);
+        assert!(egui::Popup::is_any_open(&ctx), "a click opens it");
+        click(&mut app, &ctx, &mut t, button);
+        assert!(!egui::Popup::is_any_open(&ctx), "a second click closes it");
+        click(&mut app, &ctx, &mut t, button);
+        click(&mut app, &ctx, &mut t, Pos2::new(880.0, 680.0));
+        assert!(!egui::Popup::is_any_open(&ctx), "a click outside closes it");
+        // the View row: the first row of buttons in the popover, in ViewQuality::ALL order
+        click(&mut app, &ctx, &mut t, button);
+        let all = popup_widgets(&ctx);
+        let row = |top: f32| {
+            let mut r: Vec<Rect> = all.iter().filter(|r| (r.top() - top).abs() < 2.0 && r.width() < 200.0).copied().collect();
+            r.sort_by(|a, b| a.left().total_cmp(&b.left()));
+            r
+        };
+        let mut tops: Vec<f32> = all.iter().map(|r| r.top()).collect();
+        tops.sort_by(f32::total_cmp);
+        let w = tops.into_iter().map(row).find(|r| r.len() == crate::quality::ViewQuality::ALL.len()).expect("the View row");
+        let high = crate::quality::ViewQuality::ALL.iter().position(|q| *q == crate::quality::ViewQuality::High).unwrap();
+        click(&mut app, &ctx, &mut t, w[high].center());
+        assert_eq!(app.prefs.view_quality, crate::quality::ViewQuality::High);
+    }
 }
 
 #[cfg(test)]
