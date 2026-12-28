@@ -304,8 +304,14 @@ impl App {
 
     /// Pictures for newly saved poses (needs the frame's GL context).
     pub fn take_pending_pose_thumb(&mut self, frame: &mut eframe::Frame) {
+        if !self.thumbnail_now() {
+            return;
+        }
         let Some(path) = self.pending_pose_thumb.take() else { return };
         let Some(gl) = frame.gl().cloned() else { return };
+        if let Some(r) = self.renderer.as_mut() {
+            r.start_render();
+        }
         // one quick frame: a small picture never waits for the render quality's samples
         if let Some((w, h, px)) = self.render_offline_sample(&gl, 160, 160, 0.0, true, 0, true) {
             if image::save_buffer(&path, &px, w, h, image::ColorType::Rgba8).is_ok() {

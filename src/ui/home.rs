@@ -327,8 +327,14 @@ impl App {
 
     /// After saving, take a small picture of the scene for the project library.
     pub fn take_pending_thumbnail(&mut self, frame: &mut eframe::Frame) {
+        if !self.thumbnail_now() {
+            return;
+        }
         let Some(project) = self.pending_thumb.take() else { return };
         let Some(gl) = frame.gl().cloned() else { return };
+        if let Some(r) = self.renderer.as_mut() {
+            r.start_render();
+        }
         // one quick frame: a thumbnail never waits for the render quality's samples
         if let Some((w, h, px)) = self.render_offline_sample(&gl, 320, 180, 0.0, true, 0, true) {
             let t = thumb_path_for(&project);
