@@ -711,8 +711,10 @@ pub struct App {
     pub refine_poke: bool,
     /// Time the scene waited while a frame refined during Full-quality playback.
     pub held_dt: f32,
-    /// For pictures (--show quality / fps-24): open the Quality popover once; a fixed fps reading.
-    pub open_quality_once: bool,
+    /// The top bar's Quality box is open (kept here, not in egui's memory, which holds one open
+    /// popup at a time: a dropdown inside would close the box). --show quality opens it.
+    pub quality_open: bool,
+    /// For pictures (--show fps-24): a fixed fps reading.
     pub fps_shown: Option<f32>,
     /// Effect rows to unfold the next time they are drawn (for pictures).
     pub fx_unfold: Vec<u32>,
@@ -1082,7 +1084,7 @@ impl App {
             refine: Default::default(),
             refine_poke: true,
             held_dt: 0.0,
-            open_quality_once: false,
+            quality_open: false,
             fps_shown: None,
             mat_sel: None,
             mat_tint: Vec::new(),
@@ -1174,7 +1176,7 @@ impl App {
             Some("frame-full") => app.frame_mode = FrameMode::Full,
             // the resource bar's details window, after a few readings (they come once a second)
             // the Quality popover open, and the top bar with a two-digit fps (its place must not move)
-            Some("quality") => app.open_quality_once = true,
+            Some("quality") => app.quality_open = true,
             Some("render-100") => app.render_100 = true,
             Some("fps-24") => app.fps_shown = Some(24.0),
             Some("struggle") => {

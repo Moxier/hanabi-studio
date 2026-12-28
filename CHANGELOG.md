@@ -35,7 +35,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
-- The Quality button in the top bar opens its menu again when clicked (it did nothing on every page).
+- The Quality button in the top bar opens its menu again when clicked (it did nothing on every page), and the dropdowns inside it (Shadow quality, Extra lights) can be used without the menu closing.
 - Undo and Redo now cover every effect setting (sliders, typed values, colours, menus, switches), adding, removing, reordering and switching effects on or off, presets, the lighting style, the Shadow quality box, the Color page, material settings, and the Graph page (moving nodes, links, groups). One drag is one step, the Undo history names what changed ("Ray Lighting: Sun strength 3.00 → 6.30"), and undoing it never takes back a pose or key edit. AI tool calls get one step each.
 - Saving the project or a pose while a video renders no longer damages the frame being drawn (jagged edges, lost Motion Blur); the thumbnail is made after the render, of the scene as it was.
 - A render started less than a second after another no longer blurs its first frame with the old render's camera (Motion Blur), and a picture no longer keeps the old render's brightness (Auto Exposure).
