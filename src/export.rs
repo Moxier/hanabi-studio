@@ -236,15 +236,20 @@ impl RenderJob {
                 }
                 match f {
                     OutFormat::Mp4 => {
-                        cmd.args(["-c:v", "libx264", "-preset", "fast", "-crf", &s.quality.to_string(), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
+                        cmd.args(["-c:v", "libx264", "-preset", "fast", "-crf", &s.quality.to_string(), "-c:a", "aac", "-b:a", "192k"]);
                     }
                     OutFormat::WebM => {
-                        cmd.args(["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", &(s.quality + 12).to_string(), "-row-mt", "1", "-pix_fmt", "yuv420p", "-c:a", "libopus"]);
+                        cmd.args(["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", &(s.quality + 12).to_string(), "-row-mt", "1", "-c:a", "libopus"]);
                     }
                     _ => {
                         cmd.args(["-c:v", "prores_ks", "-profile:v", "3", "-c:a", "pcm_s16le"]);
                     }
                 }
+                // HD players read video as BT.709: convert with its matrix (ffmpeg's default is
+                // the old BT.601) and say so in the file
+                let pix = if f == OutFormat::Mov { "yuv422p10le" } else { "yuv420p" };
+                cmd.args(["-vf", &format!("scale=out_color_matrix=bt709:out_range=tv,format={pix}")]);
+                cmd.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
                 cmd.arg(&s.path);
                 let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not start ffmpeg: {e}"))?;
                 let mut stdin = child.stdin.take().unwrap();
@@ -467,5 +472,43 @@ mod progress_tests {
         assert_eq!(fmt_rate(1.0 / 28.0), "28.0 s per frame");
         assert_eq!(fmt_rate(1.0 / 400.0), "400 s per frame");
         assert_eq!(fmt_rate(0.0), "starting");
+    }
+    #[test]
+    fn exported_videos_keep_the_apps_colours_when_played_as_hd_video() {
+        // If this fails, MP4, WebM or ProRes videos come out with shifted colours again (teal
+        // greener, red more orange: converted with the old BT.601 matrix) or without the BT.709
+        // tag players need. Skipped when ffmpeg isn't installed.
+        let Some(ff) = super::ffmpeg_path() else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        let colours: [[u8; 3]; 6] = [[57, 197, 187], [219, 64, 80], [120, 70, 190], [240, 200, 40], [30, 60, 140], [128, 128, 128]];
+        let (w, h) = (64u32, 64u32);
+        for f in [super::OutFormat::Mp4, super::OutFormat::WebM, super::OutFormat::Mov] {
+            let path = std::env::temp_dir().join(format!("hst-bt709-{}.{}", std::process::id(), f.ext()));
+            let s = super::RenderSettings { format: f, path: path.clone(), width: w, height: h, fps: 30.0, anim_fps: 30.0, start: 0, end: 5, include_audio: false, ..Default::default() };
+            let mut job = super::RenderJob::start(s, None).expect("starts");
+            for (i, c) in colours.iter().enumerate() {
+                job.push_frame(i as u32, w, h, (0..w * h).flat_map(|_| [c[0], c[1], c[2], 255]).collect());
+            }
+            job.finish().expect("the video is written");
+            let out = std::process::Command::new(&ff)
+                .args(["-v", "error", "-i"])
+                .arg(&path)
+                .args(["-vf", "scale=in_color_matrix=bt709:in_range=tv,format=rgb24", "-f", "rawvideo", "-"])
+                .output()
+                .expect("ffmpeg decodes");
+            let info = String::from_utf8_lossy(&std::process::Command::new(&ff).arg("-i").arg(&path).output().unwrap().stderr).to_string();
+            let _ = std::fs::remove_file(&path);
+            assert!(info.contains("bt709"), "{f:?}: the file says it is BT.709: {info}");
+            let frame = (w * h * 3) as usize;
+            assert!(out.stdout.len() >= frame * colours.len(), "{f:?}: all frames decoded");
+            for (i, c) in colours.iter().enumerate() {
+                let at = i * frame + ((h / 2 * w + w / 2) * 3) as usize;
+                let got = &out.stdout[at..at + 3];
+                let err = (0..3).map(|k| (got[k] as i32 - c[k] as i32).abs()).max().unwrap();
+                assert!(err <= 4, "{f:?}: {c:?} came back as {got:?}");
+            }
+        }
     }
 }
