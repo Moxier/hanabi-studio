@@ -127,6 +127,14 @@ uniform sampler2D u_shadow;
 // shadow filter: radius in taps and spacing in shadow-map pixels (Shadow quality)
 uniform int u_shadow_r;
 uniform float u_shadow_spread;
+uniform float u_shadow_px; // one pixel of the map in world units
+// How far in front of a surface something must be to throw a shadow on it, in the map's depth
+// (699 units): a hundredth of a unit, plus what the filter's reach needs on a slope.
+float shadow_bias(float ndl) {
+    float c = clamp(ndl, 0.0, 1.0);
+    float slope = min(sqrt(1.0 - c * c) / max(c, 0.05), 8.0);
+    return (0.01 + u_shadow_px * ((float(u_shadow_r) + 0.5) * u_shadow_spread + 0.5) * slope) / 699.0;
+}
 // refinement: this sample's offset of the whole filter (-0.5..0.5 taps), so the average of all
 // samples is a smooth edge instead of the filter's steps
 uniform vec2 u_shadow_jit;
@@ -231,13 +239,16 @@ float waves_h(vec2 q, float t) {
 }
 uniform sampler2D u_xshadow;
 uniform mat4 u_xshadow_vp[8];
+// per shadowed light: one map pixel in world units (per unit of distance for spot and point
+// lights), 1 for a perspective map, and its depth per world unit (over distance² if perspective)
+uniform vec4 u_xshadow_k[8];
 // the atlas's columns and rows of tiles, and the filter's radius (taps) and spacing (pixels)
 uniform vec2 u_xshadow_grid;
 uniform int u_xshadow_r;
 uniform float u_xshadow_spread;
 // How much of extra light slot `sl` reaches p (1: all; sl < 0: the light has no shadows). Each
 // shadowed light has one tile of the u_xshadow atlas.
-float xshadow(float sl, vec3 p) {
+float xshadow(float sl, vec3 p, float ndl) {
     if (sl < -0.5) return 1.0;
     int s = int(sl + 0.5);
     vec4 c = u_xshadow_vp[s] * vec4(p, 1.0);
@@ -250,22 +261,29 @@ float xshadow(float sl, vec3 p) {
     vec2 ts = 1.0 / vec2(textureSize(u_xshadow, 0));
     float sum = 0.0;
     int r = u_xshadow_r;
+    // as the sun's shadow_bias: a hundredth of a unit plus the filter's reach on a slope, in
+    // world units, then in this map's depth (c.w is the distance from a spot or point light)
+    vec4 k = u_xshadow_k[s];
+    float persp = k.y, cs = clamp(ndl, 0.0, 1.0);
+    float slope = min(sqrt(1.0 - cs * cs) / max(cs, 0.05), 8.0);
+    float px = k.x * mix(1.0, c.w, persp);
+    float bias = (0.01 + px * ((float(r) + 0.5) * u_xshadow_spread + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
     for (int x = -r; x <= r; x++)
         for (int y = -r; y <= r; y++) {
             vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * u_xshadow_spread, ts, cell - ts);
-            sum += (q.z - 0.0008 > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
+            sum += (q.z - bias > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
         }
     return sum / float((2 * r + 1) * (2 * r + 1));
 }
 // Light energy arriving from extra light i (colour x falloff), and its direction.
-vec3 extra_light(int i, vec3 p, out vec3 L) {
+vec3 extra_light(int i, vec3 p, vec3 n, out vec3 L) {
     vec4 lp = u_lpos[i];
     vec4 ld = u_ldir[i];
     vec4 lc = u_lcol[i];
     int ty = int(lp.w + 0.5);
     if (ty == 2) {
         L = normalize(-ld.xyz);
-        return lc.rgb * xshadow(u_lcone[i].y, p);
+        return lc.rgb * xshadow(u_lcone[i].y, p, dot(n, L));
     }
     vec3 dv = lp.xyz - p;
     float dist = length(dv);
@@ -277,7 +295,7 @@ vec3 extra_light(int i, vec3 p, out vec3 L) {
         att *= smoothstep(lc.w, u_lcone[i].x, cd);
     }
     if (att <= 0.0) return vec3(0.0);
-    return lc.rgb * att * xshadow(u_lcone[i].y, p);
+    return lc.rgb * att * xshadow(u_lcone[i].y, p, dot(n, L));
 }
 
 // Sky light seen along direction d, blurred toward its average as surfaces get rougher.
@@ -302,7 +320,7 @@ float shadow_factor(vec3 n, vec3 l) {
     if (u_use_shadow == 0) return 1.0;
     vec3 p = v_lpos.xyz / v_lpos.w * 0.5 + 0.5;
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-    float bias = max(0.0025 * (1.0 - dot(n, l)), 0.0006);
+    float bias = shadow_bias(dot(n, l));
     vec2 ts = 1.0 / vec2(textureSize(u_shadow, 0));
     float s = 0.0;
     int r = u_shadow_r;
@@ -484,7 +502,7 @@ void main() {
         for (int i = 0; i < 8; i++) {
             if (i >= u_nlights) break;
             vec3 L;
-            vec3 rad = extra_light(i, v_wpos, L);
+            vec3 rad = extra_light(i, v_wpos, n, L);
             float enl = max(dot(n, L), 0.0);
             if (enl <= 0.0 || dot(rad, rad) < 1e-8) continue;
             vec3 H = normalize(L + v);
@@ -560,7 +578,7 @@ void main() {
         for (int i = 0; i < 8; i++) {
             if (i >= u_nlights) break;
             vec3 L;
-            vec3 rad = extra_light(i, v_wpos, L);
+            vec3 rad = extra_light(i, v_wpos, n, L);
             float enl = dot(n, L);
             float band = (u_style == 0) ? smoothstep(0.0, 0.08, enl) : smoothstep(-0.1, 0.4, enl);
             // soft-clip so several strong lights tint rather than blow out the toon colours
@@ -611,6 +629,14 @@ uniform sampler2D u_shadow;
 // shadow filter: radius in taps and spacing in shadow-map pixels (Shadow quality)
 uniform int u_shadow_r;
 uniform float u_shadow_spread;
+uniform float u_shadow_px; // one pixel of the map in world units
+// How far in front of a surface something must be to throw a shadow on it, in the map's depth
+// (699 units): a hundredth of a unit, plus what the filter's reach needs on a slope.
+float shadow_bias(float ndl) {
+    float c = clamp(ndl, 0.0, 1.0);
+    float slope = min(sqrt(1.0 - c * c) / max(c, 0.05), 8.0);
+    return (0.01 + u_shadow_px * ((float(u_shadow_r) + 0.5) * u_shadow_spread + 0.5) * slope) / 699.0;
+}
 // refinement: this sample's offset of the whole filter (-0.5..0.5 taps), so the average of all
 // samples is a smooth edge instead of the filter's steps
 uniform vec2 u_shadow_jit;
@@ -626,6 +652,7 @@ uniform float u_reflect_k;
 uniform float u_reflect_blur;
 uniform vec3 u_reflect_tint;
 uniform float u_shadow_dark;
+uniform float u_sun_up; // height of the sun (sine)
 // the colour that still reaches the floor in full shadow (Ray Lighting's Shadow colour)
 uniform vec3 u_shadow_col;
 uniform float u_floor_rough;
@@ -638,13 +665,16 @@ uniform vec4 u_lcol[8];
 uniform vec4 u_lcone[8];
 uniform sampler2D u_xshadow;
 uniform mat4 u_xshadow_vp[8];
+// per shadowed light: one map pixel in world units (per unit of distance for spot and point
+// lights), 1 for a perspective map, and its depth per world unit (over distance² if perspective)
+uniform vec4 u_xshadow_k[8];
 // the atlas's columns and rows of tiles, and the filter's radius (taps) and spacing (pixels)
 uniform vec2 u_xshadow_grid;
 uniform int u_xshadow_r;
 uniform float u_xshadow_spread;
 // How much of extra light slot `sl` reaches p (1: all; sl < 0: the light has no shadows). Each
 // shadowed light has one tile of the u_xshadow atlas.
-float xshadow(float sl, vec3 p) {
+float xshadow(float sl, vec3 p, float ndl) {
     if (sl < -0.5) return 1.0;
     int s = int(sl + 0.5);
     vec4 c = u_xshadow_vp[s] * vec4(p, 1.0);
@@ -657,19 +687,26 @@ float xshadow(float sl, vec3 p) {
     vec2 ts = 1.0 / vec2(textureSize(u_xshadow, 0));
     float sum = 0.0;
     int r = u_xshadow_r;
+    // as the sun's shadow_bias: a hundredth of a unit plus the filter's reach on a slope, in
+    // world units, then in this map's depth (c.w is the distance from a spot or point light)
+    vec4 k = u_xshadow_k[s];
+    float persp = k.y, cs = clamp(ndl, 0.0, 1.0);
+    float slope = min(sqrt(1.0 - cs * cs) / max(cs, 0.05), 8.0);
+    float px = k.x * mix(1.0, c.w, persp);
+    float bias = (0.01 + px * ((float(r) + 0.5) * u_xshadow_spread + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
     for (int x = -r; x <= r; x++)
         for (int y = -r; y <= r; y++) {
             vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * u_xshadow_spread, ts, cell - ts);
-            sum += (q.z - 0.0008 > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
+            sum += (q.z - bias > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
         }
     return sum / float((2 * r + 1) * (2 * r + 1));
 }
-vec3 extra_light(int i, vec3 p, out vec3 L) {
+vec3 extra_light(int i, vec3 p, vec3 n, out vec3 L) {
     vec4 lp = u_lpos[i];
     vec4 ld = u_ldir[i];
     vec4 lc = u_lcol[i];
     int ty = int(lp.w + 0.5);
-    if (ty == 2) { L = normalize(-ld.xyz); return lc.rgb * xshadow(u_lcone[i].y, p); }
+    if (ty == 2) { L = normalize(-ld.xyz); return lc.rgb * xshadow(u_lcone[i].y, p, dot(n, L)); }
     vec3 dv = lp.xyz - p;
     float dist = length(dv);
     L = dv / max(dist, 1e-4);
@@ -677,7 +714,7 @@ vec3 extra_light(int i, vec3 p, out vec3 L) {
     float att = pow(clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0), 2.0) / (1.0 + dist * dist * 0.02);
     if (ty == 1) att *= smoothstep(lc.w, u_lcone[i].x, dot(-L, normalize(ld.xyz)));
     if (att <= 0.0) return vec3(0.0);
-    return lc.rgb * att * xshadow(u_lcone[i].y, p);
+    return lc.rgb * att * xshadow(u_lcone[i].y, p, dot(n, L));
 }
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 o_gbuf;
@@ -739,9 +776,10 @@ void main() {
             vec2 ts = 1.0 / vec2(textureSize(u_shadow, 0));
             float s = 0.0;
             int r = u_shadow_r;
+            float bias = shadow_bias(u_sun_up);
             for (int x = -r; x <= r; x++)
                 for (int y = -r; y <= r; y++)
-                    s += (p.z - 0.0015 > texture(u_shadow, p.xy + (vec2(x, y) + u_shadow_jit) * ts * u_shadow_spread).r) ? 0.0 : 1.0;
+                    s += (p.z - bias > texture(u_shadow, p.xy + (vec2(x, y) + u_shadow_jit) * ts * u_shadow_spread).r) ? 0.0 : 1.0;
             s /= float((2 * r + 1) * (2 * r + 1));
             c *= mix(full, vec3(1.0), s);
             shade = u_shadow_dark * (1.0 - s);
@@ -761,7 +799,7 @@ void main() {
     for (int i = 0; i < 8; i++) {
         if (i >= u_nlights) break;
         vec3 L;
-        vec3 rad = extra_light(i, v_wpos, L);
+        vec3 rad = extra_light(i, v_wpos, vec3(0.0, 1.0, 0.0), L);
         c += rad * max(L.y, 0.0) * (u_color * 1.6 + 0.12) * 0.6;
     }
     float fade = 1.0 - smoothstep(120.0, 380.0, dist);

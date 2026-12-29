@@ -273,6 +273,8 @@ pub struct Renderer {
     xshadow_layout: (i32, i32, i32),
     /// This frame's shadow sizes and filters (Stage → Shadow quality and the overall level).
     shadow_q: crate::quality::Shadows,
+    /// One pixel of this frame's sun shadow map in world units.
+    shadow_px: f32,
     /// The corners of the part of the view this frame shows (near to far plane, world space):
     /// shadow maps are fitted to it.
     seen_corners: Option<[Vec3; 8]>,
@@ -532,6 +534,7 @@ impl Renderer {
                 xshadow_layout: (grid0.0, grid0.1, XSHADOW_TILE),
                 shadow_q: crate::quality::shadows(&Default::default(), Default::default()),
                 seen_corners: None,
+                shadow_px: 0.0,
                 timer: timing::GpuTimer::new(),
                 hidden: Default::default(),
                 file_has_alpha: HashMap::new(),
@@ -1069,6 +1072,7 @@ impl Renderer {
         p.tex(gl, "u_shadow", 3, self.shadow.as_ref().and_then(|t| t.depth));
         p.i(gl, "u_shadow_r", self.shadow_q.taps);
         p.f(gl, "u_shadow_spread", self.shadow_q.spread);
+        p.f(gl, "u_shadow_px", self.shadow_px);
         p.v2(gl, "u_shadow_jit", shadow_jitter(self.sample_k));
         p.i(gl, "u_use_shadow", c.use_shadow as i32);
         p.i(gl, "u_has_toon", 1);
@@ -1094,6 +1098,7 @@ impl Renderer {
         p.f(gl, "u_xshadow_spread", self.shadow_q.light_spread);
         for (i, (v, pr)) in self.xshadow_vp.iter().enumerate() {
             p.m4(gl, &format!("u_xshadow_vp[{i}]"), &(*pr * *v));
+            p.v4(gl, &format!("u_xshadow_k[{i}]"), xshadow_k(pr, self.xshadow_layout.2));
         }
     }
 
@@ -1928,6 +1933,7 @@ impl Renderer {
         // ±Shadow range round the camera's target as before
         let light_proj = fit_shadow_ortho(light_view, self.seen_corners.as_ref(), ext, self.shadow_q.map);
         let light_vp = light_proj * light_view;
+        self.shadow_px = 2.0 / light_proj.x_axis.x / self.shadow_q.map as f32;
         let use_shadow = scene.stage.self_shadow || scene.stage.ground_shadow;
         // a later sample of the same picture keeps the maps its first sample drew (the same
         // lights, pose and box; the samples' jitter is applied when the maps are read)
@@ -2105,6 +2111,8 @@ impl Renderer {
             // the floor's shadow edge takes one ring more than the models' (as it always has)
             f.i(gl, "u_shadow_r", (self.shadow_q.taps + 1).min(4));
             f.f(gl, "u_shadow_spread", self.shadow_q.spread);
+            f.f(gl, "u_shadow_px", self.shadow_px);
+            f.f(gl, "u_sun_up", -ldir.y);
             f.v2(gl, "u_shadow_jit", shadow_jitter(self.sample_k));
             f.i(gl, "u_use_shadow", scene.stage.ground_shadow as i32);
             f.f(gl, "u_shadow_dark", self.floor_shadow.dark);
@@ -2894,6 +2902,17 @@ pub fn light_shadow_view_proj(kind: LightKind, pos: Vec3, dir: Vec3, cone: f32, 
     }
 }
 
+/// For an extra light's shadow offset (shaders' `u_xshadow_k`): one map pixel in world units
+/// (per unit of distance if perspective), 1 if perspective, and the map's depth (0..1) per world
+/// unit (times distance² if perspective), read off its projection.
+fn xshadow_k(proj: &Mat4, tile: i32) -> Vec4 {
+    let persp = proj.w_axis.w == 0.0;
+    let px = 2.0 / proj.x_axis.x / tile.max(1) as f32;
+    // ortho: 1 / (far - near); perspective: near·far / (far - near)
+    let depth = if persp { -proj.w_axis.z * 0.5 } else { -proj.z_axis.z * 0.5 };
+    Vec4::new(px, persp as i32 as f32, depth, 0.0)
+}
+
 /// The world-space corners of what `vp` shows (its near and far planes).
 pub fn view_corners(vp: Mat4) -> [Vec3; 8] {
     let inv = vp.inverse();
@@ -2957,6 +2976,25 @@ pub fn face_lit(head: Mat4, p: Vec3, l: Vec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_extra_lights_shadow_offset_is_measured_in_world_units_for_every_kind() {
+        // If this fails, an extra light's shadow offset no longer matches its map: things close
+        // to a surface lose their shadow from that light again (spot and point lights the
+        // more so the farther they are), or surfaces start to shadow themselves.
+        let depth01 = |pr: &Mat4, d: f32| (pr.project_point3(Vec3::new(0.0, 0.0, -d)).z + 1.0) * 0.5;
+        let ortho = Mat4::orthographic_rh_gl(-20.0, 20.0, -20.0, 20.0, 1.0, 700.0);
+        let k = xshadow_k(&ortho, 1024);
+        assert!((k.x - 40.0 / 1024.0).abs() < 1e-6 && k.y == 0.0);
+        assert!(((depth01(&ortho, 101.0) - depth01(&ortho, 100.0)) - k.z).abs() < 1e-6, "ortho: depth of one unit");
+        let persp = Mat4::perspective_rh_gl(90f32.to_radians(), 1.0, 0.5, 60.0);
+        let k = xshadow_k(&persp, 1024);
+        assert!(k.y == 1.0 && (k.x - 2.0 / 1024.0).abs() < 1e-5, "a 90° map: one pixel is 2/1024 of the distance");
+        for d in [2.0f32, 10.0, 40.0] {
+            let step = depth01(&persp, d + 0.01) - depth01(&persp, d);
+            assert!((step / 0.01 - k.z / (d * d)).abs() / (k.z / (d * d)) < 0.01, "perspective at {d}: depth per unit");
+        }
+    }
 
     /// A Ray Lighting node as a project saved before lighting round A has it (its first 9 values).
     fn old_ray_node() -> Node {
