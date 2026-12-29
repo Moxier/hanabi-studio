@@ -608,3 +608,149 @@ fn scrubbing_in_a_curves_view_counts_as_scrubbing() {
     app.tl.curve_scrub = true;
     assert!(app.timeline_scrubbing());
 }
+
+/// Every value the view's picture could come from, broadly (more than the picture needs).
+fn picture_inputs(app: &App) -> String {
+    let w: Vec<Vec<f32>> = app.scene.models.iter().map(|m| m.morph_weights.clone()).collect();
+    format!("{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{w:?}|{}", crate::project::fingerprint(&app.scene, &app.graph, &app.grade, &app.render_settings), app.scene.stage, app.scene.light, app.grade, app.prefs, app.scene.camera, app.mat_hidden, state(app).1)
+}
+
+fn sig(app: &App) -> crate::refine::Sig {
+    app.refine_sig(320, 180, false, None)
+}
+
+#[test]
+fn every_slider_and_number_in_the_panels_restarts_the_view_on_every_step_of_a_drag() {
+    // If this fails, dragging that setting leaves the view showing an old refined picture for
+    // part of the drag: the refinement check didn't see the value change. The view's picture
+    // is compared by value (app.rs refine_sig), not by clicks.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    app.scene.stage.physics = false;
+    let mut t = 0.0;
+    let mut moved = 0;
+    for c in [InspCtx::Scene, InspCtx::Bone, InspCtx::Accessory, InspCtx::Camera, InspCtx::Light] {
+        for &tab in tabs_for(c) {
+            select(&mut app, c);
+            app.set_insp_tab(c, tab);
+            show_tab(&mut app, &ctx, &mut t);
+            let drags: Vec<Rect> = ctx.viewport(|v| v.this_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag() && w.enabled && w.rect.height() < 40.0 && w.rect.width() < 340.0).map(|w| w.rect).collect());
+            for r in drags {
+                let a = r.center();
+                t += 1.0;
+                draw_inspector_with(&mut app, &ctx, t, vec![egui::Event::PointerMoved(a)]);
+                t += 1.0 / 60.0;
+                draw_inspector_with(&mut app, &ctx, t, vec![egui::Event::PointerButton { pos: a, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+                let mut p = a;
+                for step in 1..=4 {
+                    let (before, s0) = (picture_inputs(&app), sig(&app));
+                    p.x += 4.0;
+                    t += 1.0 / 60.0;
+                    draw_inspector_with(&mut app, &ctx, t, vec![egui::Event::PointerMoved(p)]);
+                    app.scene.evaluate();
+                    if picture_inputs(&app) != before {
+                        moved += 1;
+                        assert!(!sig(&app).same(&s0), "{c:?} / {tab:?}: the widget at {a:?} changed a setting on drag step {step} but the view's check saw no change");
+                    }
+                }
+                t += 1.0 / 60.0;
+                draw_inspector_with(&mut app, &ctx, t, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+            }
+        }
+    }
+    // If this fails, the drags reached no settings (the panels moved): the test checked nothing.
+    assert!(moved > 100, "only {moved} drag steps changed a setting");
+}
+
+#[test]
+fn holding_a_button_with_nothing_changing_draws_no_new_picture() {
+    // If this fails, pressing and holding the mouse on the interface makes the view draw again
+    // every update (the old rule restarted on any click), costing frames for nothing.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    app.scene.stage.physics = false;
+    let mut t = 0.0;
+    select(&mut app, InspCtx::Scene);
+    show_tab(&mut app, &ctx, &mut t);
+    app.scene.evaluate();
+    let t0 = std::time::Instant::now();
+    let at = |ms: u64| t0 + std::time::Duration::from_millis(ms);
+    let mut r = crate::refine::Refine::default();
+    assert_eq!(r.step(at(0), sig(&app), false, false, false, 4), crate::refine::Step::Sample(0));
+    for (i, k) in (1..4).enumerate() {
+        assert_eq!(r.step(at(200 + i as u64), sig(&app), false, false, false, 4), crate::refine::Step::Sample(k));
+    }
+    // a press on an empty part of the panel, held for a while, then let go
+    let p = Pos2::new(370.0, 2390.0);
+    let mut evs = vec![vec![egui::Event::PointerMoved(p)], vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]];
+    evs.extend((0..20).map(|_| Vec::new()));
+    evs.push(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+    for (i, ev) in evs.into_iter().enumerate() {
+        t += 1.0 / 60.0;
+        draw_inspector_with(&mut app, &ctx, t, ev);
+        app.scene.evaluate();
+        assert_eq!(r.step(at(300 + i as u64 * 16), sig(&app), false, false, false, 4), crate::refine::Step::Keep, "update {i} of the hold drew a picture");
+    }
+}
+
+#[test]
+fn settings_changed_without_a_panel_still_restart_the_view_on_every_step() {
+    // If this fails, that change (from a key, undo, the AI connection, a file that loaded,
+    // another page) leaves an old refined picture in the view.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    app.scene.stage.physics = false;
+    app.scene.evaluate();
+    type Change = fn(&mut App, f32);
+    let changes: &[(&str, Change)] = &[
+        ("before / after split position", |a, v| a.grade.split_pos = 0.3 + v * 0.01),
+        ("before / after split on", |a, _| a.grade.split_compare = !a.grade.split_compare),
+        ("an expression weight", |a, v| a.scene.models[0].morph_weights[1] = 0.1 + v * 0.01),
+        ("background colour", |a, v| a.scene.stage.background[0] = v * 0.01),
+        ("grid strength (preferences)", |a, v| a.prefs.grid_strength = 0.2 + v * 0.01),
+        ("onion skin on", |a, _| a.onion = !a.onion),
+        ("hidden part", |a, v| _ = a.mat_hidden.insert((a.scene.models[0].id, v as usize))),
+        ("tinted part", |a, v| a.mat_tint = vec![(a.scene.models[0].id, v as usize)]),
+        ("picked part", |a, v| a.mesh_tint = Some((a.scene.models[0].id, 0, vec![v as u32]))),
+        ("undo or redo", |a, _| a.edit_rev += 1),
+        ("selected bone", |a, v| a.sel_bone = Some(v as usize)),
+        ("main light direction", |a, v| a.scene.light.direction.x = v * 0.01),
+        ("a light's strength", |a, v| a.scene.lights[0].light.intensity = 1.0 + v),
+        ("an effect on / off", |a, _| a.graph.nodes[0].enabled = !a.graph.nodes[0].enabled),
+        ("exposure", |a, v| a.grade.exposure = v * 0.01),
+        ("shadow distance", |a, v| a.scene.stage.shadow_distance = 50.0 + v),
+        ("prop position", |a, v| a.scene.models[1].acc_pos.x = v * 0.01),
+        ("a model added (a dropped or loaded file)", |a, _| _ = a.scene.add_model(crate::model::ModelData { name: "Box".into(), is_accessory: true, ..Default::default() })),
+    ];
+    for (name, change) in changes {
+        for step in 1..=4 {
+            let s0 = sig(&app);
+            change(&mut app, step as f32);
+            assert!(!sig(&app).same(&s0), "{name}: step {step} of the change wasn't seen");
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn view_check_cost_on_a_real_project() {
+    // If this fails, the project in HS_UNDO_PROJECT didn't open. Prints what the view's
+    // by-value check costs per update (it runs once per drawn view).
+    let Ok(p) = std::env::var("HS_UNDO_PROJECT") else { return };
+    let ctx = egui::Context::default();
+    let mut app = crate::selftest_tlperf::headless_app(&ctx);
+    app.load_project(std::path::Path::new(&p)).unwrap();
+    app.scene.evaluate();
+    let n = 500;
+    let t0 = std::time::Instant::now();
+    for _ in 0..n {
+        std::hint::black_box(sig(&app));
+    }
+    let per = t0.elapsed().as_secs_f64() * 1e6 / n as f64;
+    let t1 = std::time::Instant::now();
+    for _ in 0..n {
+        std::hint::black_box(crate::project::fingerprint(&app.scene, &app.graph, &app.grade, &app.render_settings));
+    }
+    let fp = t1.elapsed().as_secs_f64() * 1e6 / n as f64;
+    println!("view check {per:.0} µs per update (of which the saved-settings fingerprint {fp:.0} µs), {} bone points", sig(&app).points.len());
+}

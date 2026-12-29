@@ -27,6 +27,9 @@ All notable changes to Hanabi Studio. Newest first.
 - A folded group, the folded Scene list and a folded bone group still show what's selected inside, so it stays visible and clickable.
 - Move / rotate gizmo: size S / M / L in Preferences (− / = in the view), free rotate by dragging inside the rings, plane squares and a centre dot for moving, and the change shown by the cursor while dragging.
 ### Changed
+- Physics is a choice (Stage panel, the Physics tool and View menu): Always (as before, also while paused), While playing (only while playing or moving the playhead; paused, hair and cloth keep their shape and move with the body when you pose it, so the view settles and the app stays quick) or Off. Old projects open as before (on = Always). Videos are the same in Always and While playing.
+- The view at "Same as Render" draws one picture per update while you orbit, drag or play, and adds its samples only once the picture is still: holding a button on the interface no longer draws anything, and the view no longer slows down to 30 fps while you work.
+- The view notices every change by its value (sliders, expressions, the before/after split, preferences, undo and redo, AI commands, files that finish loading), not by clicks, and treats physics movement under a quarter pixel as still.
 - Shadows are sharp where the camera looks (the shadow area follows the view), and every extra light can throw shadows, not only the first four.
 - Pictures from the Save image button, the AI connection and the pose library no longer freeze the app; they render in the background with a Cancel button.
 - The app stays responsive during long 4K renders.
@@ -35,6 +38,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- The Quality button in the top bar opens its menu again when clicked (it did nothing on every page), and the dropdowns inside it (Shadow quality, Extra lights) can be used without the menu closing.
 - Undo and Redo now cover every effect setting (sliders, typed values, colours, menus, switches), adding, removing, reordering and switching effects on or off, presets, the lighting style, the Shadow quality box, the Color page, material settings, and the Graph page (moving nodes, links, groups). One drag is one step, the Undo history names what changed ("Ray Lighting: Sun strength 3.00 → 6.30"), and undoing it never takes back a pose or key edit. AI tool calls get one step each.
 - Saving the project or a pose while a video renders no longer damages the frame being drawn (jagged edges, lost Motion Blur); the thumbnail is made after the render, of the scene as it was.
 - A render started less than a second after another no longer blurs its first frame with the old render's camera (Motion Blur), and a picture no longer keeps the old render's brightness (Auto Exposure).

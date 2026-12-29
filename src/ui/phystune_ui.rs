@@ -50,22 +50,44 @@ pub struct PhysState {
     cfg: crate::physics::PhysicsCfg,
     substeps: u32,
     physics_on: bool,
+    physics_while_playing: bool,
     models: Vec<(u64, bool, crate::phystune::PhysicsTweaks)>,
 }
 
 impl PhysState {
     fn same(&self, o: &PhysState) -> bool {
-        self.cfg == o.cfg && self.substeps == o.substeps && self.physics_on == o.physics_on && self.models == o.models
+        self.cfg == o.cfg && self.substeps == o.substeps && self.physics_on == o.physics_on && self.physics_while_playing == o.physics_while_playing && self.models == o.models
     }
 }
 
 impl App {
+    /// The Physics choice (Always / While playing / Off) as a row of buttons; turning physics on
+    /// starts it from the animation pose.
+    pub fn physics_choice(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Physics");
+            let was = self.scene.stage.physics_mode();
+            let mut m = was;
+            for x in crate::scene::PhysicsMode::ALL {
+                ui.selectable_value(&mut m, x, x.label()).on_hover_text(x.hint());
+            }
+            if m != was {
+                self.scene.stage.set_physics_mode(m);
+                if was == crate::scene::PhysicsMode::Off {
+                    self.scene.force_reset_physics();
+                }
+                self.set_status(format!("Physics: {}", m.label()));
+            }
+        });
+    }
+
     pub fn phys_snapshot(&self, label: &str) -> PhysState {
         PhysState {
             label: label.to_string(),
             cfg: self.scene.physics_cfg.clone(),
             substeps: self.scene.stage.physics_substeps,
             physics_on: self.scene.stage.physics,
+            physics_while_playing: self.scene.stage.physics_while_playing,
             models: self.scene.models.iter().map(|m| (m.id, m.physics_enabled, m.phys_tweaks.clone())).collect(),
         }
     }
@@ -79,6 +101,7 @@ impl App {
         self.scene.physics_cfg.engine.bullet = bullet;
         self.scene.stage.physics_substeps = st.substeps;
         self.scene.stage.physics = st.physics_on;
+        self.scene.stage.physics_while_playing = st.physics_while_playing;
         for (id, on, tw) in &st.models {
             if let Some(i) = self.scene.model_by_id(*id) {
                 let m = &mut self.scene.models[i];
@@ -164,7 +187,7 @@ impl App {
         let after = self.phys_snapshot("");
         if !after.same(&before) {
             if !self.phys_edit_open {
-                let label = if after.cfg != before.cfg || after.substeps != before.substeps || after.physics_on != before.physics_on {
+                let label = if after.cfg != before.cfg || after.substeps != before.substeps || after.physics_on != before.physics_on || after.physics_while_playing != before.physics_while_playing {
                     "global physics setting".to_string()
                 } else {
                     let changed: Vec<String> = after
@@ -250,7 +273,7 @@ impl App {
             });
         }
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.scene.stage.physics, "Simulate physics").on_hover_text("Hair, skirts and other parts move by themselves");
+            self.physics_choice(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(crate::ui::icons::img(crate::ui::icons::MORE, 14.0, theme::TEXT_SOFT), |ui| {
                     if docked {

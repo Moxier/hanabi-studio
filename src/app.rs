@@ -659,6 +659,14 @@ pub struct App {
     pub quit_at: Option<Instant>,
     pub layout_width: Option<f32>,
     pub test_input: Vec<(u64, egui::Event)>,
+    /// Mouse buttons and keys a test_input script pressed and hasn't released, as their press
+    /// events (`clear` sends the matching releases).
+    pub test_held: Vec<egui::Event>,
+    /// Pictures of the scene drawn in this update, their running average per update, and the
+    /// processor ms per update (get_status → performance, for the fps checks).
+    pub perf_pics_now: u32,
+    pub perf_pics: f32,
+    pub perf_cpu_ms: f32,
     /// Frame of the last scripted input (the screenshot waits for it).
     pub test_input_end: u64,
     /// How the last video / image-sequence render ended (kept so it can't be missed).
@@ -706,8 +714,10 @@ pub struct App {
     pub refine_poke: bool,
     /// Time the scene waited while a frame refined during Full-quality playback.
     pub held_dt: f32,
-    /// For pictures (--show quality / fps-24): open the Quality popover once; a fixed fps reading.
-    pub open_quality_once: bool,
+    /// The top bar's Quality box is open (kept here, not in egui's memory, which holds one open
+    /// popup at a time: a dropdown inside would close the box). --show quality opens it.
+    pub quality_open: bool,
+    /// For pictures (--show fps-24): a fixed fps reading.
     pub fps_shown: Option<f32>,
     /// Effect rows to unfold the next time they are drawn (for pictures).
     pub fx_unfold: Vec<u32>,
@@ -1003,8 +1013,15 @@ impl App {
             phys_pending: None,
             last_render: None,
             layout_width: args.layout_width,
-            test_input: args.test_input.as_deref().map(parse_test_input).unwrap_or_default(),
-            test_input_end: args.test_input.as_deref().map(parse_test_input).and_then(|v| v.iter().map(|e| e.0).max()).unwrap_or(0),
+            test_input: args.test_input.as_deref().map(|s| parse_test_input(s).unwrap_or_else(|e| {
+                eprintln!("--test-input: {e}");
+                Vec::new()
+            })).unwrap_or_default(),
+            test_held: Vec::new(),
+            perf_pics_now: 0,
+            perf_pics: 0.0,
+            perf_cpu_ms: 0.0,
+            test_input_end: args.test_input.as_deref().and_then(|s| parse_test_input(s).ok()).and_then(|v| v.iter().map(|e| e.0).max()).unwrap_or(0),
             quit_at: args.quit_after.map(|s| Instant::now() + std::time::Duration::from_secs_f32(s)),
             phys_edit_open: false,
             phys_warning: None,
@@ -1074,7 +1091,7 @@ impl App {
             refine: Default::default(),
             refine_poke: true,
             held_dt: 0.0,
-            open_quality_once: false,
+            quality_open: false,
             fps_shown: None,
             mat_sel: None,
             mat_tint: Vec::new(),
@@ -1166,7 +1183,7 @@ impl App {
             Some("frame-full") => app.frame_mode = FrameMode::Full,
             // the resource bar's details window, after a few readings (they come once a second)
             // the Quality popover open, and the top bar with a two-digit fps (its place must not move)
-            Some("quality") => app.open_quality_once = true,
+            Some("quality") => app.quality_open = true,
             Some("render-100") => app.render_100 = true,
             Some("fps-24") => app.fps_shown = Some(24.0),
             Some("struggle") => {
@@ -2453,7 +2470,8 @@ impl App {
             crate::refine::Step::Plain => None,
             crate::refine::Step::Sample(k) => Some(k),
         };
-        // Same as Render: as many samples each update as fit in about 25 ms of graphics time
+        // Same as Render, once the picture is still: as many samples each update as fit in
+        // about 25 ms of graphics time (refine.more gives none while it changes)
         let mut samples = vec![sample];
         if sar && sample.is_some() {
             let ms = self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Frame)).unwrap_or(8.0);
@@ -2464,6 +2482,7 @@ impl App {
                 }
             }
         }
+        self.perf_pics_now += samples.len() as u32;
         let ghosts = if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts };
         let page_aids = self.ws != Workspace::Render;
         let mut r = self.renderer.take()?;
@@ -2626,34 +2645,90 @@ impl App {
 
     /// What the view's picture depends on, for refining (refine.rs): the camera, frame, size,
     /// bones, and the settings and edits that change the picture.
-    fn refine_sig(&self, w: i32, h: i32, plain: bool, backdrop: Option<(std::path::PathBuf, i64)>) -> crate::refine::Sig {
+    /// Everything the view's picture depends on, by value: the refinement starts over when any
+    /// of it differs from the last update, however it changed (a click, a drag, a key, undo, the
+    /// AI connection, a file that finished loading). When unsure a value counts, it's in: a
+    /// wasted picture is better than an old one.
+    pub(crate) fn refine_sig(&self, w: i32, h: i32, plain: bool, backdrop: Option<(std::path::PathBuf, i64)>) -> crate::refine::Sig {
         use std::hash::{Hash, Hasher};
+        struct Into<'a>(&'a mut std::collections::hash_map::DefaultHasher);
+        impl std::io::Write for Into<'_> {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.write(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        fn ser<T: serde::Serialize>(hs: &mut std::collections::hash_map::DefaultHasher, v: &T) {
+            let _ = serde_json::to_writer(Into(hs), v);
+        }
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         (self.view_level(), self.same_as_render(), self.ws as u8, self.frame_mode as u8, plain, self.edit_rev).hash(&mut hs);
-        (self.scene.stage.show_floor, self.scene.stage.show_grid, self.scene.stage.msaa, self.onion, backdrop).hash(&mut hs);
-        // Same as Render follows the render's settings
-        let r = &self.render_settings;
-        (r.render_quality, r.render_samples, r.msaa, r.fps.to_bits(), r.start, self.prefs.grid_in_renders, self.prefs.view_samples).hash(&mut hs);
-        self.mesh_tint.as_ref().map(|t| (t.0, t.2.len())).hash(&mut hs);
+        (self.onion, backdrop).hash(&mut hs);
+        // every saved setting (effects, grade, lights, stage picture, background, models'
+        // place and parts, render settings…), the preferences and the before/after split
+        crate::project::fingerprint(&self.scene, &self.graph, &self.grade, &self.render_settings).hash(&mut hs);
+        ser(&mut hs, &self.prefs);
+        (self.grade.split_compare, self.grade.split_pos.to_bits()).hash(&mut hs);
+        let st = &self.scene.stage;
+        (st.background.map(f32::to_bits), st.show_floor, st.show_grid, st.ground_shadow, st.self_shadow, st.shadow_distance.to_bits(), st.edges, st.msaa).hash(&mut hs);
+        (st.show_bones, st.show_rigid, st.show_joints, st.show_physics_bones, st.show_other_bones, st.physics).hash(&mut hs);
+        ser(&mut hs, &st.shadow_quality);
+        let l = &self.scene.light;
+        (l.color.to_array().map(f32::to_bits), l.direction.to_array().map(f32::to_bits)).hash(&mut hs);
+        ser(&mut hs, &self.scene.camera);
+        // view aids: the picked part, tinted materials, hidden parts, onion and modifier ghosts,
+        // what is selected
+        self.mesh_tint.hash(&mut hs);
         self.mat_tint.hash(&mut hs);
-        // parts' saved settings change the picture and the shadow maps (drawn on sample 0)
-        for m in &self.scene.models {
-            (m.id, m.casts_shadow, &m.parts).hash(&mut hs);
-        }
         let mut hidden: Vec<_> = self.mat_hidden.iter().collect();
         hidden.sort();
         hidden.hash(&mut hs);
+        self.onion_cache.as_ref().map(|c| (&c.0, c.1.len(), c.2, c.3)).hash(&mut hs);
+        self.mod_ghost.as_ref().map(|g| g.0).hash(&mut hs);
+        (self.sel_bone, &self.sel_bones, self.scene.selected, self.sel_light, self.sel_camera).hash(&mut hs);
         for v in [self.view_scale.unwrap_or(glam::Vec2::ONE), self.view_area] {
             (v.x.to_bits(), v.y.to_bits()).hash(&mut hs);
         }
-        let models = self.scene.models.iter().filter(|m| m.shown());
+        // the models: which are shown, their parts, expression weights (by value: the dirty flag
+        // stays set through a whole drag)
+        self.scene.models.len().hash(&mut hs);
+        for m in &self.scene.models {
+            (m.id, m.shown(), m.casts_shadow, &m.parts).hash(&mut hs);
+            m.morph_weights.iter().map(|w| w.to_bits()).for_each(|w| w.hash(&mut hs));
+            // the pose from keys and hand edits, exactly (physics doesn't write it): only the
+            // simulation's own movement is judged by distance on screen below
+            for st in &m.skel.states {
+                (st.anim_pos.to_array().map(f32::to_bits), st.anim_rot.to_array().map(f32::to_bits)).hash(&mut hs);
+            }
+        }
+        // textures and the LUT the renderer has loaded so far
+        self.renderer.as_ref().map(|r| r.loaded()).hash(&mut hs);
+        let mut points = Vec::new();
+        for m in self.scene.models.iter().filter(|m| m.shown()) {
+            let bones = &m.data.bones;
+            for (i, s) in m.skel.states.iter().enumerate() {
+                let to = |b: &crate::model::Bone| match b.tail_bone {
+                    t if t >= 0 && (t as usize) < bones.len() && t as usize != i => bones[t as usize].position - b.position,
+                    _ if b.tail_offset.length() > 1e-4 => b.tail_offset,
+                    _ => glam::Vec3::Y,
+                };
+                let g = m.world * s.global;
+                points.push(g.w_axis.truncate());
+                points.push(g.transform_point3(bones.get(i).map_or(glam::Vec3::Y, to)));
+            }
+        }
+        let view = self.scene.camera.view();
         crate::refine::Sig {
-            view: self.scene.camera.view(),
+            view,
             fov: self.scene.camera.fov,
             frame: self.scene.frame,
             size: (w, h),
-            flags: hs.finish() ^ self.scene.models.iter().any(|m| m.morph_dirty) as u64,
-            skins: models.flat_map(|m| m.skin.iter().copied()).collect(),
+            flags: hs.finish(),
+            view_proj: self.scene.camera.proj(w as f32 / h.max(1) as f32) * view,
+            points,
         }
     }
 
@@ -3019,6 +3094,22 @@ impl App {
             self.prefs.playback_full && self.refine.progress().is_some()
         } else {
             self.refine.still() && self.scene.evaluated_now()
+        }
+    }
+
+    /// One update of the scene: playback, pose, physics. `keys_held`: arrow keys scrub.
+    pub(crate) fn advance_scene(&mut self, dt: f32, keys_held: bool) {
+        if self.hold_scene() && self.scene.playing {
+            self.held_dt = (self.held_dt + dt).min(1.0);
+        } else if self.hold_scene() {
+            // paused and still: idle physics waits so the samples add up one picture, but the
+            // pose is still worked out, so an edit (an expression slider held still and dragged
+            // on, an AI pose) shows and starts the picture over
+            self.scene.hold_physics = true;
+            self.scene.update(0.0);
+        } else {
+            self.scene.set_scrubbing(self.timeline_scrubbing() || keys_held);
+            self.scene.update(dt + std::mem::take(&mut self.held_dt));
         }
     }
 
@@ -3406,13 +3497,13 @@ impl App {
             ui.checkbox(&mut st.show_physics_bones, "Physics bones (hair, skirt…)");
             ui.checkbox(&mut st.show_other_bones, "Bones not in the timeline").on_hover_text("Bones in none of the model's display groups (the timeline's \"Other bones\"), drawn smaller · off: only when selected or keyed");
             ui.checkbox(&mut st.show_rigid, "Physics shapes");
-            ui.checkbox(&mut st.physics, "Physics simulation");
             ui.checkbox(&mut st.show_floor, "Floor");
             ui.checkbox(&mut st.show_grid, "Grid");
             ui.checkbox(&mut st.edges, "Outlines (edges)");
             ui.checkbox(&mut st.self_shadow, "Self shadow");
             ui.checkbox(&mut st.ground_shadow, "Ground shadow");
             ui.checkbox(&mut st.msaa, "Anti-aliasing (4×)");
+            self.physics_choice(ui);
             ui.separator();
             let mut full = self.inspector_full;
             if ui.checkbox(&mut full, "Right panel full height").on_hover_text(format!("Animation page: the right panel uses the whole right side, next to the timeline · {}", crate::ui::anim::FULL_HEIGHT_KEY)).changed() {
@@ -3584,12 +3675,12 @@ impl eframe::App for App {
         self.last_tick = now;
         // the Materials page sets this frame's tinted parts while it draws
         self.mat_tint.clear();
-        // anything the user does starts the view's refinement over (refine.rs)
-        if ctx.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::MouseWheel { .. } | egui::Event::Zoom(_)))) {
-            self.refine_poke = true;
-        }
         self.last_render_dt = dt;
         self.fps = self.fps * 0.92 + (1.0 / dt.max(1e-4)) * 0.08;
+        self.perf_pics = self.perf_pics * 0.92 + std::mem::take(&mut self.perf_pics_now) as f32 * 0.08;
+        if let Some(c) = frame.info().cpu_usage {
+            self.perf_cpu_ms = self.perf_cpu_ms * 0.92 + c * 1000.0 * 0.08;
+        }
         self.frame_count += 1;
         if !self.scene.playing {
             self.key_ui_frame = self.scene.frame.round() as u32;
@@ -3659,19 +3750,10 @@ impl eframe::App for App {
             // the view is free while a model is selected with track off (like MMD)
             self.scene.view_free = self.track_applies() && !self.track;
             let was_playing = self.scene.playing;
-            // the scene (idle physics too) waits while the view refines a still picture; any
-            // click, key or AI call resumes it
             // Full-quality playback holds the playhead while a frame refines, then catches up
             // (skipping frames) so it keeps time with the song
-            if self.hold_scene() {
-                if self.scene.playing {
-                    self.held_dt = (self.held_dt + dt).min(1.0);
-                }
-            } else {
-                let keys_held = ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
-                self.scene.set_scrubbing(self.timeline_scrubbing() || keys_held);
-                self.scene.update(dt + std::mem::take(&mut self.held_dt));
-            }
+            let keys_held = ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
+            self.advance_scene(dt, keys_held);
             self.apply_param_keys(false);
             self.apply_view_follow();
             if was_playing && !self.scene.playing {
@@ -3767,6 +3849,14 @@ impl eframe::App for App {
         let f = self.frame_count;
         let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.test_input).into_iter().partition(|(at, _)| *at <= f);
         self.test_input = later;
+        for (_, e) in &now {
+            if let Some(pressed) = held_press(e) {
+                self.test_held.retain(|h| !same_button(h, e));
+                if pressed {
+                    self.test_held.push(e.clone());
+                }
+            }
+        }
         raw_input.events.extend(now.into_iter().map(|(_, e)| e));
     }
 
@@ -3916,7 +4006,7 @@ pub fn fmt_speed(s: f32) -> String {
 }
 
 /// Parse `--test-input`: "FRAME move X Y; FRAME click X Y; FRAME rclick X Y; FRAME key ctrl+z".
-fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
+pub fn parse_test_input(s: &str) -> Result<Vec<(u64, egui::Event)>, String> {
     let mut out = Vec::new();
     for part in s.split(';') {
         let w: Vec<&str> = part.split_whitespace().collect();
@@ -3948,10 +4038,12 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                 }
             }
             // a drag: "N down X Y; N+5 move X2 Y2; N+10 up X2 Y2"
-            Some(b @ ("down" | "up")) => {
+            // "rdown" / "rup": the right button (orbits the view)
+            Some(b @ ("down" | "up" | "rdown" | "rup")) => {
                 if let Some(p) = pos(2) {
+                    let button = if b.starts_with('r') { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
                     out.push((at, egui::Event::PointerMoved(p)));
-                    out.push((at, egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: b == "down", modifiers: egui::Modifiers::NONE }));
+                    out.push((at, egui::Event::PointerButton { pos: p, button, pressed: b.ends_with("down"), modifiers: egui::Modifiers::NONE }));
                 }
             }
             // the mouse wheel over a point: "N scroll X Y DY" (negative DY scrolls down)
@@ -3968,9 +4060,8 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
             }
             // hold a key: "N keydown B; M keyup B"
             Some(b @ ("keydown" | "keyup")) => {
-                if let Some(key) = w.get(2).and_then(|n| egui::Key::from_name(&n.to_uppercase()).or_else(|| egui::Key::from_name(n))) {
-                    out.push((at, egui::Event::Key { key, physical_key: None, pressed: b == "keydown", repeat: false, modifiers: egui::Modifiers::NONE }));
-                }
+                let key = key_named(w.get(2).copied().unwrap_or(""))?;
+                out.push((at, egui::Event::Key { key, physical_key: None, pressed: b == "keydown", repeat: false, modifiers: egui::Modifiers::NONE }));
             }
             Some("key") => {
                 let spec = w.get(2).copied().unwrap_or("");
@@ -3987,21 +4078,73 @@ fn parse_test_input(s: &str) -> Vec<(u64, egui::Event)> {
                         k => name = k,
                     }
                 }
-                if let Some(key) = egui::Key::from_name(&name.to_uppercase()).or_else(|| egui::Key::from_name(name)) {
-                    for pressed in [true, false] {
-                        out.push((at, egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }));
-                    }
+                let key = key_named(name)?;
+                for pressed in [true, false] {
+                    out.push((at, egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }));
                 }
             }
-            _ => {}
+            other => return Err(format!("unknown input “{}” in “{}”", other.unwrap_or(""), part.trim())),
         }
     }
-    out
+    Ok(out)
+}
+
+fn key_named(name: &str) -> Result<egui::Key, String> {
+    egui::Key::from_name(&name.to_uppercase()).or_else(|| egui::Key::from_name(name)).ok_or_else(|| format!("unknown key “{name}” (egui's key names: Escape, Enter, Tab, Space, ArrowLeft, F1, A…)"))
+}
+
+/// Some(pressed) for a mouse button or key event a test script can leave held.
+fn held_press(e: &egui::Event) -> Option<bool> {
+    match e {
+        egui::Event::PointerButton { pressed, .. } | egui::Event::Key { pressed, .. } => Some(*pressed),
+        _ => None,
+    }
+}
+
+fn same_button(a: &egui::Event, b: &egui::Event) -> bool {
+    match (a, b) {
+        (egui::Event::PointerButton { button: x, .. }, egui::Event::PointerButton { button: y, .. }) => x == y,
+        (egui::Event::Key { key: x, .. }, egui::Event::Key { key: y, .. }) => x == y,
+        _ => false,
+    }
+}
+
+/// The releases for what a test script still holds down.
+pub fn test_releases(held: Vec<egui::Event>) -> Vec<egui::Event> {
+    held.into_iter()
+        .map(|mut e| {
+            if let egui::Event::PointerButton { pressed, .. } | egui::Event::Key { pressed, .. } = &mut e {
+                *pressed = false;
+            }
+            e
+        })
+        .collect()
 }
 
 /// Render samples that fit in about 25 ms of GPU work, `ms` being one sample's time.
 fn samples_for(ms: f32) -> u32 {
     ((25.0 / ms.max(0.05)) as u32).clamp(1, 64)
+}
+
+#[cfg(test)]
+mod test_input_tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_key_name_is_an_error_and_clear_releases_what_is_still_held() {
+        // If this fails, a mistyped key in a test script silently queues nothing and the check
+        // measures the wrong thing.
+        assert!(parse_test_input("0 key escape").is_err());
+        assert!(parse_test_input("0 keydown nokey").is_err());
+        assert!(parse_test_input("0 jump 1 2").is_err());
+        assert!(parse_test_input("0 key Escape; 1 key ctrl+z").is_ok());
+        // If this fails, `clear` leaves a mouse button or key down and the app keeps dragging.
+        let held: Vec<_> = parse_test_input("0 rdown 5 6; 0 keydown Space").unwrap().into_iter().map(|e| e.1).filter(|e| held_press(e) == Some(true)).collect();
+        let up = test_releases(held);
+        assert_eq!(up.len(), 2);
+        assert!(up.iter().all(|e| held_press(e) == Some(false)));
+        assert!(matches!(up[0], egui::Event::PointerButton { button: egui::PointerButton::Secondary, pos, .. } if pos == egui::pos2(5.0, 6.0)));
+    }
 }
 
 #[cfg(test)]

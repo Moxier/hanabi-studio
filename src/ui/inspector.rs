@@ -404,12 +404,7 @@ impl App {
         }
         theme::card(ui, |ui| {
             ui.set_width(ui.available_width());
-            let mut on = self.scene.stage.physics;
-            if ui.checkbox(&mut on, "Physics on").on_hover_text("Hair, skirts and other rigid-body parts move by themselves").changed() {
-                self.scene.stage.physics = on;
-                self.scene.force_reset_physics();
-                self.set_status(if on { "Physics on" } else { "Physics off" });
-            }
+            self.physics_choice(ui);
         });
     }
 }

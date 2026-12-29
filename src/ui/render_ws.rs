@@ -637,8 +637,15 @@ impl App {
         let longest = crate::quality::ViewQuality::ALL.iter().map(|q| ui.painter().layout_no_wrap(format!("Quality: {}", q.label()), font.clone(), theme::TEXT_HI).size().x).fold(0.0, f32::max);
         let bw = longest + ui.spacing().button_padding.x * 2.0 + 4.0;
         let btn = ui.add_sized([bw, 22.0], egui::Button::new(RichText::new(label).size(theme::TEXT_SM))).on_hover_text("Picture quality: the view's and the render's level, samples, playback and shadows");
-        let open = std::mem::take(&mut self.open_quality_once).then_some(egui::SetOpenCommand::Bool(true));
-        egui::Popup::from_toggle_button_response(&btn).open_memory(open).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(330.0).show(|ui| {
+        // like the timeline's ⋯ menu: the box's own open state, so a dropdown inside (which egui
+        // keeps as its one open popup) doesn't close the box
+        if btn.clicked() {
+            self.quality_open = !self.quality_open;
+        }
+        // a click in an open dropdown's list is not a click outside the box
+        let list_open = egui::Popup::is_any_open(ui.ctx());
+        let mut open = self.quality_open;
+        let shown = egui::Popup::from_response(&btn).open_bool(&mut open).close_behavior(egui::PopupCloseBehavior::IgnoreClicks).width(330.0).show(|ui| {
             ui.set_min_width(330.0);
             let samples = |ui: &mut egui::Ui, n: &mut u32, tip: &str| {
                 ui.label("Samples");
@@ -675,6 +682,10 @@ impl App {
             ui.add_space(4.0);
             self.shadow_quality_box(ui, "popover");
         });
+        if shown.is_some_and(|r| r.response.clicked_elsewhere()) && !list_open && !btn.clicked() {
+            open = false;
+        }
+        self.quality_open = open;
     }
 }
 
@@ -689,6 +700,109 @@ fn group_digits(n: u32) -> String {
         out.push(c);
     }
     out
+}
+
+#[cfg(test)]
+mod quality_button_tests {
+    use egui::{LayerId, Pos2, Rect};
+
+    fn frame(app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, events: Vec<egui::Event>) {
+        *t += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 900.0))), events, time: Some(*t), ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| {
+            egui::Panel::top("bar").show(ui, |ui| ui.horizontal(|ui| app.quality_popover(ui)));
+        });
+    }
+
+    fn click(app: &mut crate::app::App, ctx: &egui::Context, t: &mut f64, p: Pos2) {
+        for ev in [vec![egui::Event::PointerMoved(p)], press(p, true), press(p, false), vec![], vec![]] {
+            frame(app, ctx, t, ev);
+        }
+        *t += 0.5;
+    }
+
+    fn press(p: Pos2, down: bool) -> Vec<egui::Event> {
+        vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: down, modifiers: egui::Modifiers::NONE }]
+    }
+
+    /// Clickable widgets drawn above the main layer (the box, a dropdown's list), by layer.
+    fn floating(ctx: &egui::Context) -> Vec<(LayerId, Rect)> {
+        ctx.viewport(|v| v.this_pass.widgets.layers().filter(|(l, _)| l.order != egui::Order::Background).flat_map(|(l, w)| w.iter().filter(|w| w.sense.senses_click() && !w.sense.senses_drag() && w.enabled).map(move |w| (*l, w.rect))).collect())
+    }
+
+    /// The first row of `n` buttons side by side below `below`.
+    fn row_of(all: &[(LayerId, Rect)], n: usize, below: f32) -> Option<Vec<Rect>> {
+        let mut tops: Vec<f32> = all.iter().map(|w| w.1.top()).filter(|y| *y > below).collect();
+        tops.sort_by(f32::total_cmp);
+        tops.into_iter().find_map(|top| {
+            let mut r: Vec<Rect> = all.iter().map(|w| w.1).filter(|r| (r.top() - top).abs() < 2.0 && r.width() < 200.0).collect();
+            r.sort_by(|a, b| a.left().total_cmp(&b.left()));
+            (r.len() == n).then_some(r)
+        })
+    }
+
+    #[test]
+    fn the_quality_box_opens_its_dropdowns_stay_usable_and_it_closes_outside_on_the_button_or_escape() {
+        // If this fails, clicking Quality in the top bar does nothing, a level picked in it
+        // doesn't apply, opening a dropdown inside it (Shadow quality, Extra lights) closes the
+        // whole box so nothing in the list can be picked, or the box won't close.
+        let ctx = egui::Context::default();
+        let mut app = crate::selftest_tlperf::headless_app(&ctx);
+        app.prefs.view_quality = crate::quality::ViewQuality::SameAsRender;
+        let mut t = 0.0;
+        frame(&mut app, &ctx, &mut t, vec![]);
+        frame(&mut app, &ctx, &mut t, vec![]);
+        let button = ctx.viewport(|v| v.this_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_click()).map(|w| w.rect).next()).expect("button").center();
+        click(&mut app, &ctx, &mut t, button);
+        assert!(app.quality_open, "a click opens it");
+        click(&mut app, &ctx, &mut t, button);
+        assert!(!app.quality_open, "a second click closes it");
+        click(&mut app, &ctx, &mut t, button);
+        click(&mut app, &ctx, &mut t, Pos2::new(880.0, 880.0));
+        assert!(!app.quality_open, "a click outside closes it");
+        click(&mut app, &ctx, &mut t, button);
+        frame(&mut app, &ctx, &mut t, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        frame(&mut app, &ctx, &mut t, vec![]);
+        assert!(!app.quality_open, "Escape closes it");
+
+        // the View row, then the Render row: four level buttons each
+        click(&mut app, &ctx, &mut t, button);
+        let n = crate::quality::ViewQuality::ALL.len();
+        let view = row_of(&floating(&ctx), n, 0.0).expect("the View row");
+        let high = crate::quality::ViewQuality::ALL.iter().position(|q| *q == crate::quality::ViewQuality::High).unwrap();
+        click(&mut app, &ctx, &mut t, view[high].center());
+        assert_eq!(app.prefs.view_quality, crate::quality::ViewQuality::High);
+        assert!(app.quality_open, "picking a level keeps the box open");
+        let render = row_of(&floating(&ctx), crate::quality::Tier::ALL.len(), view[0].bottom()).expect("the Render row");
+
+        // every dropdown below them (the Shadow quality box): open it, pick its second line
+        let mut dropdowns = 0;
+        let mut i = 0;
+        loop {
+            let box_widgets = floating(&ctx);
+            let mut below: Vec<Rect> = box_widgets.iter().map(|w| w.1).filter(|r| r.top() > render[0].bottom() + 2.0).collect();
+            below.sort_by(|a, b| a.top().total_cmp(&b.top()).then(a.left().total_cmp(&b.left())));
+            let Some(w) = below.get(i).copied() else { break };
+            i += 1;
+            let layers: Vec<LayerId> = box_widgets.iter().map(|w| w.0).collect();
+            click(&mut app, &ctx, &mut t, w.center());
+            assert!(app.quality_open, "a click inside keeps the box open");
+            let mut list: Vec<Rect> = floating(&ctx).into_iter().filter(|w| !layers.contains(&w.0)).map(|w| w.1).collect();
+            if list.is_empty() {
+                continue;
+            }
+            dropdowns += 1;
+            // the lines, not the list's own frame
+            list.retain(|r| r.height() < 40.0);
+            list.sort_by(|a, b| a.top().total_cmp(&b.top()));
+            let before = app.scene.stage.shadow_quality.clone();
+            click(&mut app, &ctx, &mut t, list[1].center());
+            assert!(app.quality_open, "picking a line in a dropdown keeps the box open");
+            assert!(app.scene.stage.shadow_quality != before, "the line picked in dropdown {dropdowns} applies");
+        }
+        assert_eq!(dropdowns, 2, "Shadow quality and Extra lights");
+        assert!(app.quality_open);
+    }
 }
 
 #[cfg(test)]

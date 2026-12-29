@@ -22,6 +22,13 @@ fn mode_name(m: RigidMode) -> &'static str {
 }
 
 /// Schemas of the tools in this file (added to the list in mcp.rs).
+/// The app was started with --test-tools (or --test-input): test_input is listed and accepted.
+pub static TEST_TOOLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn test_tools() -> bool {
+    TEST_TOOLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn tools_more() -> Vec<Value> {
     let s = |d: &str| json!({"type": "string", "description": d});
     let n = |d: &str| json!({"type": "number", "description": d});
@@ -29,7 +36,7 @@ pub fn tools_more() -> Vec<Value> {
     let arr = |d: &str| json!({"type": "array", "items": {"type": "number"}, "description": d});
     let sarr = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
     let tool = |name: &str, desc: &str, props: Value, req: &[&str]| json!({"name": name, "description": desc, "inputSchema": {"type": "object", "properties": props, "required": req}});
-    vec![
+    let mut v = vec![
         // ── App and project
         tool("get_status", "What the app is doing: workspace, status message, unsaved changes, project file, undo steps (animation and physics), ffmpeg (video export), sound output, and performance (view fps, GPU ms per frame, quality levels: view_quality as chosen, view_level / view_samples as drawn, same_as_render, CPU / GPU % and memory, the struggling note if any).", json!({}), &[]),
         tool("set_workspace", "Switch workspace: animation | effects | color | render | graph | home (welcome screen).", json!({"name": s("workspace")}), &["name"]),
@@ -70,7 +77,7 @@ pub fn tools_more() -> Vec<Value> {
             json!({"go_to": n("number of steps to have applied")}), &[]),
         // ── Physics
         tool("get_physics", "Physics settings (gravity, time step, sub-steps, damping and spring multipliers, wind, stability; engine internals under settings.engine), per-model state (on, tweaked parts, blow-ups) and physics undo steps.", json!({}), &[]),
-        tool("set_physics", "Change scene physics (live; undoable with physics_undo). Fields: enabled, gravity, gravity_dir [x,y,z], time_step ('frame' or 60/120/240 for fixed 1/N s), substeps (only used with time_step 'frame'; a fixed step sets the step size itself), damping_multiplier, spring_multiplier, wind_strength, wind_dir (degrees), wind_gusts, air_drag, max_speed, big_move (snap|carry|off), big_move_distance, settle_steps, show_rigid_bodies, show_joints, show_physics_bones, defaults=true resets all.",
+        tool("set_physics", "Change scene physics (live; undoable with physics_undo). Fields: enabled, mode (always: also while paused | while_playing: only while playing or moving the playhead, paused the parts keep their shape and follow the body | off; enabled=false is off, enabled=true keeps while_playing or else always), gravity, gravity_dir [x,y,z], time_step ('frame' or 60/120/240 for fixed 1/N s), substeps (only used with time_step 'frame'; a fixed step sets the step size itself), damping_multiplier, spring_multiplier, wind_strength, wind_dir (degrees), wind_gusts, air_drag, max_speed, big_move (snap|carry|off), big_move_distance, settle_steps, show_rigid_bodies, show_joints, show_physics_bones, defaults=true resets all.",
             json!({"settings": json!({"type": "object"})}), &["settings"]),
         tool("list_rigid_bodies", "Rigid bodies of the selected model (index, name, bone, mode, shape, size, mass, damping, bounce, friction, group, collides_with, changed).", json!({"filter": s("name contains")}), &[]),
         tool("list_joints", "Joints of the selected model (index, name, the two bodies, move/turn limits, springs, changed).", json!({"filter": s("name contains")}), &[]),
@@ -101,7 +108,11 @@ pub fn tools_more() -> Vec<Value> {
         tool("set_render_settings", "Change render settings without starting: width, height, fps (video frame rate; the animation keeps its own rate), start, end, format (mp4|webm|mov|png), quality (12..32, lower = better; Best 14, High 18, Balanced 23, Small 28), include_audio, msaa, open_when_done, path, picture_quality (low|medium|high|ultra: the render's picture level), view_quality (low|medium|high|same as render: the view's, kept in the preferences; same as render draws the render's own picture, size, level and samples; ultra gives same as render), render_samples / view_samples (refinement samples, 0 = the level's).",
             json!({"width": n("px"), "height": n("px"), "fps": n("video fps"), "start": n("frame"), "end": n("frame"), "format": s("mp4 | webm | mov | png"), "quality": n("12..32"), "include_audio": b("song"), "msaa": b("smooth edges"), "open_when_done": b("open folder"), "path": s("output file or folder"), "picture_quality": s("low | medium | high | ultra"), "view_quality": s("low | medium | high | same as render"), "render_samples": n("0..4096"), "view_samples": n("0..4096")}), &[]),
         tool("cancel_render", "Stop the running render.", json!({}), &[]),
-    ]
+    ];
+    if test_tools() {
+        v.push(tool("test_input", "For automated checks: queue mouse and key input as if the user did it, counted in app updates from the next one. Script: \"0 down X Y; 5 move X Y; 300 up X Y (rdown / rup: right button; \"clear\" empties the queue and lets go of held buttons and keys); 0 click X Y; 0 key ctrl+z; 0 scroll X Y DY\" (points from the window's top left).", json!({"script": s("the input script")}), &["script"]));
+    }
+    v
 }
 
 impl App {
@@ -149,6 +160,25 @@ impl App {
         let ob = |k: &str| a.get(k).and_then(|v| v.as_bool());
         let b = |k: &str| ob(k).unwrap_or(false);
         Some(match name {
+            "test_input" if !test_tools() => Err("test_input is for automated checks: start the app with --test-tools".into()),
+            "test_input" => match s("script") {
+                None => Err("script is required".into()),
+                Some(script) if script.trim() == "clear" => {
+                    // a button still held from the script is let go too
+                    let at = self.frame_count + 1;
+                    self.test_input.clear();
+                    let up = crate::app::test_releases(std::mem::take(&mut self.test_held));
+                    let n = up.len();
+                    self.test_input.extend(up.into_iter().map(|e| (at, e)));
+                    Ok(json!(format!("input queue cleared, {n} held button(s) or key(s) released")))
+                }
+                Some(script) => crate::app::parse_test_input(&script).map(|ev| {
+                    let at = self.frame_count + 1;
+                    let n = ev.len();
+                    self.test_input.extend(ev.into_iter().map(|(f, e)| (f + at, e)));
+                    json!(format!("{n} input events queued from update {at}"))
+                }),
+            },
             "get_status" => Ok(json!({
                 "workspace": if self.home { "home".to_string() } else { format!("{:?}", self.ws).to_lowercase() },
                 "status": self.status, "status_is_error": self.status_err,
@@ -164,6 +194,12 @@ impl App {
                 "camera_selected": self.sel_camera,
                 "performance": {
                     "view_fps": self.fps,
+                    "pictures_per_update": self.perf_pics,
+                    "cpu_ms_per_update": self.perf_cpu_ms,
+                    // how far the bones moved on screen at the last update (still below 0.25 px)
+                    "bones_moved_px": self.refine.moved.0.min(1e6),
+                    "bones_moved_units": self.refine.moved.1.min(1e6),
+                    "refining": self.refine.progress().map(|(d, n)| format!("{d}/{n}")),
                     "gpu_ms_per_frame": self.renderer.as_ref().and_then(|r| r.timer.ms(crate::render::timing::Part::Frame)),
                     "render_gpu_ms_per_frame": self.renderer.as_ref().and_then(|r| r.render_timer.ms(crate::render::timing::Part::Frame)),
                     "view_quality": self.prefs.view_quality.label(),
@@ -699,6 +735,7 @@ impl App {
             }
             "get_physics" => Ok(json!({
                 "enabled": self.scene.stage.physics,
+                "mode": self.scene.stage.physics_mode().key(),
                 "settings": self.scene.physics_cfg,
                 "bullet_experiments": self.prefs.physics_bullet,
                 "substeps": self.scene.stage.physics_substeps,
@@ -779,10 +816,14 @@ impl App {
                 }
                 if let Some(v) = f("substeps") { self.scene.stage.physics_substeps = (v as u32).clamp(1, 8); }
                 if let Some(v) = bo("enabled") { self.scene.stage.physics = v; }
+                if let Some(v) = st.get("mode") {
+                    let m = v.as_str().and_then(crate::scene::PhysicsMode::from_key).ok_or("mode: always | while_playing | off")?;
+                    self.scene.stage.set_physics_mode(m);
+                }
                 if let Some(v) = bo("show_rigid_bodies") { self.scene.stage.show_rigid = v; }
                 if let Some(v) = bo("show_joints") { self.scene.stage.show_joints = v; }
                 if let Some(v) = bo("show_physics_bones") { self.scene.stage.show_physics_bones = v; }
-                Ok(json!({"settings": self.scene.physics_cfg, "substeps": self.scene.stage.physics_substeps, "enabled": self.scene.stage.physics}))
+                Ok(json!({"settings": self.scene.physics_cfg, "substeps": self.scene.stage.physics_substeps, "enabled": self.scene.stage.physics, "mode": self.scene.stage.physics_mode().key()}))
             })(),
             "list_rigid_bodies" => (|| {
                 let mi = self.sel_model()?;

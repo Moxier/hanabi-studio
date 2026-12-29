@@ -209,6 +209,32 @@ impl Skeleton {
         }
     }
 
+    /// The bones physics wrote this frame, each with its transform relative to its parent,
+    /// parents before children (for `hold_bones`).
+    pub fn driven_locals(&self, bones: &[Bone]) -> Vec<(usize, Mat4)> {
+        let depth = |mut i: usize| {
+            let mut d = 0;
+            while bones[i].parent >= 0 && (bones[i].parent as usize) < bones.len() && d < bones.len() {
+                i = bones[i].parent as usize;
+                d += 1;
+            }
+            d
+        };
+        let mut v: Vec<(usize, usize)> = (0..self.states.len()).filter(|&i| self.states[i].physics_driven).map(|i| (depth(i), i)).collect();
+        v.sort();
+        v.into_iter().map(|(_, i)| (i, self.parent_global(bones, i).inverse() * self.states[i].global)).collect()
+    }
+
+    /// Put those bones back on their parents as they were (they follow the body rigidly).
+    pub fn hold_bones(&mut self, bones: &[Bone], held: &[(usize, Mat4)]) {
+        for &(i, local) in held {
+            if i < self.states.len() {
+                self.states[i].global = self.parent_global(bones, i) * local;
+                self.states[i].physics_driven = true;
+            }
+        }
+    }
+
     pub fn clear_ik(&mut self) {
         for s in &mut self.states {
             s.ik_rot = Quat::IDENTITY;
