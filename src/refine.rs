@@ -106,7 +106,9 @@ impl Refine {
             // can't add up unseen
             self.last = Some(sig);
             self.changed_at = Some(now);
-            self.done = 1;
+            // a plain frame while playing isn't part of an average: once stopped, sample 0
+            // starts it afresh (else the picture from before playback shows through)
+            self.done = if quick { 0 } else { 1 };
             return if quick || self.target <= 1 { Step::Plain } else { Step::Sample(0) };
         }
         let settled = playing || self.changed_at.is_none_or(|t| now.duration_since(t) >= SETTLE);
@@ -206,7 +208,8 @@ mod tests {
         assert_eq!(r.more(), None, "a poke");
         assert_eq!(r.step(at(30), sig(1.0), false, true, false, 4), Step::Plain);
         assert_eq!(r.more(), None, "playing");
-        assert_eq!(r.step(at(300), sig(1.0), false, false, false, 4), Step::Sample(1), "settled after stopping");
+        assert_eq!(r.step(at(300), sig(1.0), false, false, false, 4), Step::Sample(0), "stopped: the average starts afresh");
+        assert_eq!(r.step(at(310), sig(1.0), false, false, false, 4), Step::Sample(1));
         assert_eq!((r.more(), r.more(), r.more()), (Some(2), Some(3), None));
         assert_eq!(r.step(at(700), sig(1.0), false, false, false, 4), Step::Keep, "all in");
         // Full-quality playback still refines each new frame at once

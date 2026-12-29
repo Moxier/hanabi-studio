@@ -3097,6 +3097,22 @@ impl App {
         }
     }
 
+    /// One update of the scene: playback, pose, physics. `keys_held`: arrow keys scrub.
+    pub(crate) fn advance_scene(&mut self, dt: f32, keys_held: bool) {
+        if self.hold_scene() && self.scene.playing {
+            self.held_dt = (self.held_dt + dt).min(1.0);
+        } else if self.hold_scene() {
+            // paused and still: idle physics waits so the samples add up one picture, but the
+            // pose is still worked out, so an edit (an expression slider held still and dragged
+            // on, an AI pose) shows and starts the picture over
+            self.scene.hold_physics = true;
+            self.scene.update(0.0);
+        } else {
+            self.scene.set_scrubbing(self.timeline_scrubbing() || keys_held);
+            self.scene.update(dt + std::mem::take(&mut self.held_dt));
+        }
+    }
+
     /// The playhead is being dragged (ruler, frame field, or empty space in a Curves view):
     /// physics skips settling on each jump until it lets go.
     pub(crate) fn timeline_scrubbing(&self) -> bool {
@@ -3734,19 +3750,10 @@ impl eframe::App for App {
             // the view is free while a model is selected with track off (like MMD)
             self.scene.view_free = self.track_applies() && !self.track;
             let was_playing = self.scene.playing;
-            // the scene (idle physics too) waits while the view refines a still picture; any
-            // click, key or AI call resumes it
             // Full-quality playback holds the playhead while a frame refines, then catches up
             // (skipping frames) so it keeps time with the song
-            if self.hold_scene() {
-                if self.scene.playing {
-                    self.held_dt = (self.held_dt + dt).min(1.0);
-                }
-            } else {
-                let keys_held = ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
-                self.scene.set_scrubbing(self.timeline_scrubbing() || keys_held);
-                self.scene.update(dt + std::mem::take(&mut self.held_dt));
-            }
+            let keys_held = ctx.input(|i| i.key_down(egui::Key::ArrowLeft) || i.key_down(egui::Key::ArrowRight));
+            self.advance_scene(dt, keys_held);
             self.apply_param_keys(false);
             self.apply_view_follow();
             if was_playing && !self.scene.playing {

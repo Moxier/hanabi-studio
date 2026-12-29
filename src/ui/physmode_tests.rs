@@ -166,3 +166,37 @@ fn the_ai_connection_sets_and_reads_the_physics_mode_and_enabled_still_works() {
     assert_eq!(call(&mut app, "get_physics", serde_json::json!({}))["enabled"], true);
     assert!(app.tool_more("set_physics", &serde_json::json!({"settings": {"mode": "sometimes"}})).unwrap().is_err());
 }
+
+#[test]
+fn an_edit_made_while_the_view_rests_still_shows_and_idle_physics_waits() {
+    // If this fails, an expression slider held still for a moment and then dragged on (or a
+    // pose set over the AI connection) leaves the face on the old value: the scene isn't worked
+    // out while the view rests. Or idle physics moves while the view refines one picture.
+    let mut app = mannequin(PhysicsMode::Always);
+    app.prefs.view_quality = crate::quality::ViewQuality::Medium;
+    let t0 = std::time::Instant::now();
+    let target = app.view_level().1.max(4);
+    let sig = |app: &crate::app::App| app.refine_sig(320, 180, false, None);
+    app.refine.step(t0, sig(&app), false, false, false, target);
+    app.refine.step(t0 + std::time::Duration::from_millis(400), sig(&app), false, false, false, target);
+    // the view rests on this picture (`still` reads the clock)
+    std::thread::sleep(crate::refine::SETTLE);
+    assert!(app.refine.still() && app.hold_scene(), "the view should be resting");
+    let (_, hair0) = hair(&app);
+    for _ in 0..5 {
+        app.advance_scene(1.0 / 60.0, false);
+    }
+    assert!(far(&hair0, &hair(&app).1) < 1e-4, "idle physics moved while the view rests: {}", far(&hair0, &hair(&app).1));
+    // the slider moves on: the expression shows at once, and the view's check sees it
+    let before = sig(&app);
+    app.scene.models[0].morph_edit.insert(0, 0.7);
+    app.advance_scene(1.0 / 60.0, false);
+    assert_eq!(app.scene.models[0].morph_weights[0], 0.7, "the expression didn't follow the slider");
+    assert!(!sig(&app).same(&before), "the view didn't see the change");
+    // a pose over the AI connection too
+    let before = sig(&app);
+    let neck = bone(&app, "neck");
+    app.scene.models[0].pose_edit.insert(neck, (Vec3::ZERO, Quat::from_rotation_x(0.5)));
+    app.advance_scene(1.0 / 60.0, false);
+    assert!(!sig(&app).same(&before), "a pose edit while resting wasn't seen");
+}

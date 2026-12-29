@@ -1200,6 +1200,9 @@ pub struct Scene {
     /// Physics step while the playhead stands still (follows real time, so hair settles and a
     /// shake test plays at the same speed on any screen).
     pub still_step: f32,
+    /// For the next `evaluate` only: paused on a frame, physics doesn't step (the parts follow
+    /// the body), as in "While playing". The app sets it while the view refines a still picture.
+    pub hold_physics: bool,
     /// The playhead is being scrubbed (see `set_scrubbing`), and a jump since skipped the settle.
     pub scrubbing: bool,
     scrub_unsettled: bool,
@@ -1260,6 +1263,7 @@ impl Scene {
             mods_check: true,
             mods_clock: 0.0,
             still_step: 1.0 / 60.0,
+            hold_physics: false,
             scrubbing: false,
             scrub_unsettled: false,
             mods_bypass: None,
@@ -1764,7 +1768,7 @@ impl Scene {
         let jumped = !self.playing && (frame - self.last_eval_frame).abs() > 1.5 || self.last_eval_frame < 0.0;
         let step = if jumped { None } else { Some(((frame - self.last_eval_frame).abs() / self.fps).clamp(1.0 / 240.0, 1.0 / 20.0)) };
         let physics = self.stage.physics;
-        let while_playing = self.stage.physics_while_playing;
+        let while_playing = self.stage.physics_while_playing || std::mem::take(&mut self.hold_physics);
         let substeps = self.stage.physics_substeps;
         let mut cfg = self.physics_cfg.clone();
         if jumped && self.scrubbing {
