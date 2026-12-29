@@ -240,7 +240,8 @@ float waves_h(vec2 q, float t) {
 uniform sampler2D u_xshadow;
 uniform mat4 u_xshadow_vp[8];
 // per shadowed light: one map pixel in world units (per unit of distance for spot and point
-// lights), 1 for a perspective map, and its depth per world unit (over distance² if perspective)
+// lights), 1 for a perspective map, and its depth per world unit (over distance² if perspective),
+// and a directional light's own filter spacing (0: u_xshadow_spread)
 uniform vec4 u_xshadow_k[8];
 // the atlas's columns and rows of tiles, and the filter's radius (taps) and spacing (pixels)
 uniform vec2 u_xshadow_grid;
@@ -267,10 +268,11 @@ float xshadow(float sl, vec3 p, float ndl) {
     float persp = k.y, cs = clamp(ndl, 0.0, 1.0);
     float slope = min(sqrt(1.0 - cs * cs) / max(cs, 0.05), 8.0);
     float px = k.x * mix(1.0, c.w, persp);
-    float bias = (0.01 + px * ((float(r) + 0.5) * u_xshadow_spread + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
+    float spread = k.w > 0.0 ? k.w : u_xshadow_spread;
+    float bias = (0.01 + px * ((float(r) + 0.5) * spread + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
     for (int x = -r; x <= r; x++)
         for (int y = -r; y <= r; y++) {
-            vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * u_xshadow_spread, ts, cell - ts);
+            vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * spread, ts, cell - ts);
             sum += (q.z - bias > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
         }
     return sum / float((2 * r + 1) * (2 * r + 1));
@@ -666,7 +668,8 @@ uniform vec4 u_lcone[8];
 uniform sampler2D u_xshadow;
 uniform mat4 u_xshadow_vp[8];
 // per shadowed light: one map pixel in world units (per unit of distance for spot and point
-// lights), 1 for a perspective map, and its depth per world unit (over distance² if perspective)
+// lights), 1 for a perspective map, and its depth per world unit (over distance² if perspective),
+// and a directional light's own filter spacing (0: u_xshadow_spread)
 uniform vec4 u_xshadow_k[8];
 // the atlas's columns and rows of tiles, and the filter's radius (taps) and spacing (pixels)
 uniform vec2 u_xshadow_grid;
@@ -693,10 +696,11 @@ float xshadow(float sl, vec3 p, float ndl) {
     float persp = k.y, cs = clamp(ndl, 0.0, 1.0);
     float slope = min(sqrt(1.0 - cs * cs) / max(cs, 0.05), 8.0);
     float px = k.x * mix(1.0, c.w, persp);
-    float bias = (0.01 + px * ((float(r) + 0.5) * u_xshadow_spread + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
+    float spread = k.w > 0.0 ? k.w : u_xshadow_spread;
+    float bias = (0.01 + px * ((float(r) + 0.5) * spread + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
     for (int x = -r; x <= r; x++)
         for (int y = -r; y <= r; y++) {
-            vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * u_xshadow_spread, ts, cell - ts);
+            vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * spread, ts, cell - ts);
             sum += (q.z - bias > texture(u_xshadow, tile + uv).r) ? 0.0 : 1.0;
         }
     return sum / float((2 * r + 1) * (2 * r + 1));

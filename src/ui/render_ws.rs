@@ -612,13 +612,13 @@ impl App {
                 ui.add(crate::ui::theme::slider(&mut q.softness, 0.0..=1.0));
             })
             .response
-            .on_hover_text("0: a hard edge · 0.5: the usual edge · 1: soft");
+            .on_hover_text("0: a hard edge · 0.5: the usual edge · 1: soft. The width stays the same on the model at any distance");
             ui.horizontal(|ui| {
                 ui.label("Max reach");
                 ui.add(crate::ui::theme::slider(dist, 10.0..=300.0));
             })
             .response
-            .on_hover_text("Shadow range: the farthest the shadows reach round the camera's target. The map fits what the camera sees inside it, so close-ups get sharp shadows");
+            .on_hover_text("Shadows fit the models that throw them, so this usually changes nothing. It matters with something wider in the scene, such as a stage: then shadows reach this far round the camera's target. If the stage needn't throw shadows, switch its Casts shadows off and they stay sharp");
             let q = &*q;
             let line = |t: crate::quality::Tier, n: u32| format!("{} px · {} samples", shadows(q, t).map.min(max_tex), n);
             ui.label(RichText::new(format!("View: {} · Render: {}", line(view, vn), line(render, target_samples(render, rset, q)))).size(theme::TEXT_SM).color(theme::TEXT_DIM));
