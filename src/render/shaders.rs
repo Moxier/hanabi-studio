@@ -905,18 +905,23 @@ void main() {
     vec2 g = waveGrad(v_wpos.xz, t);
     vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
     vec3 v = normalize(u_eye - v_wpos);
-    float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    // seen from under water: the other face, and past about 49 degrees it mirrors everything
+    bool under = u_eye.y < v_wpos.y;
+    if (under) n = -n;
+    float cosv = clamp(dot(n, v), 0.0, 1.0);
+    if (under) cosv = sqrt(max(1.0 - 1.77 * (1.0 - cosv * cosv), 0.0));
+    float fres = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
     vec2 suv = v_clip.xy / v_clip.w * 0.5 + 0.5;
     vec3 refl = texture(u_reflect, suv + n.xz * 0.04).rgb;
-    refl = mix(u_sky, refl, step(0.001, dot(refl, vec3(1.0))));
-    vec3 body = mix(u_deep, u_shallow, 0.5 + 0.5 * n.y * (1.0 - fres));
+    refl = mix(under ? u_deep : u_sky, refl, step(0.001, dot(refl, vec3(1.0))));
+    vec3 body = mix(u_deep, u_shallow, 0.5 + 0.5 * abs(n.y) * (1.0 - fres));
     vec3 c = mix(body, refl, clamp(fres * 1.6 * u_reflect_k + 0.25 * u_reflect_k, 0.0, 1.0));
     vec3 l = normalize(-u_light_dir);
     vec3 r = reflect(-l, n);
     float glint = pow(max(dot(r, v), 0.0), 220.0) * u_sparkle * 6.0;
     c += u_light_color * glint;
     float dist = length(v_wpos.xz - u_eye.xz);
-    float a = mix(1.0, 0.55, u_clarity) * (1.0 - smoothstep(250.0, 600.0, dist));
+    float a = mix(mix(1.0, 0.55, u_clarity), 1.0, under ? fres : 0.0) * (1.0 - smoothstep(250.0, 600.0, dist));
     o = vec4(c, a);
     o_gbuf = vec4(n, 0.04);
     // water: counted as all sky light (Ambient Occlusion darkens it as the whole picture)
