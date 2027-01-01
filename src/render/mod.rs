@@ -2077,7 +2077,10 @@ impl Renderer {
                 * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0))
                 * Mat4::from_translation(Vec3::new(0.0, -plane_h, 0.0));
             let rvp = Vec2::new(r.w as f32, r.h as f32);
-            self.draw_models(gl, scene, &view, &proj, &light_vp, eye, rvp, 0, Some((mirror, Vec4::new(0.0, -1.0, 0.0, plane_h + 0.05))), &style, false);
+            // from above, the surface mirrors what stands over it; from under water, what is in it
+            let side = if water.is_some() && eye.y < plane_h { 1.0 } else { -1.0 };
+            let clip = Vec4::new(0.0, side, 0.0, 0.05 - side * plane_h);
+            self.draw_models(gl, scene, &view, &proj, &light_vp, eye, rvp, 0, Some((mirror, clip)), &style, false);
             unsafe {
                 gl.disable(glow::BLEND);
             }
