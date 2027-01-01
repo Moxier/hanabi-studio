@@ -83,8 +83,8 @@ struct RayUniforms {
     emissive: f32,
 }
 
-/// The floor's shadow: how dark it gets in full shadow (0.55 at Shadow strength 1) and the
-/// colour that still reaches it.
+/// The floor's shadow: how dark it gets in full shadow (at most 0.55, at Shadow strength 1) and
+/// the colour that still reaches it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FloorShadow {
     dark: f32,
@@ -117,9 +117,23 @@ impl RayUniforms {
     }
 }
 
+/// How much of the usual shadow the sun throws, 0 to 1, with `sun` and `sky` against Ray Lighting's
+/// defaults (1). A shadow is what the sun adds and the sky doesn't fill: the floor's is 0.55 dark at
+/// the defaults (0.45 left, 0.1725 in linear light), lighter with less sun or more sky, none
+/// without a sun.
+fn shadow_share(sun: f32, sky: f32) -> f32 {
+    const SKY: f32 = 0.1725;
+    let (sun, sky) = (sun.max(0.0) * (1.0 - SKY), sky.max(0.0) * SKY);
+    if sun <= 0.0 {
+        return 0.0;
+    }
+    ((1.0 - (sky / (sun + sky)).powf(1.0 / 2.2)) / 0.55).min(1.0)
+}
+
 impl FloorShadow {
-    fn of(strength: f32, colour: Vec3) -> Self {
-        Self { dark: 0.55 * strength.clamp(0.0, 1.0), colour }
+    /// `sun` and `sky`: see `shadow_share`.
+    fn of(strength: f32, colour: Vec3, sun: f32, sky: f32) -> Self {
+        Self { dark: 0.55 * shadow_share(sun, sky) * strength.clamp(0.0, 1.0), colour }
     }
 }
 
@@ -579,7 +593,7 @@ impl Renderer {
                 prev_vp: [None, None],
                 shown: [None, None],
                 ray: None,
-                floor_shadow: FloorShadow::of(1.0, Vec3::ZERO),
+                floor_shadow: FloorShadow::of(1.0, Vec3::ZERO, 1.0, 1.0),
                 mat_table: HashMap::new(),
                 variants: HashMap::new(),
                 mat_variant: HashMap::new(),
@@ -1292,6 +1306,19 @@ impl Renderer {
                         p.tex(gl, "u_tex", 0, Some(tex.unwrap_or(self.white)));
                         p.v4(gl, "u_tex_tint", ms.texture_tint);
                     }
+                    // two-sided glass and water: its far side first, then its near side. In one go the
+                    // file's triangle order decides which side shows, in patches.
+                    let glass = mode == 0 && mirror.is_none() && mat.double_sided && self.mat_table.get(&m.id).and_then(|v| v.get(mi)).is_some_and(|fx| matches!(fx.special, Special::Glass | Special::Water));
+                    if glass {
+                        unsafe {
+                            gl.enable(glow::CULL_FACE);
+                            gl.cull_face(glow::FRONT);
+                            gl.draw_elements(glow::TRIANGLES, count as i32, glow::UNSIGNED_INT, (offset * 4) as i32);
+                            gl.cull_face(glow::BACK);
+                        }
+                        calls += 1;
+                        tris += count as u64 / 3;
+                    }
                     unsafe {
                         gl.draw_elements(glow::TRIANGLES, count as i32, glow::UNSIGNED_INT, (offset * 4) as i32);
                     }
@@ -1911,10 +1938,22 @@ impl Renderer {
             };
             RayUniforms::of(r, scene.light.direction, top, hor, ground)
         });
-        // the floor's shadow: 0.55 black, or Ray Lighting's Shadow strength and colour
+        // the main light against its default colour, and against Ray Lighting's default Sun strength
+        let luma = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        let sun_k = match (&ray_node, &self.ray) {
+            (Some(_), Some(u)) => u.sun / 3.0,
+            _ => Vec3::ONE,
+        };
+        let sun = luma(scene.light.color / 0.6 * sun_k);
+        // the sky light that a sun's shadow takes away on models: nothing without a sun
+        if let Some(u) = &mut self.ray {
+            let sun = luma(scene.light.color / 0.6 * u.sun / 3.0);
+            u.sky_shade = 1.0 - (1.0 - u.sky_shade) * shadow_share(sun, 1.0);
+        }
+        // the floor's shadow: black, or Ray Lighting's Shadow strength and colour
         self.floor_shadow = match &ray_node {
-            Some(r) => FloorShadow::of(r.f("Shadow strength"), r.c("Shadow colour")),
-            None => FloorShadow::of(1.0, Vec3::ZERO),
+            Some(r) => FloorShadow::of(r.f("Shadow strength"), r.c("Shadow colour"), sun, r.f("Sky light") * r.f("Sky diffuse")),
+            None => FloorShadow::of(1.0, Vec3::ZERO, sun, 1.0),
         };
         let default_rough = ray_node.as_ref().map(|r| r.f("Roughness")).unwrap_or(0.55);
         let auto = ray_node.as_ref().map(|r| r.b("Auto materials")).unwrap_or(true);
@@ -2196,7 +2235,7 @@ impl Renderer {
             p.f(gl, "u_height", wn.f("Level"));
             p.v3(gl, "u_eye", eye);
             p.v3(gl, "u_light_dir", ldir);
-            p.v3(gl, "u_light_color", scene.light.color * 1.6);
+            p.v3(gl, "u_light_color", scene.light.color * 1.6 * sun_k);
             p.f(gl, "u_time", fp.time);
             p.v3(gl, "u_deep", wn.c("Deep colour"));
             p.v3(gl, "u_shallow", wn.c("Shallow colour"));
@@ -3086,13 +3125,25 @@ mod tests {
         assert_eq!((u.sky_diff, u.sky_refl), (1.0, 1.0));
         assert_eq!(u.sun, Vec3::splat(r.f("Sun strength")));
         // the floor keeps its 0.55 black shadow, with or without Ray Lighting
-        assert_eq!(FloorShadow::of(r.f("Shadow strength"), r.c("Shadow colour")), FloorShadow { dark: 0.55, colour: Vec3::ZERO });
+        assert_eq!(FloorShadow::of(r.f("Shadow strength"), r.c("Shadow colour"), 1.0, 1.0), FloorShadow { dark: 0.55, colour: Vec3::ZERO });
         // no shadow at strength 0: full light and all the sky light in shade
         let mut r0 = r.clone();
         r0.set("Shadow strength", crate::effects::PVal::F(0.0));
         let u0 = RayUniforms::of(&r0, Vec3::NEG_Y, Vec3::ONE, Vec3::ONE, Vec3::ONE);
         assert_eq!((u0.shadow_fill, u0.sky_shade), (Vec3::ONE, 1.0));
-        assert_eq!(FloorShadow::of(0.0, Vec3::ZERO).dark, 0.0);
+        assert_eq!(FloorShadow::of(0.0, Vec3::ZERO, 1.0, 1.0).dark, 0.0);
+    }
+
+    #[test]
+    fn the_floors_shadow_goes_with_the_sun() {
+        // If this fails, a scene without a sun still has a sun's shadow on the floor, or the shadow
+        // pops in at sunrise instead of growing with the light.
+        let dark = |sun: f32, sky: f32| FloorShadow::of(1.0, Vec3::ZERO, sun, sky).dark;
+        assert_eq!((dark(0.0, 1.0), dark(0.0, 0.0)), (0.0, 0.0));
+        assert!(dark(0.02, 1.0) < 0.06, "a weak sun: {}", dark(0.02, 1.0));
+        let steps: Vec<f32> = (0..=100).map(|i| dark(i as f32 / 100.0, 1.0)).collect();
+        assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.03), "{steps:?}");
+        assert!(dark(1.0, 4.0) < dark(1.0, 1.0));
     }
 
     #[test]

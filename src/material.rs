@@ -402,7 +402,8 @@ pub fn builtin_material_presets() -> Vec<(&'static str, MaterialFx)> {
         ("Leather", d(MatPreset::Leather)),
         ("Brushed metal", MaterialFx { rough: 0.38, ..d(MatPreset::Metal) }),
         ("Chrome", MaterialFx { rough: 0.06, ..d(MatPreset::Metal) }),
-        ("Gold", d(MatPreset::Gold)),
+        // gold's own reflectance (linear 1.0, 0.71, 0.29): without it, white cloth became grey metal
+        ("Gold", MaterialFx { tint: [1.0, 0.86, 0.57], ..d(MatPreset::Gold) }),
         ("Clear glass", MaterialFx { glass_opacity: 0.15, ..d(MatPreset::Glass) }),
         ("Tinted crystal", MaterialFx { glass_opacity: 0.45, tint: [0.75, 0.85, 1.0], ..d(MatPreset::Glass) }),
         ("Water + ripples", MaterialFx { special: Special::Water, rough: 0.04, ..d(MatPreset::Plastic) }),
