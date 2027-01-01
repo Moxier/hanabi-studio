@@ -375,6 +375,10 @@ impl App {
                 OutFormat::PngSequence => "PNG frames",
             })).strong());
             ui.label(RichText::new(format!("{} frames to render", s.video_frames())).size(11.0).color(theme::TEXT_DIM));
+            let (w, h) = s.written_size();
+            if (w, h) != (s.width, s.height) {
+                ui.label(RichText::new(format!("Written as {w}×{h}: MP4 needs an even width and height")).size(11.0).color(theme::TEXT_DIM));
+            }
         });
         ui.add_space(6.0);
         let can_render = !busy && self.renderer.is_some() && (s.format == OutFormat::PngSequence || has_ff);

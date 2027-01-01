@@ -61,6 +61,13 @@ pub struct RenderSettings {
 }
 
 impl RenderSettings {
+    /// The picture size the file gets: MP4 (H.264, 4:2:0) can't have an odd width or height, so
+    /// those are rounded up to even.
+    pub fn written_size(&self) -> (u32, u32) {
+        let even = |v: u32| if self.format == OutFormat::Mp4 { v + (v & 1) } else { v };
+        (even(self.width), even(self.height))
+    }
+
     /// Length of the range in seconds (end frame included).
     pub fn seconds(&self) -> f32 {
         (self.end.saturating_sub(self.start) + 1) as f32 / self.anim_fps.max(1.0)
@@ -201,7 +208,9 @@ pub struct RenderJob {
 }
 
 impl RenderJob {
-    pub fn start(s: RenderSettings, audio: Option<(PathBuf, f32, f32)>) -> Result<Self, String> {
+    pub fn start(mut s: RenderSettings, audio: Option<(PathBuf, f32, f32)>) -> Result<Self, String> {
+        // the frames are drawn at the size the file gets
+        (s.width, s.height) = s.written_size();
         let sink = match s.format {
             OutFormat::PngSequence => {
                 std::fs::create_dir_all(&s.path).map_err(|e| format!("{}: {e}", s.path.display()))?;
@@ -472,6 +481,36 @@ mod progress_tests {
         assert_eq!(fmt_rate(1.0 / 28.0), "28.0 s per frame");
         assert_eq!(fmt_rate(1.0 / 400.0), "400 s per frame");
         assert_eq!(fmt_rate(0.0), "starting");
+    }
+
+    #[test]
+    fn an_mp4_with_an_odd_width_or_height_is_written_one_pixel_bigger() {
+        // If this fails, an MP4 export at an odd size (1921×1081, a custom crop) fails again with
+        // "width not divisible by 2", or other formats get resized when they needn't be.
+        use super::{OutFormat, RenderSettings};
+        let s = |format, width, height| RenderSettings { format, width, height, ..Default::default() };
+        assert_eq!(s(OutFormat::Mp4, 641, 481).written_size(), (642, 482));
+        assert_eq!(s(OutFormat::Mp4, 640, 480).written_size(), (640, 480));
+        for f in [OutFormat::WebM, OutFormat::Mov, OutFormat::PngSequence] {
+            assert_eq!(s(f, 641, 481).written_size(), (641, 481), "{f:?}");
+        }
+        let Some(ff) = super::ffmpeg_path() else {
+            eprintln!("skipped the export: no ffmpeg");
+            return;
+        };
+        let path = std::env::temp_dir().join(format!("hst-odd-{}.mp4", std::process::id()));
+        let st = RenderSettings { path: path.clone(), fps: 30.0, anim_fps: 30.0, start: 0, end: 1, include_audio: false, ..s(OutFormat::Mp4, 65, 33) };
+        let mut job = super::RenderJob::start(st, None).expect("starts");
+        let (w, h) = (job.settings.width, job.settings.height);
+        assert_eq!((w, h), (66, 34), "the job draws at the written size");
+        for i in 0..2 {
+            job.push_frame(i, w, h, vec![128; (w * h * 4) as usize]);
+        }
+        let r = job.finish();
+        let info = String::from_utf8_lossy(&std::process::Command::new(&ff).arg("-i").arg(&path).output().unwrap().stderr).to_string();
+        let _ = std::fs::remove_file(&path);
+        r.expect("the odd-size MP4 is written");
+        assert!(info.contains("66x34"), "{info}");
     }
     #[test]
     fn exported_videos_keep_the_apps_colours_when_played_as_hd_video() {

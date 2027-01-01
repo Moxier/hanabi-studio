@@ -38,6 +38,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- MP4 export at an odd width or height (1921×1081, a custom size) no longer fails: the video is written one pixel bigger to an even size, and the Render page says the size that will be written.
 - Shadows from the sun and directional lights no longer change shape with Max reach (none at a small one when the camera aimed past the model, bright wedges on the legs at a large one): the shadow area fits the models that throw shadows. Edge softness is now a width on the model, so 1.0 is less soft than before.
 - Shadows reach the surfaces right next to what throws them: the fringe on the face, an arm on the body, a skirt on the thigh, a foot on the floor (before, nothing closer than 3 to 14 cm threw a shadow, and the shadow started with a hard bright wedge). The same for extra lights' shadows.
 - Exported MP4, WebM and ProRes videos keep the app's colours (they were converted with the old standard-definition matrix and untagged, so players shifted teal towards green and red towards orange, up to 16 of 255).
