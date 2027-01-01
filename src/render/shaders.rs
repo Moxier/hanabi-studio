@@ -496,7 +496,8 @@ void main() {
         // sky light from all around, specular from the reflected direction
         vec3 r = reflect(-v, n);
         vec2 eb = env_brdf(nv, rough);
-        vec3 amb_d = to_lin(sky_env(n, 1.0)) * base_col * kd;
+        // (kd belongs to the sun: its Fresnel part grows as the sun goes behind the model)
+        vec3 amb_d = to_lin(sky_env(n, 1.0)) * base_col * (1.0 - f0) * (1.0 - metal);
         vec3 amb_s = to_lin(sky_env(r, rough)) * (f0 * eb.x + eb.y) * u_matspec;
         float sky_occ = mix(u_sky_shade, 1.0, sh) * (0.6 + 0.4 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
         vec3 ambient = (amb_d * u_sky_diff + amb_s * u_sky_refl) * u_skylight * u_ambient_k * sky_occ;
@@ -999,7 +1000,9 @@ in vec4 v_col;
 out vec4 o;
 void main() {
     float across = exp(-v_c.x * v_c.x * 4.0);
-    float along = pow(1.0 - v_c.y, 1.4) * smoothstep(0.0, 0.03, v_c.y);
+    // at the far edge v_c.y can come out just over 1: a negative number to a power is not a number,
+    // and shows as black dashes
+    float along = pow(max(1.0 - v_c.y, 0.0), 1.4) * smoothstep(0.0, 0.03, v_c.y);
     o = vec4(v_col.rgb * across * along * v_col.a, 1.0);
 }
 "#;
