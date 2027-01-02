@@ -627,8 +627,19 @@ impl App {
             self.set_error(e);
         }
         if let Some(name) = blocked {
-            if changed_rev && self.undo.len() > 0 {
-                // the edit's undo step would undo nothing
+            // the edit's undo step would undo nothing, unless it changed other keys too
+            let now = self.current_snapshot();
+            let text = |m: &crate::motion::Motion| serde_json::to_string(m).unwrap_or_default();
+            let fp = crate::motion::fingerprint;
+            let only = self.undo.last().is_some_and(|s| {
+                text(&s.camera) == text(&now.camera)
+                    && s.objects == now.objects
+                    && s.lights == now.lights
+                    && std::sync::Arc::ptr_eq(&s.look, &now.look)
+                    && s.motions.len() == now.motions.len()
+                    && s.motions.iter().zip(&now.motions).all(|(a, b)| a.0 == b.0 && fp(&a.1) == fp(&b.1))
+            });
+            if changed_rev && only {
                 self.undo.pop();
             }
             self.scene.mods_check = true;

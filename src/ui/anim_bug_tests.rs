@@ -535,3 +535,23 @@ fn bug_19_moving_keys_onto_others_says_how_many_it_replaced() {
     app.move_selected_keys(-5, false); // can't go below 0: nothing happens
     assert_eq!(frames(&app, 0, "左腕"), vec![0, 110, 120]);
 }
+
+#[test]
+fn a_locked_layer_keeps_the_undo_step_of_what_did_change() {
+    // If this fails, deleting camera keys together with a locked layer's keys can't be undone.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    add_layer(&mut app, crate::layers::Blend::Override, 1.0);
+    app.scene.models[0].motion.set_bone_key("左腕", key(50, 0.3));
+    app.scene.models[0].layers[1].lock = true;
+    let k = app.scene.camera.to_key(50, [Curve::LINEAR; 6]);
+    app.scene.camera_motion.set_camera_key(k);
+    app.lock_guard_tick(&ctx);
+    app.sel_keys = vec![(TrackId::Bone("左腕".into()), 50), (TrackId::Camera, 50)];
+    app.delete_selected_keys();
+    app.lock_guard_tick(&ctx);
+    assert_eq!(frames(&app, 0, "左腕"), vec![50], "the locked layer");
+    assert!(app.scene.camera_motion.camera.is_empty());
+    app.do_undo();
+    assert_eq!(app.scene.camera_motion.camera.len(), 1, "the camera key can't be brought back");
+}

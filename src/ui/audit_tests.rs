@@ -811,3 +811,26 @@ fn view_check_cost_on_a_real_project() {
     let fp = t1.elapsed().as_secs_f64() * 1e6 / n as f64;
     println!("view check {per:.0} µs per update (of which the saved-settings fingerprint {fp:.0} µs), {} bone points", sig(&app).points.len());
 }
+
+#[test]
+fn an_edit_of_only_a_locked_layer_is_put_back_and_leaves_no_undo_step() {
+    // If this fails, Delete on a locked layer's keys leaves an undo step that undoes nothing
+    // (Ctrl+Z seems to do nothing), or the locked keys are gone.
+    use crate::motion::{BoneKey, Curve, TrackId};
+    let ctx = egui::Context::default();
+    let mut app = crate::ui::autokey_tests::pose_app(&ctx);
+    app.scene.models[0].with_layers(|layers, active| {
+        layers.push(crate::layers::MotionLayer::new("L2", crate::layers::Blend::Override));
+        *active = 1;
+    });
+    let k = BoneKey { frame: 50, pos: glam::Vec3::ZERO, rot: glam::Quat::from_rotation_z(0.3), curves: [Curve::LINEAR; 4] };
+    app.scene.models[0].motion.set_bone_key("左腕", k);
+    app.scene.models[0].layers[1].lock = true;
+    app.lock_guard_tick(&ctx);
+    let before = app.undo.len();
+    app.sel_keys = vec![(TrackId::Bone("左腕".into()), 50)];
+    app.delete_selected_keys();
+    app.lock_guard_tick(&ctx);
+    assert_eq!(app.scene.models[0].motion.bones["左腕"].len(), 1, "the locked key is back");
+    assert_eq!(app.undo.len(), before, "an undo step that undoes nothing");
+}

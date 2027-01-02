@@ -1515,7 +1515,7 @@ impl App {
         self.check_active_key();
     }
 
-    fn current_snapshot(&self) -> Snapshot {
+    pub(crate) fn current_snapshot(&self) -> Snapshot {
         Snapshot {
             motions: self.scene.models.iter().map(|m| (m.id, m.motion.clone())).collect(),
             layers: self.scene.models.iter().map(|m| (m.id, m.layers.clone(), m.active_layer)).collect(),
