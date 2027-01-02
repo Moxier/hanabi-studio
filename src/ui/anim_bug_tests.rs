@@ -258,3 +258,33 @@ fn bug_14_a_locked_active_layer_stops_every_timing_change() {
     ai(&mut app, "retime", json!({"action": "insert", "frames": 5})).unwrap();
     assert_eq!(all(&app), vec![vec![0, 50], vec![55]]);
 }
+
+#[test]
+fn bug_15_a_layer_that_cant_show_a_key_doesnt_take_one() {
+    // If this fails, a key on a muted or nearly invisible layer is stored with a wildly wrong
+    // pose, and the pose on screen snaps back.
+    use crate::layers::Blend;
+    let ctx = egui::Context::default();
+    for (blend, weight, mute) in [(Blend::Override, 1.0, true), (Blend::Override, 0.0, false), (Blend::Additive, 0.0, false), (Blend::Override, 0.05, false)] {
+        let mut app = pose_app(&ctx);
+        add_layer(&mut app, blend, weight);
+        app.scene.models[0].layers[1].mute = mute;
+        app.scene.update(0.0);
+        app.sel_bone = Some(1);
+        let want = (Vec3::ZERO, Quat::from_rotation_z(0.9));
+        app.scene.models[0].pose_edit.insert(1, want);
+        app.register_selected();
+        let m = &app.scene.models[0];
+        assert!(m.motion.bones.is_empty(), "{blend:?} {weight} {mute}: keyed");
+        assert_eq!(m.pose_edit.get(&1), Some(&want), "the pose on screen must stay");
+        assert!(app.status_err && app.status.contains("L2"), "{}", app.status);
+        assert!(app.undo.is_empty());
+        assert!(ai(&mut app, "pose_bone", json!({"bone": "左腕", "rotation": [0, 0, 20], "key": true})).is_err());
+        assert!(ai(&mut app, "set_morph", json!({"morph": "あ", "weight": 0.5, "key": true})).is_err());
+        assert!(app.scene.models[0].motion.morphs.is_empty() && app.undo.is_empty());
+        // Auto key: no key either, and it says why
+        app.auto_key = true;
+        app.auto_key_edits(0, &[(1, Vec3::ZERO, Quat::from_rotation_z(0.5))], &[]);
+        assert!(app.scene.models[0].motion.bones.is_empty());
+    }
+}

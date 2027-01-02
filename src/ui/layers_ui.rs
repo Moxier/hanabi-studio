@@ -617,6 +617,9 @@ impl App {
             }
         }
         self.lock_copies = keep;
+        if let Some(e) = self.scene.models.iter_mut().find_map(|m| m.key_refused.take()) {
+            self.set_error(e);
+        }
         if let Some(name) = blocked {
             if changed_rev && self.undo.len() > 0 {
                 // the edit's undo step would undo nothing

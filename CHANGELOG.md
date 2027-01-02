@@ -38,6 +38,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- A key on a muted layer, or one under 10 %, is no longer stored with a wildly wrong pose ("Registered", then the pose snapped back): it is refused and the status bar says why ("Not keyed: layer “L2” is muted"); the pose stays on screen.
 - Camera and light keys can be copied and pasted with no model selected.
 - Clicking another model no longer keeps the old model's selected keys (Delete removed them from the new one) or picks another bone by its number: the same bone and expression stay selected by name, when the new model has them.
 - Insert, Delete, Stretch and Reverse frames with a locked active layer: they now stop and say the layer is locked, instead of moving the other layers and leaving this one behind (which Undo couldn't repair).

@@ -143,6 +143,8 @@ pub struct ModelInstance {
     /// here holds an empty placeholder (see layers.rs).
     pub layers: Vec<crate::layers::MotionLayer>,
     pub active_layer: usize,
+    /// Why the last key wasn't written (shown once, by `lock_guard_tick`).
+    pub key_refused: Option<String>,
     /// Modifier results of the layers that aren't active (the active one uses `mod_cache`).
     pub layer_caches: Vec<crate::modifiers::ModCache>,
 }
@@ -253,6 +255,7 @@ impl ModelInstance {
             mod_frame: 0.0,
             layers: vec![crate::layers::MotionLayer::base()],
             active_layer: 0,
+            key_refused: None,
             layer_caches: vec![Default::default()],
         }
     }
@@ -744,6 +747,32 @@ impl ModelInstance {
         (if li == 0 { crate::layers::Blend::Override } else { l.blend }, l.weight)
     }
 
+    /// Can a key on the active layer be seen? Not while it is muted (or another one is solo), and
+    /// below 10 % a key would have to hold more than ten times the move.
+    pub fn layer_takes_keys(&self) -> Result<(), String> {
+        let l = &self.layers[self.active_layer.min(self.layers.len() - 1)];
+        if !self.layered() {
+            Ok(())
+        } else if !self.layer_plays(self.active_layer) {
+            Err(format!("Not keyed: layer “{}” is {}", l.name, if l.mute { "muted" } else { "off while another layer is solo" }))
+        } else if l.weight < 0.0999 {
+            Err(format!("Not keyed: layer “{}” is at {:.0} % · keys need 10 % or more", l.name, l.weight * 100.0))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Can a key on the active layer give bone `bi` the final pose `fin`?
+    pub fn layer_takes_pose(&self, _bi: usize, _frame: f32, _fin: (Vec3, Quat)) -> Result<(), String> {
+        self.layer_takes_keys()
+    }
+
+    /// `layer_takes_pose` for the current pose of these bones.
+    pub fn layer_takes_poses(&self, bones: &[usize], frame: f32) -> Result<(), String> {
+        self.layer_takes_keys()?;
+        bones.iter().try_for_each(|&b| self.layer_takes_pose(b, frame, self.bone_pose(b)))
+    }
+
     /// The key the active layer needs at `frame` so that the final pose (all layers) of bone
     /// `bi` becomes `fin`: the layers above are taken off, then the active layer's blend is
     /// undone against the layers below, and its modifiers are taken off.
@@ -905,6 +934,10 @@ impl ModelInstance {
     /// curves (hand-made interpolation); a new key gets `curves`.
     pub fn register_bone_key(&mut self, i: usize, frame: u32, curves: [Curve; 4]) {
         let (mut p, mut r) = self.bone_pose(i);
+        if let Err(e) = self.layer_takes_pose(i, frame as f32, (p, r)) {
+            self.key_refused = Some(e);
+            return;
+        }
         if self.layered() {
             (p, r) = self.layer_key_for(i, frame as f32, (p, r));
         }
@@ -915,6 +948,10 @@ impl ModelInstance {
     }
 
     pub fn register_morph_key(&mut self, i: usize, frame: u32) {
+        if let Err(e) = self.layer_takes_keys() {
+            self.key_refused = Some(e);
+            return;
+        }
         let name = self.data.morphs[i].name.clone();
         // the value just set by hand wins over the last evaluated one
         let now = self.morph_edit.get(&i).copied().unwrap_or(self.morph_weights[i]);

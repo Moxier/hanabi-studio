@@ -103,6 +103,13 @@ impl App {
             self.key_prop(mi);
             return;
         }
+        // refused with the reason before there is an undo step; the pose stays on screen
+        let m = &self.scene.models[mi];
+        let bones: Vec<usize> = m.pose_edit.keys().copied().chain(self.selected_bones()).collect();
+        if let Err(e) = m.layer_takes_poses(&bones, frame as f32) {
+            self.set_error(e);
+            return;
+        }
         self.checkpoint();
         let n = self.key_selected_now(mi);
         self.set_status(format!("Registered {n} key(s) at frame {frame}"));
@@ -144,11 +151,16 @@ impl App {
 
     pub fn key_all_bones(&mut self) {
         let Some(mi) = self.scene.selected else { return };
-        self.checkpoint();
         let frame = self.scene.frame.round() as u32;
         let curves = [self.default_curve; 4];
-        let m = &mut self.scene.models[mi];
+        let m = &self.scene.models[mi];
         let ops: Vec<usize> = (0..m.data.bones.len()).filter(|&i| m.data.bones[i].operable && (m.data.bones[i].rotatable || m.data.bones[i].movable)).collect();
+        if let Err(e) = m.layer_takes_poses(&ops, frame as f32) {
+            self.set_error(e);
+            return;
+        }
+        self.checkpoint();
+        let m = &mut self.scene.models[mi];
         for &i in &ops {
             m.register_bone_key(i, frame, curves);
         }

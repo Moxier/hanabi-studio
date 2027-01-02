@@ -203,6 +203,7 @@ impl App {
                 }
                 let curve = curve_named(&s("curve").unwrap_or_default())?;
                 if b("key") {
+                    self.scene.models[mi].layer_takes_pose(bi, self.scene.frame.round(), (p, r))?;
                     self.checkpoint();
                 }
                 self.scene.models[mi].pose_edit.insert(bi, (p, r));
@@ -229,6 +230,9 @@ impl App {
                 let name = s("morph").ok_or("morph is required")?;
                 let i = self.scene.models[mi].data.morph_index(&name).ok_or(format!("no morph named {name}"))?;
                 let w = n("weight").unwrap_or(0.0).clamp(0.0, 1.0);
+                if b("key") {
+                    self.scene.models[mi].layer_takes_keys()?;
+                }
                 self.scene.models[mi].morph_edit.insert(i, w);
                 self.scene.models[mi].morph_weights[i] = w;
                 if b("key") {
