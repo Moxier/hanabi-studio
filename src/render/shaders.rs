@@ -130,10 +130,12 @@ uniform float u_shadow_spread;
 uniform float u_shadow_px; // one pixel of the map in world units
 // How far in front of a surface something must be to throw a shadow on it, in the map's depth
 // (699 units): a hundredth of a unit, plus what the filter's reach needs on a slope.
+// Never less than at the usual edge: with a sharper one (Edge softness under 0.5) the model's own
+// facets threw dark spots on it.
 float shadow_bias(float ndl) {
     float c = clamp(ndl, 0.0, 1.0);
     float slope = min(sqrt(1.0 - c * c) / max(c, 0.05), 8.0);
-    return (0.01 + u_shadow_px * ((float(u_shadow_r) + 0.5) * u_shadow_spread + 0.5) * slope) / 699.0;
+    return (0.01 + u_shadow_px * ((float(u_shadow_r) + 0.5) * max(u_shadow_spread, 1.0) + 0.5) * slope) / 699.0;
 }
 // refinement: this sample's offset of the whole filter (-0.5..0.5 taps), so the average of all
 // samples is a smooth edge instead of the filter's steps
@@ -269,7 +271,7 @@ float xshadow(float sl, vec3 p, float ndl) {
     float slope = min(sqrt(1.0 - cs * cs) / max(cs, 0.05), 8.0);
     float px = k.x * mix(1.0, c.w, persp);
     float spread = k.w > 0.0 ? k.w : u_xshadow_spread;
-    float bias = (0.01 + px * ((float(r) + 0.5) * spread + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
+    float bias = (0.01 + px * ((float(r) + 0.5) * max(spread, 1.0) + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
     for (int x = -r; x <= r; x++)
         for (int y = -r; y <= r; y++) {
             vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * spread, ts, cell - ts);
@@ -635,10 +637,12 @@ uniform float u_shadow_spread;
 uniform float u_shadow_px; // one pixel of the map in world units
 // How far in front of a surface something must be to throw a shadow on it, in the map's depth
 // (699 units): a hundredth of a unit, plus what the filter's reach needs on a slope.
+// Never less than at the usual edge: with a sharper one (Edge softness under 0.5) the model's own
+// facets threw dark spots on it.
 float shadow_bias(float ndl) {
     float c = clamp(ndl, 0.0, 1.0);
     float slope = min(sqrt(1.0 - c * c) / max(c, 0.05), 8.0);
-    return (0.01 + u_shadow_px * ((float(u_shadow_r) + 0.5) * u_shadow_spread + 0.5) * slope) / 699.0;
+    return (0.01 + u_shadow_px * ((float(u_shadow_r) + 0.5) * max(u_shadow_spread, 1.0) + 0.5) * slope) / 699.0;
 }
 // refinement: this sample's offset of the whole filter (-0.5..0.5 taps), so the average of all
 // samples is a smooth edge instead of the filter's steps
@@ -698,7 +702,7 @@ float xshadow(float sl, vec3 p, float ndl) {
     float slope = min(sqrt(1.0 - cs * cs) / max(cs, 0.05), 8.0);
     float px = k.x * mix(1.0, c.w, persp);
     float spread = k.w > 0.0 ? k.w : u_xshadow_spread;
-    float bias = (0.01 + px * ((float(r) + 0.5) * spread + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
+    float bias = (0.01 + px * ((float(r) + 0.5) * max(spread, 1.0) + 0.5) * slope) * k.z / mix(1.0, c.w * c.w, persp);
     for (int x = -r; x <= r; x++)
         for (int y = -r; y <= r; y++) {
             vec2 uv = clamp(q.xy * cell + (vec2(x, y) + u_shadow_jit) * ts * spread, ts, cell - ts);
