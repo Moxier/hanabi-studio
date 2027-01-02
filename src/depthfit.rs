@@ -411,8 +411,8 @@ mod tests {
         assert!(r.far > d + 3.0 && r.far <= DEFAULT_FAR, "far {}", r.far);
         assert_eq!(range_of(&[], &cam), DepthRange::default(), "nothing in view: today's 0.5 / 4000");
         // a model behind the camera or off to the side doesn't count
-        let behind = box_model(Vec3::new(-1.0, 0.0, 390.0), Vec3::new(1.0, 2.0, 400.0));
-        assert_eq!(range_of(&[behind], &camera(45.0, 30.0)), DepthRange::default());
+        let behind = box_model(Vec3::new(-1.0, 0.0, -400.0), Vec3::new(1.0, 2.0, -390.0));
+        assert_eq!(range_of(&[behind], &camera(-45.0, 30.0)), DepthRange::default());
     }
 
     #[test]

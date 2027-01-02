@@ -1003,9 +1003,12 @@ impl CameraState {
     /// View matrix in the scene's left-handed space, mapped to OpenGL clip space.
     pub fn view(&self) -> Mat4 {
         let eye = self.eye();
+        // look where the rotation points, never at the target: MMD cameras pass through it
+        // (distance 0 and above), and the look must not turn round there
+        let ahead = eye + self.rotation() * Vec3::Z;
         let up = self.rotation() * Vec3::Y;
         // Flip Z so the left-handed scene renders correctly with GL's right-handed conventions.
-        Mat4::look_at_rh(eye * Vec3::new(1.0, 1.0, -1.0), self.target * Vec3::new(1.0, 1.0, -1.0), up * Vec3::new(1.0, 1.0, -1.0))
+        Mat4::look_at_rh(eye * Vec3::new(1.0, 1.0, -1.0), ahead * Vec3::new(1.0, 1.0, -1.0), up * Vec3::new(1.0, 1.0, -1.0))
             * Mat4::from_scale(Vec3::new(1.0, 1.0, -1.0))
     }
     /// The projection with the fallback planes (0.5 / 4000): for framing only (where things
@@ -2148,7 +2151,27 @@ pub enum Bypass {
 
 #[cfg(test)]
 mod scrub_tests {
-    use super::{Bypass, Scene};
+    use super::{Bypass, CameraState, Scene};
+    use glam::Vec3;
+
+    #[test]
+    fn the_camera_keeps_its_look_through_distance_zero() {
+        // If this fails, an MMD camera motion that moves through its target (distance 0 or more)
+        // turns the picture round 180 degrees, or blanks it at exactly 0.
+        for rot in [Vec3::ZERO, Vec3::new(0.3, -0.8, 0.2)] {
+            let look = |d: f32| {
+                let c = CameraState { rot, distance: d, ..Default::default() };
+                assert!(c.view().is_finite(), "distance {d}");
+                // the target sits `-d` ahead of the eye
+                assert!((c.view().transform_point3(c.target).z - d).abs() < 1e-3, "distance {d}");
+                c.view().inverse().transform_vector3(Vec3::NEG_Z)
+            };
+            let want = look(-42.0);
+            for d in [-1.0, -0.01, 0.0, 0.01, 2.4] {
+                assert!(look(d).distance(want) < 1e-4, "distance {d}: {:?}", look(d));
+            }
+        }
+    }
 
     #[test]
     fn opening_a_project_keeps_an_attachment_to_a_bone_the_model_no_longer_has() {

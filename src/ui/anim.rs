@@ -1370,7 +1370,7 @@ impl App {
             c.rot = rot * (std::f32::consts::PI / 180.0);
             edited |= ui
                 .horizontal(|ui| {
-                    let a = ui.add(crate::ui::theme::slider(&mut c.distance, -400.0..=-1.0)).changed();
+                    let a = ui.add(crate::ui::theme::slider(&mut c.distance, -400.0..=50.0)).changed();
                     a | vlabel!(ui, fixes, "Distance", 0.0, c.distance, d.distance, [] |a| Some(&mut a.scene.camera.distance))
                 })
                 .inner;

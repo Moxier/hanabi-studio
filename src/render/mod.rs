@@ -294,6 +294,8 @@ pub struct Renderer {
     /// The corners of the part of the view this frame shows (near to far plane, world space):
     /// shadow maps are fitted to it.
     seen_corners: Option<[Vec3; 8]>,
+    /// The corners of the built-in floor the camera sees (empty: none drawn).
+    seen_floor: Vec<Vec3>,
     /// Material-node picture files: whether each has an alpha channel (its node's alpha is that
     /// channel, else its red).
     file_has_alpha: HashMap<PathBuf, bool>,
@@ -550,6 +552,7 @@ impl Renderer {
                 xshadow_layout: (grid0.0, grid0.1, XSHADOW_TILE),
                 shadow_q: crate::quality::shadows(&Default::default(), Default::default()),
                 seen_corners: None,
+                seen_floor: Vec::new(),
                 shadow_px: 0.0,
                 shadow_soft: 0.0,
                 timer: timing::GpuTimer::new(),
@@ -1742,7 +1745,7 @@ impl Renderer {
             if o.shadows && l.enabled && self.xshadow_vp.len() < XSHADOW_MAX {
                 slot = self.xshadow_vp.len() as f32;
                 let (seen, tile) = (self.seen_corners, self.shadow_q.light_tile);
-                self.xshadow_vp.push(light_shadow_view_proj(l.kind, pos, dir, l.cone, l.range, scene.camera.target, scene.stage.shadow_distance.max(10.0), seen.as_ref(), &casters, tile));
+                self.xshadow_vp.push(light_shadow_view_proj(l.kind, pos, dir, l.cone, l.range, scene.camera.target, scene.stage.shadow_distance.max(10.0), seen.as_ref(), &self.seen_floor, &casters, tile));
             }
             let ty = match l.kind {
                 LightKind::Point => 0.0,
@@ -1898,6 +1901,9 @@ impl Renderer {
         };
         let proj_plain = frame_m * scene.camera.proj_range(aspect, range);
         self.seen_corners = Some(view_corners(proj_plain * view));
+        // the fitted planes stop at the models; the floor, and the shadows on it, go on past them
+        let water = graph.fx_of(NodeKind::Water).is_some();
+        self.seen_floor = if fp.show_floor && !water { floor_corners(frame_m * scene.camera.proj(aspect) * view) } else { Vec::new() };
         self.shown[fp.slot.min(1)] = Some((proj_plain * view, range, scene.camera.ortho));
         // a refinement sample moves the whole picture by less than a pixel (smooth edges)
         self.sample_k = fp.sample.unwrap_or(0);
@@ -1976,7 +1982,7 @@ impl Renderer {
         let light_view = Mat4::look_at_rh(center - ldir * 300.0, center, lup);
         // the map covers the models that throw shadows; with a big stage among them, what the
         // camera sees within ±Shadow range round its target
-        let light_proj = fit_shadow_casters(light_view, self.seen_corners.as_ref(), &shadow_casters(scene), ext, self.shadow_q.map);
+        let light_proj = fit_shadow_casters(light_view, self.seen_corners.as_ref(), &self.seen_floor, &shadow_casters(scene), ext, self.shadow_q.map);
         let light_vp = light_proj * light_view;
         self.shadow_px = 2.0 / light_proj.x_axis.x / self.shadow_q.map as f32;
         // Edge softness is a width on the model, whatever area the map covers
@@ -2926,14 +2932,14 @@ pub fn xshadow_bytes(n: usize, tile: i32) -> u64 {
 /// beam (a little wider than its cone); a directional light covers the area round `target` like
 /// the main light; a point light (which shines every way) looks at `target`, so the shadows
 /// it throws on and around the performers are right.
-pub fn light_shadow_view_proj(kind: LightKind, pos: Vec3, dir: Vec3, cone: f32, range: f32, target: Vec3, ext: f32, seen: Option<&[Vec3; 8]>, casters: &[Vec3], map: i32) -> (Mat4, Mat4) {
+pub fn light_shadow_view_proj(kind: LightKind, pos: Vec3, dir: Vec3, cone: f32, range: f32, target: Vec3, ext: f32, seen: Option<&[Vec3; 8]>, floor: &[Vec3], casters: &[Vec3], map: i32) -> (Mat4, Mat4) {
     let up_for = |d: Vec3| if d.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
     match kind {
         LightKind::Directional => {
             let d = dir.normalize_or(Vec3::NEG_Y);
             let c = Vec3::new(target.x, 8.0, target.z);
             let v = Mat4::look_at_rh(c - d * 300.0, c, up_for(d));
-            (v, fit_shadow_casters(v, seen, casters, ext, map))
+            (v, fit_shadow_casters(v, seen, floor, casters, ext, map))
         }
         LightKind::Spot | LightKind::Point => {
             let (d, fov) = match kind {
@@ -2973,6 +2979,16 @@ pub fn view_corners(vp: Mat4) -> [Vec3; 8] {
         *p = inv.project_point3(n);
     }
     c
+}
+
+/// The corners of the part of the floor (y = 0) that `vp` shows.
+pub fn floor_corners(vp: Mat4) -> Vec<Vec3> {
+    let c = view_corners(vp);
+    (0..8usize)
+        .flat_map(|i| [1, 2, 4].map(|b| (i, i | b)))
+        .filter(|(i, j)| i != j && (c[*i].y < 0.0) != (c[*j].y < 0.0))
+        .map(|(i, j)| c[i].lerp(c[j], c[i].y / (c[i].y - c[j].y)))
+        .collect()
 }
 
 /// The orthographic box a directional light's shadow map covers (in `light_view`'s space):
@@ -3019,15 +3035,16 @@ fn shadow_casters(scene: &Scene) -> Vec<Vec3> {
 }
 
 /// `fit_shadow_ortho` round the models that throw shadows, as far as the camera sees along the
-/// light: a shadow falls straight along the light, so nothing outside that box can get one. The
+/// light (`floor`: the floor's part of it, `floor_corners`): a shadow falls straight along the
+/// light, so nothing outside that box can get one. The
 /// offset that keeps surfaces from shadowing themselves grows with the map's pixels, so a wide
 /// box loses the shadows close to the body. Models wider than ±`ext` (a stage) use the old box.
-pub fn fit_shadow_casters(light_view: Mat4, seen: Option<&[Vec3; 8]>, casters: &[Vec3], ext: f32, map: i32) -> Mat4 {
+pub fn fit_shadow_casters(light_view: Mat4, seen: Option<&[Vec3; 8]>, floor: &[Vec3], casters: &[Vec3], ext: f32, map: i32) -> Mat4 {
     let bx = |c: &[Vec3]| c.iter().map(|p| light_view.transform_point3(*p).truncate()).fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(a, b), q| (a.min(q), b.max(q)));
     let (mut lo, mut hi) = bx(casters);
     if let Some(c) = seen {
-        let (a, b) = bx(c);
-        (lo, hi) = (lo.max(a), hi.min(b));
+        let ((a, b), (fa, fb)) = (bx(c), bx(floor));
+        (lo, hi) = (lo.max(a.min(fa)), hi.min(b.max(fb)));
     }
     if casters.is_empty() || lo.x >= hi.x || lo.y >= hi.y || !(hi - lo).is_finite() || (hi - lo).max_element() * 0.5 > ext.max(30.0) {
         return fit_shadow_ortho(light_view, seen, ext, map);
@@ -3078,7 +3095,7 @@ mod tests {
         // when it is large, no shadows at all when it is small and the camera aims past the model.
         let view = Mat4::look_at_rh(Vec3::new(-19.0, 308.0, 18.0), Vec3::new(-19.0, 8.0, 18.0), Vec3::Z);
         let body = [Vec3::new(-6.0, 0.0, -2.0), Vec3::new(6.0, 20.0, 8.0)];
-        let p = |ext| fit_shadow_casters(view, None, &body, ext, 4096);
+        let p = |ext| fit_shadow_casters(view, None, &[], &body, ext, 4096);
         assert_eq!(p(10.0), p(300.0));
         for b in body {
             let q = (p(10.0) * view).project_point3(b);
@@ -3086,7 +3103,7 @@ mod tests {
         }
         assert!(1.0 / p(300.0).x_axis.x < 8.0, "and fills most of it");
         let stage = [Vec3::splat(-200.0), Vec3::splat(200.0)];
-        assert_eq!(fit_shadow_casters(view, None, &stage, 60.0, 4096), fit_shadow_ortho(view, None, 60.0, 4096));
+        assert_eq!(fit_shadow_casters(view, None, &[], &stage, 60.0, 4096), fit_shadow_ortho(view, None, 60.0, 4096));
     }
 
     #[test]
@@ -3283,21 +3300,57 @@ mod tests {
         let pos = Vec3::new(0.0, 30.0, -20.0);
         let dir = (target - pos).normalize();
         // a spot sees the middle of its beam in the middle of its map, and nothing behind it
-        let spot = light_shadow_view_proj(LightKind::Spot, pos, dir, 20.0, 60.0, target, 50.0, None, &[], 1024);
+        let spot = light_shadow_view_proj(LightKind::Spot, pos, dir, 20.0, 60.0, target, 50.0, None, &[], &[], 1024);
         let c = in_map(spot, target).expect("the spot sees what it points at");
         assert!((c - Vec2::splat(0.5)).length() < 0.01, "{c}");
         assert!(in_map(spot, pos - dir * 10.0).is_none(), "nothing behind the spot");
         // a narrow spot doesn't see far outside its cone
         assert!(in_map(spot, target + Vec3::new(30.0, 0.0, 0.0)).is_none());
         // a point light looks at the performers whatever its own direction says
-        let point = light_shadow_view_proj(LightKind::Point, pos, Vec3::X, 30.0, 60.0, target, 50.0, None, &[], 1024);
+        let point = light_shadow_view_proj(LightKind::Point, pos, Vec3::X, 30.0, 60.0, target, 50.0, None, &[], &[], 1024);
         assert!(in_map(point, target).is_some_and(|c| (c - Vec2::splat(0.5)).length() < 0.01));
         assert!(in_map(point, target + Vec3::new(15.0, 0.0, 5.0)).is_some(), "a wide view round them");
         // a directional light covers the stage round the target, from far off
-        let sun = light_shadow_view_proj(LightKind::Directional, pos, dir, 30.0, 60.0, target, 50.0, None, &[], 1024);
+        let sun = light_shadow_view_proj(LightKind::Directional, pos, dir, 30.0, 60.0, target, 50.0, None, &[], &[], 1024);
         for p in [target, Vec3::new(30.0, 0.0, 20.0), Vec3::new(-30.0, 20.0, -20.0)] {
             assert!(in_map(sun, p).is_some(), "{p}");
         }
+    }
+
+    #[test]
+    fn a_shadow_on_the_floor_behind_the_models_is_never_cut() {
+        // If this fails, a close view from behind a model shows its shadow on the floor cut off
+        // in a straight line: the shadow map stopped where the models end.
+        let mut sc = Scene::new();
+        sc.models.clear();
+        sc.add_model(crate::demo::mannequin());
+        sc.update(0.0);
+        let cast = shadow_casters(&sc);
+        let items: Vec<crate::depthfit::Item> = sc.models.iter().map(|m| crate::depthfit::Item { world: m.world, skin: &m.skin, bounds: &m.depth_bounds }).collect();
+        let l = Vec3::new(0.25, -0.45, 0.85).normalize();
+        let mid = Vec3::new(0.0, 8.0, 0.0);
+        let lv = Mat4::look_at_rh(mid - l * 300.0, mid, Vec3::Y);
+        let (lo, hi) = cast.iter().map(|p| lv.transform_point3(*p).truncate()).fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(a, b), q| (a.min(q), b.max(q)));
+        let a = 16.0 / 9.0;
+        for (ry, d) in [(0.0f32, -2.0f32), (0.0, -6.0), (45.0, -2.0), (315.0, -6.0), (180.0, -12.0)] {
+            let c = crate::scene::CameraState { target: Vec3::new(0.0, 17.0, 4.0), rot: Vec3::new(-20f32.to_radians(), ry.to_radians(), 0.0), distance: d, fov: 60.0, ortho: false };
+            let r = crate::depthfit::fit(&items, &[Mat4::IDENTITY], c.view(), c.proj(a));
+            let cam = c.proj(a) * c.view();
+            let m = fit_shadow_casters(lv, Some(&view_corners(c.proj_range(a, r) * c.view())), &floor_corners(cam), &cast, 60.0, 4096) * lv;
+            for p in (-60..60).flat_map(|x| (-60..60).map(move |z| Vec3::new(x as f32, 0.0, z as f32))) {
+                let (q, t) = (cam * p.extend(1.0), lv.transform_point3(p).truncate());
+                let shown = q.w > 0.5 && (q.truncate() / q.w).truncate().abs().max_element() <= 1.0;
+                if shown && t.cmpge(lo).all() && t.cmple(hi).all() {
+                    let s = m.project_point3(p);
+                    assert!(s.x.abs() <= 1.0 && s.y.abs() <= 1.0, "view {ry} {d}: the shadow at {p} is outside the map");
+                }
+            }
+        }
+        // a face close-up that shows no floor keeps its small sharp box
+        let c = crate::scene::CameraState { target: Vec3::new(0.0, 17.0, 0.0), distance: -7.0, ..Default::default() };
+        let full = c.proj(a) * c.view();
+        let up = crate::scene::CameraState { rot: Vec3::new(20f32.to_radians(), 0.0, 0.0), ..c };
+        assert!(!floor_corners(full).is_empty() && floor_corners(up.proj(a) * up.view()).is_empty());
     }
 
     #[test]
