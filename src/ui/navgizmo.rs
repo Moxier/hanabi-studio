@@ -980,13 +980,12 @@ mod tests {
         }
     }
 
-    // If this fails, a view control went missing from the bar above the view, or its tooltip
+    // If this fails, a row went missing from the bar's Follow menu, or its tooltip
     // lost its name or shortcut.
     #[test]
-    fn view_controls_are_on_the_bar_above_the_view() {
+    fn the_follow_menu_has_its_three_rows() {
         use crate::viewpreset::ViewBarItem as V;
-        assert_eq!(V::ALL, [V::Camera, V::FollowModel, V::FollowBone, V::Track]);
-        assert!(V::Camera.tip().starts_with("Go to camera · 0"));
+        assert_eq!(V::ALL, [V::FollowModel, V::FollowBone, V::Track]);
         assert!(V::FollowModel.tip().starts_with("Follow model"));
         assert!(V::FollowBone.tip().starts_with("Follow bone"));
         assert!(V::Track.tip().starts_with("Track · C"));

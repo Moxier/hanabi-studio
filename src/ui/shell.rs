@@ -533,8 +533,7 @@ impl App {
                 let f = icons::icon_button(ui, icons::FOLLOW, "Follow: the model, the bone or the camera keys · Reset view", on);
                 egui::Popup::menu(&f).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     ui.set_min_width(200.0);
-                    // (view_bar lays its items out right to left)
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.view_bar(ui));
+                    self.follow_menu(ui);
                     ui.separator();
                     if ui.button("Reset view").on_hover_text("Target 0, 10, 0 · angle 0, 0, 0").clicked() {
                         self.reset_view();

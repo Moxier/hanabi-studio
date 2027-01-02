@@ -393,3 +393,54 @@ fn a_render_asks_before_it_replaces_a_file() {
     assert_eq!(next_free(&dir.join("my.song v1.5.mp4")), dir.join("my.song v1.5 2.mp4"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Every text drawn in one frame, with where it is.
+fn texts(app: &mut App, ctx: &egui::Context, t: &mut f64) -> Vec<(String, Rect)> {
+    fn walk(s: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+        match s {
+            egui::Shape::Text(x) => out.push((x.galley.text().to_string(), x.visual_bounding_rect())),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut ef = eframe::Frame::_new_kittest();
+    *t += 1.0 / 60.0;
+    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WIN)), time: Some(*t), ..Default::default() };
+    let o = ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut ef));
+    let mut out = vec![];
+    o.shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out
+}
+
+fn text_rect(all: &[(String, Rect)], s: &str) -> Option<Rect> {
+    all.iter().find(|(x, _)| x == s).map(|x| x.1)
+}
+
+#[test]
+fn the_follow_menu_keeps_one_size_and_stays_in_the_window() {
+    // If this fails, the Follow menu grows every frame, or opens far from its button.
+    let ctx = egui::Context::default();
+    let (mut app, mut t) = (demo(&ctx), 0.0);
+    app.ws = Workspace::Animation;
+    draw(&mut app, &ctx, &mut t, 4, WIN, vec![]);
+    // Follow is the bar's last button
+    let bar = app.view_bar_rect;
+    press(&mut app, &ctx, &mut t, pos2(bar.right() - 4.0 - 13.0, bar.center().y));
+    draw(&mut app, &ctx, &mut t, 2, WIN, vec![]);
+    let rows = |app: &mut App, t: &mut f64| {
+        let all = texts(app, &ctx, t);
+        ["Follow the model", "Follow the bone", "Follow the camera keys  (C)", "Reset view"].map(|s| text_rect(&all, s).unwrap_or_else(|| panic!("no row {s}")))
+    };
+    let first = rows(&mut app, &mut t);
+    draw(&mut app, &ctx, &mut t, 10, WIN, vec![]);
+    let later = rows(&mut app, &mut t);
+    for (a, b) in first.iter().zip(&later) {
+        assert!((a.min - b.min).length() < 0.5, "a row moved: {a:?} {b:?}");
+        assert!((b.left() - bar.right()).abs() < 260.0 && b.top() - bar.bottom() < 160.0, "close to its button: {b:?}");
+    }
+    press(&mut app, &ctx, &mut t, later[0].center());
+    assert!(app.follow_model && !app.follow_bone);
+    press(&mut app, &ctx, &mut t, later[1].center());
+    assert!(!app.follow_model && app.follow_bone, "one at a time");
+}
+
