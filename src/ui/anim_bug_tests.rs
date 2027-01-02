@@ -204,6 +204,26 @@ fn bug_7_deleting_no_key_changes_nothing() {
     assert_eq!(frames(&app, 0, "左腕"), vec![0]);
 }
 
+#[test]
+fn bug_8_frames_out_of_range_are_refused() {
+    // If this fails, a huge number from an AI tool throws keys to frame 4 294 967 295.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.scene.models[0].motion.set_bone_key("左腕", key(50, 0.1));
+    for a in ["insert", "delete"] {
+        for n in [json!(4294967295u32), json!(1e39), json!(0), json!(-3)] {
+            assert!(ai(&mut app, "retime", json!({"action": a, "frames": n})).is_err(), "{a} {n}");
+        }
+    }
+    assert_eq!((frames(&app, 0, "左腕"), app.undo.len()), (vec![0, 50], 0));
+    ai(&mut app, "retime", json!({"action": "insert", "frames": 10})).unwrap();
+    assert_eq!(frames(&app, 0, "左腕"), vec![0, 60]);
+    assert!(ai(&mut app, "set_frame", json!({"frame": 1e12})).is_err());
+    assert_eq!(app.scene.frame, 30.0);
+    ai(&mut app, "set_frame", json!({"frame": 12})).unwrap();
+    assert_eq!(app.scene.frame, 12.0);
+}
+
 fn add_layer(app: &mut App, blend: crate::layers::Blend, weight: f32) {
     app.scene.models[0].with_layers(|layers, active| {
         let mut l = crate::layers::MotionLayer::new("L2", blend);

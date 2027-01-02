@@ -4,6 +4,7 @@
 //! Each tool does what the matching button or slider in the app does.
 
 use crate::app::{App, Workspace};
+use crate::motion::MAX_FRAME;
 use crate::model::{RigidMode, Shape};
 use crate::ui::animtools::{Scope, SelOp};
 use serde_json::{json, Value};
@@ -453,10 +454,10 @@ impl App {
             })(),
             "set_timeline" => {
                 if let Some(v) = n("start") {
-                    self.scene.play_start = v.max(0.0) as u32;
+                    self.scene.play_start = (v.max(0.0) as u32).min(MAX_FRAME);
                 }
                 if let Some(v) = n("end") {
-                    self.scene.play_end = (v.max(0.0) as u32).max(self.scene.play_start);
+                    self.scene.play_end = (v.max(0.0) as u32).min(MAX_FRAME).max(self.scene.play_start);
                 }
                 if let Some(v) = n("fps") {
                     self.scene.fps = v.clamp(1.0, 240.0);
@@ -499,7 +500,7 @@ impl App {
             }
             "markers" => (|| {
                 let act = s("action").unwrap_or_default();
-                let at = n("frame").map(|v| v.max(0.0).round() as u32);
+                let at = crate::commands::whole(a, "frame", 0..=MAX_FRAME)?;
                 let find = |me: &Self, f: Option<u32>| -> Result<usize, String> {
                     let f = f.ok_or("give the marker's frame")?;
                     me.scene.markers.iter().position(|m| m.frame == f).ok_or_else(|| format!("no marker at frame {f}"))
@@ -627,13 +628,14 @@ impl App {
                     Ok(json!(msg.0))
                 }
             }
-            "retime" => {
+            "retime" => (|| {
+                // 1 to 10 000 frames, like the box in Tools: f + nfr can't run over
+                let nfr = crate::commands::whole(a, "frames", 1..=10_000)?.unwrap_or(10);
                 let ph = self.scene.frame.round() as u32;
                 let (a0, b0) = (self.scene.play_start, self.scene.play_end);
                 let keep = (self.tool.only_selected, self.tool.with_camera);
                 self.tool.only_selected = b("selected_only");
                 self.tool.with_camera = b("include_camera");
-                let nfr = n("frames").map(|v| v.max(1.0) as u32).unwrap_or(10);
                 let r = match s("action").as_deref() {
                     Some("insert") => {
                         self.retime(&format!("Inserted {nfr} frames at {ph}"), move |f| Some(if f >= ph { f + nfr } else { f }));
@@ -661,7 +663,7 @@ impl App {
                 self.tool.only_selected = keep.0;
                 self.tool.with_camera = keep.1;
                 r.and_then(|_| self.said())
-            }
+            })(),
             "pose_tools" => match s("action").as_deref() {
                 Some("mirror") => {
                     self.mirror_current_pose();
@@ -1203,8 +1205,8 @@ impl App {
                 if let Some(v) = n("width") { r.width = (v as u32).clamp(64, 7680); }
                 if let Some(v) = n("height") { r.height = (v as u32).clamp(64, 7680); }
                 if let Some(v) = n("fps") { r.fps = v.clamp(1.0, 240.0); }
-                if let Some(v) = n("start") { r.start = v.max(0.0) as u32; }
-                if let Some(v) = n("end") { r.end = (v.max(0.0) as u32).max(r.start); }
+                if let Some(v) = n("start") { r.start = (v.max(0.0) as u32).min(MAX_FRAME); }
+                if let Some(v) = n("end") { r.end = (v.max(0.0) as u32).min(MAX_FRAME).max(r.start); }
                 if let Some(v) = n("quality") { r.quality = (v as u32).clamp(12, 32); }
                 if let Some(v) = ob("include_audio") { r.include_audio = v; }
                 if let Some(v) = ob("msaa") { r.msaa = v; }

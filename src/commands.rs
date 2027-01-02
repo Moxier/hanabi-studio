@@ -165,11 +165,8 @@ impl App {
                 Ok(json!(m.data.morphs.iter().enumerate().filter(|(_, mo)| f.is_empty() || mo.name.contains(&f)).map(|(i, mo)| json!({"name": mo.name, "english": mo.name_en, "weight": m.morph_weights[i]})).collect::<Vec<_>>()))
             }
             "set_frame" => {
-                let f = match a.get("frame") {
-                    None => return Err("frame is required".into()),
-                    Some(v) => v.as_f64().ok_or("frame must be a number")? as f32,
-                };
-                self.scene.set_frame(f.max(0.0).round());
+                let f = whole(a, "frame", 0..=MAX_FRAME)?.ok_or("frame is required")?;
+                self.scene.set_frame(f as f32);
                 Ok(json!(format!("Frame {}", self.scene.frame)))
             }
             "playback" => {
@@ -548,8 +545,8 @@ impl App {
                     Some("mov") => crate::export::OutFormat::Mov,
                     _ => crate::export::OutFormat::PngSequence,
                 };
-                rs.start = n("start").map(|v| v as u32).unwrap_or(self.scene.play_start);
-                rs.end = n("end").map(|v| v as u32).unwrap_or(self.scene.play_end).max(rs.start);
+                rs.start = whole(a, "start", 0..=MAX_FRAME)?.unwrap_or(self.scene.play_start);
+                rs.end = whole(a, "end", 0..=MAX_FRAME)?.unwrap_or(self.scene.play_end).max(rs.start);
                 if let Some(w) = n("width") { rs.width = w as u32; }
                 if let Some(h) = n("height") { rs.height = h as u32; }
                 if let Some(f) = n("fps") { rs.fps = f; }
