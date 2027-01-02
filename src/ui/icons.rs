@@ -3,7 +3,7 @@
 //! button must have a tooltip naming it and its shortcut.
 
 use crate::ui::theme;
-use egui::{pos2, vec2, Color32, ImageSource, Rect, Response, Sense, Stroke};
+use egui::{pos2, vec2, Color32, ImageSource, Rect, Response, Sense};
 
 pub const AUDIO: ImageSource<'static> = egui::include_image!("../../assets/icons/audio.svg");
 pub const AUDIO_SCRUB: ImageSource<'static> = egui::include_image!("../../assets/icons/audio-scrub.svg");
@@ -27,10 +27,7 @@ pub const FIT_RANGE: ImageSource<'static> = egui::include_image!("../../assets/i
 pub const FOLDER_OPEN: ImageSource<'static> = egui::include_image!("../../assets/icons/folder-open.svg");
 pub const FOLLOW: ImageSource<'static> = egui::include_image!("../../assets/icons/follow.svg");
 pub const FPS: ImageSource<'static> = egui::include_image!("../../assets/icons/fps.svg");
-pub const FRAME_FULL: ImageSource<'static> = egui::include_image!("../../assets/icons/frame-full.svg");
 pub const FRAME_GUIDE: ImageSource<'static> = egui::include_image!("../../assets/icons/frame-guide.svg");
-pub const FRAME_ONLY: ImageSource<'static> = egui::include_image!("../../assets/icons/frame-only.svg");
-pub const FULL_HEIGHT: ImageSource<'static> = egui::include_image!("../../assets/icons/full-height.svg");
 pub const GRIP: ImageSource<'static> = egui::include_image!("../../assets/icons/grip.svg");
 pub const HAND: ImageSource<'static> = egui::include_image!("../../assets/icons/hand.svg");
 pub const HELP: ImageSource<'static> = egui::include_image!("../../assets/icons/help.svg");
@@ -55,9 +52,6 @@ pub const CHECK: ImageSource<'static> = egui::include_image!("../../assets/icons
 pub const REVERSE: ImageSource<'static> = egui::include_image!("../../assets/icons/reverse.svg");
 pub const CAMERA_FOLLOW: ImageSource<'static> = egui::include_image!("../../assets/icons/camera-follow.svg");
 pub const FX: ImageSource<'static> = egui::include_image!("../../assets/icons/fx.svg");
-pub const FLOOR_GRID: ImageSource<'static> = egui::include_image!("../../assets/icons/floor-grid.svg");
-pub const PHYS_OVERLAY: ImageSource<'static> = egui::include_image!("../../assets/icons/phys-overlay.svg");
-pub const PHYSICS_RESET: ImageSource<'static> = egui::include_image!("../../assets/icons/physics-reset.svg");
 pub const PICK_BONES: ImageSource<'static> = egui::include_image!("../../assets/icons/pick-bones.svg");
 pub const PICK_MESH: ImageSource<'static> = egui::include_image!("../../assets/icons/pick-mesh.svg");
 pub const PICK_BOTH: ImageSource<'static> = egui::include_image!("../../assets/icons/pick-both.svg");
@@ -85,7 +79,6 @@ pub const PLAY: ImageSource<'static> = egui::include_image!("../../assets/icons/
 pub const PLUS: ImageSource<'static> = egui::include_image!("../../assets/icons/plus.svg");
 pub const PREV_KEY: ImageSource<'static> = egui::include_image!("../../assets/icons/prev-key.svg");
 pub const REDO: ImageSource<'static> = egui::include_image!("../../assets/icons/redo.svg");
-pub const RESET_VIEW: ImageSource<'static> = egui::include_image!("../../assets/icons/reset-view.svg");
 pub const ROTATE: ImageSource<'static> = egui::include_image!("../../assets/icons/rotate.svg");
 pub const SCALE_TIME: ImageSource<'static> = egui::include_image!("../../assets/icons/scale-time.svg");
 pub const SETTINGS: ImageSource<'static> = egui::include_image!("../../assets/icons/settings.svg");
@@ -97,7 +90,6 @@ pub const SOLO: ImageSource<'static> = egui::include_image!("../../assets/icons/
 pub const SPEED: ImageSource<'static> = egui::include_image!("../../assets/icons/speed.svg");
 pub const STAGE: ImageSource<'static> = egui::include_image!("../../assets/icons/stage.svg");
 pub const STOP: ImageSource<'static> = egui::include_image!("../../assets/icons/stop.svg");
-pub const TOOLS: ImageSource<'static> = egui::include_image!("../../assets/icons/tools.svg");
 pub const TRASH: ImageSource<'static> = egui::include_image!("../../assets/icons/trash.svg");
 pub const UNDO: ImageSource<'static> = egui::include_image!("../../assets/icons/undo.svg");
 pub const WS_ANIMATION: ImageSource<'static> = egui::include_image!("../../assets/icons/ws-animation.svg");
@@ -109,8 +101,6 @@ pub const HOME: ImageSource<'static> = egui::include_image!("../../assets/icons/
 pub const SEARCH: ImageSource<'static> = egui::include_image!("../../assets/icons/search.svg");
 pub const STAR: ImageSource<'static> = egui::include_image!("../../assets/icons/star.svg");
 pub const PANEL_LEFT: ImageSource<'static> = egui::include_image!("../../assets/icons/panel-left.svg");
-pub const LIST: ImageSource<'static> = egui::include_image!("../../assets/icons/list.svg");
-pub const VOLUME: ImageSource<'static> = egui::include_image!("../../assets/icons/volume.svg");
 pub const ZOOM: ImageSource<'static> = egui::include_image!("../../assets/icons/zoom.svg");
 
 /// Side of an icon button.
@@ -167,15 +157,6 @@ pub fn icon_button(ui: &mut egui::Ui, src: ImageSource<'static>, tooltip: &str, 
     let hovered = resp.hovered();
     paint_bg(ui, rect, selected, hovered);
     paint(ui, src, rect, icon, icon_color(ui, selected, hovered));
-    theme::focus_ring(ui, &resp);
-    resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
-}
-
-/// An icon button `h` px high, for rows lower than 26 px (a section title: 22).
-pub fn icon_button_h(ui: &mut egui::Ui, h: f32, src: ImageSource<'static>, tooltip: &str, selected: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(h, h), Sense::click());
-    paint_bg(ui, rect, selected, resp.hovered());
-    paint(ui, src, rect, 14.0, icon_color(ui, selected, resp.hovered()));
     theme::focus_ring(ui, &resp);
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
@@ -291,23 +272,3 @@ pub fn key_button(ui: &mut egui::Ui, text: &str, hint: Option<&str>, tooltip: &s
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
 
-/// Segmented control: icons side by side in one rounded frame; returns the index clicked.
-pub fn segmented(ui: &mut egui::Ui, items: &[(ImageSource<'static>, &str)], selected: usize) -> Option<usize> {
-    let mut picked = None;
-    let (b, icon) = sizes(ui);
-    let w = b * items.len() as f32 + 4.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(w, b), Sense::hover());
-    ui.painter().rect_stroke(rect, theme::RADIUS, Stroke::new(1.0, theme::BG3), egui::StrokeKind::Inside);
-    for (i, (src, tip)) in items.iter().enumerate() {
-        let r = Rect::from_min_size(rect.min + vec2(2.0 + i as f32 * b, 0.0), vec2(b, b)).shrink(1.0);
-        let resp = ui.interact(r, ui.scope_id().with(("seg", tip)), Sense::click()).on_hover_text(*tip);
-        let sel = i == selected;
-        paint_bg(ui, r, sel, resp.hovered());
-        paint(ui, src.clone(), r, icon, icon_color(ui, sel, resp.hovered()));
-        theme::focus_ring(ui, &resp);
-        if resp.clicked() {
-            picked = Some(i);
-        }
-    }
-    picked
-}

@@ -24,39 +24,6 @@ pub enum Workspace {
     Graph,
 }
 
-impl Workspace {
-    pub const ALL: [Workspace; 5] = [Workspace::Animation, Workspace::Effects, Workspace::Color, Workspace::Render, Workspace::Graph];
-    pub fn label(self) -> &'static str {
-        match self {
-            Workspace::Animation => "Animation",
-            Workspace::Effects => "Effects",
-            Workspace::Color => "Color",
-            Workspace::Render => "Render",
-            Workspace::Graph => "Graph",
-        }
-    }
-    pub fn icon(self) -> egui::ImageSource<'static> {
-        use crate::ui::icons as i;
-        match self {
-            Workspace::Animation => i::WS_ANIMATION,
-            Workspace::Effects => i::WS_EFFECTS,
-            Workspace::Color => i::WS_COLOR,
-            Workspace::Render => i::WS_RENDER,
-            Workspace::Graph => i::WS_GRAPH,
-        }
-    }
-    /// The function key that opens it.
-    pub fn key(self) -> &'static str {
-        match self {
-            Workspace::Animation => "F1",
-            Workspace::Effects => "F2",
-            Workspace::Color => "F3",
-            Workspace::Render => "F4",
-            Workspace::Graph => "F5",
-        }
-    }
-}
-
 /// How the viewport shows the final render's framing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FrameMode {

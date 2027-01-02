@@ -275,7 +275,7 @@ fn changes_nobody_made_add_no_step_and_leave_the_project_saved() {
     assert!(!app.scene.models[0].data.materials.is_empty());
     app.mat_sel = Some((0, 0));
     app.mat_nodes_open = true;
-    let pages = crate::app::Workspace::ALL.iter().flat_map(|&ws| {
+    let pages = { use crate::app::Workspace as W; [W::Animation, W::Effects, W::Color, W::Render, W::Graph] }.iter().flat_map(|&ws| {
         let tabs = if ws == crate::app::Workspace::Effects { vec![crate::app::FxTab::Materials, crate::app::FxTab::Stage, crate::app::FxTab::Screen] } else { vec![crate::app::FxTab::Stage] };
         tabs.into_iter().map(move |tab| (ws, tab))
     });

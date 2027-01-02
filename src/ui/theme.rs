@@ -32,10 +32,6 @@ pub const TEXT_LG: f32 = 13.0;
 pub const TEXT_RAIL: f32 = 10.0;
 /// Lines between panels, under headers and section titles.
 pub const LINE: Color32 = Color32::from_rgb(42, 45, 54);
-/// The keys part of a group row, of the song row, and keys of effect and light settings.
-pub const GROUP_KEYS: Color32 = Color32::from_rgb(30, 32, 40);
-pub const SONG_KEYS: Color32 = Color32::from_rgb(28, 31, 39);
-pub const FX_KEY: Color32 = Color32::from_rgb(183, 148, 255);
 /// Fill of everything that is on or selected (with white text and icons).
 pub const ON_FILL: Color32 = Color32::from_rgba_unmultiplied_const(255, 106, 146, 66);
 /// Text and icons on solid ACCENT and KEY buttons.
@@ -91,8 +87,6 @@ pub const ON_KEY: Color32 = BG0;
 pub const ON_KEY_HINT: Color32 = Color32::from_black_alpha(140);
 /// The yellow button under the pointer.
 pub const KEY_HOVER: Color32 = Color32::from_rgb(255, 210, 122);
-/// Button and chip fill under the pointer.
-pub const BTN_HOVER: Color32 = Color32::from_rgb(56, 60, 72);
 /// egui's own widgets under the pointer (strong and weak fill).
 pub const HOVER_FILL: Color32 = Color32::from_rgb(58, 62, 75);
 pub const HOVER_WEAK: Color32 = Color32::from_rgb(52, 56, 68);
@@ -342,21 +336,6 @@ fn section_strip(ui: &mut egui::Ui, sense: egui::Sense) -> (egui::Rect, egui::Re
     (r, resp)
 }
 
-/// A section titled with a name from a file (a bone): like `section`, but never upper-cased.
-pub fn section_name(ui: &mut egui::Ui, name: &str) {
-    let (r, _) = section_strip(ui, egui::Sense::hover());
-    let f = egui::TextFormat { font_id: semi(TEXT_SM), color: TEXT_DIM, ..Default::default() };
-    let g = ui.fonts_mut(|x| x.layout_job(egui::text::LayoutJob::single_section(name.to_string(), f)));
-    ui.painter().galley(egui::pos2(r.left(), r.top() + 11.0 - g.size().y * 0.5), g, TEXT_DIM);
-    ui.add_space((10.0 - ui.spacing().item_spacing.y).max(0.0));
-}
-
-/// The first section of a panel: no space above it but the panel's own padding.
-pub fn section_top(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(-(10.0 - ui.spacing().item_spacing.y).max(0.0));
-    section_with_note(ui, title, None);
-}
-
 /// Section header with a short note on the right (e.g. "moved, not keyed").
 pub fn section_with_note(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>) {
     let (r, _) = section_strip(ui, egui::Sense::hover());
@@ -445,21 +424,6 @@ pub fn num(ui: &mut egui::Ui, dv: egui::DragValue) -> egui::Response {
     num_w(ui, NUM_W, dv)
 }
 
-/// A number field as wide as its text and 21 px high (the transport bar's frames).
-pub fn num_fit(ui: &mut egui::Ui, dv: egui::DragValue) -> egui::Response {
-    let dv = dv.custom_parser(typed_number);
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size = egui::vec2(0.0, 21.0);
-        ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
-        let v = &mut ui.visuals_mut().widgets;
-        for x in [&mut v.inactive, &mut v.hovered, &mut v.active] {
-            x.corner_radius = CornerRadius::same(5);
-        }
-        ui.add(dv)
-    })
-    .inner
-}
-
 /// A number field `w` px wide and 22 high: BG2, mono 11, the number at the left.
 pub fn num_w(ui: &mut egui::Ui, w: f32, dv: egui::DragValue) -> egui::Response {
     let dv = dv.custom_parser(typed_number);
@@ -512,11 +476,6 @@ fn combo_look(c: egui::ComboBox<'static>, text: egui::RichText) -> egui::ComboBo
 /// A group of rows under a section title: no box, the full width.
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new().show(ui, add).inner
-}
-
-/// A box: BG2, radius 7, 8 px inside (a summary).
-pub fn boxed<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new().fill(BG2).corner_radius(CornerRadius::same(7)).inner_margin(egui::Margin::same(SP_3 as i8)).show(ui, add).inner
 }
 
 /// A value that a value label can reset, copy and paste.
@@ -933,25 +892,6 @@ pub fn chips(ui: &mut egui::Ui, items: &[(&str, &str, bool)]) -> Option<usize> {
         }
     }
     out
-}
-
-/// A checkbox: 14 px, radius 4; pink with a dark tick when on.
-pub fn check(ui: &mut egui::Ui, on: &mut bool, label: &str, tip: &str) -> egui::Response {
-    let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(TEXT_MD), TEXT);
-    let (r, mut resp) = ui.allocate_exact_size(egui::vec2(14.0 + 7.0 + g.size().x, 22.0), egui::Sense::click());
-    if resp.clicked() {
-        *on = !*on;
-        resp.mark_changed();
-    }
-    let b = egui::Rect::from_min_size(egui::pos2(r.left(), r.center().y - 7.0), egui::vec2(14.0, 14.0));
-    let k = if resp.enabled() { 1.0 } else { DISABLED_ALPHA };
-    ui.painter().rect_filled(b, 4.0, if *on { ACCENT } else if resp.hovered() { HOVER_FILL } else { BG3 }.linear_multiply(k));
-    if *on {
-        crate::ui::icons::paint(ui, crate::ui::icons::CHECK, b, 11.0, ON_ACCENT);
-    }
-    ui.painter().galley_with_override_text_color(egui::pos2(r.left() + 21.0, r.center().y - g.size().y * 0.5), g, TEXT.linear_multiply(k));
-    focus_ring(ui, &resp);
-    resp.on_hover_text(tip)
 }
 
 /// One toggle chip sized to its label (for rows that wrap, like a list of groups). `on`:
