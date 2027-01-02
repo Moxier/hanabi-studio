@@ -3,7 +3,7 @@
 
 use super::autokey_tests::pose_app;
 use crate::app::App;
-use crate::motion::{BoneKey, Curve, Motion};
+use crate::motion::{BoneKey, Curve, Motion, TrackId};
 use glam::{Quat, Vec3};
 use serde_json::{json, Value};
 
@@ -119,6 +119,50 @@ fn bug_3_and_10_generated_motion_has_a_limit_and_undo_gives_the_play_range_back(
         assert!(ai(&mut app, "generate_motion", bad.clone()).is_err(), "{bad}");
     }
     assert_eq!((app.undo.len(), app.scene.play_end), (n, 60));
+}
+
+/// `pose_app` and a second model with the same bones in another order, one of them missing.
+fn two_models(ctx: &egui::Context) -> App {
+    let mut app = pose_app(ctx);
+    std::sync::Arc::make_mut(&mut app.scene.models[0].data).name = "First".into();
+    let mut d = (*app.scene.models[0].data).clone();
+    d.name = "Other".into();
+    d.bones.swap(1, 2);
+    d.bones.truncate(3); // no 首
+    let was = app.scene.selected;
+    let mi = app.scene.add_model(d);
+    app.scene.models[mi].motion.set_bone_key("左腕", key(0, 0.1));
+    app.scene.selected = was;
+    app
+}
+
+/// What the app does at the start of every update, as far as the selection goes.
+fn update(app: &mut App) {
+    ai(app, "get_scene", json!({})).unwrap();
+}
+
+#[test]
+fn bug_4_and_5_another_model_keeps_the_bone_by_name_and_drops_the_keys() {
+    // If this fails, Delete after a click on another model removes that model's keys, or the
+    // wrong bone is selected there.
+    let ctx = egui::Context::default();
+    let mut app = two_models(&ctx);
+    update(&mut app);
+    app.sel_bone = Some(1); // 左腕
+    app.sel_keys = vec![(TrackId::Bone("左腕".into()), 0), (TrackId::Camera, 0)];
+    app.active_key = Some((TrackId::Bone("左腕".into()), 0));
+    app.scene.selected = Some(1);
+    update(&mut app);
+    assert_eq!(app.sel_bone.map(|b| app.scene.models[1].data.bones[b].name.clone()), Some("左腕".into()));
+    assert_eq!(app.sel_keys, vec![(TrackId::Camera, 0)], "the camera's keys belong to no model");
+    assert!(app.active_key.is_none());
+    app.sel_bone = None;
+    app.scene.selected = Some(0);
+    update(&mut app);
+    app.sel_bone = Some(3); // 首
+    app.scene.selected = Some(1);
+    update(&mut app);
+    assert_eq!(app.sel_bone, None, "a bone the other model doesn't have");
 }
 
 fn add_layer(app: &mut App, blend: crate::layers::Blend, weight: f32) {

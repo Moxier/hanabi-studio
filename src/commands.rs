@@ -93,6 +93,7 @@ impl App {
         if !numbers_fit(a, false) {
             return Err("a number is too big to use".into());
         }
+        self.selection_follows_model();
         match name {
             "get_scene" => Ok(json!({
                 "frame": self.scene.frame.round(),

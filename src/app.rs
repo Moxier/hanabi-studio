@@ -421,6 +421,8 @@ pub struct App {
     pub morph_tab_pass: (u64, u64),
     pub sel_camera: bool,
     pub sel_keys: Vec<(TrackId, u32)>,
+    /// The model the selected bone, expression and keys belong to.
+    pub sel_of: Option<u64>,
     /// The selected key clicked last (the one the Interpolation editor shows); None when it
     /// is no longer selected or no longer exists.
     pub active_key: Option<(TrackId, u32)>,
@@ -905,6 +907,7 @@ impl App {
             morph_tab_pass: (0, 0),
             sel_camera: false,
             sel_keys: Vec::new(),
+            sel_of: None,
             active_key: None,
             key_clip: Vec::new(),
             pose_clip: None,
@@ -1484,6 +1487,27 @@ impl App {
         self.look_seen = s.look;
         self.param_keys_frame = -1.0;
         self.scene.restore_unkeyed(&s.unkeyed);
+    }
+
+    fn selected_id(&self) -> Option<u64> {
+        self.scene.selected.and_then(|i| self.scene.models.get(i)).map(|m| m.id)
+    }
+
+    /// After another model was selected (from anywhere): the same bone and expression by name,
+    /// and none of the old model's keys. Runs at the start of every update and AI tool.
+    pub fn selection_follows_model(&mut self) {
+        let now = self.selected_id();
+        let was = std::mem::replace(&mut self.sel_of, now);
+        if was.is_none() || was == now {
+            return;
+        }
+        let data = |id: Option<u64>| id.and_then(|id| self.scene.model_by_id(id)).map(|i| self.scene.models[i].data.clone());
+        let (old, new) = (data(was), data(now));
+        let bone = |b: usize| new.as_ref()?.bone_index(&old.as_ref()?.bones.get(b)?.name);
+        let morph = |b: usize| new.as_ref()?.morph_index(&old.as_ref()?.morphs.get(b)?.name);
+        (self.sel_bone, self.sel_morph) = (self.sel_bone.and_then(bone), self.sel_morph.and_then(morph));
+        self.sel_keys.retain(|k| !matches!(k.0, TrackId::Bone(_) | TrackId::Morph(_)));
+        self.check_active_key();
     }
 
     fn current_snapshot(&self) -> Snapshot {
@@ -3708,6 +3732,7 @@ impl eframe::App for App {
         }
         // one switch for every beginner hint in the panels (theme::hint)
         crate::ui::theme::HINTS.store(self.prefs.show_hints, std::sync::atomic::Ordering::Relaxed);
+        self.selection_follows_model();
         self.check_active_key();
         self.ui_state_tick(&ctx);
         // before a shortcut or a click can move the playhead and drop the edit
