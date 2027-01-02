@@ -300,6 +300,17 @@ fn bug_11_mirror_names_change_sides_only() {
     }
 }
 
+#[test]
+fn bug_12_a_timing_change_that_moves_nothing_makes_no_undo_step() {
+    // If this fails, Ctrl+Z seems broken: it takes back a Reverse that did nothing.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    (app.scene.play_start, app.scene.play_end) = (100, 200);
+    app.reverse_frames(100, 200, "Reversed 100–200");
+    assert!(app.undo.is_empty());
+    assert!(app.status.contains("No keys"), "{}", app.status);
+}
+
 fn add_layer(app: &mut App, blend: crate::layers::Blend, weight: f32) {
     app.scene.models[0].with_layers(|layers, active| {
         let mut l = crate::layers::MotionLayer::new("L2", blend);

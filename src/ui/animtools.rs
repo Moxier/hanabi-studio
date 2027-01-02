@@ -629,14 +629,27 @@ impl App {
         if self.layer_locked(mi, &[self.scene.models[mi].active_layer]) {
             return;
         }
-        self.checkpoint();
         let only: Option<Vec<String>> = self.tool.only_selected.then(|| self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect());
-        let m = &mut self.scene.models[mi];
+        let m = &self.scene.models[mi];
         // "Selected bones" off: every unlocked layer, so they stay in step with each other
         let layers: Vec<usize> = match only {
             Some(_) => vec![m.active_layer],
             None => (0..m.layers.len().max(1)).filter(|&li| li == m.active_layer || !m.layers.get(li).is_some_and(|l| l.lock)).collect(),
         };
+        // look first: a change that moves no key makes no undo step
+        let moves = |k: u32| f(k) != Some(k);
+        let cam = &self.scene.camera_motion;
+        let any = layers.iter().any(|&li| {
+            let mo = m.layer_motion(li);
+            mo.bones.iter().filter(|(n, _)| only.as_ref().is_none_or(|o| o.contains(n))).any(|(_, v)| v.iter().any(|k| moves(k.frame)))
+                || only.is_none() && (mo.morphs.values().flatten().any(|k| moves(k.frame)) || mo.show_ik.iter().any(|k| moves(k.frame)))
+        }) || self.tool.with_camera && (cam.camera.iter().any(|k| moves(k.frame)) || cam.light.iter().any(|k| moves(k.frame)) || cam.shadow.iter().any(|k| moves(k.frame)));
+        if !any {
+            self.set_status("No keys to move there");
+            return;
+        }
+        self.checkpoint();
+        let m = &mut self.scene.models[mi];
         for &li in &layers {
             let mo = m.layer_motion_mut(li);
             for (name, v) in mo.bones.iter_mut() {
