@@ -530,7 +530,34 @@ impl App {
     /// The bone and other tracks the timeline lists now (for tests).
     #[cfg(test)]
     pub(crate) fn timeline_tracks(&self) -> Vec<TrackId> {
-        self.build_rows().into_iter().filter_map(|r| if let Row::Track { id, .. } = r { Some(id) } else { None }).collect()
+        self.shown_rows().into_iter().filter_map(|r| if let Row::Track { id, .. } = r { Some(id) } else { None }).collect()
+    }
+
+    /// The rows the timeline shows now (the short timeline has fewer).
+    fn shown_rows(&self) -> Vec<Row> {
+        if self.tl_state() == crate::ui::shell::TlView::Short {
+            self.short_rows()
+        } else {
+            self.build_rows()
+        }
+    }
+
+    /// The short timeline's rows: the camera, then every keyed light or effect setting, flat.
+    fn short_rows(&self) -> Vec<Row> {
+        let cm = &self.scene.camera_motion;
+        let mut rows = vec![Row::Track { id: TrackId::Camera, label: "Camera".into() }];
+        if !cm.light.is_empty() {
+            rows.push(Row::Track { id: TrackId::Light, label: "Light".into() });
+        }
+        if !cm.shadow.is_empty() {
+            rows.push(Row::Track { id: TrackId::Shadow, label: "Self shadow".into() });
+        }
+        let (fx, lights) = self.param_rows();
+        for t in fx.into_iter().chain(lights) {
+            let label = self.param_track_label(&t);
+            rows.push(Row::Track { id: t, label });
+        }
+        rows
     }
 
     fn build_rows(&self) -> Vec<Row> {
@@ -973,7 +1000,7 @@ impl App {
             }
         }
         // The rows, worked out once per frame (the Show dot uses them too).
-        let rows = self.build_rows();
+        let rows = self.shown_rows();
         // Corner above the track names: Show, Curves and the layer chip on the left; ⋯ (markers,
         // beat grid) at the right end, laid out first so nothing overlaps it.
         {
@@ -1160,7 +1187,7 @@ impl App {
         if self.tl.curves {
             self.curves_view(ui, rows_h, full, keys_left, ppf, scroll, &grid, &marker_lines);
         } else {
-        egui::ScrollArea::vertical().id_salt("tl_rows").max_height(rows_h).auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("tl_rows").max_height(rows_h).min_scrolled_height(0.0).auto_shrink([false, false]).show(ui, |ui| {
             if rows.is_empty() {
                 theme::empty_state(ui, crate::ui::icons::BONE, "Nothing to show · pick a bone, or change what Show shows", None);
             }
@@ -1780,8 +1807,13 @@ impl App {
             Some(MenuAct::SelectFrame(f)) => {
                 let mut seen = std::collections::HashSet::new();
                 let mut keys = Vec::new();
-                for r in self.build_rows() {
-                    if let Row::Group { tracks, .. } = r {
+                for r in self.shown_rows() {
+                    // (the short timeline has only flat rows)
+                    let tracks = match r {
+                        Row::Group { tracks, .. } => tracks,
+                        Row::Track { id, .. } => vec![id],
+                    };
+                    {
                         for t in tracks {
                             if seen.insert(t.clone()) && self.track_frames_in(&t, f, f).contains(&f) {
                                 keys.push((t, f));
@@ -2117,6 +2149,14 @@ impl App {
                 self.scene.play_start = 0;
                 self.scene.play_end = self.scene.end_frame().max(30);
             }
+            if self.tl_state() == crate::ui::shell::TlView::Short {
+                theme::toolbar_sep(ui);
+                if theme::button(ui, "Show all tracks").on_hover_text("The whole timeline: groups, bones and expressions").clicked() {
+                    self.set_tl_state(crate::ui::shell::TlView::Full);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.fold_button(ui));
+                return;
+            }
             theme::toolbar_sep(ui);
             // 4. Play options (folded into ⋯ when narrow)
             if !compact {
@@ -2167,6 +2207,7 @@ impl App {
             // 7. Right side: snap, zoom (or the ⋯ menu when narrow); the animation fps is on the Render page
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = theme::SP_2;
+                self.fold_button(ui);
                 if compact {
                     let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping and zoom", false);
                     // Settings, not commands: clicks inside keep it open. egui keeps one open popup
@@ -2201,6 +2242,13 @@ impl App {
                 }
             });
         });
+    }
+
+    /// The chevron at the transport's right end: fold the timeline to one line.
+    fn fold_button(&mut self, ui: &mut egui::Ui) {
+        if crate::ui::icons::icon_button(ui, crate::ui::icons::CHEVRON_DOWN, "Fold the timeline to one line", false).clicked() {
+            self.set_tl_state(crate::ui::shell::TlView::Folded);
+        }
     }
 
     /// Loop, follow, speed and "play WAV with frame".

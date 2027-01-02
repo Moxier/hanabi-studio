@@ -385,6 +385,10 @@ pub struct App {
     pub render_free: bool,
     /// The left panel is shown (the rail's click on the lit mode hides it).
     pub left_open: bool,
+    /// Each mode's timeline state when it isn't the mode's first one ("animate" → "short").
+    pub tl_views: std::collections::BTreeMap<String, String>,
+    /// The last mouse press was in the timeline: its editing keys work outside Animate.
+    pub tl_focus: bool,
     /// The free view's camera (and whether it was turned by hand), kept aside while the output
     /// preview shows the camera keys.
     pub free_view: Option<(crate::scene::CameraState, bool)>,
@@ -893,6 +897,8 @@ impl App {
             ws,
             render_free: false,
             left_open: true,
+            tl_views: Default::default(),
+            tl_focus: false,
             free_view: None,
             sel_bone: None,
             sel_bones: (0, Default::default()),
@@ -1671,6 +1677,8 @@ impl App {
             maximized: self.window_now.map(|w| w.2).unwrap_or(self.ui_state_saved.maximized),
             monitor_size: self.monitor_now.or(self.ui_state_saved.monitor_size),
             inspector_full: self.inspector_full,
+            left_open: self.left_open,
+            tl_views: self.tl_views.clone(),
             phys_tool_shapes: self.phys_tool_shapes,
             effects_preview: self.effects_preview,
             phys_tool_joints: self.phys_tool_joints,
@@ -1731,6 +1739,8 @@ impl App {
     /// Put the remembered window state back (at start).
     pub fn apply_ui_state(&mut self, u: &crate::uistate::UiState) {
         self.inspector_full = u.inspector_full;
+        self.left_open = u.left_open;
+        self.tl_views = u.tl_views.clone();
         self.phys_tool_shapes = u.phys_tool_shapes;
         self.effects_preview = u.effects_preview;
         self.phys_tool_joints = u.phys_tool_joints;
@@ -3195,6 +3205,11 @@ impl App {
         });
         // keys that edit the animation work on the Animation page only
         let anim = self.ws == Workspace::Animation && !self.home;
+        // the timeline's editing keys: in Animate, and in Look, Color and Render after a click in
+        // the timeline (until a click elsewhere)
+        let tkeys = anim || (self.tl_focus && !self.home && matches!(self.ws, Workspace::Effects | Workspace::Color | Workspace::Render));
+        // the view's camera keys: not on the output preview
+        let view_keys = self.ws != Workspace::Render || self.render_free;
         for (key, m) in ev {
             let cmd = m.command;
             // Home shows no scene: only the keys that leave it alone (modes, save, preferences, open)
@@ -3233,10 +3248,10 @@ impl App {
                 Key::S if cmd => self.save_project_dialog(m.shift),
                 Key::H if cmd => self.show_history = !self.show_history,
                 Key::Comma if cmd => self.show_prefs = !self.show_prefs,
-                Key::S if m.alt && self.ws == Workspace::Animation => self.tl.scale_open = true,
+                Key::S if m.alt && tkeys => self.tl.scale_open = true,
                 Key::O if cmd => self.guard_unsaved(crate::ui::home::ConfirmAction::OpenProjectDialog, "Open another project"),
                 Key::C if cmd => self.copy_keys_or_pose(),
-                Key::V if cmd && anim => self.paste_keys_or_pose(m.shift),
+                Key::V if cmd && tkeys => self.paste_keys_or_pose(m.shift),
                 Key::G if cmd && self.ws == Workspace::Effects => {
                     if m.shift {
                         if let Some(g) = self.nodes.selected.and_then(|s| self.graph.group_of(s).map(|g| g.id)) {
@@ -3250,15 +3265,15 @@ impl App {
                     self.nodes.multi = self.graph.nodes.iter().map(|n| n.id).collect();
                 }
                 Key::Delete | Key::Backspace => {
-                    if self.ws == Workspace::Effects {
+                    if tkeys {
+                        self.delete_selected_keys();
+                    } else if self.ws == Workspace::Effects {
                         if self.nodes.multi.is_empty() {
                             if let Some(id) = self.nodes.selected {
                                 self.nodes.multi.push(id);
                             }
                         }
                         self.delete_selected_nodes();
-                    } else if anim {
-                        self.delete_selected_keys();
                     }
                 }
                 // Blender-style selection and resets (Animation workspace).
@@ -3280,7 +3295,7 @@ impl App {
                     self.set_status(format!("Gizmo size: {}", crate::prefs::GIZMO_SIZES[self.prefs.gizmo_size as usize].0));
                 }
                 // View presets on the number row (no numpad needed), like MMD's View panel
-                Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 if !cmd && !m.alt && !m.shift && self.ws != Workspace::Render => {
+                Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 if !cmd && !m.alt && !m.shift && view_keys => {
                     use crate::viewpreset::ViewPreset as V;
                     let p = match key {
                         Key::Num1 => V::Front,
@@ -3292,7 +3307,7 @@ impl App {
                     };
                     self.apply_view_preset(p);
                 }
-                Key::Num0 if !cmd && !m.alt && !m.shift && self.ws != Workspace::Render => self.view_to_camera(),
+                Key::Num0 if !cmd && !m.alt && !m.shift && view_keys => self.view_to_camera(),
                 Key::Q if !cmd && !m.alt && self.ws == Workspace::Animation => {
                     self.select_method = self.select_method.next();
                     self.mesh_tint = None;
@@ -3303,7 +3318,7 @@ impl App {
                     });
                 }
                 Key::P if !cmd && m.alt => self.reset_physics_now(),
-                Key::C if !cmd && !m.alt => self.toggle_track(),
+                Key::C if !cmd && !m.alt && view_keys => self.toggle_track(),
                 Key::P if !cmd && !m.alt && m.shift && self.ws == Workspace::Animation => self.toggle_phys_overlay(),
                 Key::E if !cmd && !m.alt && !m.shift && self.ws == Workspace::Animation => self.toggle_effects_preview(),
                 Key::H if !cmd && !m.alt && !m.shift && self.ws == Workspace::Animation => self.scene.stage.show_bones = !self.scene.stage.show_bones,
@@ -3315,9 +3330,9 @@ impl App {
                     self.onion = !self.onion;
                     self.set_status(if self.onion { "Onion skin on: blue = previous key, orange = next key" } else { "Onion skin off" });
                 }
-                Key::M if !cmd && !m.alt && self.ws == Workspace::Animation => self.add_marker(),
+                Key::M if !cmd && !m.alt && tkeys => self.add_marker(),
                 // FULL_HEIGHT_KEY
-                Key::F if !cmd && !m.alt && !m.shift && self.ws == Workspace::Animation && !self.home => self.set_inspector_full(!self.inspector_full),
+                Key::F if !cmd && !m.alt && !m.shift && matches!(self.ws, Workspace::Animation | Workspace::Effects) && !self.home => self.set_inspector_full(!self.inspector_full),
                 // F1–F4 only switch (the rail's click on the lit mode hides the panel)
                 Key::F1 => self.go_mode(Workspace::Animation),
                 Key::F2 => self.go_mode(Workspace::Effects),

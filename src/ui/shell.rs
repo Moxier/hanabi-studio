@@ -19,6 +19,41 @@ pub const LEFT_W: f32 = 300.0;
 pub const RIGHT_W: f32 = 320.0;
 /// A panel header's height (and a LINE under it).
 pub const HEAD_H: f32 = 34.0;
+/// The folded timeline's height (a LINE and 30).
+pub const FOLDED_H: f32 = 31.0;
+/// The short timeline's first height.
+pub const SHORT_H: f32 = 160.0;
+
+/// The timeline's three states; each mode remembers its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TlView {
+    /// Everything.
+    Full,
+    /// The transport's first groups, the ruler and one row each for the camera and keyed settings.
+    Short,
+    /// One line: Play, the frame and a small ruler.
+    Folded,
+}
+
+impl TlView {
+    fn key(self) -> &'static str {
+        match self {
+            TlView::Full => "full",
+            TlView::Short => "short",
+            TlView::Folded => "folded",
+        }
+    }
+}
+
+/// A mode's name in ui-state.json, and its timeline's first state.
+fn tl_mode(ws: Workspace) -> (&'static str, TlView) {
+    match ws {
+        Workspace::Animation | Workspace::Graph => ("animate", TlView::Full),
+        Workspace::Effects => ("look", TlView::Short),
+        Workspace::Color => ("color", TlView::Folded),
+        Workspace::Render => ("render", TlView::Short),
+    }
+}
 
 fn bare() -> egui::Frame {
     egui::Frame::new().fill(theme::BG1)
@@ -82,6 +117,29 @@ pub fn tab_row_tips(ui: &mut egui::Ui, tabs: &[(&str, bool)], tips: &[String]) -
 }
 
 impl App {
+    /// This mode's timeline state (its first one until it is changed).
+    pub fn tl_state(&self) -> TlView {
+        let (k, first) = tl_mode(self.ws);
+        let saved = self.tl_views.get(k).map(String::as_str);
+        [TlView::Full, TlView::Short, TlView::Folded].into_iter().find(|v| Some(v.key()) == saved).unwrap_or(first)
+    }
+
+    /// Set this mode's timeline state (only what differs from its first state is kept).
+    pub fn set_tl_state(&mut self, v: TlView) {
+        let (k, first) = tl_mode(self.ws);
+        if v == first {
+            self.tl_views.remove(k);
+        } else {
+            self.tl_views.insert(k.to_string(), v.key().to_string());
+        }
+    }
+
+    /// Unfold: back to this mode's first state (Short where that is the folded one).
+    fn unfold_timeline(&mut self) {
+        let first = tl_mode(self.ws).1;
+        self.set_tl_state(if first == TlView::Folded { TlView::Short } else { first });
+    }
+
     /// Go to a mode: leaves Home, switches, shows the left panel. (Hiding the panel is the rail's
     /// own click on the lit mode; F1–F4 only switch.)
     pub fn go_mode(&mut self, ws: Workspace) {
@@ -153,15 +211,107 @@ impl App {
         });
     }
 
+    /// The timeline in this mode's state. Each state is its own panel, so each keeps its height.
     fn timeline_dock(&mut self, ui: &mut egui::Ui) -> Rect {
-        let d = (ui.available_height() * 0.27).clamp(170.0, 330.0).round();
-        egui::Panel::bottom("timeline").resizable(true).default_size(d).size_range(120.0..=700.0).frame(bare()).show(ui, |ui| self.timeline(ui)).response.rect
+        let rect = match self.tl_state() {
+            TlView::Folded => egui::Panel::bottom("timeline_folded").exact_size(FOLDED_H).resizable(false).show_separator_line(false).frame(bare()).show(ui, |ui| self.timeline_folded(ui)).response.rect,
+            s => {
+                let (id, d, range) = match s {
+                    TlView::Full => ("timeline", (ui.available_height() * 0.3).clamp(170.0, 330.0).round(), 120.0..=700.0),
+                    _ => ("timeline_short", SHORT_H, 104.0..=400.0),
+                };
+                egui::Panel::bottom(id).resizable(true).default_size(d).size_range(range).frame(bare()).show(ui, |ui| self.timeline(ui)).response.rect
+            }
+        };
+        // the timeline's editing keys work outside Animate after a click in it, until a click elsewhere
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.tl_focus = ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| rect.contains(p));
+        }
+        rect
+    }
+
+    /// The folded timeline: Play, the frame box, "Timeline" (unfold) and a small ruler with the
+    /// keys and the playhead (click or drag moves it).
+    fn timeline_folded(&mut self, ui: &mut egui::Ui) {
+        let r = ui.max_rect();
+        ui.painter().line_segment([pos2(r.left(), r.top() + 0.5), pos2(r.right(), r.top() + 0.5)], Stroke::new(1.0, theme::LINE));
+        let bar = Rect::from_min_max(r.min + vec2(0.0, 1.0), r.max);
+        let left = Rect::from_min_size(bar.min + vec2(8.0, 0.0), vec2(214.0, bar.height()));
+        // a detached child: its half-pixel-centred parts must not make the panel taller
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        {
+            let ui = &mut c;
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (b, resp) = ui.allocate_exact_size(vec2(26.0, 22.0), Sense::click());
+            ui.painter().rect_filled(b, 5.0, theme::ACCENT);
+            icons::paint(ui, if self.scene.playing { icons::PAUSE } else { icons::PLAY }, b, 12.0, theme::ON_ACCENT);
+            if resp.on_hover_text("Play / pause · Space").clicked() {
+                self.toggle_play();
+            }
+            let mut f = self.scene.frame.round() as i32;
+            let fr = ui.add_sized(vec2(52.0, 19.0), egui::DragValue::new(&mut f).range(0..=1_000_000)).on_hover_text("Current frame (← / → step one frame)");
+            self.tl.frame_drag = fr.dragged();
+            if fr.changed() {
+                self.scene.user_set_frame(f as f32);
+            }
+            if ui.add(egui::Button::new((icons::img(icons::CHEVRON_UP, 11.0, theme::TEXT_DIM), egui::RichText::new("Timeline").size(theme::TEXT_XS).color(theme::TEXT_DIM))).frame(false)).on_hover_text("Unfold the timeline").clicked() {
+                self.unfold_timeline();
+            }
+        }
+        let keys = Rect::from_min_max(pos2(left.right(), bar.top()), bar.max);
+        self.mini_ruler(ui, keys);
+    }
+
+    fn mini_ruler(&mut self, ui: &mut egui::Ui, r: Rect) {
+        let ppf = self.tl.px_per_frame;
+        let scroll = self.tl.scroll;
+        let fx = |f: f32| r.left() + (f - scroll) * ppf;
+        let p = ui.painter_at(r);
+        let step = if ppf >= 12.0 { 5 } else if ppf >= 5.0 { 10 } else if ppf >= 2.0 { 30 } else { 60 };
+        let mut f = (scroll as i32 / step) * step;
+        while fx(f as f32) < r.right() {
+            let x = fx(f as f32);
+            p.line_segment([pos2(x, r.top() + 14.0), pos2(x, r.top() + 20.0)], Stroke::new(1.0, theme::BG3));
+            p.text(pos2(x + 3.0, r.top() + 3.0), egui::Align2::LEFT_TOP, f.to_string(), egui::FontId::monospace(10.0), theme::TEXT_DIM);
+            f += step;
+        }
+        for k in self.folded_keys() {
+            let x = fx(k as f32);
+            if x > r.left() - 6.0 && x < r.right() + 6.0 {
+                let c = pos2(x, r.top() + 23.0);
+                let s = 3.5;
+                p.add(egui::Shape::convex_polygon(vec![c + vec2(0.0, -s), c + vec2(s, 0.0), c + vec2(0.0, s), c + vec2(-s, 0.0)], theme::KEY, Stroke::NONE));
+            }
+        }
+        let x = fx(self.scene.frame);
+        p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.5, theme::ACCENT));
+        let resp = ui.interact(r, ui.scope_id().with("mini_ruler"), Sense::click_and_drag()).on_hover_text("Click or drag to move the playhead");
+        if resp.clicked() || resp.dragged() {
+            if let Some(mp) = resp.interact_pointer_pos() {
+                self.scene.user_set_frame(((mp.x - r.left()) / ppf + scroll).max(0.0).round());
+            }
+        }
+        self.tl.ruler_scrub = resp.dragged();
+    }
+
+    /// The frames the folded strip marks: the selected model's keys, or the camera's.
+    fn folded_keys(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = match self.tl_model() {
+            Some(mi) => self.scene.models[mi].motion.bones.values().flatten().map(|k| k.frame).collect(),
+            None => self.scene.camera_motion.camera.iter().map(|k| k.frame).collect(),
+        };
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     /// Color's wheels and Look's material nodes: between the view and the timeline.
     fn mode_dock(&mut self, ui: &mut egui::Ui) {
         if self.ws == Workspace::Color {
-            egui::Panel::bottom("grade_wheels").resizable(false).exact_size(268.0).frame(bare()).show(ui, |ui| {
+            egui::Panel::bottom("grade_wheels").resizable(false).exact_size(201.0).show_separator_line(false).frame(bare()).show(ui, |ui| {
+                let r = ui.max_rect();
+                ui.painter().line_segment([pos2(r.left(), r.top() + 0.5), pos2(r.right(), r.top() + 0.5)], Stroke::new(1.0, theme::LINE));
+                ui.add_space(1.0);
                 // shortcut: scrolls when the rows are taller than the dock; B6 places them to fit 200 px
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.grade_wheels(ui))
             });

@@ -1,7 +1,7 @@
 //! The shared screen: modes, panels, Home, the timeline's states and what a click may do.
 
 use crate::app::{App, FxTab, Workspace};
-use crate::ui::shell::view_pointer;
+use crate::ui::shell::{view_pointer, TlView};
 use egui::{pos2, vec2, Key, Modifiers, Pos2, Rect};
 
 const WIN: egui::Vec2 = vec2(1600.0, 940.0);
@@ -232,4 +232,99 @@ fn changing_mode_never_moves_the_view_sideways() {
     }
     assert_eq!(seen[0].2.right(), 1279.0);
     assert_eq!(seen[1].2.right(), 1279.0);
+}
+
+#[test]
+fn delete_reaches_the_timelines_keys_in_every_mode_only_after_a_click_in_it() {
+    // If this fails, Delete in Look, Color or Render removes dance keys you weren't looking at,
+    // or does nothing to keys you just picked in the timeline there.
+    for ws in [Workspace::Effects, Workspace::Color, Workspace::Render] {
+        for clicked in [false, true] {
+            let ctx = egui::Context::default();
+            let mut app = demo(&ctx);
+            let mut t = 0.0;
+            app.ws = ws;
+            app.set_tl_state(TlView::Full);
+            draw(&mut app, &ctx, &mut t, 3, WIN, vec![]);
+            let keys = app.scene.models[0].motion.key_count();
+            let at = if clicked { pos2(900.0, 905.0) } else { pos2(1000.0, 400.0) };
+            press(&mut app, &ctx, &mut t, at);
+            app.sel_keys = vec![(crate::motion::TrackId::Bone("center".into()), 0)];
+            draw(&mut app, &ctx, &mut t, 1, WIN, key(Key::Delete, Modifiers::NONE));
+            let now = app.scene.models[0].motion.key_count();
+            assert_eq!(now, if clicked { keys - 1 } else { keys }, "{ws:?}, clicked in the timeline: {clicked}");
+        }
+    }
+}
+
+#[test]
+fn the_short_timeline_lists_the_camera_and_keyed_settings_only() {
+    // If this fails, Look and Render show bone rows again (or lose the camera's row).
+    let ctx = egui::Context::default();
+    let mut app = demo(&ctx);
+    app.ws = Workspace::Effects;
+    assert_eq!(app.tl_state(), TlView::Short);
+    assert_eq!(app.timeline_tracks(), vec![crate::motion::TrackId::Camera]);
+    app.ws = Workspace::Animation;
+    assert!(app.timeline_tracks().len() > 5);
+}
+
+fn with_song(app: &mut App) {
+    let info = crate::formats::wav::Audio { duration: 8.0, sample_rate: 44100, channels: 1, peaks: vec![0.5; 800] };
+    app.scene.audio = Some(crate::scene::AudioTrack { path: "song.wav".into(), info, offset_frames: 0, volume: 0.8, muted: false });
+}
+
+#[test]
+fn the_timeline_keeps_its_height_in_every_state() {
+    // If this fails, the timeline grows a little every frame (its parts don't add up to the
+    // panel), or a song makes it taller and moves the view.
+    for song in [false, true] {
+        for (ws, v, want) in [(Workspace::Animation, TlView::Full, 265.0), (Workspace::Effects, TlView::Short, 160.0), (Workspace::Color, TlView::Folded, 31.0)] {
+            let ctx = egui::Context::default();
+            let mut app = demo(&ctx);
+            if song {
+                with_song(&mut app);
+            }
+            app.ws = ws;
+            app.set_tl_state(v);
+            let mut t = 0.0;
+            let mut seen = Vec::new();
+            for _ in 0..8 {
+                draw(&mut app, &ctx, &mut t, 1, WIN, vec![]);
+                seen.push(app.viewport_rect.bottom());
+            }
+            let dock = if ws == Workspace::Color { 201.0 } else { 0.0 };
+            assert!(seen.iter().all(|y| *y == 917.0 - want - dock), "{ws:?} {v:?}, song {song}: {seen:?}");
+        }
+    }
+}
+
+#[test]
+fn the_left_panel_and_timeline_states_are_remembered_and_old_files_start_normal() {
+    // If this fails, a hidden left panel or a folded timeline comes back open after a restart,
+    // or an older ui-state.json (without these) opens with the panel hidden or odd states.
+    use crate::uistate::UiState;
+    let old: UiState = serde_json::from_str(r#"{"version":1}"#).unwrap();
+    assert!(old.left_open && old.tl_views.is_empty());
+    let ctx = egui::Context::default();
+    let mut app = demo(&ctx);
+    app.left_open = false;
+    app.ws = Workspace::Effects;
+    app.set_tl_state(TlView::Folded);
+    app.ws = Workspace::Animation;
+    app.set_tl_state(TlView::Short);
+    // a word it doesn't know is ignored
+    app.tl_views.insert("color".into(), "sideways".into());
+    let saved: UiState = serde_json::from_str(&serde_json::to_string(&app.capture_ui_state()).unwrap()).unwrap();
+    let mut back = demo(&ctx);
+    back.apply_ui_state(&saved);
+    assert!(!back.left_open);
+    for (ws, v) in [(Workspace::Effects, TlView::Folded), (Workspace::Animation, TlView::Short), (Workspace::Color, TlView::Folded), (Workspace::Render, TlView::Short)] {
+        back.ws = ws;
+        assert_eq!(back.tl_state(), v, "{ws:?}");
+    }
+    // back to a mode's first state: nothing of it is kept
+    back.ws = Workspace::Animation;
+    back.set_tl_state(TlView::Full);
+    assert!(!back.tl_views.contains_key("animate"));
 }
