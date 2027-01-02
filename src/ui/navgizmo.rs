@@ -344,29 +344,16 @@ pub fn pan(scene: &mut Scene, d: Vec2, h: f32, speed: f32) {
     }
 }
 
-/// Where things sit in the view's corners (top left: the frame number, drawn by the view).
+/// Where things sit in the view's corners (top left: the frame number, drawn by the view; the
+/// render area's "Output W×H" sits under the area itself).
 pub struct Corners {
     /// Bottom left: the navigation gizmo (always drawn, at a fixed place).
     pub gizmo: Rect,
-    /// Bottom right: the frame-mode buttons (full view / show render area / render area only).
-    pub frame_mode: Rect,
-    /// Where "Output W×H" ends: just left of the frame-mode buttons, on their line.
-    pub output_at: Pos2,
-    /// Top right: where the "camera moved (not keyed)" line starts.
-    pub note_top: f32,
 }
 
 pub fn corners(view: Rect, style: NavGizmo, k: f32) -> Corners {
-    use crate::ui::icons::BUTTON;
     let s = size(style, k);
-    let w = BUTTON * 3.0 + 4.0;
-    let frame_mode = Rect::from_min_size(pos2(view.right() - 8.0 - w, view.bottom() - 6.0 - BUTTON), vec2(w, BUTTON));
-    Corners {
-        gizmo: Rect::from_min_size(pos2(view.left() + 8.0, view.bottom() - 8.0 - s.y), s),
-        frame_mode,
-        output_at: pos2(frame_mode.left() - 8.0, frame_mode.center().y),
-        note_top: view.top() + 6.0,
-    }
+    Corners { gizmo: Rect::from_min_size(pos2(view.left() + 8.0, view.bottom() - 8.0 - s.y), s) }
 }
 
 /// What's under the point `p`: the nearest end whose shape holds it, or the cube's face, edge
@@ -981,25 +968,15 @@ mod tests {
     }
 
 
-    // If this fails, the gizmo moves, disappears in a small view, or covers the frame-mode
-    // buttons or the "Output W×H" line: the gizmo has the bottom left, the frame-mode buttons
-    // the bottom right with "Output" just left of them, the "camera moved" line the top right.
+    // If this fails, the gizmo moves or disappears in a small view: it has the bottom left.
     #[test]
-    fn viewport_corners_hold_the_gizmo_and_the_moved_controls() {
+    fn viewport_corners_hold_the_gizmo() {
         for style in [NavGizmo::ViewNames, NavGizmo::Axes, NavGizmo::Cube] {
             for view in [Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0)), Rect::from_min_size(pos2(10.0, 20.0), vec2(160.0, 90.0))] {
                 let k = corners(view, style, 1.0);
                 assert_eq!(k.gizmo.size(), size(style, 1.0), "always its full size");
                 assert_eq!((k.gizmo.left(), k.gizmo.bottom()), (view.left() + 8.0, view.bottom() - 8.0), "bottom left");
-                assert_eq!((k.frame_mode.right(), k.frame_mode.bottom()), (view.right() - 8.0, view.bottom() - 6.0), "bottom right");
-                assert!(k.output_at.x <= k.frame_mode.left() && (k.output_at.y - k.frame_mode.center().y).abs() < 0.01);
-                assert_eq!(k.note_top, view.top() + 6.0);
             }
-            // in a normal view nothing overlaps, and "Output 3840×2160" fits between them
-            let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
-            let k = corners(view, style, 1.0);
-            assert!(!k.gizmo.intersects(k.frame_mode));
-            assert!(k.output_at.x - 120.0 > k.gizmo.right(), "{style:?}: Output would run into the gizmo");
         }
     }
 

@@ -228,6 +228,29 @@ pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: 
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
 
+/// An icon and a word on a floating bar: 26 high, no fill when idle.
+pub fn icon_text_flat(ui: &mut egui::Ui, src: ImageSource<'static>, text: &str, tooltip: &str, selected: bool) -> Response {
+    let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_HI);
+    let (rect, resp) = ui.allocate_exact_size(vec2(9.0 + ICON + 6.0 + g.size().x + 9.0, BUTTON), Sense::click());
+    paint_bg(ui, rect, selected, resp.hovered());
+    let col = icon_color(ui, selected, resp.hovered());
+    paint(ui, src, Rect::from_min_size(rect.min + vec2(9.0, 0.0), vec2(ICON, BUTTON)), ICON, col);
+    ui.painter().galley_with_override_text_color(pos2(rect.left() + 9.0 + ICON + 6.0, rect.center().y - g.size().y * 0.5), g, col);
+    theme::focus_ring(ui, &resp);
+    resp.on_hover_text(tooltip)
+}
+
+/// A word on a floating bar: 26 high, 9 px each side, no fill when idle.
+pub fn text_flat(ui: &mut egui::Ui, text: &str, selected: bool) -> Response {
+    let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_HI);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 18.0, BUTTON), Sense::click());
+    paint_bg(ui, rect, selected, resp.hovered());
+    let col = icon_color(ui, selected, resp.hovered());
+    ui.painter().galley_with_override_text_color(rect.center() - g.size() * 0.5, g, col);
+    theme::focus_ring(ui, &resp);
+    resp
+}
+
 /// A search box with the zoom icon in front.
 pub fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) -> Response {
     let w = if width.is_finite() { width } else { ui.available_width() };

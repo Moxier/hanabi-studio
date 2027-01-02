@@ -23,6 +23,11 @@ pub const HEAD_H: f32 = 34.0;
 pub const FOLDED_H: f32 = 31.0;
 /// The short timeline's first height.
 pub const SHORT_H: f32 = 160.0;
+/// The floating bar's top, from the view's top, and its height.
+pub const BAR_TOP: f32 = 10.0;
+pub const BAR_H: f32 = 34.0;
+/// Where notes over the view start, from its top: under the floating bar.
+pub const NOTES_TOP: f32 = BAR_TOP + BAR_H + 8.0;
 
 /// The timeline's three states; each mode remembers its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -204,9 +209,10 @@ impl App {
                     }
                 }
             }
-            if ws == Workspace::Animation {
-                // over the top of the view (A6 makes it the floating bar)
-                egui::Area::new(ui.scope_id().with("view_bar")).fixed_pos(rect.min).order(egui::Order::Middle).show(ui.ctx(), |ui| self.viewport_toolbar(ui, rect));
+            if ws == Workspace::Color {
+                self.view_bar_rect = Rect::NOTHING;
+            } else {
+                self.view_bar_floating(ui, rect);
             }
         });
     }
@@ -318,6 +324,224 @@ impl App {
         } else if self.ws == Workspace::Effects && self.fx_tab == crate::app::FxTab::Materials && self.mat_nodes_open && self.mat_sel.is_some() {
             egui::Panel::bottom("mat_nodes").resizable(true).default_size(330.0).size_range(180.0..=800.0).frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| self.mat_node_canvas(ui));
         }
+    }
+
+    /// The bar floating over the top of the view: the view tools in Animate and Look, the
+    /// preview's own buttons in Render. It lies on its own layer, so nothing under it reacts.
+    pub fn view_bar_floating(&mut self, ui: &mut egui::Ui, view: Rect) {
+        let render = self.ws == Workspace::Render;
+        // its width last frame, to centre it
+        let wid = egui::Id::NULL.with(("view_bar_w", render));
+        let w: f32 = ui.ctx().data(|d| d.get_temp(wid)).unwrap_or(436.0);
+        let x = (view.center().x - w * 0.5).round().max(view.left() + 8.0);
+        let fr = egui::Frame::new()
+            .fill(theme::BG1.gamma_multiply(0.94))
+            .stroke(Stroke::new(1.0, theme::BG3))
+            .corner_radius(10.0)
+            .inner_margin(egui::Margin::same(3))
+            .shadow(egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(115) });
+        // room for the buttons: the view less 8 px each side and the frame
+        let room = view.width() - 16.0 - 8.0;
+        let out = egui::Area::new(egui::Id::NULL.with(("view_bar_area", render)))
+            .fixed_pos(pos2(x, view.top() + BAR_TOP))
+            .order(egui::Order::Middle)
+            .constrain_to(view)
+            .show(ui.ctx(), |ui| {
+                fr.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if render {
+                            self.render_bar_items(ui)
+                        } else {
+                            self.view_bar_items(ui, room)
+                        }
+                    });
+                })
+                .response
+                .rect
+            });
+        if (out.inner.width() - w).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(wid, out.inner.width()));
+            ui.ctx().request_repaint();
+        }
+        self.view_bar_rect = out.inner;
+    }
+
+    fn bar_sep(ui: &mut egui::Ui) {
+        let (r, _) = ui.allocate_exact_size(vec2(1.0, 26.0), Sense::hover());
+        ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(1.0, 16.0)), 0.0, theme::BG3);
+    }
+
+    /// The four groups in order; when `room` is short "Physics" drops its word, then the last
+    /// groups go into a ⋯ menu (the first one always stays).
+    fn view_bar_items(&mut self, ui: &mut egui::Ui, room: f32) {
+        let word = ui.painter().layout_no_wrap("Physics".into(), egui::FontId::proportional(theme::TEXT_MD), theme::TEXT).size().x;
+        // three 26 px buttons 2 apart are 82; group 3 is three of them and Physics (with its
+        // word 9 + 15 + 6 + word + 9)
+        let widths = |text: bool| [82.0, 82.0, 84.0 + if text { 39.0 + word } else { 26.0 }, 82.0f32];
+        let total = |w: &[f32]| w.iter().sum::<f32>() + 5.0 * (w.len() as f32 - 1.0);
+        let text = total(&widths(true)) <= room;
+        let w = widths(text);
+        let mut shown = w.len();
+        while shown > 1 && (if shown < w.len() { total(&w[..shown]) + 5.0 + 26.0 } else { total(&w) }) > room {
+            shown -= 1;
+        }
+        for g in 0..shown {
+            if g > 0 {
+                Self::bar_sep(ui);
+            }
+            self.bar_group(ui, g, text);
+        }
+        if shown < w.len() {
+            Self::bar_sep(ui);
+            let more = icons::icon_button(ui, icons::MORE, "More view tools (the view is too narrow for all of them)", false);
+            egui::Popup::menu(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                for g in shown..w.len() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        self.bar_group(ui, g, true);
+                    });
+                }
+            });
+        }
+    }
+
+    /// 0 gizmo, 1 selection method, 2 display, physics, onion skin, motion path, 3 render area,
+    /// animation camera, follow. Outside Animate the posing buttons are dimmed: they only work there.
+    fn bar_group(&mut self, ui: &mut egui::Ui, g: usize, text: bool) {
+        use crate::app::{FrameMode, GizmoMode};
+        let pose = self.ws == Workspace::Animation;
+        const POSE_ONLY: &str = "Works in Animate only";
+        match g {
+            0 => {
+                ui.add_enabled_ui(pose, |ui| {
+                    if icons::icon_button(ui, icons::ROTATE, "Rotate · R", self.gizmo == GizmoMode::Rotate).on_disabled_hover_text(POSE_ONLY).clicked() {
+                        self.gizmo = GizmoMode::Rotate;
+                    }
+                    if icons::icon_button(ui, icons::MOVE, "Move · T", self.gizmo == GizmoMode::Move).on_disabled_hover_text(POSE_ONLY).clicked() {
+                        self.gizmo = GizmoMode::Move;
+                    }
+                    icons::icon_toggle(ui, &mut self.gizmo_local, icons::LOCAL_AXES, "Local axes: the gizmo follows the bone's own axes").on_disabled_hover_text(POSE_ONLY);
+                });
+            }
+            1 => {
+                ui.add_enabled_ui(pose, |ui| {
+                    let items = [
+                        (icons::PICK_BONES, "Select by bones: only the bone dots are clickable · Q cycles"),
+                        (icons::PICK_MESH, "Select by mesh: click the model's surface to pick the bone that moves it · Q cycles"),
+                        (icons::PICK_BOTH, "Select by both: a bone dot wins, anywhere else on the model picks by surface · Q cycles"),
+                    ];
+                    for (i, (icon, tip)) in items.into_iter().enumerate() {
+                        if icons::icon_button(ui, icon, tip, self.select_method.index() == i).on_disabled_hover_text(POSE_ONLY).clicked() {
+                            self.select_method = crate::meshpick::SelectMethod::from_index(i);
+                            self.mesh_tint = None;
+                        }
+                    }
+                });
+            }
+            2 => {
+                let eye = icons::icon_button(ui, icons::DISPLAY, "Display: effects, bones, floor and grid, physics shapes, render area", false);
+                if !self.effects_preview || !self.scene.stage.show_bones || !self.floor_grid_on() {
+                    ui.painter().circle_filled(eye.rect.right_top() + vec2(-5.0, 5.0), 2.5, theme::ACCENT);
+                }
+                egui::Popup::menu(&eye).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                    ui.set_min_width(230.0);
+                    let mut fx = self.effects_preview;
+                    if ui
+                        .add_enabled(pose, egui::Checkbox::new(&mut fx, "Effects  (E)"))
+                        .on_hover_text("Off: Animate's view shows only the basic lighting and shadows (faster); renders always use the effects")
+                        .on_disabled_hover_text("Look, Color and Render always show the effects")
+                        .changed()
+                    {
+                        self.toggle_effects_preview();
+                    }
+                    ui.checkbox(&mut self.scene.stage.show_bones, "Bones  (H)");
+                    let mut fg = self.floor_grid_on();
+                    if ui.checkbox(&mut fg, "Floor & grid  (Shift+G)").changed() {
+                        self.toggle_floor_grid();
+                    }
+                    let mut po = self.phys_overlay_on();
+                    if ui.checkbox(&mut po, "Physics shapes + joints  (Shift+P)").changed() {
+                        self.toggle_phys_overlay();
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new("Render area").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                    for (m, l) in [(FrameMode::Full, "Hidden"), (FrameMode::Guide, "Line"), (FrameMode::Only, "Only the render area")] {
+                        ui.radio_value(&mut self.frame_mode, m, l);
+                    }
+                });
+                let open = self.physics_tool_open() && pose;
+                let tip = "Physics tool (a tab in the right panel): pick hair and skirt parts in the view, tune them, gravity, wind";
+                let b = if text { icons::icon_text_flat(ui, icons::PHYSICS, "Physics", tip, open) } else { icons::icon_button(ui, icons::PHYSICS, tip, open) };
+                if b.clicked() {
+                    self.go_mode(Workspace::Animation);
+                    if self.show_physics {
+                        self.show_physics = false;
+                    } else if open {
+                        // again: back to the Pose tab
+                        self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Pose);
+                    } else {
+                        self.open_physics_tab();
+                    }
+                }
+                ui.add_enabled_ui(pose, |ui| {
+                    if icons::icon_toggle(ui, &mut self.onion, icons::ONION_SKIN, "Onion skin: ghosts at the previous (blue) and next (orange) keys · O").on_disabled_hover_text(POSE_ONLY).changed() {
+                        self.onion_cache = None;
+                    }
+                    if icons::icon_toggle(ui, &mut self.motion_path, icons::MOTION_PATH, "Motion path: where the selected bone travels, a dot per key · P").on_disabled_hover_text(POSE_ONLY).changed() {
+                        self.path_cache = None;
+                    }
+                });
+            }
+            _ => {
+                let shown = self.frame_mode != FrameMode::Full;
+                if icons::icon_button(ui, icons::FRAME_GUIDE, "Render area: show or hide its line · Display has \"Only the render area\"", shown).clicked() {
+                    self.frame_mode = if shown { FrameMode::Full } else { FrameMode::Guide };
+                }
+                let has_cam = !self.scene.camera_motion.camera.is_empty();
+                if ui.add_enabled_ui(has_cam, |ui| icons::icon_button(ui, icons::CAMERA, "View from the animation camera at the playhead · 0", false)).inner.on_disabled_hover_text("There is no camera motion to go to yet · 0").clicked() {
+                    self.view_to_camera();
+                }
+                let on = self.follow_model || self.follow_bone || (self.track && self.track_applies());
+                let f = icons::icon_button(ui, icons::FOLLOW, "Follow: the model, the bone or the camera keys · Reset view", on);
+                egui::Popup::menu(&f).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                    ui.set_min_width(200.0);
+                    // (view_bar lays its items out right to left)
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.view_bar(ui));
+                    ui.separator();
+                    if ui.button("Reset view").on_hover_text("Target 0, 10, 0 · angle 0, 0, 0").clicked() {
+                        self.reset_view();
+                        ui.close();
+                    }
+                });
+            }
+        }
+    }
+
+    /// Render's bar: Output preview or Free view, then Fit or 100 % (only for the preview).
+    fn render_bar_items(&mut self, ui: &mut egui::Ui) {
+        if icons::text_flat(ui, "Output preview", !self.render_free).on_hover_text("What the video will show: the render's picture on the camera keys").clicked() {
+            self.render_free = false;
+        }
+        if icons::text_flat(ui, "Free view", self.render_free).on_hover_text("The view of the other modes, to look around · the video still uses the camera keys").clicked() {
+            self.render_free = true;
+        }
+        Self::bar_sep(ui);
+        ui.add_enabled_ui(!self.render_free, |ui| {
+            if icons::text_flat(ui, "Fit", !self.render_100).on_hover_text("The whole picture in the room there is").on_disabled_hover_text("For the output preview").clicked() {
+                self.render_100 = false;
+                self.render_pan = vec2(0.0, 0.0);
+            }
+            if icons::text_flat(ui, "100 %", self.render_100).on_hover_text("One picture pixel per screen pixel · drag with the left button to move it").on_disabled_hover_text("For the output preview").clicked() {
+                self.render_100 = true;
+            }
+        });
+    }
+
+    /// Reset view: target 0, 10, 0, angle 0, 0, 0 (the camera keys stay).
+    pub fn reset_view(&mut self) {
+        self.scene.camera = crate::scene::CameraState::default();
+        self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
     }
 
     fn hide_button(&mut self, ui: &mut egui::Ui, mode: &str) {

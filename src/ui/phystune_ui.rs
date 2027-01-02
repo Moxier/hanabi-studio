@@ -1194,11 +1194,11 @@ mod tests {
     }
 
     #[test]
-    fn the_physics_overlay_has_a_toolbar_toggle_and_the_shift_p_shortcut() {
-        // If this fails, the "Physics overlay" toggle next to Physics… or its Shift+P shortcut
-        // (shapes and joints together) is gone, or missing from the shortcuts list.
-        let anim = include_str!("anim.rs");
-        assert!(anim.contains("icons::PHYS_OVERLAY") && anim.contains("self.toggle_phys_overlay()"));
+    fn the_physics_overlay_is_in_the_display_popover_with_the_shift_p_shortcut() {
+        // If this fails, the "Physics shapes + joints" toggle in the floating bar's Display
+        // popover or its Shift+P shortcut is gone, or missing from the shortcuts list.
+        let shell = include_str!("shell.rs");
+        assert!(shell.contains("\"Physics shapes + joints  (Shift+P)\"") && shell.contains("self.toggle_phys_overlay()"));
         let app = include_str!("../app.rs");
         assert!(app.contains("Key::P if !cmd && !m.alt && m.shift && self.ws == Workspace::Animation => self.toggle_phys_overlay()"));
         assert!(crate::app::SHORTCUTS.iter().any(|(k, _)| *k == "Shift+P"));

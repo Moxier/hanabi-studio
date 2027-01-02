@@ -711,6 +711,8 @@ pub struct App {
     pub gen_length: u32,
     pub gen_bpm: f32,
     pub viewport_rect: egui::Rect,
+    /// The floating bar over the view last frame (NOTHING when there is none).
+    pub view_bar_rect: egui::Rect,
     pub last_render_dt: f32,
     pub new_model_reset: bool,
     pub frame_mode: FrameMode,
@@ -1099,6 +1101,7 @@ impl App {
             gen_length: 120,
             gen_bpm: 120.0,
             viewport_rect: egui::Rect::NOTHING,
+            view_bar_rect: egui::Rect::NOTHING,
             last_render_dt: 0.0,
             new_model_reset: false,
             frame_mode: FrameMode::Guide,
@@ -3594,6 +3597,22 @@ impl App {
             ui.checkbox(&mut st.ground_shadow, "Ground shadow");
             ui.checkbox(&mut st.msaa, "Anti-aliasing (4×)");
             self.physics_choice(ui);
+            ui.separator();
+            ui.menu_button("Render area", |ui| {
+                for (m, l) in [(FrameMode::Full, "Hidden"), (FrameMode::Guide, "Line"), (FrameMode::Only, "Only the render area")] {
+                    if ui.radio_value(&mut self.frame_mode, m, l).clicked() {
+                        ui.close();
+                    }
+                }
+            });
+            if ui.add(egui::Button::new("Node graph").shortcut_text("F5")).on_hover_text("See and edit the whole project as nodes").clicked() {
+                self.go_mode(Workspace::Graph);
+                ui.close();
+            }
+            if ui.button("Reset view").on_hover_text("Target 0, 10, 0 · angle 0, 0, 0 · the camera keys stay").clicked() {
+                self.reset_view();
+                ui.close();
+            }
             ui.separator();
             let mut full = self.inspector_full;
             if ui.checkbox(&mut full, "Right panel full height").on_hover_text(format!("Animation page: the right panel uses the whole right side, next to the timeline · {}", crate::ui::anim::FULL_HEIGHT_KEY)).changed() {

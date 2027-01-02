@@ -328,3 +328,44 @@ fn the_left_panel_and_timeline_states_are_remembered_and_old_files_start_normal(
     back.set_tl_state(TlView::Full);
     assert!(!back.tl_views.contains_key("animate"));
 }
+
+/// The floating bar over a view `w` points wide: the buttons on it, and the ones in its ⋯ menu.
+fn bar_buttons(w: f32) -> (Vec<Rect>, Vec<Rect>) {
+    let ctx = egui::Context::default();
+    let mut app = demo(&ctx);
+    let view = Rect::from_min_size(Pos2::ZERO, vec2(w, 400.0));
+    let mut t = 0.0;
+    let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+        t += 1.0 / 60.0;
+        let raw = egui::RawInput { screen_rect: Some(view), events, time: Some(t), ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| app.view_bar_floating(ui, view));
+        });
+        ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(l, w)| w.iter().filter(|x| x.sense.senses_click() && x.rect.height() == 26.0).map(|x| (l.order, x.rect)).collect::<Vec<_>>()).collect::<Vec<_>>())
+    };
+    frame(&mut app, vec![]);
+    let all = frame(&mut app, vec![]);
+    let bar: Vec<Rect> = all.iter().filter(|(o, _)| *o == egui::Order::Middle).map(|x| x.1).collect();
+    let mut menu = Vec::new();
+    if bar.len() < 13 {
+        let p = bar.iter().max_by(|a, b| a.right().total_cmp(&b.right())).unwrap().center();
+        let b = |pressed| vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        frame(&mut app, vec![egui::Event::PointerMoved(p)]);
+        frame(&mut app, b(true));
+        frame(&mut app, b(false));
+        menu = frame(&mut app, vec![]).into_iter().filter(|(o, _)| *o != egui::Order::Middle && *o != egui::Order::Background).map(|x| x.1).collect();
+    }
+    (bar, menu)
+}
+
+#[test]
+fn the_floating_bar_loses_no_tool_in_a_narrow_view() {
+    // If this fails, a small window hides a view tool instead of putting it in the ⋯ menu, or
+    // the bar runs out of the view.
+    for w in [913.0, 452.0, 451.0, 395.0, 394.0, 330.0, 313.0, 240.0] {
+        let (bar, menu) = bar_buttons(w);
+        let on = if menu.is_empty() { bar.len() } else { bar.len() - 1 };
+        assert_eq!(on + menu.len(), 13, "view {w}");
+        assert!(bar.iter().all(|r| r.left() >= 8.0 && r.right() <= w - 8.0), "view {w}: {bar:?}");
+    }
+}

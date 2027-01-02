@@ -110,9 +110,6 @@ pub const OVERLAY_EDGE: Color32 = Color32::from_rgba_premultiplied(120, 120, 120
 /// Text on the 3D view (frame number, notes) and its dimmer form.
 pub const HUD_TEXT: Color32 = Color32::from_rgba_premultiplied(200, 200, 200, 200);
 pub const HUD_TEXT_DIM: Color32 = Color32::from_rgba_premultiplied(170, 170, 170, 170);
-/// The view outside the camera frame and the frame's safe-area line.
-pub const VIEW_OUTSIDE: Color32 = Color32::from_black_alpha(140);
-pub const VIEW_SAFE: Color32 = Color32::from_rgba_premultiplied(35, 35, 35, 35);
 /// The render area's line in the view.
 pub const VIEW_FRAME: Color32 = Color32::from_rgba_premultiplied(46, 46, 46, 46);
 /// The 3D view before anything is drawn.
