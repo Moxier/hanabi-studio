@@ -51,6 +51,12 @@ enum LayerAct {
     SplitBones,
 }
 
+/// A layer's weight from a percentage somebody picked, typed or pasted: 10 %, 20 %, … 100 %.
+/// (A weight from an older project stays as it is until it is changed.)
+fn weight_in_tens(pct: f32) -> f32 {
+    (pct / 10.0).round().clamp(1.0, 10.0) / 10.0
+}
+
 impl App {
     /// The model whose layers the panel shows (the selected model, not a prop).
     /// The model whose layers apply: the timeline's model (none while the camera or the song is
@@ -350,16 +356,16 @@ impl App {
                                 l.blend = b;
                             }
                             let mut w = weight * 100.0;
-                            let s = ui.add(crate::ui::theme::slider(&mut w, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of this layer plays");
+                            let s = ui.add(crate::ui::theme::slider(&mut w, 10.0..=100.0).step_by(10.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of this layer plays, in steps of 10 %. Mute switches it off");
                             if crate::ui::theme::edit_begins(ui, &s) {
                                 edit_begin = true;
                             }
                             if s.changed() {
-                                l.weight = w / 100.0;
+                                l.weight = weight_in_tens(w);
                             }
                             if let Some(v) = theme::value_label(ui, "Weight", 0.0, weight * 100.0, 100.0) {
                                 edit_begin = true;
-                                l.weight = v / 100.0;
+                                l.weight = weight_in_tens(v);
                             }
                         });
                     }
