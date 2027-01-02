@@ -26,6 +26,10 @@ pub struct RecentProject {
 /// macOS Application Support). Portable mode: with a `portable.txt` next to the program, a
 /// `config` folder beside it is used instead.
 pub fn config_dir() -> PathBuf {
+    // tests never read or write the person's own settings, recent list or presets
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("hanabi-test-config-{}", std::process::id()));
+    }
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
         if dir.join("portable.txt").is_file() {
             return dir.join("config");
