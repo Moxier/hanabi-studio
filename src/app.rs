@@ -383,6 +383,8 @@ pub struct App {
     pub ws: Workspace,
     /// Render shows its Free view instead of the output preview.
     pub render_free: bool,
+    /// The left panel is shown (the rail's click on the lit mode hides it).
+    pub left_open: bool,
     /// The free view's camera (and whether it was turned by hand), kept aside while the output
     /// preview shows the camera keys.
     pub free_view: Option<(crate::scene::CameraState, bool)>,
@@ -864,7 +866,7 @@ impl App {
             .map(|p| (p.build)())
             .unwrap_or_else(EffectGraph::empty);
         let ws = match args.workspace.as_deref().map(|s| s.to_ascii_lowercase()) {
-            Some(s) if s.starts_with("eff") => Workspace::Effects,
+            Some(s) if s.starts_with("eff") || s.starts_with("look") => Workspace::Effects,
             Some(s) if s.starts_with("gra") => Workspace::Graph,
             Some(s) if s.starts_with("col") => Workspace::Color,
             Some(s) if s.starts_with("ren") => Workspace::Render,
@@ -890,6 +892,7 @@ impl App {
             viewport_tex: None,
             ws,
             render_free: false,
+            left_open: true,
             free_view: None,
             sel_bone: None,
             sel_bones: (0, Default::default()),
@@ -1944,6 +1947,10 @@ impl App {
             self.guard_unsaved(crate::ui::home::ConfirmAction::OpenProject(p.to_path_buf()), "Open another project");
             return;
         }
+        // what loads while Home is up goes into the open project, shown in Animate
+        if self.home {
+            self.go_mode(Workspace::Animation);
+        }
         let is_motion = matches!(ext.as_str(), "vmd" | "hmo");
         // A dance or pose goes onto the selected model; if the selection isn't a model (a stage,
         // a prop, the camera, the song or nothing) and there is exactly one model, onto that one.
@@ -2179,7 +2186,7 @@ impl App {
 
     /// Every three minutes, back up a project with unsaved changes (written in the background).
     fn autosave_tick(&mut self) {
-        if self.screenshot.is_some() || self.home || !self.dirty {
+        if self.screenshot.is_some() || !self.dirty {
             return;
         }
         let every = self.prefs.autosave_minutes * 60.0;
@@ -2345,11 +2352,6 @@ impl App {
         }
     }
 
-    /// Go to a mode (leaving Home).
-    pub fn go_mode(&mut self, ws: Workspace) {
-        self.home = false;
-        self.ws = ws;
-    }
 
     /// Track (the bar above the view, and C): while a model is selected, the view follows the camera
     /// keys (on) or stays free (off, like MMD).
@@ -3195,6 +3197,10 @@ impl App {
         let anim = self.ws == Workspace::Animation && !self.home;
         for (key, m) in ev {
             let cmd = m.command;
+            // Home shows no scene: only the keys that leave it alone (modes, save, preferences, open)
+            if self.home && !matches!(key, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5) && !(cmd && matches!(key, Key::S | Key::Comma | Key::O)) {
+                continue;
+            }
             match key {
                 Key::Space => self.toggle_play(),
                 Key::Tab if cmd && self.ws == Workspace::Animation && !self.home => self.cycle_insp_tab(m.shift),
@@ -3312,11 +3318,12 @@ impl App {
                 Key::M if !cmd && !m.alt && self.ws == Workspace::Animation => self.add_marker(),
                 // FULL_HEIGHT_KEY
                 Key::F if !cmd && !m.alt && !m.shift && self.ws == Workspace::Animation && !self.home => self.set_inspector_full(!self.inspector_full),
-                Key::F1 => self.ws = Workspace::Animation,
-                Key::F2 => self.ws = Workspace::Effects,
-                Key::F3 => self.ws = Workspace::Color,
-                Key::F4 => self.ws = Workspace::Render,
-                Key::F5 => self.ws = Workspace::Graph,
+                // F1–F4 only switch (the rail's click on the lit mode hides the panel)
+                Key::F1 => self.go_mode(Workspace::Animation),
+                Key::F2 => self.go_mode(Workspace::Effects),
+                Key::F3 => self.go_mode(Workspace::Color),
+                Key::F4 => self.go_mode(Workspace::Render),
+                Key::F5 => self.go_mode(Workspace::Graph),
                 _ => {}
             }
             let _ = Modifiers::NONE;
@@ -3324,99 +3331,103 @@ impl App {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        egui::Panel::top("top")
-            .exact_size(38.0)
-            .frame(egui::Frame::new().fill(theme::BG0).inner_margin(egui::Margin::symmetric(theme::SP_3 as i8, theme::SP_2 as i8)))
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                    let p = ui.painter();
-                    for k in 0..8 {
-                        let a = k as f32 / 8.0 * std::f32::consts::TAU;
-                        let d = egui::vec2(a.cos(), a.sin());
-                        p.line_segment([r.center() + d * 3.0, r.center() + d * 9.0], egui::Stroke::new(2.0, if k % 2 == 0 { theme::ACCENT } else { theme::KEY }));
+        use crate::ui::icons;
+        egui::Panel::top("top").exact_size(35.0).show_separator_line(false).frame(egui::Frame::new().fill(theme::BG1)).show(ui, |ui| {
+            let r = ui.max_rect();
+            ui.painter().line_segment([egui::pos2(r.left(), r.bottom() - 0.5), egui::pos2(r.right(), r.bottom() - 0.5)], egui::Stroke::new(1.0, theme::LINE));
+            let inner = egui::Rect::from_min_max(r.min + egui::vec2(8.0, 0.0), r.max - egui::vec2(8.0, 1.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                ui.spacing_mut().item_spacing.x = 1.0;
+                ui.scope(|ui| {
+                    // the four menus: 24 high, 7 px each side, no fill until hovered or open
+                    ui.spacing_mut().button_padding = egui::vec2(7.0, 4.0);
+                    ui.spacing_mut().interact_size.y = 24.0;
+                    let w = &mut ui.visuals_mut().widgets;
+                    w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                    w.hovered.weak_bg_fill = theme::BG3;
+                    w.open.weak_bg_fill = theme::BG3;
+                    for x in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+                        x.corner_radius = egui::CornerRadius::same(5);
                     }
-                    if ui.add(egui::Button::new(RichText::new("Hanabi Studio").strong().size(theme::TEXT_LG).color(theme::TEXT_HI)).min_size(theme::BUTTON_MIN).frame(false)).on_hover_text("Welcome screen and recent projects").clicked() {
-                        self.guard_unsaved(crate::ui::home::ConfirmAction::GoHome, "Leave this project");
-                    }
-                    let pname = self.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
-                    ui.label(RichText::new(format!("{pname}{}", if self.dirty { " •" } else { "" })).size(theme::TEXT_SM).color(theme::TEXT_DIM))
-                        .on_hover_text(if self.dirty { "Unsaved changes (Ctrl+S to save)" } else { "All changes saved" });
-                    ui.add_space(theme::SP_3);
                     self.menus(ui, frame);
-                    // undo / redo / history, right after the menus
-                    {
-                        use crate::ui::icons;
-                        ui.spacing_mut().item_spacing.x = theme::SP_2;
-                        theme::toolbar_sep(ui);
-                        if ui.add_enabled_ui(!self.undo.is_empty(), |ui| icons::icon_button(ui, icons::UNDO, "Undo · Ctrl+Z", false)).inner.clicked() {
-                            self.do_undo();
-                        }
-                        if ui.add_enabled_ui(!self.redo.is_empty(), |ui| icons::icon_button(ui, icons::REDO, "Redo · Ctrl+Y", false)).inner.clicked() {
-                            self.do_redo();
-                        }
-                        if icons::icon_button(ui, icons::HISTORY, "Undo history · Ctrl+H", self.show_history).clicked() {
-                            self.show_history = !self.show_history;
-                        }
-                        ui.spacing_mut().item_spacing.x = theme::SP_2;
+                });
+                if !self.home {
+                    ui.add_space(8.0);
+                    let (l, _) = ui.allocate_exact_size(egui::vec2(1.0, 16.0), egui::Sense::hover());
+                    ui.painter().rect_filled(l, 0.0, theme::LINE);
+                    ui.add_space(8.0 + 6.0);
+                    let pname = self.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
+                    // the unsaved dot keeps its room, so the name never moves
+                    let (d, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                    if self.dirty {
+                        ui.painter().circle_filled(d.center(), 3.0, theme::KEY);
                     }
-                    ui.add_space(theme::SP_4);
-                    // workspace tabs
-                    // icons only when the bar is short of room (big UI scale, narrow window)
-                    let compact = ui.available_width() < 5.0 * 100.0 + 120.0;
-                    for w in Workspace::ALL {
-                        // drawn by hand at a fixed size: egui's button trims its padding by the
-                        // hover outline, which made the selected tab 2 px narrower on hover
-                        let sel = self.ws == w;
-                        let font = egui::FontId::proportional(theme::TEXT_MD);
-                        let g = ui.painter().layout_no_wrap(if compact { String::new() } else { w.label().to_string() }, font, theme::TEXT_HI);
-                        let width = if compact { 40.0 } else { (12.0 + 16.0 + 6.0 + g.size().x + 14.0).max(96.0) };
-                        let (r, resp) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
-                        let hot = resp.hovered();
-                        let p = ui.painter();
-                        if sel {
-                            p.rect_filled(r, r.height() * 0.5, theme::ON_FILL);
-                        } else if hot {
-                            p.rect_filled(r, r.height() * 0.5, theme::BG3);
-                        }
-                        let col = if sel || hot { theme::TEXT_HI } else { theme::TEXT_DIM };
-                        let content = if compact { 16.0 } else { 16.0 + 6.0 + g.size().x };
-                        let x0 = r.center().x - content * 0.5;
-                        crate::ui::icons::paint(ui, w.icon(), egui::Rect::from_min_size(egui::pos2(x0, r.top()), egui::vec2(16.0, r.height())), 16.0, col);
-                        ui.painter().galley_with_override_text_color(egui::pos2(x0 + 22.0, r.center().y - g.size().y * 0.5), g, col);
-                        if resp.on_hover_text(format!("{} workspace ({})", w.label(), w.key())).clicked() {
-                            self.ws = w;
-                        }
+                    ui.add_space(5.0);
+                    ui.label(RichText::new(pname)).on_hover_text(if self.dirty { "Unsaved changes (Ctrl+S to save)" } else { "All changes saved" });
+                    ui.add_space(14.0);
+                    if ui.add_enabled_ui(!self.undo.is_empty(), |ui| icons::icon_button(ui, icons::UNDO, "Undo · Ctrl+Z", false)).inner.clicked() {
+                        self.do_undo();
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let mcp_on = self.mcp.as_ref().and_then(|m| m.port).is_some();
-                        // the mcp icon with a green dot while the AI connection is listening
-                        let (r, resp) = ui.allocate_exact_size(egui::vec2(34.0, 24.0), egui::Sense::click());
-                        if resp.hovered() {
-                            ui.painter().rect_filled(r, theme::RADIUS, theme::BG3);
-                        }
-                        let ir = egui::Rect::from_min_size(r.min + egui::vec2(4.0, 4.0), egui::vec2(16.0, 16.0));
-                        crate::ui::icons::paint(ui, crate::ui::icons::MCP, ir, 16.0, if mcp_on { theme::TEXT } else { theme::TEXT_DIM });
-                        let dot = egui::pos2(ir.right() + 6.0, r.center().y);
-                        if mcp_on {
-                            ui.painter().circle_filled(dot, 3.5, theme::OK);
-                        } else {
-                            ui.painter().circle_stroke(dot, 3.0, egui::Stroke::new(1.0, theme::TEXT_DIM));
-                        }
-                        let tip = if mcp_on { "AI connection (MCP): listening. Click for details" } else { "AI connection (MCP): off. Click for details" };
-                        if resp.on_hover_text(tip).clicked() {
-                            self.show_mcp = true;
-                        }
-                        // the quality control first, so it keeps its place whatever the fps text says
+                    if ui.add_enabled_ui(!self.redo.is_empty(), |ui| icons::icon_button(ui, icons::REDO, "Redo · Ctrl+Y", false)).inner.clicked() {
+                        self.do_redo();
+                    }
+                    if icons::icon_button(ui, icons::HISTORY, "Undo history · Ctrl+H", self.show_history).clicked() {
+                        self.show_history = !self.show_history;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let mcp_on = self.mcp.as_ref().and_then(|m| m.port).is_some();
+                    let (b, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(b, theme::RADIUS, theme::BG3);
+                    }
+                    icons::paint(ui, icons::MCP, b, 15.0, if mcp_on { theme::OK } else { theme::TEXT_DIM });
+                    if resp.on_hover_text(if mcp_on { "AI connection (MCP): listening. Click for details" } else { "AI connection (MCP): off. Click for details" }).clicked() {
+                        self.show_mcp = true;
+                    }
+                    if !self.home {
+                        ui.allocate_ui_with_layout(egui::vec2(46.0, 26.0), egui::Layout::right_to_left(egui::Align::Center), |ui| self.fps_label(ui));
                         self.quality_popover(ui);
-                        self.fps_label(ui);
-                        // the GPU line only when it fits (narrow windows keep the tabs clear)
+                        self.top_render_button(ui);
+                        // the GPU line only when it fits
                         if let Some(r) = self.renderer.as_ref().filter(|_| self.prefs.show_timings && ui.available_width() > 250.0) {
                             ui.label(RichText::new(format!("{:.1} ms GPU · {} draws · {}k tris", r.stats.gpu_ms, r.stats.draw_calls, r.stats.triangles / 1000)).size(theme::TEXT_SM).color(theme::TEXT_DIM));
                         }
-                    });
+                    }
                 });
             });
+        });
+    }
+
+    /// Render, from any mode: goes to Render's output preview. While a render runs it shows
+    /// the share done and only leads there.
+    fn top_render_button(&mut self, ui: &mut egui::Ui) {
+        use crate::ui::icons;
+        let pct = self.job.as_ref().map(|j| j.progress());
+        let label = match pct {
+            Some(p) => format!("{:.0} %", p * 100.0),
+            None => "Render".to_string(),
+        };
+        let g = ui.painter().layout_no_wrap(label, theme::semi(theme::TEXT_MD), theme::ON_ACCENT);
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(81.0, 26.0), egui::Sense::click());
+        let p = ui.painter();
+        match pct {
+            Some(f) => {
+                p.rect_filled(r, theme::RADIUS, theme::ACCENT.linear_multiply(0.45));
+                p.with_clip_rect(egui::Rect::from_min_max(r.min, egui::pos2(r.left() + r.width() * f, r.bottom()))).rect_filled(r, theme::RADIUS, theme::ACCENT);
+            }
+            None => {
+                p.rect_filled(r, theme::RADIUS, if resp.hovered() { theme::ACCENT } else { theme::ACCENT.linear_multiply(0.94) });
+            }
+        }
+        icons::paint(ui, icons::WS_RENDER, egui::Rect::from_min_size(r.min + egui::vec2(9.0, 0.0), egui::vec2(15.0, 26.0)), 15.0, theme::ON_ACCENT);
+        ui.painter().galley(egui::pos2(r.left() + 30.0, r.center().y - g.size().y * 0.5), g, theme::ON_ACCENT);
+        theme::focus_ring(ui, &resp);
+        if resp.on_hover_text("Render mode, on the output preview").clicked() {
+            self.go_mode(Workspace::Render);
+            self.render_free = false;
+        }
     }
 
     fn menus(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -3484,9 +3495,9 @@ impl App {
                 ui.close();
                 self.guard_unsaved(crate::ui::home::ConfirmAction::NewProject, "Start a new project");
             }
-            if ui.button("Welcome screen / recent projects").clicked() {
+            if ui.button("Home").on_hover_text("Projects and help · the project stays open").clicked() {
                 ui.close();
-                self.guard_unsaved(crate::ui::home::ConfirmAction::GoHome, "Leave this project");
+                self.run_confirmed(crate::ui::home::ConfirmAction::GoHome);
             }
             if ui.button("Open sample project").clicked() {
                 ui.close();
@@ -3495,18 +3506,23 @@ impl App {
             if ui.button("Add demo mannequin").clicked() {
                 ui.close();
                 self.scene.add_model(crate::demo::mannequin());
+                if self.home {
+                    self.go_mode(Workspace::Animation);
+                }
             }
         });
         ui.menu_button("Edit", |ui| {
-            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo  (Ctrl+Z)")).clicked() {
+            // Home shows no scene: only Preferences works there
+            let scene = !self.home;
+            if ui.add_enabled(scene && !self.undo.is_empty(), egui::Button::new("Undo  (Ctrl+Z)")).clicked() {
                 ui.close();
                 self.do_undo();
             }
-            if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo  (Ctrl+Y)")).clicked() {
+            if ui.add_enabled(scene && !self.redo.is_empty(), egui::Button::new("Redo  (Ctrl+Y)")).clicked() {
                 ui.close();
                 self.do_redo();
             }
-            if ui.button("Undo history…  (Ctrl+H)").on_hover_text("Every animation edit you can go back to · Ctrl+H").clicked() {
+            if ui.add_enabled(scene, egui::Button::new("Undo history…  (Ctrl+H)")).on_hover_text("Every animation edit you can go back to · Ctrl+H").clicked() {
                 ui.close();
                 self.show_history = !self.show_history;
             }
@@ -3516,22 +3532,24 @@ impl App {
                 self.show_prefs = true;
             }
             ui.separator();
-            if ui.button("Copy keys / pose  (Ctrl+C)").clicked() {
-                ui.close();
-                self.copy_keys_or_pose();
-            }
-            if ui.button("Paste  (Ctrl+V)").clicked() {
-                ui.close();
-                self.paste_keys_or_pose(false);
-            }
-            if ui.button("Paste mirrored  (Ctrl+Shift+V)").clicked() {
-                ui.close();
-                self.paste_keys_or_pose(true);
-            }
-            if ui.button("Delete selected keys  (Del)").clicked() {
-                ui.close();
-                self.delete_selected_keys();
-            }
+            ui.add_enabled_ui(scene, |ui| {
+                if ui.button("Copy keys / pose  (Ctrl+C)").clicked() {
+                    ui.close();
+                    self.copy_keys_or_pose();
+                }
+                if ui.button("Paste  (Ctrl+V)").clicked() {
+                    ui.close();
+                    self.paste_keys_or_pose(false);
+                }
+                if ui.button("Paste mirrored  (Ctrl+Shift+V)").clicked() {
+                    ui.close();
+                    self.paste_keys_or_pose(true);
+                }
+                if ui.button("Delete selected keys  (Del)").clicked() {
+                    ui.close();
+                    self.delete_selected_keys();
+                }
+            });
         });
         ui.menu_button("View", |ui| {
             let mut fx = self.effects_preview;
@@ -3592,13 +3610,16 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("status")
-            .exact_size(24.0)
-            .frame(egui::Frame::new().fill(theme::BG0).inner_margin(egui::Margin::symmetric(theme::SP_3 as i8, theme::SP_1 as i8)))
+            .exact_size(23.0)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(theme::BG1).inner_margin(egui::Margin { left: 10, right: 10, top: 1, bottom: 0 }))
             .show(ui, |ui| {
+                let r = ui.max_rect().expand2(egui::vec2(10.0, 0.0));
+                ui.painter().line_segment([egui::pos2(r.left(), r.top() - 0.5), egui::pos2(r.right(), r.top() - 0.5)], egui::Stroke::new(1.0, theme::LINE));
                 ui.horizontal_centered(|ui| {
                     let c = if self.status_err { theme::ERROR } else if self.status_warn { theme::KEY } else { theme::TEXT_DIM };
                     // status and error messages can be selected and copied
-                    ui.add(egui::Label::new(RichText::new(&self.status).size(theme::TEXT_SM).color(c)).selectable(true));
+                    ui.add(egui::Label::new(RichText::new(&self.status).size(11.0).color(c)).selectable(true));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.scene.mods_bypass.is_some() {
                             ui.label(RichText::new("Modifiers off (compare)").size(theme::TEXT_SM).color(theme::ACCENT_TEXT)).on_hover_text("Compare is on in the Modifiers tab: the original motion shows · click Compare again, or leave the tab, to turn it off");
@@ -3612,14 +3633,15 @@ impl App {
                         let n: usize = self.scene.models.iter().map(|m| m.physics.as_ref().map(|p| p.body_count()).unwrap_or(0)).sum();
                         let parts = self.renderer.as_ref().map(|r| r.stats.particles).unwrap_or(0);
                         ui.label(RichText::new(format!(
-                            "Frame {:.0} / {}  ·  {} models  ·  {} rigid bodies  ·  {} particles  ·  effect: {}",
+                            "Frame {:.0} / {} · {} model{} · {} rigid bodies · {} particles · effect: {}",
                             self.scene.frame,
                             self.scene.end_frame(),
                             self.scene.models.len(),
+                            if self.scene.models.len() == 1 { "" } else { "s" },
                             n,
                             parts,
                             self.graph.preset_name
-                        )).size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                        )).font(egui::FontId::monospace(theme::TEXT_XS)).color(theme::TEXT_DIM));
                         self.resource_strip(ui);
                     });
                 });
@@ -3871,7 +3893,9 @@ impl eframe::App for App {
         self.take_pending_thumbnail(frame);
         self.take_pending_pose_thumb(frame);
         if self.home {
+            self.top_bar(ui, frame);
             self.status_bar(ui);
+            self.mode_rail(ui);
             self.welcome_ui(ui);
             self.dialogs(&ctx);
             self.confirm_window(&ctx);
@@ -3884,6 +3908,7 @@ impl eframe::App for App {
         }
         self.top_bar(ui, frame);
         self.status_bar(ui);
+        self.mode_rail(ui);
         match self.ws {
             Workspace::Animation => self.animation_ws(ui, frame),
             Workspace::Effects => self.effects_ws(ui, frame),

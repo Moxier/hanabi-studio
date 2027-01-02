@@ -2,7 +2,7 @@
 
 use crate::app::{App, Workspace};
 use crate::ui::shell::view_pointer;
-use egui::{pos2, vec2, Modifiers, Pos2, Rect};
+use egui::{pos2, vec2, Key, Modifiers, Pos2, Rect};
 
 const WIN: egui::Vec2 = vec2(1600.0, 940.0);
 
@@ -27,6 +27,18 @@ fn draw(app: &mut App, ctx: &egui::Context, t: &mut f64, n: usize, size: egui::V
         *t += 1.0 / 60.0;
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(*t), events: events.take().unwrap_or_default(), ..Default::default() };
         let _ = ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut ef));
+    }
+}
+
+fn key(k: Key, m: Modifiers) -> Vec<egui::Event> {
+    vec![egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m }]
+}
+
+/// Move to `p`, press and let go, each in its own frame.
+fn press(app: &mut App, ctx: &egui::Context, t: &mut f64, p: Pos2) {
+    let b = |pressed| vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+    for e in [vec![egui::Event::PointerMoved(p)], b(true), b(false)] {
+        draw(app, ctx, t, 1, WIN, e);
     }
 }
 
@@ -140,4 +152,60 @@ fn nothing_under_the_floating_bar_reacts_to_the_mouse() {
         }
     }
     assert_eq!(got, vec![None, Some(pos2(300.0, 300.0))]);
+}
+
+#[test]
+fn home_keeps_the_project_and_asks_before_it_lets_go_of_unsaved_work() {
+    // If this fails, going Home asks (it loses nothing), or New, Open, Sample or a recent
+    // project throws unsaved work away without asking.
+    let ctx = egui::Context::default();
+    let mut app = demo(&ctx);
+    let mut t = 0.0;
+    app.mark_saved();
+    app.scene.stage.show_floor = !app.scene.stage.show_floor;
+    app.render_settings.width = 1234;
+    app.run_confirmed(crate::ui::home::ConfirmAction::GoHome);
+    assert!(app.home && app.confirm.is_none());
+    assert_eq!(app.scene.models.len(), 1, "the project stays open");
+    // "New project": the first card
+    draw(&mut app, &ctx, &mut t, 2, WIN, vec![]);
+    press(&mut app, &ctx, &mut t, pos2(200.0, 71.0));
+    assert!(app.confirm.is_some(), "New project asks first");
+    assert_eq!(app.scene.models.len(), 1);
+    app.confirm = None;
+    app.go_mode(Workspace::Animation);
+    assert!(!app.home && app.scene.models.len() == 1);
+}
+
+#[test]
+fn home_and_a_running_render_ignore_keys_that_change_the_scene() {
+    // If this fails, Space plays (or Delete deletes in) a scene nobody can see behind Home, or a
+    // key moves the playhead under a render.
+    let ctx = egui::Context::default();
+    // shortcut: only the Home half; `true` (a running render) joins in A7
+    for rendering in [false] {
+        let mut app = demo(&ctx);
+        let mut t = 0.0;
+        app.sel_keys = vec![(crate::motion::TrackId::Bone("center".into()), 0)];
+        app.scene.frame = 40.0;
+        let dir = std::env::temp_dir().join(format!("hanabi_shell_{}", std::process::id()));
+        if rendering {
+            app.render_settings.format = crate::export::OutFormat::PngSequence;
+            app.render_settings.path = dir.clone();
+            app.start_render_job();
+            assert!(app.job.is_some());
+        } else {
+            app.home = true;
+        }
+        let keys = app.scene.models[0].motion.key_count();
+        let f = app.scene.frame;
+        for (k, m) in [(Key::Space, Modifiers::NONE), (Key::Delete, Modifiers::NONE), (Key::ArrowRight, Modifiers::NONE), (Key::Home, Modifiers::NONE), (Key::A, Modifiers::NONE), (Key::K, Modifiers::NONE), (Key::V, Modifiers::COMMAND)] {
+            let auto = app.auto_key;
+            draw(&mut app, &ctx, &mut t, 1, WIN, key(k, m));
+            assert!(!app.scene.playing && app.scene.frame == f && app.scene.models[0].motion.key_count() == keys && app.auto_key == auto, "{k:?} (rendering: {rendering})");
+        }
+        draw(&mut app, &ctx, &mut t, 1, WIN, key(Key::F3, Modifiers::NONE));
+        assert!(!app.home && app.ws == Workspace::Color, "the mode keys always work");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

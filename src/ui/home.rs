@@ -84,6 +84,8 @@ pub enum ConfirmAction {
     OpenSample,
     GoHome,
     Quit,
+    /// "Start from a model…": a new project with this model (the file was picked first).
+    NewWithModel(PathBuf),
     ClearScreenFx,
     ClearGraph,
     ReplaceGraph(String),
@@ -160,6 +162,10 @@ impl App {
                 self.set_status(format!("Deleted group “{name}” and everything in it"));
             }
             ConfirmAction::NewProject => self.new_project(),
+            ConfirmAction::NewWithModel(p) => {
+                self.new_project();
+                self.open_path(&p);
+            }
             ConfirmAction::OpenProject(p) => {
                 match self.load_project(&p) {
                     Ok(m) => self.set_status(m),

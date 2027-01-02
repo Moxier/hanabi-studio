@@ -642,12 +642,17 @@ impl App {
     /// samples, playback, Shadow quality and the view's refinement. Fixed width, drawn before
     /// the fps, so it never moves.
     pub fn quality_popover(&mut self, ui: &mut egui::Ui) {
-        let label = format!("Quality: {}", self.prefs.view_quality.label());
-        // a fixed width that fits the longest label, so the bar never moves
-        let font = egui::FontId::proportional(theme::TEXT_SM);
-        let longest = crate::quality::ViewQuality::ALL.iter().map(|q| ui.painter().layout_no_wrap(format!("Quality: {}", q.label()), font.clone(), theme::TEXT_HI).size().x).fold(0.0, f32::max);
-        let bw = longest + ui.spacing().button_padding.x * 2.0 + 4.0;
-        let btn = ui.add_sized([bw, 22.0], egui::Button::new(RichText::new(label).size(theme::TEXT_SM)).min_size(theme::BUTTON_MIN)).on_hover_text("Picture quality: the view's and the render's level, samples, playback and shadows");
+        // the settings icon and the level, at least 65 wide (Low to Ultra fit in that)
+        let font = egui::FontId::proportional(theme::TEXT_MD);
+        let tw = ui.painter().layout_no_wrap(self.prefs.view_quality.label().to_string(), font.clone(), theme::TEXT_HI).size().x;
+        let (r, btn) = ui.allocate_exact_size(vec2((9.0 + 15.0 + 6.0 + tw + 9.0).max(65.0).ceil(), theme::ACTION_H), egui::Sense::click());
+        let hot = btn.hovered() || self.quality_open;
+        ui.painter().rect_filled(r, theme::RADIUS, if hot { theme::BG3 } else { theme::BG2 });
+        let col = if hot { theme::TEXT_HI } else { theme::TEXT };
+        crate::ui::icons::paint(ui, crate::ui::icons::SETTINGS, Rect::from_min_size(r.min + vec2(9.0, 0.0), vec2(15.0, r.height())), 15.0, col);
+        ui.painter().text(egui::pos2(r.left() + 30.0, r.center().y), egui::Align2::LEFT_CENTER, self.prefs.view_quality.label(), font, col);
+        theme::focus_ring(ui, &btn);
+        let btn = btn.on_hover_text("Picture quality: the view's and the render's level, samples, playback and shadows");
         // like the timeline's ⋯ menu: the box's own open state, so a dropdown inside (which egui
         // keeps as its one open popup) doesn't close the box
         if btn.clicked() {

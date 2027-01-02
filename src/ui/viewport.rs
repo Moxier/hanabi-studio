@@ -1566,7 +1566,7 @@ impl App {
                 changed = crate::ui::render_ws::size_controls(ui, &mut self.render_settings);
                 ui.separator();
                 if ui.button("More output settings…").on_hover_text("Frame rate, length, file type: the Render page").clicked() {
-                    self.ws = crate::app::Workspace::Render;
+                    self.go_mode(crate::app::Workspace::Render);
                     ui.close();
                 }
             });

@@ -246,15 +246,15 @@ impl App {
                     self.home = true;
                     return Some(Ok(json!("welcome screen")));
                 }
-                self.home = false;
-                self.ws = match w.as_str() {
+                let ws = match w.as_str() {
                     x if x.starts_with("ani") => Workspace::Animation,
-                    x if x.starts_with("eff") => Workspace::Effects,
+                    x if x.starts_with("eff") || x.starts_with("look") => Workspace::Effects,
                     x if x.starts_with("col") => Workspace::Color,
                     x if x.starts_with("ren") => Workspace::Render,
                     x if x.starts_with("gra") => Workspace::Graph,
-                    _ => return Some(Err("workspace must be animation, effects, color, render, graph or home".into())),
+                    _ => return Some(Err("workspace must be animation (animate), effects (look), color, render, graph or home".into())),
                 };
+                self.go_mode(ws);
                 Ok(json!(format!("workspace: {w}")))
             }
             "new_project" => {

@@ -669,7 +669,7 @@ impl App {
                     }
                     if theme::button(ui, "Edit in Animation").clicked() {
                         self.scene.selected = Some(i);
-                        self.ws = crate::app::Workspace::Animation;
+                        self.go_mode(crate::app::Workspace::Animation);
                     }
                 });
                 if self.scene.models[i].motion.key_count() > 0 && theme::button(ui, RichText::new("Clear all keys…").color(Color32::from_rgb(255, 130, 120))).clicked() {
@@ -752,7 +752,7 @@ impl App {
                     if theme::button(ui, "Pose in Animation").clicked() {
                         self.scene.selected = Some(i);
                         self.sel_camera = false;
-                        self.ws = crate::app::Workspace::Animation;
+                        self.go_mode(crate::app::Workspace::Animation);
                     }
                     if theme::button(ui, RichText::new("Delete…").color(Color32::from_rgb(255, 130, 120))).clicked() {
                         self.pg_delete(&key);
@@ -764,7 +764,7 @@ impl App {
                     self.mat_sel = Some((i, k));
                     self.material_editor(ui);
                     if self.graph.mat_fx.get(&self.scene.models[i].data.materials[k].name).and_then(|f| f.graph.as_ref()).is_some() && theme::button(ui, "Open its node editor (Effects → Materials)").clicked() {
-                        self.ws = crate::app::Workspace::Effects;
+                        self.go_mode(crate::app::Workspace::Effects);
                         self.fx_simple = true;
                         self.fx_tab = crate::app::FxTab::Materials;
                         self.mat_nodes_open = true;
@@ -870,7 +870,7 @@ impl App {
                     }
                 });
                 if theme::button(ui, "Open the Color workspace (wheels, scopes)").clicked() {
-                    self.ws = crate::app::Workspace::Color;
+                    self.go_mode(crate::app::Workspace::Color);
                 }
             }
             PgKind::Output => {
@@ -882,7 +882,7 @@ impl App {
                 });
                 ui.label(format!("{} fps · frames {}–{} · {}", s.fps, s.start, s.end, s.format.label()));
                 if theme::button(ui, "Open the Render workspace").clicked() {
-                    self.ws = crate::app::Workspace::Render;
+                    self.go_mode(crate::app::Workspace::Render);
                 }
             }
         }
