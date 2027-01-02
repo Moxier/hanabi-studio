@@ -1797,65 +1797,78 @@ impl App {
         if let Some(delta) = drag_end {
             self.tl.drag_from = None;
             self.tl.drag_delta = 0;
-            let delta = delta.max(-(self.sel_keys.iter().map(|k| k.1).min().unwrap_or(0) as i32));
-            if delta != 0 && !self.sel_keys.is_empty() {
-                self.checkpoint();
-                let mut keys = self.sel_keys.clone();
-                keys.sort_by_key(|k| k.1);
-                // Work from the far end so no key is overwritten before it has been handled.
-                if delta > 0 {
-                    keys.reverse();
-                }
-                let mut moved = Vec::new();
-                for (t, f) in keys {
-                    let to = (f as i64 + delta as i64).max(0) as u32;
-                    if to == f {
-                        moved.push((t, f));
-                        continue;
-                    }
-                    match &t {
-                        TrackId::Camera | TrackId::Light | TrackId::Shadow => {
-                            if dup_drag {
-                                self.scene.camera_motion.copy_key(&t, f, to);
-                            } else {
-                                self.scene.camera_motion.move_key(&t, f, to)
-                            }
-                        }
-                        TrackId::Attach(..) | TrackId::Prop(_) => {
-                            self.scene.obj_key_op(&t, f, Some(to), dup_drag);
-                        }
-                        TrackId::FxParam(..) | TrackId::LightParam(..) => {
-                            self.param_key_op(&t, f, Some(to), dup_drag);
-                        }
-                        _ => {
-                            if let Some(mi) = self.scene.selected {
-                                if dup_drag {
-                                    self.scene.models[mi].motion.copy_key(&t, f, to);
-                                } else {
-                                    self.scene.models[mi].motion.move_key(&t, f, to);
-                                }
-                            }
-                        }
-                    }
-                    moved.push((t, to));
-                }
-                let n = moved.len();
-                if let Some((at, af)) = self.active_key.clone() {
-                    let to = (af as i64 + delta as i64).max(0) as u32;
-                    if moved.contains(&(at.clone(), to)) {
-                        self.active_key = Some((at, to));
-                    }
-                }
-                self.sel_keys = moved;
-                if dup_drag {
-                    self.set_status(format!("Duplicated {n} key(s), {delta:+} frame(s) away"));
-                } else {
-                    self.set_status(format!("Moved keys by {delta} frame(s)"));
-                }
-            }
+            self.move_selected_keys(delta, dup_drag);
         }
         self.scale_keys_window(&ui.ctx().clone(), pos2(full.center().x, full.top() - 34.0));
         self.marker_windows(&ui.ctx().clone(), pos2(full.center().x, full.top() - 34.0));
+    }
+
+    /// Move (or with `dup` copy) the selected keys by `delta` frames, one undo step; says how many
+    /// other keys they replaced.
+    pub fn move_selected_keys(&mut self, delta: i32, dup: bool) {
+        let delta = delta.max(-(self.sel_keys.iter().map(|k| k.1).min().unwrap_or(0) as i32));
+        if delta != 0 && !self.sel_keys.is_empty() {
+            self.checkpoint();
+            let mut keys = self.sel_keys.clone();
+            let picked: std::collections::HashSet<_> = keys.iter().collect();
+            let over = keys.iter().filter(|(t, f)| {
+                let to = (t.clone(), (*f as i64 + delta as i64) as u32);
+                self.key_exists(&to) && (dup || !picked.contains(&to))
+            }).count();
+            drop(picked);
+            keys.sort_by_key(|k| k.1);
+            // Work from the far end so no key is overwritten before it has been handled.
+            if delta > 0 {
+                keys.reverse();
+            }
+            let mut moved = Vec::new();
+            for (t, f) in keys {
+                let to = (f as i64 + delta as i64).max(0) as u32;
+                if to == f {
+                    moved.push((t, f));
+                    continue;
+                }
+                match &t {
+                    TrackId::Camera | TrackId::Light | TrackId::Shadow => {
+                        if dup {
+                            self.scene.camera_motion.copy_key(&t, f, to);
+                        } else {
+                            self.scene.camera_motion.move_key(&t, f, to)
+                        }
+                    }
+                    TrackId::Attach(..) | TrackId::Prop(_) => {
+                        self.scene.obj_key_op(&t, f, Some(to), dup);
+                    }
+                    TrackId::FxParam(..) | TrackId::LightParam(..) => {
+                        self.param_key_op(&t, f, Some(to), dup);
+                    }
+                    _ => {
+                        if let Some(mi) = self.scene.selected {
+                            if dup {
+                                self.scene.models[mi].motion.copy_key(&t, f, to);
+                            } else {
+                                self.scene.models[mi].motion.move_key(&t, f, to);
+                            }
+                        }
+                    }
+                }
+                moved.push((t, to));
+            }
+            let n = moved.len();
+            if let Some((at, af)) = self.active_key.clone() {
+                let to = (af as i64 + delta as i64).max(0) as u32;
+                if moved.contains(&(at.clone(), to)) {
+                    self.active_key = Some((at, to));
+                }
+            }
+            self.sel_keys = moved;
+            let extra = if over > 0 { format!(" ({over} key(s) there were replaced)") } else { String::new() };
+            if dup {
+                self.set_status(format!("Duplicated {n} key(s), {delta:+} frame(s) away{extra}"));
+            } else {
+                self.set_status(format!("Moved keys by {delta} frame(s){extra}"));
+            }
+        }
     }
 
     /// M: add a marker at the playhead (or rename the one already there).

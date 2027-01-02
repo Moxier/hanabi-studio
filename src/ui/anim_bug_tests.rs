@@ -512,3 +512,26 @@ fn bug_17_the_beat_lines_end_for_any_first_beat() {
         out.textures_delta.clear();
     }
 }
+
+#[test]
+fn bug_19_moving_keys_onto_others_says_how_many_it_replaced() {
+    // If this fails, a drag over other keys wipes them without a word.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    for f in [10, 20, 30] {
+        app.scene.models[0].motion.set_bone_key("左腕", key(f, 0.2));
+    }
+    let t = |f| (TrackId::Bone("左腕".into()), f);
+    app.sel_keys = vec![t(20), t(30)];
+    app.move_selected_keys(-10, false); // 20 → 10 (taken), 30 → 20 (its own)
+    assert_eq!(frames(&app, 0, "左腕"), vec![0, 10, 20]);
+    assert_eq!(app.status, "Moved keys by -10 frame(s) (1 key(s) there were replaced)");
+    app.move_selected_keys(100, false);
+    assert_eq!(app.status, "Moved keys by 100 frame(s)");
+    app.sel_keys = vec![t(110)];
+    app.move_selected_keys(10, true);
+    assert_eq!(app.status, "Duplicated 1 key(s), +10 frame(s) away (1 key(s) there were replaced)");
+    app.sel_keys = vec![t(0)];
+    app.move_selected_keys(-5, false); // can't go below 0: nothing happens
+    assert_eq!(frames(&app, 0, "左腕"), vec![0, 110, 120]);
+}

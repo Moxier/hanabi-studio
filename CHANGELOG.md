@@ -39,6 +39,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- Keys dragged onto other keys still replace them, but the status bar now says how many ("(10 key(s) there were replaced)").
 - After Undo, or in a project just opened or started, keys nobody picked are no longer selected (Delete removed them): Undo and Redo bring back the keys that were selected, and New and Open start with none.
 - Timing changes that move no key (Tools → Insert, Delete, Stretch, Reverse) no longer leave an empty undo step; the status bar says "No keys to move there".
 - Mirror (Paste mirrored, Mirror pose, Add mirror side) no longer turns bones like "Upright" into "Upleft" or "Hair Long" into "Hair Rong"; Left / Right / L / R count only as a word of their own (arm_L, J_L_Arm, LeftHand).
