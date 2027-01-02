@@ -39,6 +39,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- Mirror (Paste mirrored, Mirror pose, Add mirror side) no longer turns bones like "Upright" into "Upleft" or "Hair Long" into "Hair Rong"; Left / Right / L / R count only as a word of their own (arm_L, J_L_Arm, LeftHand).
 - A far-away first beat (from an AI tool or a project file) no longer freezes the app for good.
 - Two models tied to each other (or a model to itself) by an AI tool no longer both vanish: the tool is refused. A saved project with such a loop opens with one side let go, and the opening message names it.
 - A key on a muted layer, or one under 10 %, is no longer stored with a wildly wrong pose ("Registered", then the pose snapped back): it is refused and the status bar says why ("Not keyed: layer “L2” is muted"); the pose stays on screen. The same for a turn a weak layer can't hold (at 40 % a layer turns a bone by 72° at most), which came out the other way round.

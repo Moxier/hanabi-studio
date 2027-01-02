@@ -267,6 +267,39 @@ fn bug_9_loading_a_dance_tells_the_ai_about_the_open_question() {
     assert!(r.as_str().unwrap().contains("waiting"), "{r}");
 }
 
+#[test]
+fn bug_11_mirror_names_change_sides_only() {
+    // If this fails, Paste mirrored and Select mirror miss bones, or hit the wrong ones, on
+    // models with English names.
+    let same = |n: &str| assert_eq!(crate::model::mirror_name(n), None, "{n}");
+    let pair = |a: &str, b: &str| {
+        assert_eq!(crate::model::mirror_name(a).as_deref(), Some(b), "{a}");
+        assert_eq!(crate::model::mirror_name(b).as_deref(), Some(a), "{b}");
+    };
+    for n in ["Upright", "Hair Long", "bright", "Hair Root", "Lower body", "Cleft", "Rig_Root", "Body_Lower", "センター"] {
+        same(n);
+    }
+    for (a, b) in [
+        ("左腕", "右腕"),
+        ("arm_L", "arm_R"),
+        ("arm.L", "arm.R"),
+        ("Arm L", "Arm R"),
+        ("arm_L.001", "arm_R.001"),
+        ("J_L_Arm", "J_R_Arm"),
+        ("Arm_LHand", "Arm_RHand"),
+        ("L_Arm", "R_Arm"),
+        ("LeftArm", "RightArm"),
+        ("mixamorig:LeftHand", "mixamorig:RightHand"),
+        ("left arm", "right arm"),
+        ("leftArm", "rightArm"),
+        ("arm_left", "arm_right"),
+        ("UpperLeft", "UpperRight"),
+        ("Bright_L", "Bright_R"),
+    ] {
+        pair(a, b);
+    }
+}
+
 fn add_layer(app: &mut App, blend: crate::layers::Blend, weight: f32) {
     app.scene.models[0].with_layers(|layers, active| {
         let mut l = crate::layers::MotionLayer::new("L2", blend);
