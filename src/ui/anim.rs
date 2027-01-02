@@ -208,16 +208,16 @@ impl App {
     /// Copy the selected keys; with none, the selected bones' pose (none selected or `whole`:
     /// every bone's).
     pub fn copy_keys_or(&mut self, whole: bool) {
-        let Some(mi) = self.scene.selected else { return };
+        // camera and light keys need no model
+        let model = self.scene.selected.and_then(|i| self.scene.models.get(i));
         if !self.sel_keys.is_empty() {
             let base = self.sel_keys.iter().map(|k| k.1).min().unwrap_or(0) as i64;
-            let m = &self.scene.models[mi];
             let mut clip = Vec::new();
             for (t, f) in &self.sel_keys {
                 let rel = *f as i64 - base;
                 let item = match t {
-                    TrackId::Bone(n) => m.motion.bones.get(n).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Bone),
-                    TrackId::Morph(n) => m.motion.morphs.get(n).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Morph),
+                    TrackId::Bone(n) => model.and_then(|m| m.motion.bones.get(n)).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Bone),
+                    TrackId::Morph(n) => model.and_then(|m| m.motion.morphs.get(n)).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Morph),
                     TrackId::Camera => self.scene.camera_motion.camera.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Camera),
                     TrackId::Light => self.scene.camera_motion.light.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Light),
                     // attach, prop and self-shadow keys move with the timeline but aren't copied
@@ -230,9 +230,8 @@ impl App {
             self.set_status(format!("Copied {} key(s)", clip.len()));
             self.key_clip = clip;
             self.pose_clip = None;
-        } else {
+        } else if let Some(m) = model {
             let sel = if whole { Vec::new() } else { self.selected_bones() };
-            let m = &self.scene.models[mi];
             let bones: Vec<(String, Vec3, Quat)> = m
                 .data
                 .bones
@@ -256,9 +255,13 @@ impl App {
     }
 
     pub fn paste_keys_or_pose(&mut self, mirrored: bool) {
-        let Some(mi) = self.scene.selected else { return };
+        let model = self.scene.selected.filter(|&i| i < self.scene.models.len());
         let frame = self.scene.frame.round() as i64;
         if !self.key_clip.is_empty() {
+            if model.is_none() && !self.key_clip.iter().any(|c| matches!(c.2, KeyClip::Camera(_) | KeyClip::Light(_))) {
+                self.set_status("Nothing pasted: select a model first");
+                return;
+            }
             self.checkpoint();
             let clip: Vec<(TrackId, i64, KeyClip)> = self.key_clip.iter().map(|(t, r, k)| (t.clone(), *r, clone_clip(k))).collect();
             let mut n = 0;
@@ -266,6 +269,7 @@ impl App {
                 let f = (frame + rel).max(0) as u32;
                 match (t, k) {
                     (TrackId::Bone(name), KeyClip::Bone(mut k)) => {
+                        let Some(mi) = model else { continue };
                         k.frame = f;
                         let mut name = name;
                         if mirrored {
@@ -277,6 +281,7 @@ impl App {
                         self.scene.models[mi].motion.set_bone_key(&name, k);
                     }
                     (TrackId::Morph(name), KeyClip::Morph(mut k)) => {
+                        let Some(mi) = model else { continue };
                         k.frame = f;
                         self.scene.models[mi].motion.set_morph_key(&name, k);
                     }
@@ -293,7 +298,7 @@ impl App {
                 n += 1;
             }
             self.set_status(format!("Pasted {n} key(s) at frame {frame}"));
-        } else if let Some(clip) = self.pose_clip.clone() {
+        } else if let (Some(mi), Some(clip)) = (model, self.pose_clip.clone()) {
             // mirrored: each copied bone onto the other side (a middle bone onto itself); the side
             // it came from stays, unless the whole pose was copied (then both swap)
             let clip = if mirrored { tools::mirror_pose(&clip) } else { clip };

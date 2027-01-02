@@ -165,6 +165,30 @@ fn bug_4_and_5_another_model_keeps_the_bone_by_name_and_drops_the_keys() {
     assert_eq!(app.sel_bone, None, "a bone the other model doesn't have");
 }
 
+#[test]
+fn bug_6_camera_keys_copy_and_paste_without_a_model() {
+    // If this fails, Ctrl+C / Ctrl+V on camera keys does nothing until a model is selected.
+    let ctx = egui::Context::default();
+    let mut app = crate::selftest_tlperf::headless_app(&ctx);
+    app.scene.selected = None;
+    let k = app.scene.camera.to_key(0, [Curve::LINEAR; 6]);
+    app.scene.camera_motion.set_camera_key(k);
+    app.sel_camera = true;
+    app.sel_keys = vec![(TrackId::Camera, 0)];
+    app.copy_keys_or_pose();
+    app.scene.frame = 40.0;
+    app.paste_keys_or_pose(false);
+    assert_eq!(app.scene.camera_motion.camera.iter().map(|k| k.frame).collect::<Vec<_>>(), vec![0, 40]);
+    app.sel_keys.clear();
+    app.key_clip.clear();
+    app.copy_keys_or_pose(); // no model, no keys: nothing to copy, and no crash
+    app.paste_keys_or_pose(true);
+    let n = app.undo.len();
+    app.key_clip = vec![(TrackId::Bone("左腕".into()), 0, crate::app::KeyClip::Bone(key(0, 0.1)))];
+    app.paste_keys_or_pose(false); // a bone's key needs a model
+    assert_eq!(app.undo.len(), n, "nothing was pasted");
+}
+
 fn add_layer(app: &mut App, blend: crate::layers::Blend, weight: f32) {
     app.scene.models[0].with_layers(|layers, active| {
         let mut l = crate::layers::MotionLayer::new("L2", blend);
