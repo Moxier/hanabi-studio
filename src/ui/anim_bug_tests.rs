@@ -224,6 +224,49 @@ fn bug_8_frames_out_of_range_are_refused() {
     assert_eq!(app.scene.frame, 12.0);
 }
 
+#[test]
+fn bug_9_ai_tools_say_so_when_there_is_no_model() {
+    // If this fails, an AI is told its edit worked while nothing happened.
+    let ctx = egui::Context::default();
+    let mut app = crate::selftest_tlperf::headless_app(&ctx);
+    app.scene.selected = None;
+    app.set_status("Registered 5 key(s) at frame 3");
+    for (t, a) in [
+        ("key_bones", json!({})),
+        ("key_bones", json!({"all_bones": true})),
+        ("reset_bones", json!({"whole_pose": true})),
+        ("reset_bones", json!({"rotation": true})),
+        ("transform_bones", json!({"rotation_multiply": 2})),
+        ("retime", json!({"action": "insert"})),
+        ("retime", json!({"action": "reverse"})),
+        ("pose_tools", json!({"action": "mirror"})),
+        ("pose_tools", json!({"action": "copy"})),
+        ("pose_tools", json!({"action": "paste"})),
+        ("pose_tools", json!({"action": "paste_mirrored"})),
+        ("pose_tools", json!({"action": "delete_keys_here"})),
+    ] {
+        let r = ai(&mut app, t, a.clone());
+        assert!(r.is_err(), "{t} {a}: {r:?}");
+    }
+    assert!(app.undo.is_empty());
+}
+
+#[test]
+fn bug_9_loading_a_dance_tells_the_ai_about_the_open_question() {
+    // If this fails, an AI thinks its dance is loaded while the app waits for an answer.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    let p = std::env::temp_dir().join(format!("hs_bug9_{}.vmd", std::process::id()));
+    let m = app.scene.models[0].motion.clone();
+    std::fs::write(&p, crate::formats::vmd::write(&m)).unwrap();
+    app.set_status("old text");
+    let r = ai(&mut app, "load_file", json!({"path": p}));
+    std::fs::remove_file(&p).ok();
+    assert!(app.import_ask.is_some());
+    let r = r.unwrap();
+    assert!(r.as_str().unwrap().contains("waiting"), "{r}");
+}
+
 fn add_layer(app: &mut App, blend: crate::layers::Blend, weight: f32) {
     app.scene.models[0].with_layers(|layers, active| {
         let mut l = crate::layers::MotionLayer::new("L2", blend);

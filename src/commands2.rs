@@ -582,15 +582,23 @@ impl App {
                 let names: Vec<String> = self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect();
                 Ok(json!({"selected": names, "not_found": missing}))
             })(),
-            "key_bones" => {
+            "key_bones" => (|| {
                 if b("all_bones") {
+                    self.sel_model()?;
                     self.key_all_bones();
                 } else {
+                    // the camera and a prop are keyed here too
+                    if !self.sel_camera && self.scene.selected.is_none() {
+                        self.sel_model()?;
+                    }
                     self.register_selected();
                 }
-                Ok(json!(self.status.clone()))
-            }
+                self.said()
+            })(),
             "reset_bones" => {
+                if let Err(e) = self.sel_model() {
+                    return Some(Err(e));
+                }
                 if b("whole_pose") {
                     self.reset_pose(false);
                     Ok(json!("whole pose reset (press key_bones to key it)"))
@@ -604,6 +612,9 @@ impl App {
                 }
             }
             "transform_bones" => {
+                if let Err(e) = self.sel_model() {
+                    return Some(Err(e));
+                }
                 let mut t = crate::ui::animtools::ToolParams::default();
                 t.scope = match s("scope").as_deref() {
                     Some("range") => Scope::Range,
@@ -633,6 +644,7 @@ impl App {
                 }
             }
             "retime" => (|| {
+                self.sel_model()?;
                 // 1 to 10 000 frames, like the box in Tools: f + nfr can't run over
                 let nfr = crate::commands::whole(a, "frames", 1..=10_000)?.unwrap_or(10);
                 let ph = self.scene.frame.round() as u32;
@@ -668,6 +680,8 @@ impl App {
                 self.tool.with_camera = keep.1;
                 r.and_then(|_| self.said())
             })(),
+            // pasting copied camera keys and switching Auto key need no model
+            "pose_tools" if self.sel_model().is_err() && !(s("action").as_deref() == Some("paste") && !self.key_clip.is_empty()) && !s("action").is_some_and(|x| x.starts_with("auto_key")) => self.sel_model().map(Value::from),
             "pose_tools" => match s("action").as_deref() {
                 Some("mirror") => {
                     self.mirror_current_pose();

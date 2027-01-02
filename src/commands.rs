@@ -125,6 +125,9 @@ impl App {
                     return Err(format!("file not found: {}", p.display()));
                 }
                 self.open_path(&p);
+                if self.import_ask.is_some() || self.confirm.is_some() {
+                    return Ok(json!("not loaded yet: the app is waiting for the person to answer its question in the window"));
+                }
                 if self.status_err {
                     Err(self.status.clone())
                 } else {
