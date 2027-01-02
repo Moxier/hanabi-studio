@@ -98,6 +98,15 @@ impl App {
     /// Render's left panel: the settings scroll, the summary and the Render button stay in view
     /// at the bottom.
     pub(crate) fn render_left(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // a low panel scrolls the button with the settings, so the settings keep their room
+        if ui.available_height() < 500.0 {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                self.render_settings_ui(ui);
+                ui.add_space(8.0);
+                self.render_footer(ui, frame);
+            });
+            return;
+        }
         egui::Panel::bottom("render_go").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8))).show(ui, |ui| self.render_footer(ui, frame));
         egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.render_settings_ui(ui));
     }

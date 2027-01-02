@@ -136,7 +136,9 @@ impl App {
                         ui.selectable_value(&mut h.sort_by_name, false, "Last opened");
                         ui.selectable_value(&mut h.sort_by_name, true, "Name");
                     });
-                    crate::ui::icons::search_field(ui, &mut h.search, "Search projects", 200.0);
+                    // narrower in a small window, so it never covers the title
+                    let w = (ui.available_width() - 8.0).clamp(90.0, 200.0);
+                    crate::ui::icons::search_field(ui, &mut h.search, "Search projects", w);
                 });
             });
             if missing > 0 {
