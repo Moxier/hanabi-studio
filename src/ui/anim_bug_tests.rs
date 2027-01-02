@@ -288,3 +288,30 @@ fn bug_15_a_layer_that_cant_show_a_key_doesnt_take_one() {
         assert!(app.scene.models[0].motion.bones.is_empty());
     }
 }
+
+#[test]
+fn bug_15_every_key_on_a_layer_shows_the_pose_that_was_keyed() {
+    // If this fails, a big turn keyed on a half-strength layer comes out as another pose.
+    use crate::layers::Blend;
+    let ctx = egui::Context::default();
+    for blend in [Blend::Override, Blend::Additive] {
+        for weight in [0.1, 0.4, 0.5, 0.8, 1.0] {
+            for deg in [-170.0f32, -90.0, -30.0, 10.0, 60.0, 120.0, 175.0] {
+                let mut app = pose_app(&ctx);
+                add_layer(&mut app, blend, weight);
+                app.scene.update(0.0);
+                app.sel_bone = Some(1);
+                let want = Quat::from_rotation_z(deg.to_radians());
+                app.scene.models[0].pose_edit.insert(1, (Vec3::ZERO, want));
+                app.register_selected();
+                if app.status_err {
+                    continue; // refused with a reason: fine
+                }
+                app.scene.update(0.0);
+                let (_, got) = app.scene.models[0].bone_pose(1);
+                let off = got.angle_between(want).to_degrees();
+                assert!(off < 1.0, "{blend:?} at {weight}: {deg}° came out {off}° off");
+            }
+        }
+    }
+}

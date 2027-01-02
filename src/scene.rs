@@ -762,9 +762,20 @@ impl ModelInstance {
         }
     }
 
-    /// Can a key on the active layer give bone `bi` the final pose `fin`?
-    pub fn layer_takes_pose(&self, _bi: usize, _frame: f32, _fin: (Vec3, Quat)) -> Result<(), String> {
-        self.layer_takes_keys()
+    /// Can a key on the active layer give bone `bi` the final pose `fin`? A layer at 40 % turns
+    /// a bone by 72° at most (40 % of half a turn).
+    pub fn layer_takes_pose(&self, bi: usize, frame: f32, fin: (Vec3, Quat)) -> Result<(), String> {
+        self.layer_takes_keys()?;
+        if !self.layered() {
+            return Ok(());
+        }
+        let l = &self.layers[self.active_layer];
+        let (pose, below) = self.layer_goal(bi, frame, fin);
+        let most = 180.0 * l.weight;
+        if below.1.angle_between(pose.1).to_degrees() > most + 0.5 {
+            return Err(format!("Not keyed: at {:.0} % layer “{}” turns {} by {most:.0}° at most", l.weight * 100.0, l.name, self.data.bones[bi].name));
+        }
+        Ok(())
     }
 
     /// `layer_takes_pose` for the current pose of these bones.
@@ -777,6 +788,19 @@ impl ModelInstance {
     /// `bi` becomes `fin`: the layers above are taken off, then the active layer's blend is
     /// undone against the layers below, and its modifiers are taken off.
     pub fn layer_key_for(&self, bi: usize, frame: f32, fin: (Vec3, Quat)) -> (Vec3, Quat) {
+        let (pose, below) = self.layer_goal(bi, frame, fin);
+        let (b, w) = self.layer_blend(self.active_layer);
+        let (mut p, mut r) = crate::layers::invert_blend(pose, below, b, w);
+        if let Some((dp, dq)) = self.mod_cache.bone_delta(bi, frame) {
+            p -= dp;
+            r = (dq.inverse() * r).normalize();
+        }
+        (p, r)
+    }
+
+    /// For a key on the active layer: the pose right after that layer (the layers above taken
+    /// off `fin`), and the pose below it.
+    fn layer_goal(&self, bi: usize, frame: f32, fin: (Vec3, Quat)) -> ((Vec3, Quat), (Vec3, Quat)) {
         let name = self.data.bones[bi].name.clone();
         let a = self.active_layer;
         let mut pose = fin;
@@ -790,14 +814,7 @@ impl ModelInstance {
                 _ => {}
             }
         }
-        let below = self.eval_bone_below(bi, &name, frame, a);
-        let (b, w) = self.layer_blend(a);
-        let (mut p, mut r) = crate::layers::invert_blend(pose, below, b, w);
-        if let Some((dp, dq)) = self.mod_cache.bone_delta(bi, frame) {
-            p -= dp;
-            r = (dq.inverse() * r).normalize();
-        }
-        (p, r)
+        (pose, self.eval_bone_below(bi, &name, frame, a))
     }
 
     /// The expression key the active layer needs so the final weight becomes `fin`.
