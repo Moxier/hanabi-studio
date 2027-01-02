@@ -48,6 +48,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
 - Camera motions that move through their target (Distance 0 or more) no longer turn the view round; the Distance slider goes up to +50.
+- In close views, a model's shadow on the floor is no longer cut off in a straight line.
 - Deleting camera keys together with keys of a locked layer can be undone again (the camera keys were gone for good).
 - Keys dragged onto other keys still replace them, but the status bar now says how many ("(10 key(s) there were replaced)").
 - After Undo, or in a project just opened or started, keys nobody picked are no longer selected (Delete removed them): Undo and Redo bring back the keys that were selected, and New and Open start with none.
