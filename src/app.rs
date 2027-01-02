@@ -2146,8 +2146,18 @@ impl App {
         }
     }
 
+    /// The project file's text. The output preview shows the camera keys' view: the file keeps
+    /// the free view waiting in `free_view` instead.
+    fn project_text(&mut self, rel_to: Option<&std::path::Path>) -> Result<String, String> {
+        let Some((c, e)) = self.free_view.clone() else { return crate::project::save(&self.scene, &self.graph, &self.grade, &self.render_settings, rel_to) };
+        let shown = (std::mem::replace(&mut self.scene.camera, c), std::mem::replace(&mut self.scene.camera_edited, e));
+        let r = crate::project::save(&self.scene, &self.graph, &self.grade, &self.render_settings, rel_to);
+        (self.scene.camera, self.scene.camera_edited) = shown;
+        r
+    }
+
     pub fn save_project_to(&mut self, path: &std::path::Path) -> Result<String, String> {
-        let s = crate::project::save(&self.scene, &self.graph, &self.grade, &self.render_settings, Some(path))?;
+        let s = self.project_text(Some(path))?;
         // a project opened from an older version: keep the file as it was before converting
         if let Some((opened, old)) = self.effects_upgraded_from.take() {
             if opened == path {
@@ -2178,7 +2188,7 @@ impl App {
         // An untitled project's backup lives in the config folder: keep its render path absolute
         // (relative to the config folder would be wrong once the project is saved elsewhere).
         let rel_to = self.project_path.as_ref().map(|_| path.as_path());
-        let Ok(text) = crate::project::save(&self.scene, &self.graph, &self.grade, &self.render_settings, rel_to) else { return };
+        let Ok(text) = self.project_text(rel_to) else { return };
         let busy = self.autosave_busy.clone();
         busy.store(true, std::sync::atomic::Ordering::SeqCst);
         std::thread::spawn(move || {

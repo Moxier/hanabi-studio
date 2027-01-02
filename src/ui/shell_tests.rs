@@ -536,3 +536,25 @@ fn nothing_replaces_the_project_while_a_render_runs() {
     assert!(app.status_err && app.status == WAIT_FOR_RENDER, "{}", app.status);
     assert!(app.still_job.is_some(), "the render goes on");
 }
+
+#[test]
+fn saving_from_the_output_preview_keeps_the_free_view() {
+    // If this fails, a project saved (or autosaved) in Render's output preview reopens at the
+    // camera keys' view instead of the view you had turned.
+    let ctx = egui::Context::default();
+    let (mut app, mut t) = (demo(&ctx), 0.0);
+    app.scene.camera_motion.set_camera_key(camera_key(-40.0));
+    draw(&mut app, &ctx, &mut t, 2, WIN, vec![]);
+    app.scene.camera.distance = -77.0;
+    app.scene.camera_edited = true;
+    app.go_mode(Workspace::Render);
+    draw(&mut app, &ctx, &mut t, 2, WIN, vec![]);
+    assert_eq!(app.scene.camera.distance, -40.0, "the output preview shows the camera keys");
+    let f = std::env::temp_dir().join(format!("hanabi_preview_save_{}.hproj", std::process::id()));
+    app.save_project_to(&f).unwrap();
+    assert_eq!(app.scene.camera.distance, -40.0, "the preview still shows the keys");
+    let mut back = demo(&ctx);
+    back.load_project(&f).unwrap();
+    assert_eq!(back.scene.camera.distance, -77.0, "the file has the free view");
+    let _ = std::fs::remove_file(&f);
+}
