@@ -348,6 +348,8 @@ pub struct Snapshot {
     pub value: Option<Box<dyn FnMut(&mut App)>>,
     /// The edits not keyed yet (with their frame), so Ctrl+Z also takes back an unkeyed edit.
     pub unkeyed: crate::scene::Unkeyed,
+    /// The model selected then, the selected keys and the active one.
+    pub sel: (Option<u64>, Vec<(TrackId, u32)>, Option<(TrackId, u32)>),
 }
 
 pub enum KeyClip {
@@ -1487,6 +1489,9 @@ impl App {
         self.look_seen = s.look;
         self.param_keys_frame = -1.0;
         self.scene.restore_unkeyed(&s.unkeyed);
+        // the keys selected then, as they are back where they were (none if another model is selected now)
+        let same = s.sel.0 == self.selected_id();
+        (self.sel_keys, self.active_key) = if same { (s.sel.1, s.sel.2) } else { Default::default() };
     }
 
     fn selected_id(&self) -> Option<u64> {
@@ -1525,6 +1530,7 @@ impl App {
             at: std::time::Instant::now(),
             value: None,
             unkeyed: self.scene.unkeyed(),
+            sel: (self.selected_id(), self.sel_keys.clone(), self.active_key.clone()),
         }
     }
 
@@ -2241,6 +2247,8 @@ impl App {
         self.pose_clip = None;
         self.redo.clear();
         self.sel_bone = None;
+        self.sel_keys.clear();
+        (self.active_key, self.sel_of) = (None, None);
         self.home = false;
         self.mark_saved();
         self.edits_restart();

@@ -286,6 +286,8 @@ impl App {
         self.redo.clear();
         self.pose_clip = None;
         self.sel_bone = None;
+        self.sel_keys.clear();
+        (self.active_key, self.sel_of) = (None, None);
         self.reset_material_view();
         self.home = false;
         self.ws = Workspace::Animation;

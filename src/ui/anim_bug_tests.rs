@@ -440,6 +440,51 @@ fn bug_17_a_far_away_first_beat_doesnt_hang() {
 }
 
 #[test]
+fn bug_18_undo_brings_back_the_keys_that_were_selected() {
+    // If this fails, Delete after an Undo removes keys nobody selected.
+    let ctx = egui::Context::default();
+    let mut app = two_models(&ctx);
+    update(&mut app);
+    let t = || TrackId::Bone("左腕".into());
+    app.scene.models[0].motion.set_bone_key("左腕", key(10, 0.2));
+    app.scene.models[0].motion.set_bone_key("左腕", key(20, 0.2));
+    app.sel_keys = vec![(t(), 10)];
+    app.active_key = Some((t(), 10));
+    app.checkpoint();
+    app.scene.models[0].motion.move_key(&t(), 10, 20);
+    (app.sel_keys, app.active_key) = (vec![(t(), 20)], Some((t(), 20)));
+    app.do_undo();
+    assert_eq!((app.sel_keys.clone(), app.active_key.clone()), (vec![(t(), 10)], Some((t(), 10))));
+    app.do_redo();
+    assert_eq!(app.sel_keys, vec![(t(), 20)]);
+    // another model is selected since: none of its keys get selected
+    app.scene.selected = Some(1);
+    update(&mut app);
+    app.do_undo();
+    assert!(app.sel_keys.is_empty() && app.active_key.is_none());
+}
+
+#[test]
+fn bug_18_a_new_or_opened_project_starts_with_no_keys_selected() {
+    // If this fails, Delete in a project just opened removes keys picked in the one before.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    let pick = |app: &mut App| {
+        app.sel_keys = vec![(TrackId::Camera, 0)];
+        app.active_key = Some((TrackId::Camera, 0));
+    };
+    let p = std::env::temp_dir().join(format!("hs_bug18_{}.hproj", std::process::id()));
+    app.save_project_to(&p).unwrap();
+    pick(&mut app);
+    app.load_project(&p).ok();
+    std::fs::remove_file(&p).ok();
+    assert!(app.sel_keys.is_empty() && app.active_key.is_none(), "after Open");
+    pick(&mut app);
+    app.new_project();
+    assert!(app.sel_keys.is_empty() && app.active_key.is_none(), "after New");
+}
+
+#[test]
 fn bug_16_a_project_with_a_loop_opens_with_one_side_loose() {
     // If this fails, a project where two models follow each other opens with both gone.
     let ctx = egui::Context::default();
