@@ -40,7 +40,7 @@ pub fn tools_more() -> Vec<Value> {
     let mut v = vec![
         // ── App and project
         tool("get_status", "What the app is doing: workspace, status message, unsaved changes, project file, undo steps (animation and physics), ffmpeg (video export), sound output, and performance (view fps, GPU ms per frame, quality levels: view_quality as chosen, view_level / view_samples as drawn, same_as_render, CPU / GPU % and memory, the struggling note if any).", json!({}), &[]),
-        tool("set_workspace", "Switch workspace: animation | effects | color | render | graph | home (welcome screen).", json!({"name": s("workspace")}), &["name"]),
+        tool("set_workspace", "Switch mode: animation (animate) | effects (look) | color | render | graph (node graph) | home (projects and help).", json!({"name": s("workspace")}), &["name"]),
         tool("new_project", "Start an empty project. Refuses when there are unsaved changes unless discard_unsaved=true.", json!({"discard_unsaved": b("throw away unsaved changes")}), &[]),
         tool("get_credits", "Credits list of every loaded model, stage, motion and song (text for a video description), plus the readme / terms files found next to each.", json!({}), &[]),
         // ── Scene objects and groups
@@ -244,7 +244,7 @@ impl App {
                 let w = s("name").unwrap_or_default().to_lowercase();
                 if w == "home" {
                     self.home = true;
-                    return Some(Ok(json!("welcome screen")));
+                    return Some(Ok(json!("home")));
                 }
                 let ws = match w.as_str() {
                     x if x.starts_with("ani") => Workspace::Animation,

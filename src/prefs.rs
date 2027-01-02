@@ -71,7 +71,7 @@ impl StartScreen {
     pub const ALL: [StartScreen; 3] = [StartScreen::Welcome, StartScreen::LastProject, StartScreen::Empty];
     pub fn label(self) -> &'static str {
         match self {
-            StartScreen::Welcome => "Welcome screen",
+            StartScreen::Welcome => "Home",
             StartScreen::LastProject => "Last project",
             StartScreen::Empty => "Empty stage",
         }

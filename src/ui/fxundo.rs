@@ -201,10 +201,10 @@ pub fn label(a: &Look, b: &Look) -> String {
     }
     if a.graph_pos != b.graph_pos {
         if b.graph_pos.is_empty() {
-            return "Tidied the Graph page".into();
+            return "Tidied the node graph".into();
         }
         let n = b.graph_pos.iter().filter(|(k, p)| a.graph_pos.get(*k).is_some_and(|q| q != *p)).count();
-        return if n > 1 { format!("Moved {n} nodes on the Graph page") } else { "Moved a node on the Graph page".into() };
+        return if n > 1 { format!("Moved {n} nodes in the node graph") } else { "Moved a node in the node graph".into() };
     }
     if ga.keys != gb.keys {
         return "Effect keys".into();

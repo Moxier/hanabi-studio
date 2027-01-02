@@ -23,7 +23,7 @@ Pose, key, add physics, light, grade and render your dance videos in one app.
 > - **Don't use it for work with a deadline yet.**
 > - Found a problem? Please [report it](#-help-and-contributing). It really helps.
 
-![Hanabi Studio: the Animation workspace with the built-in demo character](docs/screenshot.png)
+![Hanabi Studio: Animate with the built-in demo character](docs/screenshot.png)
 
 Hanabi Studio is original, MIT-licensed software written in Rust, with a workflow familiar to
 people who animate MMD-style characters. It is **not** MMD and contains no code, data or artwork
@@ -34,7 +34,7 @@ published layouts.
 
 - [Highlights](#-highlights)
 - [Getting started](#-getting-started)
-- [Workspaces](#-workspaces)
+- [Modes](#-modes)
 - [Animation tools](#-animation-tools)
 - [Physics](#-physics)
 - [Files it opens and saves](#-files-it-opens-and-saves)
@@ -69,14 +69,18 @@ published layouts.
 
 **Requirements:** a graphics card with OpenGL 3.3, and Linux or Windows 10/11.
 
-## 🧩 Workspaces
+## 🧩 Modes
 
-| Workspace | What you do there |
-|-----------|-------------------|
-| **Animation** | Load models, dances, songs, props and poses. Pose bones, register keys, edit the timeline and curves, expressions, IK, physics, camera and light keys. |
-| **Effects** | **Lights** (styles, sun, sky, placed lights, saved rigs) · **Materials** (cloth, skin, hair, metal, glass, water, glow…, your own texture maps, a node editor) · **Stage** (particles, light beams, water, mirror floor) · **Camera & Screen** (depth of field, bloom, reflections, auto exposure, motion blur…). |
+The rail on the left switches between them (F1–F4); the left panel, the view and the timeline
+stay in the same place in every mode.
+
+| Mode | What you do there |
+|------|-------------------|
+| **Home** | Start a project (empty, from a model, or the sample), open recent ones, help and support links. The open project stays open while you look. |
+| **Animate** | Load models, dances, songs, props and poses. Pose bones, register keys, edit the timeline and curves, expressions, IK, physics, camera and light keys. |
+| **Look** | **Materials** (lighting styles and sky on top; cloth, skin, hair, metal, glass, water, glow…, your own texture maps, a node editor) · **Stage** (particles, light beams, water, mirror floor) · **Camera & Screen** (depth of field, bloom, reflections, auto exposure, motion blur…). |
 | **Color** | Lift / gamma / gain wheels, exposure, contrast, temperature, saturation, film looks, `.cube` LUTs, before/after split and a live histogram. |
-| **Render** | Offline GPU render to MP4 (H.264), WebM (VP9), MOV (ProRes) or PNG sequences, any size up to 8K, physics stepped per frame so renders match playback, song included. |
+| **Render** | The output preview (the picture on the camera keys) or a free view, and the Render button in the top bar from any mode. Offline GPU render to MP4 (H.264), WebM (VP9), MOV (ProRes) or PNG sequences, any size up to 8K, physics stepped per frame so renders match playback, song included. |
 
 MME effect files are intentionally not supported.
 
@@ -227,7 +231,7 @@ Builds for Linux and Windows are made by `.github/workflows/build.yml` on every 
 
 | Option | What it does |
 |--------|--------------|
-| `--workspace animation\|effects\|color\|render` | Start in a workspace |
+| `--workspace animate\|look\|color\|render\|graph` | Start in a mode (the old names animation and effects work too) |
 | `--preset "Water Stage"` | Start with an effect preset |
 | `--empty` | Start without the demo character |
 | `--mcp-stdio`, `--mcp-port N` | AI connection (port 0 = off) |
@@ -268,7 +272,7 @@ with physics, saves and re-reads motions, and prints `ok` / `WARN` / `FAIL` per 
 
 - **Found a bug?** Open an [issue](https://github.com/Moxier/hanabi-studio/issues) with the
   steps to make it happen, what you expected, your system (OS, graphics card) and the app
-  version (on the welcome screen). Please link to models or dances rather than attaching other
+  version (on Home). Please link to models or dances rather than attaching other
   people's files.
 - **Security problems:** see [`SECURITY.md`](SECURITY.md) instead of opening a public issue.
 - **Want to help with the code?** See [`CONTRIBUTING.md`](CONTRIBUTING.md): how to build and

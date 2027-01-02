@@ -517,7 +517,7 @@ fn graph_page_node_moves_links_and_groups_are_one_step_each() {
     }
     idle(&mut app, &ctx, &mut t, 2);
     assert_eq!(app.undo.len(), 1);
-    assert_eq!(app.undo[0].label, "Moved a node on the Graph page");
+    assert_eq!(app.undo[0].label, "Moved a node in the node graph");
     app.do_undo();
     assert_eq!(app.pg.pos[&key], was);
     app.do_redo();

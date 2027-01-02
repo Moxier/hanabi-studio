@@ -133,7 +133,7 @@ impl ViewBarItem {
 }
 
 /// Why follow model / follow bone are greyed.
-const FOLLOW_WHY: &str = "Works on the Animation page while the view isn't following the camera keys (track off, or no camera keys)";
+const FOLLOW_WHY: &str = "Works while the view isn't following the camera keys (track off, or no camera keys), and not on Render's output preview";
 
 impl Scene {
     /// A view preset: like a mouse orbit, a camera that has keys is then "moved, not keyed"

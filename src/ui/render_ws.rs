@@ -151,9 +151,6 @@ impl App {
         let song_muted = self.scene.audio.as_ref().map(|a| a.gain() <= 0.0).unwrap_or(false);
         let (pstart, pend, last) = (self.scene.play_start, self.scene.play_end, self.scene.end_frame().max(1));
         let cur = self.scene.frame.round() as u32;
-        if !self.effects_preview {
-            ui.label(RichText::new("Effects are off on the Animation page (E) · this picture and the render use them").size(theme::TEXT_SM).color(theme::ACCENT_TEXT));
-        }
         self.render_settings.anim_fps = anim_fps;
 
         // ── Quick setup
@@ -636,7 +633,7 @@ impl App {
                     });
                 }
                 None => {
-                    ui.label(RichText::new(self.sar_summary() + " · from the Render page").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+                    ui.label(RichText::new(self.sar_summary() + " · from Render").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                 }
             }
             ui.horizontal(|ui| {

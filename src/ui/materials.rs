@@ -212,7 +212,7 @@ impl App {
         theme::hint(ui, "Materials matter most with the Realistic look; special kinds (glass, water, fur…) work in every look.");
         theme::section_tip(ui, "Parts (materials)", "What each part is made of · matters most with the Realistic look. Point at a part in the view to see its name; click to choose it");
         if self.scene.models.is_empty() {
-            ui.label(RichText::new("No model loaded · add one in Animation").color(theme::TEXT_DIM));
+            ui.label(RichText::new("No model loaded · add one in Animate").color(theme::TEXT_DIM));
             return;
         }
         ui.horizontal(|ui| {

@@ -3598,7 +3598,7 @@ impl App {
         });
         ui.menu_button("View", |ui| {
             let mut fx = self.effects_preview;
-            if ui.checkbox(&mut fx, "Effects in viewport  (E)").on_hover_text("Off: the Animation page's view shows only the basic lighting and shadows (faster); renders always use the effects").changed() {
+            if ui.checkbox(&mut fx, "Effects in viewport  (E)").on_hover_text("Off: Animate's view shows only the basic lighting and shadows (faster); Look, Color, Render and renders always use the effects").changed() {
                 self.toggle_effects_preview();
             }
             ui.separator();
@@ -3642,7 +3642,7 @@ impl App {
             }
             ui.separator();
             let mut full = self.inspector_full;
-            if ui.checkbox(&mut full, "Right panel full height").on_hover_text(format!("Animation page: the right panel uses the whole right side, next to the timeline · {}", crate::ui::anim::FULL_HEIGHT_KEY)).changed() {
+            if ui.checkbox(&mut full, "Right panel full height").on_hover_text(format!("Animate and Look: the right panel uses the whole right side, next to the timeline · {} · or double-click the line between them", crate::ui::anim::FULL_HEIGHT_KEY)).changed() {
                 self.set_inspector_full(full);
             }
             if let Some(r) = self.renderer.as_mut() {
@@ -3688,7 +3688,7 @@ impl App {
                         }
                         // why the picture looks flat
                         if !self.effects_preview {
-                            ui.label(RichText::new("effects off").size(theme::TEXT_SM).color(theme::ACCENT_TEXT)).on_hover_text("Effects are off in the Animation page's view (E or the ✦ toggle) · renders still use them");
+                            ui.label(RichText::new("effects off").size(theme::TEXT_SM).color(theme::ACCENT_TEXT)).on_hover_text("Effects are off in Animate's view (E, or Display on the bar over the view) · renders still use them");
                             ui.label(RichText::new("·").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                         }
                         let n: usize = self.scene.models.iter().map(|m| m.physics.as_ref().map(|p| p.body_count()).unwrap_or(0)).sum();
@@ -4121,7 +4121,8 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("O", "Onion skin: see-through poses at the previous (blue) and next (orange) keys"),
     ("Ctrl+C / Ctrl+V", "Copy / paste keys or pose"),
     ("Ctrl+Shift+V", "Paste mirrored (left ↔ right)"),
-    ("Delete", "Delete selected keys (or node in Effects)"),
+    ("Delete", "Delete selected keys (or the chosen nodes in Look)"),
+    ("Timeline keys outside Animate", "Delete, Ctrl+V, Ctrl+Shift+V, Alt+S and M work in Look, Color and Render after a click in the timeline, until a click elsewhere"),
     ("M", "Add a marker at the playhead (double-click it on the ruler to rename)"),
     ("Shift while dragging keys", "Don't snap to markers and beats"),
     ("Alt+S", "Scale the selected keys' timing around the playhead"),
@@ -4132,10 +4133,11 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
     ("Ctrl+H", "Undo history: click a step to go back or forward to it"),
     ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab of the right panel"),
-    (crate::ui::anim::FULL_HEIGHT_KEY, "Right panel full height (on / off): beside the timeline · also the button at the bottom of its tab column, View, or double-click the line between the timeline and the right panel"),
+    (crate::ui::anim::FULL_HEIGHT_KEY, "Right panel full height (on / off) in Animate and Look: beside the timeline · also View, or double-click the line between the timeline and the right panel"),
     ("Hold B + drag in the view", "In-between: the selected bones between their previous and next keys (left / right)"),
     ("Ctrl+,", "Preferences"),
-    ("F1–F4", "Animation / Effects / Color / Render"),
+    ("F1–F4", "Animate / Look / Color / Render"),
+    ("F5", "Node graph"),
     ("Right drag", "Orbit camera"),
     ("Middle drag / Shift+right", "Pan camera"),
     ("Wheel", "Zoom"),

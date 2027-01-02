@@ -99,6 +99,8 @@ Drawing (`render/`)
 
 Screens (`ui/`)
 
+- `shell.rs`: the screen every mode shares: the mode rail, the left and right panels, the
+  timeline's states, the floating bar over the view.
 - `viewport.rs`: the 3D view. `timeline.rs`, `curves.rs`: the timeline and its curves.
 - `inspector.rs`: the right panel and its tabs; `anim.rs`, `animtools.rs`, `layers_ui.rs`,
   `modifiers_ui.rs`, `hands_ui.rs`, `poselib_ui.rs`: what those tabs show.
@@ -106,10 +108,10 @@ Screens (`ui/`)
   Physics tool.
 - `meshpick_ui.rs`: clicking the model's surface to pick a bone.
 - `outliner.rs`: the scene list. `nodes.rs`, `fxstack.rs`, `lights.rs`, `materials.rs`,
-  `projgraph.rs`: the Effects and Graph pages. `color.rs`: the Color page.
-  `render_ws.rs`: the Render page, the Quality popover and the Shadow quality box.
+  `projgraph.rs`: Look and the node graph. `color.rs`: Color.
+  `render_ws.rs`: Render, the Quality popover and the Shadow quality box.
   `resources.rs`: the resource bar and the "This computer" window.
-- `home.rs`, `welcome.rs`: the welcome screen and project library. `prefs_ui.rs`: Preferences.
+- `home.rs`, `welcome.rs`: Home (the project library) and the questions before actions. `prefs_ui.rs`: Preferences.
 - `theme.rs`, `icons.rs`: colours, fonts, buttons and icons. `credits.rs`, `links.rs`,
   `videohelp.rs`: credits, links and the ffmpeg set-up help.
 

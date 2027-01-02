@@ -642,7 +642,7 @@ impl App {
         let Some(key) = self.pg.selected.clone() else {
             theme::section_tip(ui, "Project graph", "Everything in your project as nodes: animation, scene, materials and render");
             ui.label(RichText::new("No node selected · click one in the graph").color(theme::TEXT_DIM));
-            theme::hint(ui, "Animation: each model's motion, the camera motion and the song. Scene: models, props, camera, sun, lights, looks and stage effects. Materials: each model's parts (click a model's “parts” to show them). Render: Scene Render → screen effects → Colour Grade → Output. The other workspaces edit the same things.");
+            theme::hint(ui, "Animation: each model's motion, the camera motion and the song. Scene: models, props, camera, sun, lights, looks and stage effects. Materials: each model's parts (click a model's “parts” to show them). Render: Scene Render → screen effects → Colour Grade → Output. The other modes edit the same things.");
             return;
         };
         let mut pending: Vec<crate::app::ValueFix> = Vec::new();
@@ -763,7 +763,7 @@ impl App {
                 if let Some(i) = self.scene.model_by_id(id) {
                     self.mat_sel = Some((i, k));
                     self.material_editor(ui);
-                    if self.graph.mat_fx.get(&self.scene.models[i].data.materials[k].name).and_then(|f| f.graph.as_ref()).is_some() && theme::button(ui, "Open its node editor (Effects → Materials)").clicked() {
+                    if self.graph.mat_fx.get(&self.scene.models[i].data.materials[k].name).and_then(|f| f.graph.as_ref()).is_some() && theme::button(ui, "Open its node editor (Look → Materials)").clicked() {
                         self.go_mode(crate::app::Workspace::Effects);
                         self.fx_simple = true;
                         self.fx_tab = crate::app::FxTab::Materials;
@@ -869,7 +869,7 @@ impl App {
                         ui.selectable_value(&mut g.look, i, *l);
                     }
                 });
-                if theme::button(ui, "Open the Color workspace (wheels, scopes)").clicked() {
+                if theme::button(ui, "Open Color (wheels, scopes)").clicked() {
                     self.go_mode(crate::app::Workspace::Color);
                 }
             }
@@ -881,7 +881,7 @@ impl App {
                     ui.add(egui::DragValue::new(&mut s.height).range(64..=7680).suffix(" px"));
                 });
                 ui.label(format!("{} fps · frames {}–{} · {}", s.fps, s.start, s.end, s.format.label()));
-                if theme::button(ui, "Open the Render workspace").clicked() {
+                if theme::button(ui, "Open Render").clicked() {
                     self.go_mode(crate::app::Workspace::Render);
                 }
             }

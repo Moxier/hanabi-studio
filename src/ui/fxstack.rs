@@ -363,7 +363,7 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             for (t, icon, l, tip) in [
-                (FxTab::Materials, crate::ui::icons::WS_COLOR, "Materials", "Lighting style and sky, then what each part of a model is made of · extra lights are in the Scene list (Animation page)"),
+                (FxTab::Materials, crate::ui::icons::WS_COLOR, "Materials", "Lighting style and sky, then what each part of a model is made of · extra lights are in the Scene list (Animate)"),
                 (FxTab::Stage, crate::ui::icons::WS_EFFECTS, "Stage", "Particles, beams, water, mirror floor"),
                 (FxTab::Screen, crate::ui::icons::CAMERA, "Camera & Screen", "Depth of field, bloom, colour and other effects on the picture"),
             ] {
@@ -848,7 +848,7 @@ impl App {
         theme::hint(ui, "Give each model its own look. Materials say what each part is made of (used by the Realistic look).");
         let names: Vec<String> = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| m.name().to_string()).collect();
         if names.is_empty() {
-            ui.label(RichText::new("No model loaded · add one in Animation").color(theme::TEXT_DIM));
+            ui.label(RichText::new("No model loaded · add one in Animate").color(theme::TEXT_DIM));
         }
         for name in &names {
             theme::card(ui, |ui| {

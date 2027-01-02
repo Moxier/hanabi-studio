@@ -495,7 +495,7 @@ impl App {
                         if let Some(v) = theme::value_label(ui, "Grid in renders", NAME_W, self.prefs.grid_in_renders, d.grid_in_renders) {
                             self.prefs.grid_in_renders = v;
                         }
-                        ui.checkbox(&mut self.prefs.grid_in_renders, "show the floor grid in pictures and videos").on_hover_text("Off: the grid is only a guide in the view. Also on the Render page");
+                        ui.checkbox(&mut self.prefs.grid_in_renders, "show the floor grid in pictures and videos").on_hover_text("Off: the grid is only a guide in the view. Also in Render");
                     });
                 }
                 if show("Render folder for new projects") {

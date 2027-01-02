@@ -1535,7 +1535,7 @@ impl App {
                 ui.label(RichText::new("Output size").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                 changed = crate::ui::render_ws::size_controls(ui, &mut self.render_settings);
                 ui.separator();
-                if ui.button("More output settings…").on_hover_text("Frame rate, length, file type: the Render page").clicked() {
+                if ui.button("More output settings…").on_hover_text("Frame rate, length, file type: in Render").clicked() {
                     self.go_mode(crate::app::Workspace::Render);
                     ui.close();
                 }

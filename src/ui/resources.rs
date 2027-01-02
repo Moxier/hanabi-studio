@@ -163,7 +163,7 @@ impl App {
                 ui.label(RichText::new(n).color(theme::ACCENT_TEXT));
             }
             ui.separator();
-            ui.label(RichText::new("Read once a second. Each effect's own time is on its row (Effects workspace).").size(theme::TEXT_SM).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Read once a second. Each effect's own time is on its row (Look).").size(theme::TEXT_SM).color(theme::TEXT_DIM));
         });
         self.show_resources = open;
     }
