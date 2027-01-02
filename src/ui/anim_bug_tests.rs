@@ -189,6 +189,21 @@ fn bug_6_camera_keys_copy_and_paste_without_a_model() {
     assert_eq!(app.undo.len(), n, "nothing was pasted");
 }
 
+#[test]
+fn bug_7_deleting_no_key_changes_nothing() {
+    // If this fails, frame −1 deletes the key at 0, or an empty delete leaves an undo step that
+    // undoes nothing.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    assert!(ai(&mut app, "delete_keys", json!({"track": "左腕", "frame": -1})).is_err());
+    assert_eq!(ai(&mut app, "delete_keys", json!({"track": "左腕", "frame": 7})).unwrap(), json!("no key there"));
+    assert_eq!((frames(&app, 0, "左腕"), app.undo.len()), (vec![0], 0));
+    assert_eq!(ai(&mut app, "delete_keys", json!({"track": "左腕", "frame": 0})).unwrap(), json!("deleted"));
+    assert_eq!(app.undo.len(), 1);
+    app.do_undo();
+    assert_eq!(frames(&app, 0, "左腕"), vec![0]);
+}
+
 fn add_layer(app: &mut App, blend: crate::layers::Blend, weight: f32) {
     app.scene.models[0].with_layers(|layers, active| {
         let mut l = crate::layers::MotionLayer::new("L2", blend);

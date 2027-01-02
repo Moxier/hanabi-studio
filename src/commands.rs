@@ -243,7 +243,19 @@ impl App {
             }
             "delete_keys" => {
                 let t = s("track").ok_or("track is required")?;
-                let f = n("frame").ok_or("frame is required")? as u32;
+                let f = whole(a, "frame", 0..=MAX_FRAME)?.ok_or("frame is required")?;
+                // look first: deleting nothing makes no undo step
+                let there = match t.as_str() {
+                    "camera" => self.key_exists(&(TrackId::Camera, f)),
+                    "light" => self.key_exists(&(TrackId::Light, f)),
+                    _ => {
+                        self.model_index()?;
+                        self.key_exists(&(TrackId::Bone(t.clone()), f)) || self.key_exists(&(TrackId::Morph(t.clone()), f))
+                    }
+                };
+                if !there {
+                    return Ok(json!("no key there"));
+                }
                 self.checkpoint();
                 let ok = match t.as_str() {
                     "camera" => self.scene.camera_motion.delete_key(&TrackId::Camera, f),

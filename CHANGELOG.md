@@ -42,7 +42,7 @@ All notable changes to Hanabi Studio. Newest first.
 - Clicking another model no longer keeps the old model's selected keys (Delete removed them from the new one) or picks another bone by its number: the same bone and expression stay selected by name, when the new model has them.
 - Insert, Delete, Stretch and Reverse frames with a locked active layer: they now stop and say the layer is locked, instead of moving the other layers and leaving this one behind (which Undo couldn't repair).
 - Undo after generated motion (AI tool) also gives the play range back.
-- AI tools check their frame numbers: a huge length for generated motion no longer hangs the app and fills the memory.
+- AI tools check their frame numbers: a huge length for generated motion no longer hangs the app and fills the memory, and deleting keys at frame −1 no longer deletes the key at 0.
 - Tools → Multiply (×0.5 and other factors) no longer turns some bones the long way round.
 - Typing `nan`, `inf` or a huge number into a number box (Rotation, Position, the camera, a prop) no longer makes the model or the whole view vanish: the box keeps its value. AI tools with such numbers are refused, and a broken pose is never stored as a key.
 - With Edge softness under 0.5, the model no longer throws dark spots on itself from its own facets (sleeves, cuffs, shoulders), from the sun and from extra lights. Small spots can remain at 0; 0.5 and above look the same as before.
