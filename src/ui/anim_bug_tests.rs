@@ -311,6 +311,17 @@ fn bug_12_a_timing_change_that_moves_nothing_makes_no_undo_step() {
     assert!(app.status.contains("No keys"), "{}", app.status);
 }
 
+#[test]
+fn bug_13_a_broken_frame_number_doesnt_crash() {
+    // If this fails, a frame that isn't a number closes the app.
+    let mut m = Motion::default();
+    m.set_bone_key("a", key(0, 0.2));
+    m.set_bone_key("a", key(10, 0.4));
+    for f in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(m.eval_bone("a", f).is_some_and(|(p, r)| p.is_finite() && r.is_finite()), "{f}");
+    }
+}
+
 fn add_layer(app: &mut App, blend: crate::layers::Blend, weight: f32) {
     app.scene.models[0].with_layers(|layers, active| {
         let mut l = crate::layers::MotionLayer::new("L2", blend);

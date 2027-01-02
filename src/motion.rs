@@ -185,7 +185,8 @@ pub fn fingerprint(m: &Motion) -> u64 {
 pub const MAX_FRAME: u32 = 1_000_000;
 
 fn find_span<T>(keys: &[T], frame: f32, f: impl Fn(&T) -> u32) -> (usize, usize, f32) {
-    if keys.len() == 1 || frame <= f(&keys[0]) as f32 {
+    // a frame that isn't a number gives the first key (i - 1 below would run under 0)
+    if keys.len() == 1 || frame.is_nan() || frame <= f(&keys[0]) as f32 {
         return (0, 0, 0.0);
     }
     let last = keys.len() - 1;
