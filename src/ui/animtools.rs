@@ -625,6 +625,10 @@ impl App {
     /// `rev`: the frames being reversed, whose keys' curves move to the reversed moves.
     fn retime_keys(&mut self, label: &str, f: impl Fn(u32) -> Option<u32>, rev: Option<(u32, u32)>) {
         let Some(mi) = self.anim_model() else { return };
+        // a locked active layer stops it at once: moving only the other layers would pull them apart
+        if self.layer_locked(mi, &[self.scene.models[mi].active_layer]) {
+            return;
+        }
         self.checkpoint();
         let only: Option<Vec<String>> = self.tool.only_selected.then(|| self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect());
         let m = &mut self.scene.models[mi];

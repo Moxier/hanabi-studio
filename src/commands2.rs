@@ -154,6 +154,11 @@ impl App {
         self.anim_model().ok_or_else(|| "Select a model first (select_model)".to_string())
     }
 
+    /// The status line as an AI tool's answer.
+    fn said(&self) -> Result<Value, String> {
+        if self.status_err { Err(self.status.clone()) } else { Ok(json!(self.status)) }
+    }
+
     pub fn tool_more(&mut self, name: &str, a: &Value) -> Option<Result<Value, String>> {
         let s = |k: &str| a.get(k).and_then(|v| v.as_str()).map(str::to_string);
         let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
@@ -655,7 +660,7 @@ impl App {
                 };
                 self.tool.only_selected = keep.0;
                 self.tool.with_camera = keep.1;
-                r.map(|_| json!(self.status.clone()))
+                r.and_then(|_| self.said())
             }
             "pose_tools" => match s("action").as_deref() {
                 Some("mirror") => {

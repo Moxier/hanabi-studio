@@ -469,7 +469,7 @@ impl App {
         self.scene.mods_check = true;
     }
 
-    fn layer_locked(&mut self, mi: usize, layers: &[usize]) -> bool {
+    pub(crate) fn layer_locked(&mut self, mi: usize, layers: &[usize]) -> bool {
         let m = &self.scene.models[mi];
         if let Some(l) = layers.iter().filter_map(|&i| m.layers.get(i)).find(|l| l.lock) {
             let msg = format!("Layer “{}” is locked · unlock it in the Layers panel first", l.name);

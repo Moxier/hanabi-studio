@@ -120,3 +120,38 @@ fn bug_3_and_10_generated_motion_has_a_limit_and_undo_gives_the_play_range_back(
     }
     assert_eq!((app.undo.len(), app.scene.play_end), (n, 60));
 }
+
+fn add_layer(app: &mut App, blend: crate::layers::Blend, weight: f32) {
+    app.scene.models[0].with_layers(|layers, active| {
+        let mut l = crate::layers::MotionLayer::new("L2", blend);
+        l.weight = weight;
+        layers.push(l);
+        *active = 1;
+    });
+}
+
+#[test]
+fn bug_14_a_locked_active_layer_stops_every_timing_change() {
+    // If this fails, Insert frames moves the Base and not the locked layer: the two no longer
+    // fit, and Undo can't bring them together.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.scene.models[0].motion.set_bone_key("左腕", key(50, 0.1));
+    add_layer(&mut app, crate::layers::Blend::Override, 1.0);
+    app.scene.models[0].motion.set_bone_key("左腕", key(50, 0.3));
+    app.scene.models[0].layers[1].lock = true;
+    let all = |app: &App| (0..2).map(|i| app.scene.models[0].layer_motion(i).bones["左腕"].iter().map(|k| k.frame).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let before = all(&app);
+    (app.scene.play_start, app.scene.play_end) = (0, 60);
+    for a in [json!({"action": "insert", "frames": 5}), json!({"action": "delete", "frames": 5}), json!({"action": "stretch", "factor": 2}), json!({"action": "reverse"})] {
+        let r = ai(&mut app, "retime", a.clone());
+        assert!(r.as_ref().is_err_and(|e| e.contains("locked")), "{a}: {r:?}");
+        assert_eq!(all(&app), before, "{a}");
+    }
+    assert!(app.undo.is_empty());
+    // another layer locked: as before, it stays and the others move
+    app.scene.models[0].layers[1].lock = false;
+    app.scene.models[0].layers[0].lock = true;
+    ai(&mut app, "retime", json!({"action": "insert", "frames": 5})).unwrap();
+    assert_eq!(all(&app), vec![vec![0, 50], vec![55]]);
+}
