@@ -50,7 +50,6 @@ pub const REDUCE: ImageSource<'static> = egui::include_image!("../../assets/icon
 pub const POSELIB: ImageSource<'static> = egui::include_image!("../../assets/icons/poselib.svg");
 pub const CHECK: ImageSource<'static> = egui::include_image!("../../assets/icons/check.svg");
 pub const REVERSE: ImageSource<'static> = egui::include_image!("../../assets/icons/reverse.svg");
-pub const CAMERA_FOLLOW: ImageSource<'static> = egui::include_image!("../../assets/icons/camera-follow.svg");
 pub const FX: ImageSource<'static> = egui::include_image!("../../assets/icons/fx.svg");
 pub const PICK_BONES: ImageSource<'static> = egui::include_image!("../../assets/icons/pick-bones.svg");
 pub const PICK_MESH: ImageSource<'static> = egui::include_image!("../../assets/icons/pick-mesh.svg");
