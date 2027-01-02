@@ -1359,6 +1359,27 @@ impl Scene {
         Ok(())
     }
 
+    /// Take the attachments off objects that follow each other in a loop (a project written by
+    /// hand or by an older AI tool). Returns their names.
+    pub fn drop_attach_loops(&mut self) -> Vec<String> {
+        let mut names = Vec::new();
+        for i in 0..self.models.len() {
+            // only a loop: an attachment to a bone the model file no longer has stays as saved
+            let looped = {
+                let objs: Vec<(u64, &[crate::attach::AttachTrack])> = self.models.iter().map(|m| (m.id, m.attach_tracks.as_slice())).collect();
+                let edges = crate::attach::edges(&objs);
+                let me = self.models[i].id;
+                self.models[i].attach_tracks.iter().flat_map(|t| t.keys.iter().filter_map(|k| k.to)).any(|(to, _)| crate::attach::makes_cycle(&edges, me, to))
+            };
+            if looped {
+                self.models[i].attach = None;
+                self.models[i].attach_tracks.clear();
+                names.push(self.models[i].name().to_string());
+            }
+        }
+        names
+    }
+
     /// Make object `mi` (`which` None) or its bone follow `to` (None: the world). With no keys
     /// yet: one key at frame 0 for the whole song, right on the bone for a whole object. After
     /// that: a key at the playhead that keeps it where it is now (no jump), or that stays on
@@ -2128,6 +2149,20 @@ pub enum Bypass {
 #[cfg(test)]
 mod scrub_tests {
     use super::{Bypass, Scene};
+
+    #[test]
+    fn opening_a_project_keeps_an_attachment_to_a_bone_the_model_no_longer_has() {
+        // If this fails, a prop attached to a bone of a model whose file has fewer bones now is
+        // let go when the project opens, and saving loses where it was attached.
+        let mut s = Scene::new();
+        s.models.clear();
+        let a = s.add_model(crate::model::ModelData::default());
+        let b = s.add_model(crate::model::ModelData::default());
+        let ida = s.models[a].id;
+        s.models[b].set_attach(Some((ida, 40)));
+        assert!(s.drop_attach_loops().is_empty());
+        assert_eq!(s.models[b].attach, Some((ida, 40)));
+    }
 
     #[test]
     fn compare_switches_off_only_the_owner_it_is_on() {

@@ -1045,6 +1045,9 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
     scene.play_end = p.range.1.max(p.range.0);
     scene.frame = p.frame.max(0.0);
     scene.force_reset_physics();
+    for n in scene.drop_attach_loops() {
+        problems.push(format!("{n}: no longer attached (it followed something that follows it)"));
+    }
     Ok((scene, p, problems))
 }
 
@@ -1131,6 +1134,8 @@ pub fn relink_model(scene: &mut Scene, missing_id: u64, file: &std::path::Path) 
             }
         }
     }
+    // the found model may close a loop of attachments
+    scene.drop_attach_loops();
     // its place in the draw order
     for d in &mut scene.draw_order {
         if *d == missing_id {

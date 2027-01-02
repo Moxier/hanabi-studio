@@ -315,3 +315,30 @@ fn bug_15_every_key_on_a_layer_shows_the_pose_that_was_keyed() {
         }
     }
 }
+
+#[test]
+fn bug_16_models_cant_follow_each_other_in_a_loop() {
+    // If this fails, an AI tool (or a project file) ties two models to each other and both vanish.
+    let ctx = egui::Context::default();
+    let mut app = two_models(&ctx);
+    let a = app.scene.models[0].name().to_string();
+    let own = ai(&mut app, "set_object", json!({"index": 0, "name": a, "attach_to_model": a, "attach_to_bone": "センター"}));
+    assert!(own.is_err(), "{own:?}");
+    ai(&mut app, "set_object", json!({"index": 1, "name": "Other", "attach_to_model": a, "attach_to_bone": "センター"})).unwrap();
+    let back = ai(&mut app, "set_object", json!({"index": 0, "name": a, "attach_to_model": "Other", "attach_to_bone": "センター", "position": [3, 0, 0]}));
+    assert!(back.is_err(), "{back:?}");
+    assert!(app.scene.models[0].attach.is_none() && app.scene.models[0].acc_pos == Vec3::ZERO, "half of a refused call was done");
+}
+
+#[test]
+fn bug_16_a_project_with_a_loop_opens_with_one_side_loose() {
+    // If this fails, a project where two models follow each other opens with both gone.
+    let ctx = egui::Context::default();
+    let mut app = two_models(&ctx);
+    let ids = [app.scene.models[0].id, app.scene.models[1].id];
+    app.scene.models[0].set_attach(Some((ids[1], 0)));
+    app.scene.models[1].set_attach(Some((ids[0], 0)));
+    assert_eq!(app.scene.drop_attach_loops(), vec!["First".to_string()]);
+    assert!(app.scene.models[0].attach.is_none() && app.scene.models[1].attach == Some((ids[0], 0)));
+    assert!(app.scene.drop_attach_loops().is_empty(), "a normal attachment stays");
+}

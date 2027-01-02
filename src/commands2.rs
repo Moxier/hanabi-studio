@@ -325,6 +325,10 @@ impl App {
                     }
                     None => None,
                 };
+                // before anything in the call is changed: a refused call changes nothing
+                if let Some(at) = attach {
+                    self.scene.attach_check(i, at)?;
+                }
                 if let Some(v) = ob("casts_shadow") {
                     let id = self.scene.models[i].id;
                     self.set_casts_shadow(id, v);
