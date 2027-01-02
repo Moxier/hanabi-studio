@@ -887,7 +887,8 @@ impl App {
             let show_beats = len * ppf >= 5.0;
             let show_bars = len * 4.0 * ppf >= 6.0;
             if show_bars {
-                let off = self.scene.beat_offset;
+                // the same lines from the first bar on: a far-away first beat never ends the loop
+                let off = self.scene.beat_offset.rem_euclid(len * 4.0);
                 let mut k = ((scroll - off) / len).floor() as i64 - 1;
                 loop {
                     let fr = off + k as f32 * len;

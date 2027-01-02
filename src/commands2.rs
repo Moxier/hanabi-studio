@@ -479,7 +479,7 @@ impl App {
                     self.scene.bpm = v.clamp(0.0, 400.0);
                 }
                 if let Some(v) = n("beat_offset").filter(|v| v.is_finite()) {
-                    self.scene.beat_offset = v;
+                    self.scene.beat_offset = v.clamp(-100_000.0, 100_000.0);
                 }
                 if let Some(v) = ob("snap") {
                     self.tl.snap = v;

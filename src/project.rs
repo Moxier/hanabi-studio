@@ -1022,7 +1022,7 @@ pub fn open_scene(text: &str, file: &std::path::Path) -> Result<(Scene, Project,
         .collect();
     scene.markers.sort_by_key(|m| m.frame);
     scene.bpm = if p.bpm.is_finite() { p.bpm.clamp(0.0, 400.0) } else { 0.0 };
-    scene.beat_offset = if p.beat_offset.is_finite() { p.beat_offset } else { 0.0 };
+    scene.beat_offset = if p.beat_offset.is_finite() { p.beat_offset.clamp(-100_000.0, 100_000.0) } else { 0.0 };
     if let Some((a, off)) = &p.audio {
         let found = locate_file(a, p.audio_rel.as_deref(), dir).ok_or_else(|| "file not found".to_string());
         match found.and_then(|f| scene.load_path(&f)) {

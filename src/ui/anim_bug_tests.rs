@@ -331,6 +331,17 @@ fn bug_16_models_cant_follow_each_other_in_a_loop() {
 }
 
 #[test]
+fn bug_17_a_far_away_first_beat_doesnt_hang() {
+    // If this fails, an AI tool or a project file with a silly beat offset freezes the app for good.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    ai(&mut app, "set_timeline", json!({"bpm": 400, "beat_offset": -1e30})).unwrap();
+    assert_eq!(app.scene.beat_offset, -100_000.0);
+    ai(&mut app, "set_timeline", json!({"beat_offset": 1e30})).unwrap();
+    assert_eq!(app.scene.beat_offset, 100_000.0);
+}
+
+#[test]
 fn bug_16_a_project_with_a_loop_opens_with_one_side_loose() {
     // If this fails, a project where two models follow each other opens with both gone.
     let ctx = egui::Context::default();
@@ -341,4 +352,20 @@ fn bug_16_a_project_with_a_loop_opens_with_one_side_loose() {
     assert_eq!(app.scene.drop_attach_loops(), vec!["First".to_string()]);
     assert!(app.scene.models[0].attach.is_none() && app.scene.models[1].attach == Some((ids[0], 0)));
     assert!(app.scene.drop_attach_loops().is_empty(), "a normal attachment stays");
+}
+
+#[test]
+fn bug_17_the_beat_lines_end_for_any_first_beat() {
+    // If this fails, drawing the timeline never ends.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.scene.bpm = 400.0;
+    for off in [-1e30, 1e30, -100_000.0, 12.5] {
+        app.scene.beat_offset = off;
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 300.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| app.timeline(ui));
+        });
+        out.textures_delta.clear();
+    }
 }
