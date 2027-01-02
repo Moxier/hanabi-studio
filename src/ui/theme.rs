@@ -373,8 +373,16 @@ pub const LABEL_COL: f32 = 70.0;
 pub const NUM_W: f32 = 56.0;
 
 
+/// A typed number, or None (the box keeps its value) for text, "nan", "inf" and numbers too big
+/// for a scene.
+pub fn typed_number(text: &str) -> Option<f64> {
+    let t: String = text.chars().filter(|c| !c.is_whitespace()).map(|c| if c == '−' { '-' } else { c }).collect();
+    t.parse().ok().filter(|v: &f64| v.abs() <= crate::motion::MAX_FRAME as f64)
+}
+
 /// A number box: 56 px wide on a BG0 fill, so it looks editable.
 pub fn num(ui: &mut egui::Ui, dv: egui::DragValue) -> egui::Response {
+    let dv = dv.custom_parser(typed_number);
     ui.scope(|ui| {
         let w = &mut ui.visuals_mut().widgets;
         w.inactive.bg_fill = BG0;

@@ -1,0 +1,86 @@
+//! The bugs found on the Animation page on 1 January 2027 (numbers as in the brief), driven
+//! through the real commands and panels with no window.
+
+use super::autokey_tests::pose_app;
+use crate::app::App;
+use crate::motion::{BoneKey, Curve, Motion};
+use glam::{Quat, Vec3};
+use serde_json::{json, Value};
+
+fn ai(app: &mut App, name: &str, args: Value) -> Result<Value, String> {
+    app.tool(name, &args, &mut eframe::Frame::_new_kittest())
+}
+
+fn key(frame: u32, z: f32) -> BoneKey {
+    BoneKey { frame, pos: Vec3::ZERO, rot: Quat::from_rotation_z(z), curves: [Curve::LINEAR; 4] }
+}
+
+fn frames(app: &App, mi: usize, bone: &str) -> Vec<u32> {
+    app.scene.models[mi].motion.bones.get(bone).map(|v| v.iter().map(|k| k.frame).collect()).unwrap_or_default()
+}
+
+/// One update with the given events over a number box showing `v`; the box gets the keyboard.
+fn type_into(v: &mut f32, text: &str) {
+    let ctx = egui::Context::default();
+    let mut at = egui::Pos2::ZERO;
+    let press = |p, d| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: d, modifiers: egui::Modifiers::NONE };
+    let k = |k, m| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m };
+    for step in 0..7 {
+        let events = match step {
+            1 => vec![egui::Event::PointerMoved(at)],
+            2 => vec![press(at, true)],
+            3 => vec![press(at, false)],
+            4 => vec![k(egui::Key::A, egui::Modifiers::COMMAND)],
+            5 => vec![egui::Event::Text(text.into())],
+            6 => vec![k(egui::Key::Enter, egui::Modifiers::NONE)],
+            _ => vec![],
+        };
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 100.0))), events, time: Some(step as f64 * 0.05), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| at = super::theme::num(ui, egui::DragValue::new(v).max_decimals(3)).rect.center());
+        });
+        out.textures_delta.clear();
+    }
+}
+
+#[test]
+fn bug_1_a_number_box_takes_numbers_only() {
+    // If this fails, typing "nan" or "inf" into Rotation, Position, the camera or a prop makes
+    // the model or the whole view vanish and breaks the keys.
+    let mut v = 1.5;
+    type_into(&mut v, "2.25");
+    assert_eq!(v, 2.25, "a plain number must still get in");
+    for bad in ["nan", "inf", "-inf", "infinity", "1e39", "9e99"] {
+        let mut v = 1.5;
+        type_into(&mut v, bad);
+        assert_eq!(v, 1.5, "typed {bad}");
+    }
+}
+
+#[test]
+fn bug_1_the_ai_tools_refuse_numbers_that_dont_fit() {
+    // If this fails, one bad number from an AI tool makes a bone vanish and is saved in the keys.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    let before = app.undo.len();
+    let r = ai(&mut app, "pose_bone", json!({"bone": "左腕", "position": [1e39, 0, 0], "key": true}));
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(frames(&app, 0, "左腕"), vec![0]);
+    assert!(app.scene.models[0].pose_edit.is_empty() && app.undo.len() == before);
+    let cam = app.scene.camera.target;
+    assert!(ai(&mut app, "set_camera", json!({"target": [1e39, 0, 0]})).is_err());
+    assert_eq!(app.scene.camera.target, cam);
+}
+
+#[test]
+fn bug_1_a_broken_key_is_never_stored() {
+    // If this fails, a NaN pose (from anywhere) becomes a key and spreads to the keys after it.
+    let mut m = Motion::default();
+    m.set_bone_key("a", key(0, 0.2));
+    m.set_bone_key("a", BoneKey { pos: Vec3::new(f32::NAN, 0.0, 0.0), ..key(0, 0.2) });
+    m.set_bone_key("a", BoneKey { rot: Quat::from_xyzw(0.0, f32::INFINITY, 0.0, 1.0), ..key(5, 0.2) });
+    m.set_bone_key("b", BoneKey { pos: Vec3::splat(f32::INFINITY), ..key(5, 0.2) });
+    assert_eq!(m.bones["a"].len(), 1);
+    assert!(m.bones["a"][0].pos.is_finite());
+    assert!(!m.bones.contains_key("b"), "an empty track was left behind");
+}

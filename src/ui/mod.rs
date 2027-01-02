@@ -36,6 +36,8 @@ pub mod anim;
 #[cfg(test)]
 mod autokey_tests;
 #[cfg(test)]
+mod anim_bug_tests;
+#[cfg(test)]
 mod audit_tests;
 #[cfg(test)]
 mod picking_tests;

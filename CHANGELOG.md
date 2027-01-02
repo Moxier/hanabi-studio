@@ -38,6 +38,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- Typing `nan`, `inf` or a huge number into a number box (Rotation, Position, the camera, a prop) no longer makes the model or the whole view vanish: the box keeps its value. AI tools with such numbers are refused, and a broken pose is never stored as a key.
 - With Edge softness under 0.5, the model no longer throws dark spots on itself from its own facets (sleeves, cuffs, shoulders), from the sun and from extra lights. Small spots can remain at 0; 0.5 and above look the same as before.
 - Water Surface seen from under the water (the camera lower than Level): the surface was drawn as if seen from above, so the model's top half went dark, white jagged copies of her arms showed at the waterline, and the water vanished at a high Level. From below it now shows the underwater side, and mirrors what is in the water at a low angle.
 - MP4 export at an odd width or height (1921×1081, a custom size) no longer fails: the video is written one pixel bigger to an even size, and the Render page says the size that will be written.

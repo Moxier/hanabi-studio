@@ -1770,7 +1770,7 @@ impl App {
                 if theme::reset_name(ui, "Starts at frame", theme::LABEL_COL, b.video_offset != d.video_offset, "0") {
                     b.video_offset = d.video_offset;
                 }
-                ui.add(egui::DragValue::new(&mut b.video_offset).speed(0.25)).on_hover_text("The timeline frame where the video's first frame shows");
+                ui.add(egui::DragValue::new(&mut b.video_offset).range(-1_000_000..=1_000_000).speed(0.25)).on_hover_text("The timeline frame where the video's first frame shows");
                 if theme::action_button(ui, crate::ui::icons::MARKER, "At playhead", "Start the video at the current frame").clicked() {
                     b.video_offset = playhead;
                 }

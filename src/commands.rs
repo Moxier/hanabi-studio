@@ -1,6 +1,7 @@
 //! Executes MCP tool calls on the UI thread.
 
 use crate::app::App;
+use crate::motion::MAX_FRAME;
 use crate::effects::{presets, NodeKind, PVal};
 use crate::grade::LOOKS;
 use crate::motion::{quat_from_euler_deg, Curve, TrackId};
@@ -22,6 +23,17 @@ fn curve_named(s: &str) -> Result<Curve, String> {
         "" | "smooth" | "ease_in_out" => Curve::EASE_IN_OUT,
         other => return Err(format!("unknown curve “{other}”; use linear, smooth, ease_in, ease_out, snappy or hold")),
     })
+}
+
+/// Can the scene hold every number in an AI tool's arguments? In a list (a position, a turn, a
+/// colour) up to a million, elsewhere whatever an f32 holds.
+fn numbers_fit(v: &Value, in_list: bool) -> bool {
+    match v {
+        Value::Number(x) => x.as_f64().is_some_and(|x| (x as f32).is_finite() && (!in_list || x.abs() <= MAX_FRAME as f64)),
+        Value::Array(l) => l.iter().all(|v| numbers_fit(v, true)),
+        Value::Object(o) => o.values().all(|v| numbers_fit(v, false)),
+        _ => true,
+    }
 }
 
 impl App {
@@ -68,6 +80,9 @@ impl App {
         let s = |k: &str| a.get(k).and_then(|v| v.as_str()).map(str::to_string);
         let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
         let b = |k: &str| a.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+        if !numbers_fit(a, false) {
+            return Err("a number is too big to use".into());
+        }
         match name {
             "get_scene" => Ok(json!({
                 "frame": self.scene.frame.round(),
