@@ -100,6 +100,8 @@ pub const WS_RENDER: ImageSource<'static> = egui::include_image!("../../assets/i
 pub const HOME: ImageSource<'static> = egui::include_image!("../../assets/icons/home.svg");
 pub const SEARCH: ImageSource<'static> = egui::include_image!("../../assets/icons/search.svg");
 pub const STAR: ImageSource<'static> = egui::include_image!("../../assets/icons/star.svg");
+pub const LIST: ImageSource<'static> = egui::include_image!("../../assets/icons/list.svg");
+pub const VOLUME: ImageSource<'static> = egui::include_image!("../../assets/icons/volume.svg");
 pub const PANEL_LEFT: ImageSource<'static> = egui::include_image!("../../assets/icons/panel-left.svg");
 pub const ZOOM: ImageSource<'static> = egui::include_image!("../../assets/icons/zoom.svg");
 
