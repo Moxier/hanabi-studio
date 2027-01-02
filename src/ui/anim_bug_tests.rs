@@ -84,3 +84,18 @@ fn bug_1_a_broken_key_is_never_stored() {
     assert!(m.bones["a"][0].pos.is_finite());
     assert!(!m.bones.contains_key("b"), "an empty track was left behind");
 }
+
+#[test]
+fn bug_2_half_a_turn_is_the_same_for_both_signs_of_a_rotation() {
+    // If this fails, Multiply ×0.5 turns some bones the long way round (180° off).
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    let r = Quat::from_rotation_z(0.6);
+    for q in [r, -r] {
+        app.scene.models[0].motion.bones.get_mut("左腕").unwrap()[0].rot = q;
+        app.sel_bone = Some(1);
+        ai(&mut app, "transform_bones", json!({"scope": "all", "rotation_multiply": 0.5})).unwrap();
+        let got = app.scene.models[0].motion.bones["左腕"][0].rot;
+        assert!(got.dot(Quat::from_rotation_z(0.3)).abs() > 0.9999, "{got:?}");
+    }
+}

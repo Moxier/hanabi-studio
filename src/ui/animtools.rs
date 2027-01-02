@@ -268,6 +268,8 @@ impl App {
         let t = &self.tool;
         let (pm, rm, pa, ra, scope) = (t.pos_mul, t.rot_mul, t.pos_add, t.rot_add, t.scope);
         let f = |p: Vec3, r: Quat| -> (Vec3, Quat) {
+            // the same turn written the short way (w < 0 would scale the long way round)
+            let r = if r.w < 0.0 { -r } else { r };
             let (axis, angle) = r.normalize().to_axis_angle();
             let r2 = if axis.is_finite() && angle.abs() > 1e-6 { Quat::from_axis_angle(axis, angle * rm) } else { r };
             (p * pm + pa, (r2 * quat_from_euler_deg(ra)).normalize())
