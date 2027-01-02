@@ -416,11 +416,11 @@ impl crate::app::App {
         follow_step(&mut self.scene.camera.target, &mut self.follow_anchor, now);
     }
 
-    /// model / bone follow works on the Animation page while the view isn't following the
-    /// camera keys (track on, or the camera selected with camera keys): then they're greyed.
+    /// model / bone follow works in every mode but the output preview while the view isn't
+    /// following the camera keys (track on, or the camera selected with camera keys): then they're greyed.
     pub fn follow_available(&self) -> bool {
         let follows_keys = self.scene.camera_follows_motion && !self.scene.camera_motion.camera.is_empty() && !self.scene.view_free;
-        !self.home && self.ws == crate::app::Workspace::Animation && !follows_keys
+        !self.home && !self.output_preview() && !follows_keys
     }
 
     /// A view button, shortcut or AI call: look from a side.

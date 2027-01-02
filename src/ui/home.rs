@@ -277,6 +277,7 @@ impl App {
         self.audio.stop();
         let view = self.capture_ui_state();
         self.scene = Scene::new();
+        self.free_view = None;
         self.scene.fps = self.prefs.new_project_fps;
         self.graph = EffectGraph::empty();
         self.grade = ColorGrade::default();

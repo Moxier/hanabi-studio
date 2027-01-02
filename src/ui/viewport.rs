@@ -174,7 +174,7 @@ impl App {
             }
             Rect::from_center_size(full_rect.center(), vec2(w.max(8.0), h.max(8.0)))
         };
-        let in_render_ws = self.ws == crate::app::Workspace::Render;
+        let in_render_ws = self.output_preview();
         let mode = if in_render_ws { crate::app::FrameMode::Only } else { self.frame_mode };
         let mut rect = if mode == crate::app::FrameMode::Only { frame_rect } else { full_rect };
         let ppp = ui.ctx().pixels_per_point();
@@ -301,6 +301,12 @@ impl App {
             }
         }
         if cam_changed && !self.scene.camera_motion.camera.is_empty() {
+            // turning the output preview: the keyed camera on screen becomes the free view, so
+            // the picture doesn't jump and the turn isn't lost
+            if self.output_preview() && self.job.is_none() && self.still_job.is_none() {
+                self.render_free = true;
+                self.free_view = None;
+            }
             self.scene.camera_edited = true;
         }
 
@@ -322,7 +328,7 @@ impl App {
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
                     }
-                    let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+                    let pointer = crate::ui::shell::view_pointer(ui).filter(|p| rect.contains(*p));
                     let mut pts: Vec<(usize, Pos2)> = Vec::new();
                     let mut best: Option<(usize, f32)> = None;
                     {
@@ -436,7 +442,7 @@ impl App {
                 // (with Alt the gizmo is inert: Alt+click picks the parent bone even over a handle)
                 let busy = b_down || self.gizmo_drag.is_some() || (self.gizmo_hover.is_some_and(|h| h != G_BALL) && !alt) || resp.dragged() || self.sel_camera || self.nav_hovered;
                 let mesh = if self.select_method.mesh() && !busy && (resp.hovered() || resp.clicked()) {
-                    let p = if resp.clicked() { resp.interact_pointer_pos() } else { ui.input(|i| i.pointer.hover_pos()) };
+                    let p = if resp.clicked() { resp.interact_pointer_pos() } else { crate::ui::shell::view_pointer(ui) };
                     self.mesh_pick_frame(frame, rect, ppp, proj.vp, p, resp.clicked())
                 } else {
                     None
@@ -707,7 +713,7 @@ impl App {
         if mi >= self.scene.models.len() || self.scene.models[mi].is_accessory() {
             return;
         }
-        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let pointer = crate::ui::shell::view_pointer(ui);
         let model = &self.scene.models[mi];
         let nb = model.data.bones.len();
         let show_phys = self.scene.stage.show_physics_bones;

@@ -381,6 +381,11 @@ pub struct App {
     pub render_error: Option<String>,
     pub viewport_tex: Option<(glow::Texture, egui::TextureId)>,
     pub ws: Workspace,
+    /// Render shows its Free view instead of the output preview.
+    pub render_free: bool,
+    /// The free view's camera (and whether it was turned by hand), kept aside while the output
+    /// preview shows the camera keys.
+    pub free_view: Option<(crate::scene::CameraState, bool)>,
     pub sel_bone: Option<usize>,
     /// Other selected bones (model id, bone indices); the active bone is `sel_bone`.
     pub sel_bones: (u64, std::collections::BTreeSet<usize>),
@@ -884,6 +889,8 @@ impl App {
             render_error,
             viewport_tex: None,
             ws,
+            render_free: false,
+            free_view: None,
             sel_bone: None,
             sel_bones: (0, Default::default()),
             sel_audio: false,
@@ -2236,6 +2243,7 @@ impl App {
         };
         let view = self.capture_ui_state();
         self.scene = scene;
+        self.free_view = None;
         // parts hidden to look at the old project don't carry over
         self.reset_material_view();
         self.graph = p.effects;
@@ -2304,10 +2312,43 @@ impl App {
     }
 
     /// The view's camera follows the camera motion, or stays where you put it.
-    /// A model is selected on the Animation page: track decides whether the view follows the
-    /// camera keys (with the camera or the song selected it always does, and track is greyed).
+    /// A model is selected (in any mode but Render's output preview): track decides whether the
+    /// view follows the camera keys (with the camera or the song selected it always does, and
+    /// track is greyed).
     pub fn track_applies(&self) -> bool {
-        !self.home && self.ws == Workspace::Animation && self.anim_model().is_some() && !self.sel_camera && !self.sel_audio
+        !self.home && !self.output_preview() && self.anim_model().is_some() && !self.sel_camera && !self.sel_audio
+    }
+
+    /// The view is free (the camera keys don't move it): a model selected with track off, in
+    /// every mode but the output preview, so changing mode never moves the view.
+    pub fn view_is_free(&self) -> bool {
+        !self.output_preview() && self.anim_model().is_some() && !self.sel_camera && !self.sel_audio && !self.track
+    }
+
+    /// While the output preview shows the camera keys, the free view's camera waits here and
+    /// comes back untouched afterwards.
+    pub fn keep_free_view(&mut self) {
+        let preview = self.output_preview() && !self.scene.camera_motion.camera.is_empty();
+        if preview && self.free_view.is_none() {
+            self.free_view = Some((self.scene.camera.clone(), self.scene.camera_edited));
+            self.scene.camera_edited = false;
+            if let Some(c) = self.scene.keyed_camera_at(self.scene.frame) {
+                self.scene.camera = c;
+            }
+            self.refine_poke = true;
+        } else if !preview {
+            if let Some((c, e)) = self.free_view.take() {
+                self.scene.camera = c;
+                self.scene.camera_edited = e;
+                self.refine_poke = true;
+            }
+        }
+    }
+
+    /// Go to a mode (leaving Home).
+    pub fn go_mode(&mut self, ws: Workspace) {
+        self.home = false;
+        self.ws = ws;
     }
 
     /// Track (the bar above the view, and C): while a model is selected, the view follows the camera
@@ -2516,7 +2557,7 @@ impl App {
         }
         self.perf_pics_now += samples.len() as u32;
         let ghosts = if ghosts.is_empty() { self.onion_cache.as_ref().filter(|_| self.onion && self.ws == Workspace::Animation).map(|c| c.1.as_slice()).unwrap_or(&[]) } else { &ghosts };
-        let page_aids = self.ws != Workspace::Render;
+        let page_aids = !self.output_preview();
         let mut r = self.renderer.take()?;
         let dt = if sample.unwrap_or(0) > 0 { 0.0 } else { self.last_render_dt };
         let mut fp = if sar {
@@ -2609,10 +2650,16 @@ impl App {
         }
     }
 
-    /// The view draws the render's own picture: the Render page always, elsewhere the view's
+    /// Render shows the render's own picture on the camera keys (not its Free view); always while
+    /// a render runs, which sees it like the video.
+    pub fn output_preview(&self) -> bool {
+        self.ws == Workspace::Render && !self.home && (!self.render_free || self.job.is_some() || self.still_job.is_some())
+    }
+
+    /// The view draws the render's own picture: the output preview always, elsewhere the view's
     /// quality "Same as Render".
     pub fn same_as_render(&self) -> bool {
-        self.ws == Workspace::Render || self.prefs.view_quality == crate::quality::ViewQuality::SameAsRender
+        self.output_preview() || self.prefs.view_quality == crate::quality::ViewQuality::SameAsRender
     }
 
     /// The view's real level and refinement samples: in Same as Render the render's.
@@ -2630,31 +2677,10 @@ impl App {
         format!("{}×{} · {} · {n} sample{}", r.width, r.height, r.render_quality.label(), if n == 1 { "" } else { "s" })
     }
 
-    /// The project has camera keys and the view isn't on them (turned by hand, or free): a
-    /// video uses the keys, not this view.
-    pub fn view_off_camera_keys(&self) -> bool {
-        let sc = &self.scene;
-        !sc.camera_motion.camera.is_empty() && (sc.camera_edited || sc.view_free || !sc.camera_follows_motion)
-    }
-
-    /// Put the view back on the camera keys (the Render page's button).
-    pub fn back_to_camera_keys(&mut self) {
-        self.scene.camera_edited = false;
-        self.scene.camera_follows_motion = true;
-        if self.scene.view_free {
-            self.track = true;
-            self.scene.view_free = false;
-        }
-        if let Some(c) = self.scene.keyed_camera_at(self.scene.frame) {
-            self.scene.camera = c;
-        }
-        self.refine_poke = true;
-    }
-
     /// Same as Render's picture size for a view of `w`×`h` pixels (see sar.rs); the render area
     /// moves onto whole pixels.
     fn sar_picture(&mut self, w: i32, h: i32) -> (i32, i32) {
-        let only = self.view_scale.is_none() && (self.ws == Workspace::Render || self.frame_mode == FrameMode::Only);
+        let only = self.view_scale.is_none() && (self.output_preview() || self.frame_mode == FrameMode::Only);
         let max_tex = self.renderer.as_ref().map_or(16384, |r| r.max_texture);
         let s = crate::sar::size((self.render_settings.width, self.render_settings.height), (w, h), self.view_scale, only, max_tex);
         if self.view_scale.is_some() {
@@ -3780,7 +3806,8 @@ impl eframe::App for App {
             }
             self.phys_test_tick(dt);
             // the view is free while a model is selected with track off (like MMD)
-            self.scene.view_free = self.track_applies() && !self.track;
+            self.keep_free_view();
+            self.scene.view_free = self.view_is_free();
             let was_playing = self.scene.playing;
             // Full-quality playback holds the playhead while a frame refines, then catches up
             // (skipping frames) so it keeps time with the song

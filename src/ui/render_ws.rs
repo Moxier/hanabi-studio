@@ -108,10 +108,16 @@ impl App {
             }
             let fit = Rect::from_center_size(avail.center() - vec2(0.0, 30.0), vec2(w.max(32.0), h.max(32.0)));
             // 100 %: the picture gets the whole room above the text, and is cut to it
-            let rect = if self.render_100 { Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.max.y - 70.0)) } else { fit };
-            ui.painter().rect_filled(rect.expand(3.0), 4.0, Color32::BLACK);
+            // (Free view: the normal view, over the same room)
+            let preview = self.output_preview();
+            let rect = if self.render_100 || !preview { Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.max.y - 70.0)) } else { fit };
+            if preview {
+                ui.painter().rect_filled(rect.expand(3.0), 4.0, Color32::BLACK);
+            }
             self.viewport(ui, frame, rect, false);
-            self.render_zoom_buttons(ui, rect);
+            if preview {
+                self.render_zoom_buttons(ui, rect);
+            }
             let below = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 12.0), vec2(rect.width(), 60.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                 if let Some((p, w, h, k, n)) = self.still_job.clone() {
@@ -144,13 +150,15 @@ impl App {
                     let mut s = self.render_settings.clone();
                     s.anim_fps = self.scene.fps;
                     ui.label(RichText::new(format!("What the render will write · {} · {} fps video · {} long", self.sar_summary(), s.fps, fmt_len(s.seconds()))).color(theme::TEXT_DIM));
-                    if self.view_off_camera_keys() {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("The video uses the camera keys, not this view").size(theme::TEXT_SM).color(theme::KEY));
-                            if ui.small_button("Back to the camera keys").on_hover_text("Put the view back on the camera keys (the turned view is dropped)").clicked() {
-                                self.back_to_camera_keys();
-                            }
-                        });
+                    // the render's own picture on the camera keys, or the view of the other modes
+                    let pick = ui.allocate_ui_with_layout(vec2(240.0, theme::ACTION_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        theme::chips(ui, &[
+                            ("Output preview", "What the video will show: the render's picture on the camera keys", !self.render_free),
+                            ("Free view", "The view of the other modes, to look around · the video still uses the camera keys", self.render_free),
+                        ])
+                    });
+                    if let Some(i) = pick.inner {
+                        self.render_free = i == 1;
                     }
                 }
             });
