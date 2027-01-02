@@ -351,8 +351,8 @@ impl App {
         let can_render = !busy && self.renderer.is_some() && (s.format == OutFormat::PngSequence || has_ff);
         ui.add_enabled_ui(can_render, |ui| {
             let b = egui::Button::new((crate::ui::icons::img(crate::ui::icons::WS_RENDER, 18.0, Color32::WHITE), RichText::new("Render animation").size(15.0).color(Color32::WHITE))).fill(theme::ACCENT).min_size(vec2(ui.available_width(), 36.0));
-            if ui.add(b).on_hover_text("Draws every frame on the GPU, physics stepped per frame, so it matches playback").clicked() {
-                self.start_render_job();
+            if ui.add(b).on_hover_text("Draws every frame on the GPU, physics stepped per frame, so it matches playback · asks before it replaces a file").clicked() {
+                self.ask_render();
             }
         });
         ui.add_enabled_ui(!busy && self.renderer.is_some(), |ui| {

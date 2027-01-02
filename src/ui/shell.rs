@@ -219,14 +219,41 @@ impl App {
 
     /// The timeline in this mode's state. Each state is its own panel, so each keeps its height.
     fn timeline_dock(&mut self, ui: &mut egui::Ui) -> Rect {
+        // a render owns the playhead and the keys: dimmed, and it does nothing (disabled inside
+        // the panel: a panel in a disabled scope takes the whole window)
+        let locked = self.job.is_some() || self.still_job.is_some();
         let rect = match self.tl_state() {
-            TlView::Folded => egui::Panel::bottom("timeline_folded").exact_size(FOLDED_H).resizable(false).show_separator_line(false).frame(bare()).show(ui, |ui| self.timeline_folded(ui)).response.rect,
+            TlView::Folded => egui::Panel::bottom("timeline_folded")
+                .exact_size(FOLDED_H)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(bare())
+                .show(ui, |ui| {
+                    if locked {
+                        ui.disable();
+                    }
+                    self.timeline_folded(ui)
+                })
+                .response
+                .rect,
             s => {
                 let (id, d, range) = match s {
                     TlView::Full => ("timeline", (ui.available_height() * 0.3).clamp(170.0, 330.0).round(), 120.0..=700.0),
                     _ => ("timeline_short", SHORT_H, 104.0..=400.0),
                 };
-                egui::Panel::bottom(id).resizable(true).default_size(d).size_range(range).frame(bare()).show(ui, |ui| self.timeline(ui)).response.rect
+                egui::Panel::bottom(id)
+                    .resizable(true)
+                    .default_size(d)
+                    .size_range(range)
+                    .frame(bare())
+                    .show(ui, |ui| {
+                        if locked {
+                            ui.disable();
+                        }
+                        self.timeline(ui)
+                    })
+                    .response
+                    .rect
             }
         };
         // the timeline's editing keys work outside Animate after a click in it, until a click elsewhere

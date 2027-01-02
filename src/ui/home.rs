@@ -98,6 +98,10 @@ pub enum ConfirmAction {
     ClearCameraMotion,
     SetLights(Vec<SceneLight>, String),
     DeleteLight(u64),
+    /// Render, replacing the last render's file.
+    RenderReplace,
+    /// Render to the next free name ("dance 2.mp4"), which becomes the output path.
+    RenderKeepBoth,
 }
 
 #[derive(Clone)]
@@ -106,11 +110,13 @@ pub struct Confirm {
     pub message: String,
     pub ok: String,
     pub action: ConfirmAction,
+    /// A second way to go on ("Keep both"), between the first and Cancel.
+    pub other: Option<(String, ConfirmAction)>,
 }
 
 impl App {
     pub fn ask(&mut self, title: &str, message: &str, ok: &str, action: ConfirmAction) {
-        self.confirm = Some(Confirm { title: title.into(), message: message.into(), ok: ok.into(), action });
+        self.confirm = Some(Confirm { title: title.into(), message: message.into(), ok: ok.into(), action, other: None });
     }
 
     /// Ask only when there are unsaved changes; otherwise do it straight away.
@@ -162,6 +168,11 @@ impl App {
                 self.set_status(format!("Deleted group “{name}” and everything in it"));
             }
             ConfirmAction::NewProject => self.new_project(),
+            ConfirmAction::RenderReplace => self.start_render_job(),
+            ConfirmAction::RenderKeepBoth => {
+                self.render_settings.path = crate::export::next_free(&self.render_settings.path);
+                self.start_render_job();
+            }
             ConfirmAction::NewWithModel(p) => {
                 self.new_project();
                 self.open_path(&p);
@@ -237,6 +248,7 @@ impl App {
     pub fn confirm_window(&mut self, ctx: &egui::Context) {
         let Some(c) = self.confirm.clone() else { return };
         let mut result = None;
+        let mut other = None;
         egui::Modal::new(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(RichText::new(&c.title).strong().size(16.0));
@@ -247,11 +259,21 @@ impl App {
                 if ui.add(egui::Button::new(RichText::new(&c.ok).color(Color32::WHITE)).min_size(theme::BUTTON_MIN).fill(Color32::from_rgb(190, 60, 70))).clicked() {
                     result = Some(true);
                 }
+                if let Some((label, a)) = &c.other {
+                    if theme::button(ui, label).clicked() {
+                        other = Some(a.clone());
+                    }
+                }
                 if theme::button(ui, "Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     result = Some(false);
                 }
             });
         });
+        if let Some(a) = other {
+            self.confirm = None;
+            self.run_confirmed(a);
+            return;
+        }
         match result {
             Some(true) => {
                 self.confirm = None;

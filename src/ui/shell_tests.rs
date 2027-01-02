@@ -182,8 +182,7 @@ fn home_and_a_running_render_ignore_keys_that_change_the_scene() {
     // If this fails, Space plays (or Delete deletes in) a scene nobody can see behind Home, or a
     // key moves the playhead under a render.
     let ctx = egui::Context::default();
-    // shortcut: only the Home half; `true` (a running render) joins in A7
-    for rendering in [false] {
+    for rendering in [false, true] {
         let mut app = demo(&ctx);
         let mut t = 0.0;
         app.sel_keys = vec![(crate::motion::TrackId::Bone("center".into()), 0)];
@@ -368,4 +367,29 @@ fn the_floating_bar_loses_no_tool_in_a_narrow_view() {
         assert_eq!(on + menu.len(), 13, "view {w}");
         assert!(bar.iter().all(|r| r.left() >= 8.0 && r.right() <= w - 8.0), "view {w}: {bar:?}");
     }
+}
+
+#[test]
+fn a_render_asks_before_it_replaces_a_file() {
+    // If this fails, one click on Render (in any mode) writes over the last video.
+    let ctx = egui::Context::default();
+    let mut app = demo(&ctx);
+    let dir = std::env::temp_dir().join(format!("hanabi_ask_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("dance.mp4");
+    std::fs::write(&f, b"the last video").unwrap();
+    app.render_settings.path = f.clone();
+    app.ask_render();
+    assert!(app.job.is_none(), "nothing started yet");
+    let c = app.confirm.clone().expect("it asks");
+    assert!(c.message.contains("dance.mp4"));
+    assert_eq!(c.other.unwrap().0, "Keep both");
+    assert_eq!(std::fs::read(&f).unwrap(), b"the last video");
+    use crate::export::next_free;
+    assert_eq!(next_free(&f), dir.join("dance 2.mp4"));
+    std::fs::write(dir.join("dance 2.mp4"), b"").unwrap();
+    assert_eq!(next_free(&f), dir.join("dance 3.mp4"));
+    assert_eq!(next_free(&dir.join("dance 2.mp4")), dir.join("dance 3.mp4"));
+    assert_eq!(next_free(&dir.join("my.song v1.5.mp4")), dir.join("my.song v1.5 2.mp4"));
+    let _ = std::fs::remove_dir_all(dir);
 }

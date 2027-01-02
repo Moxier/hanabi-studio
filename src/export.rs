@@ -186,6 +186,27 @@ pub fn set_ffmpeg_path(p: &std::path::Path) -> bool {
     recheck_ffmpeg()
 }
 
+/// The file a render with these settings would replace: the video, or the frames' folder when
+/// it already holds a first frame.
+pub fn would_replace(s: &RenderSettings) -> Option<PathBuf> {
+    match s.format {
+        OutFormat::PngSequence => s.path.join("frame_00000.png").exists().then(|| s.path.clone()),
+        _ => s.path.exists().then(|| s.path.clone()),
+    }
+}
+
+/// The next free name beside `p`: "dance.mp4" → "dance 2.mp4", then "dance 3.mp4" (a folder
+/// "frames" → "frames 2"); a name that already ends in a number counts on from it.
+pub fn next_free(p: &std::path::Path) -> PathBuf {
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "render".into());
+    let base = match stem.rsplit_once(' ') {
+        Some((a, n)) if n.parse::<u32>().is_ok() => a.to_string(),
+        _ => stem,
+    };
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2u32..).map(|n| p.with_file_name(format!("{base} {n}{ext}"))).find(|q| !q.exists()).expect("a free name")
+}
+
 enum Sink {
     Video { tx: Option<SyncSender<Vec<u8>>>, writer: Option<std::thread::JoinHandle<Result<(), String>>>, child: Child, said: Option<std::thread::JoinHandle<String>> },
     /// Frames are written on threads; each says whether its file was written, and the first

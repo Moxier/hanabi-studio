@@ -2862,6 +2862,29 @@ impl App {
         out
     }
 
+    /// The two Render buttons: go to Render on the output preview and start the render as it is
+    /// set up, asking first when it would replace a file (Replace, Keep both, Cancel). While a
+    /// render runs they only lead to Render.
+    pub fn ask_render(&mut self) {
+        self.go_mode(Workspace::Render);
+        self.render_free = false;
+        if self.job.is_some() || self.still_job.is_some() {
+            return;
+        }
+        match crate::export::would_replace(&self.render_settings) {
+            Some(p) => {
+                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let place = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                self.ask("Replace the last render?", &format!("“{name}” is already in {place}."), "Replace", crate::ui::home::ConfirmAction::RenderReplace);
+                if let Some(c) = self.confirm.as_mut() {
+                    c.other = Some(("Keep both".into(), crate::ui::home::ConfirmAction::RenderKeepBoth));
+                }
+            }
+            // (no ffmpeg for a video: it opens "Set up video export" and nothing starts)
+            None => self.start_render_job(),
+        }
+    }
+
     pub fn start_render_job(&mut self) {
         if self.still_job.is_some() {
             self.set_error("A picture is still rendering: wait for it or cancel it first");
@@ -3219,6 +3242,10 @@ impl App {
             if self.home && !matches!(key, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5) && !(cmd && matches!(key, Key::S | Key::Comma | Key::O)) {
                 continue;
             }
+            // a render owns the scene: only the modes, save and preferences
+            if (self.job.is_some() || self.still_job.is_some()) && !matches!(key, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5) && !(cmd && matches!(key, Key::S | Key::Comma)) {
+                continue;
+            }
             match key {
                 Key::Space => self.toggle_play(),
                 Key::Tab if cmd && self.ws == Workspace::Animation && !self.home => self.cycle_insp_tab(m.shift),
@@ -3442,9 +3469,9 @@ impl App {
         icons::paint(ui, icons::WS_RENDER, egui::Rect::from_min_size(r.min + egui::vec2(9.0, 0.0), egui::vec2(15.0, 26.0)), 15.0, theme::ON_ACCENT);
         ui.painter().galley(egui::pos2(r.left() + 30.0, r.center().y - g.size().y * 0.5), g, theme::ON_ACCENT);
         theme::focus_ring(ui, &resp);
-        if resp.on_hover_text("Render mode, on the output preview").clicked() {
-            self.go_mode(Workspace::Render);
-            self.render_free = false;
+        let tip = if pct.is_some() { "Rendering · click to see it in Render" } else { "Render the animation as it is set up in Render (asks before it replaces a file)" };
+        if resp.on_hover_text(tip).clicked() {
+            self.ask_render();
         }
     }
 
