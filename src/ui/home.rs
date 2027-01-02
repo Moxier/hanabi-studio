@@ -6,6 +6,7 @@ use crate::effects::EffectGraph;
 use crate::grade::ColorGrade;
 use crate::material::SceneLight;
 use crate::scene::Scene;
+use crate::ui::theme;
 use egui::{Color32, RichText};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -237,10 +238,10 @@ impl App {
             ui.label(&c.message);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new(&c.ok).color(Color32::WHITE)).fill(Color32::from_rgb(190, 60, 70))).clicked() {
+                if ui.add(egui::Button::new(RichText::new(&c.ok).color(Color32::WHITE)).min_size(theme::BUTTON_MIN).fill(Color32::from_rgb(190, 60, 70))).clicked() {
                     result = Some(true);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if theme::button(ui, "Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     result = Some(false);
                 }
             });

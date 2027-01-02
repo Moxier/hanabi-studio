@@ -182,7 +182,7 @@ impl App {
             ui.checkbox(&mut self.grade.enabled, "Enabled");
             ui.checkbox(&mut self.grade.split_compare, "Before / after split");
         });
-        if ui.button("Reset all").clicked() {
+        if theme::button(ui, "Reset all").clicked() {
             self.grade = ColorGrade { split_compare: self.grade.split_compare, ..Default::default() };
         }
         theme::section_tip(ui, "Scopes", "RGB histogram of the graded picture");
@@ -208,7 +208,7 @@ impl App {
         });
         theme::section(ui, "Look");
         theme::card(ui, |ui| {
-            egui::ComboBox::from_id_salt("look").selected_text(LOOKS[self.grade.look.min(LOOKS.len() - 1)]).width(200.0).show_ui(ui, |ui| {
+            theme::combo("look", LOOKS[self.grade.look.min(LOOKS.len() - 1)]).width(200.0).show_ui(ui, |ui| {
                 for (i, l) in LOOKS.iter().enumerate() {
                     ui.selectable_value(&mut self.grade.look, i, *l);
                 }
@@ -256,7 +256,7 @@ impl App {
                         vlabel!(ui, fixes, "LUT strength", 0.0, self.grade.lut_strength, 1.0, [] |a| Some(&mut a.grade.lut_strength));
                     });
                     self.apply_value_fixes(fixes);
-                    if ui.button("Choose another LUT…").clicked() {
+                    if theme::button(ui, "Choose another LUT…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Colour LUT", &["cube", "CUBE"]).pick_file() {
                             self.grade.lut = Some(p);
                         }
@@ -264,7 +264,7 @@ impl App {
                 }
                 None => {
                     theme::hint(ui, "Apply a colour look-up table from a grading app or LUT pack. It's applied after the controls above, in the view and in renders.");
-                    if ui.button("Load LUT (.cube)…").on_hover_text("A colour table from a grading app, applied after the controls above").clicked() {
+                    if theme::button(ui, "Load LUT (.cube)…").on_hover_text("A colour table from a grading app, applied after the controls above").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Colour LUT", &["cube", "CUBE"]).pick_file() {
                             self.grade.lut = Some(p);
                             self.grade.lut_strength = 1.0;
@@ -276,7 +276,7 @@ impl App {
         theme::section(ui, "Grade presets");
         ui.horizontal_wrapped(|ui| {
             for (name, g) in ColorGrade::presets() {
-                if ui.button(name).clicked() {
+                if theme::button(ui, name).clicked() {
                     // Presets change the grade but keep the compare split and the LUT.
                     let keep = (self.grade.split_compare, self.grade.split_pos, self.grade.lut.clone(), self.grade.lut_strength);
                     self.grade = g;

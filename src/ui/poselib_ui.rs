@@ -171,14 +171,14 @@ impl App {
                 theme::section(ui, "Save pose");
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(140.0));
-                    egui::ComboBox::from_id_salt("pose_cat").selected_text(CATEGORIES[form.category.min(2)]).width(70.0).show_ui(ui, |ui| {
+                    theme::combo("pose_cat", CATEGORIES[form.category.min(2)]).width(70.0).show_ui(ui, |ui| {
                         for (i, c) in CATEGORIES.iter().enumerate() {
                             ui.selectable_value(&mut form.category, i, *c);
                         }
                     });
                 });
                 ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("pose_scope").selected_text(form.scope.name(nsel)).width(150.0).show_ui(ui, |ui| {
+                    theme::combo("pose_scope", form.scope.name(nsel)).width(150.0).show_ui(ui, |ui| {
                         for s in [PoseScope::Selected, PoseScope::Body, PoseScope::LeftHand, PoseScope::RightHand, PoseScope::Face] {
                             ui.selectable_value(&mut form.scope, s, s.name(nsel));
                         }

@@ -25,9 +25,26 @@ pub const TEXT_XS: f32 = 10.5;
 /// Secondary text: hints, units, value names.
 pub const TEXT_SM: f32 = 11.5;
 /// Normal labels and values (egui body text).
-pub const TEXT_MD: f32 = 13.0;
+pub const TEXT_MD: f32 = 12.0;
 /// Panel titles (the model name in the inspector header).
-pub const TEXT_LG: f32 = 15.0;
+pub const TEXT_LG: f32 = 13.0;
+/// The mode rail's labels.
+pub const TEXT_RAIL: f32 = 10.0;
+/// Lines between panels, under headers and section titles.
+pub const LINE: Color32 = Color32::from_rgb(42, 45, 54);
+/// The keys part of a group row, of the song row, and keys of effect and light settings.
+pub const GROUP_KEYS: Color32 = Color32::from_rgb(30, 32, 40);
+pub const SONG_KEYS: Color32 = Color32::from_rgb(28, 31, 39);
+pub const FX_KEY: Color32 = Color32::from_rgb(183, 148, 255);
+/// Fill of everything that is on or selected (with white text and icons).
+pub const ON_FILL: Color32 = Color32::from_rgba_unmultiplied_const(255, 106, 146, 66);
+/// Text and icons on solid ACCENT and KEY buttons.
+pub const ON_ACCENT: Color32 = BG0;
+
+/// The semibold face: panel titles, section titles, the one main button.
+pub fn semi(size: f32) -> egui::FontId {
+    egui::FontId::new(size, FontFamily::Name("semibold".into()))
+}
 
 /// Spacing steps: inside a row SP_2, between groups SP_3, before a section SP_4.
 pub const SP_1: f32 = 2.0;
@@ -70,16 +87,18 @@ pub const ERROR_EDGE: Color32 = Color32::from_rgb(255, 150, 90);
 pub const ERROR_TEXT: Color32 = Color32::from_rgb(255, 210, 170);
 
 /// Text and icons on the yellow Key button, and its shortcut hint.
-pub const ON_KEY: Color32 = Color32::BLACK;
+pub const ON_KEY: Color32 = BG0;
 pub const ON_KEY_HINT: Color32 = Color32::from_black_alpha(140);
+/// The yellow button under the pointer.
+pub const KEY_HOVER: Color32 = Color32::from_rgb(255, 210, 122);
 /// Button and chip fill under the pointer.
 pub const BTN_HOVER: Color32 = Color32::from_rgb(56, 60, 72);
 /// egui's own widgets under the pointer (strong and weak fill).
 pub const HOVER_FILL: Color32 = Color32::from_rgb(58, 62, 75);
 pub const HOVER_WEAK: Color32 = Color32::from_rgb(52, 56, 68);
 /// Scroll thumb, idle and under the pointer.
-pub const SCROLL_THUMB: Color32 = Color32::from_gray(95);
-pub const SCROLL_THUMB_HOT: Color32 = Color32::from_gray(140);
+pub const SCROLL_THUMB: Color32 = Color32::from_rgb(74, 78, 92);
+pub const SCROLL_THUMB_HOT: Color32 = TEXT_DIM;
 /// Where a dragged row will land.
 pub const DROP_LINE: Color32 = Color32::from_gray(120);
 /// Behind a row being dragged.
@@ -91,10 +110,11 @@ pub const OVERLAY_EDGE: Color32 = Color32::from_rgba_premultiplied(120, 120, 120
 /// Text on the 3D view (frame number, notes) and its dimmer form.
 pub const HUD_TEXT: Color32 = Color32::from_rgba_premultiplied(200, 200, 200, 200);
 pub const HUD_TEXT_DIM: Color32 = Color32::from_rgba_premultiplied(170, 170, 170, 170);
-/// The view outside the camera frame, the frame line and its safe-area line.
+/// The view outside the camera frame and the frame's safe-area line.
 pub const VIEW_OUTSIDE: Color32 = Color32::from_black_alpha(140);
-pub const VIEW_FRAME: Color32 = Color32::from_rgba_premultiplied(120, 120, 120, 120);
 pub const VIEW_SAFE: Color32 = Color32::from_rgba_premultiplied(35, 35, 35, 35);
+/// The render area's line in the view.
+pub const VIEW_FRAME: Color32 = Color32::from_rgba_premultiplied(46, 46, 46, 46);
 /// The 3D view before anything is drawn.
 pub const VIEW_EMPTY: Color32 = Color32::from_rgb(10, 10, 13);
 /// Dark edge around dots (keys, curve points) so they read on any background.
@@ -181,17 +201,17 @@ pub fn apply(ctx: &egui::Context) {
     v.panel_fill = BG1;
     v.window_fill = BG1;
     v.extreme_bg_color = BG0;
+    v.text_edit_bg_color = Some(BG2);
     v.faint_bg_color = BG2;
     v.code_bg_color = BG0;
     v.window_stroke = Stroke::new(1.0, BG3);
     // One look for every toggle and selected option: ON = a light accent background with
     // accent text; OFF = no background. Solid ACCENT is kept for the one main action of an area.
-    v.selection.bg_fill = ACCENT.linear_multiply(0.25);
-    // selected text sits on that light accent: the lighter pink keeps it readable (4.5 : 1)
-    v.selection.stroke = Stroke::new(1.0, ACCENT_TEXT);
+    v.selection.bg_fill = ON_FILL;
+    v.selection.stroke = Stroke::new(1.0, TEXT_HI);
     v.hyperlink_color = ACCENT2;
     v.widgets.noninteractive.bg_fill = BG1;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BG3);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_SOFT);
     v.widgets.inactive.bg_fill = BG3;
     v.widgets.inactive.weak_bg_fill = BG2;
@@ -219,19 +239,36 @@ pub fn apply(ctx: &egui::Context) {
     v.menu_corner_radius = CornerRadius::same(R_LG as u8);
     ctx.set_visuals(v);
     ctx.all_styles_mut(|s: &mut Style| {
+        s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(TEXT_MD));
+        s.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(TEXT_MD));
+        s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(TEXT_XS));
+        s.text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.0));
+        s.text_styles.insert(egui::TextStyle::Heading, semi(TEXT_LG));
+        s.drag_value_text_style = egui::TextStyle::Monospace;
         s.spacing.item_spacing = egui::vec2(6.0, 5.0);
-        s.spacing.button_padding = egui::vec2(8.0, 3.0);
+        s.spacing.button_padding = egui::vec2(9.0, 5.0);
+        s.spacing.icon_spacing = 6.0;
         s.spacing.slider_width = 150.0;
         s.spacing.interact_size.y = 20.0;
         // Labels are not selectable text (double-clicking a value label resets it; it must not
         // highlight the word). Places where copying is useful turn it back on with .selectable(true).
         s.interaction.selectable_labels = false;
     });
-    load_fonts(ctx);
+    ctx.set_fonts(font_definitions());
 }
 
-fn load_fonts(ctx: &egui::Context) {
+/// Inter and JetBrains Mono, then the built-in and the system's Japanese and Chinese fonts.
+pub(crate) fn font_definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
+    for (key, bytes) in [
+        ("inter", &include_bytes!("../../assets/fonts/Inter-Regular.ttf")[..]),
+        ("inter-semibold", &include_bytes!("../../assets/fonts/Inter-SemiBold.ttf")[..]),
+        ("jetbrains-mono", &include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf")[..]),
+    ] {
+        fonts.font_data.insert(key.into(), Arc::new(FontData::from_static(bytes)));
+    }
+    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".into());
+    fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "jetbrains-mono".into());
     // Use system fonts for Japanese, then Chinese, bone/morph/file names (models come from
     // both). Fonts already on the PC are used, never shipped.
     let win = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
@@ -277,31 +314,62 @@ fn load_fonts(ctx: &egui::Context) {
             break;
         }
     }
-    ctx.set_fonts(fonts);
+    // the bold family: Inter SemiBold first, then the same fallbacks as normal text
+    let mut semi = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    semi.insert(0, "inter-semibold".into());
+    fonts.families.insert(FontFamily::Name("semibold".into()), semi);
+    fonts
 }
 
 /// Section header: 12 px of space above, the title, and a 1 px BG3 line under it. Inside a
 /// row (horizontal layout) it is just the title.
 pub fn section(ui: &mut egui::Ui, title: &str) {
     if ui.layout().is_horizontal() {
-        ui.label(egui::RichText::new(title.to_uppercase()).size(TEXT_XS).color(TEXT_DIM).strong());
+        ui.label(section_text(title, TEXT_DIM));
         return;
     }
     section_with_note(ui, title, None);
 }
 
+/// A section title's text: semibold, upper case, 0.63 px wider letter spacing.
+pub fn section_text(title: &str, color: Color32) -> egui::text::LayoutJob {
+    let f = egui::TextFormat { font_id: semi(TEXT_XS), extra_letter_spacing: 0.63, color, ..Default::default() };
+    egui::text::LayoutJob::single_section(title.to_uppercase(), f)
+}
+
+/// The 23 px strip of a section title: 10 px above and below, a LINE under it.
+fn section_strip(ui: &mut egui::Ui, sense: egui::Sense) -> (egui::Rect, egui::Response) {
+    ui.add_space((10.0 - ui.spacing().item_spacing.y).max(0.0));
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 23.0), sense);
+    ui.painter().line_segment([egui::pos2(r.left(), r.bottom() - 0.5), egui::pos2(r.right(), r.bottom() - 0.5)], Stroke::new(1.0, LINE));
+    (r, resp)
+}
+
+/// A section titled with a name from a file (a bone): like `section`, but never upper-cased.
+pub fn section_name(ui: &mut egui::Ui, name: &str) {
+    let (r, _) = section_strip(ui, egui::Sense::hover());
+    let f = egui::TextFormat { font_id: semi(TEXT_SM), color: TEXT_DIM, ..Default::default() };
+    let g = ui.fonts_mut(|x| x.layout_job(egui::text::LayoutJob::single_section(name.to_string(), f)));
+    ui.painter().galley(egui::pos2(r.left(), r.top() + 11.0 - g.size().y * 0.5), g, TEXT_DIM);
+    ui.add_space((10.0 - ui.spacing().item_spacing.y).max(0.0));
+}
+
+/// The first section of a panel: no space above it but the panel's own padding.
+pub fn section_top(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(-(10.0 - ui.spacing().item_spacing.y).max(0.0));
+    section_with_note(ui, title, None);
+}
+
 /// Section header with a short note on the right (e.g. "moved, not keyed").
 pub fn section_with_note(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>) {
-    ui.add_space(SP_4);
-    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 15.0), egui::Sense::hover());
+    let (r, _) = section_strip(ui, egui::Sense::hover());
+    let g = ui.fonts_mut(|f| f.layout_job(section_text(title, TEXT_DIM)));
     let p = ui.painter();
-    p.text(r.left_center(), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(TEXT_XS), TEXT_DIM);
+    p.galley(egui::pos2(r.left(), r.top() + 11.0 - g.size().y * 0.5), g, TEXT_DIM);
     if let Some((t, c)) = note {
-        p.text(r.right_center(), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(TEXT_XS), c);
+        p.text(egui::pos2(r.right(), r.top() + 11.0), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(TEXT_XS), c);
     }
-    let y = r.bottom() + 2.5;
-    p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
-    ui.add_space(SP_3);
+    ui.add_space((10.0 - ui.spacing().item_spacing.y).max(0.0));
 }
 
 /// A beginner's hint sentence (how-to or a description) under a section. Panels show state,
@@ -329,37 +397,32 @@ pub static HINTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// A plain section header whose title explains itself on hover (one line).
 pub fn section_tip(ui: &mut egui::Ui, title: &str, tip: &str) {
-    ui.add_space(SP_4);
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 15.0), egui::Sense::hover());
-    let p = ui.painter();
-    p.text(r.left_center(), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(TEXT_XS), TEXT_DIM);
-    let y = r.bottom() + 2.5;
-    p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
-    ui.add_space(SP_3);
+    let (r, resp) = section_strip(ui, egui::Sense::hover());
+    let g = ui.fonts_mut(|f| f.layout_job(section_text(title, TEXT_DIM)));
+    ui.painter().galley(egui::pos2(r.left(), r.top() + 11.0 - g.size().y * 0.5), g, TEXT_DIM);
+    ui.add_space((10.0 - ui.spacing().item_spacing.y).max(0.0));
     resp.on_hover_text(tip);
 }
 
 /// A section header that folds its section: chevron, title and an optional note on the right.
 /// Returns the header's response (clicked = toggle).
 pub fn fold_header(ui: &mut egui::Ui, title: &str, note: Option<(&str, Color32)>, open: bool, tip: Option<&str>) -> egui::Response {
-    ui.add_space(SP_4);
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::click());
+    let (r, resp) = section_strip(ui, egui::Sense::click());
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let col = if hovered { TEXT_HI } else { TEXT_DIM };
-    let chev = egui::Rect::from_min_size(r.left_top(), egui::vec2(14.0, r.height()));
-    crate::ui::icons::paint(ui, if open { crate::ui::icons::CHEVRON_DOWN } else { crate::ui::icons::CHEVRON_RIGHT }, chev, 12.0, col);
+    let chev = egui::Rect::from_min_size(r.left_top(), egui::vec2(11.0, 22.0));
+    crate::ui::icons::paint(ui, if open { crate::ui::icons::CHEVRON_DOWN } else { crate::ui::icons::CHEVRON_RIGHT }, chev, 11.0, col);
+    let g = ui.fonts_mut(|f| f.layout_job(section_text(title, col)));
     let p = ui.painter();
-    p.text(egui::pos2(r.left() + 17.0, r.center().y), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(TEXT_XS), col);
+    p.galley(egui::pos2(r.left() + 16.0, r.top() + 11.0 - g.size().y * 0.5), g, col);
     if let Some((t, c)) = note {
-        p.text(r.right_center(), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(TEXT_XS), c);
+        p.text(egui::pos2(r.right(), r.top() + 11.0), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(TEXT_XS), c);
     }
-    let y = r.bottom() + 2.0;
-    p.line_segment([egui::pos2(r.left(), y), egui::pos2(r.right(), y)], Stroke::new(1.0, BG3));
     focus_ring(ui, &resp);
-    ui.add_space(if open { SP_3 } else { SP_1 });
+    ui.add_space(if open { (10.0 - ui.spacing().item_spacing.y).max(0.0) } else { 0.0 });
     let how = if open { "Click: fold · Alt+click: fold all" } else { "Click: open · Alt+click: open all" };
     match tip {
         Some(t) => resp.on_hover_text(format!("{t} · {how}")),
@@ -380,15 +443,42 @@ pub fn typed_number(text: &str) -> Option<f64> {
     t.parse().ok().filter(|v: &f64| v.abs() <= crate::motion::MAX_FRAME as f64)
 }
 
-/// A number box: 56 px wide on a BG0 fill, so it looks editable.
+/// A number field, 56 px wide.
 pub fn num(ui: &mut egui::Ui, dv: egui::DragValue) -> egui::Response {
+    num_w(ui, NUM_W, dv)
+}
+
+/// A number field as wide as its text and 21 px high (the transport bar's frames).
+pub fn num_fit(ui: &mut egui::Ui, dv: egui::DragValue) -> egui::Response {
     let dv = dv.custom_parser(typed_number);
     ui.scope(|ui| {
-        let w = &mut ui.visuals_mut().widgets;
-        w.inactive.bg_fill = BG0;
-        w.inactive.weak_bg_fill = BG0;
-        w.inactive.bg_stroke = Stroke::new(1.0, BG3);
-        ui.add_sized(egui::vec2(NUM_W, ACTION_H), dv)
+        ui.spacing_mut().interact_size = egui::vec2(0.0, 21.0);
+        ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
+        let v = &mut ui.visuals_mut().widgets;
+        for x in [&mut v.inactive, &mut v.hovered, &mut v.active] {
+            x.corner_radius = CornerRadius::same(5);
+        }
+        ui.add(dv)
+    })
+    .inner
+}
+
+/// A number field `w` px wide and 22 high: BG2, mono 11, the number at the left.
+pub fn num_w(ui: &mut egui::Ui, w: f32, dv: egui::DragValue) -> egui::Response {
+    let dv = dv.custom_parser(typed_number);
+    ui.scope(|ui| {
+        let v = &mut ui.visuals_mut().widgets;
+        v.inactive.weak_bg_fill = BG2;
+        for x in [&mut v.inactive, &mut v.hovered, &mut v.active] {
+            x.corner_radius = CornerRadius::same(5);
+        }
+        ui.style_mut().drag_value_text_style = egui::TextStyle::Monospace;
+        // the unit in the number's own font (egui draws it in the button font)
+        ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
+        ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+        ui.spacing_mut().interact_size = egui::vec2(w, 22.0);
+        // the number starts at the left: egui puts it where the layout's main direction says
+        ui.with_layout(ui.layout().with_main_align(egui::Align::LEFT), |ui| ui.add(dv)).inner
     })
     .inner
 }
@@ -405,17 +495,31 @@ pub fn remember_card(ui: &egui::Ui, id: egui::Id, rect: egui::Rect) {
     ui.ctx().data_mut(|d| d.insert_temp(id, rect));
 }
 
-/// A card: BG2 with a BG3 edge, SP_3 inside, and SP_3 to whatever follows it.
+/// A dropdown with the action-button look: the chevron in front, then the chosen text.
+pub fn combo(id: impl std::hash::Hash + std::fmt::Debug, text: impl Into<egui::RichText>) -> egui::ComboBox<'static> {
+    combo_look(egui::ComboBox::from_id_salt(id), text.into())
+}
+
+/// `combo` with its name after it (egui's `ComboBox::from_label`).
+pub fn combo_named(name: &str, text: impl Into<egui::RichText>) -> egui::ComboBox<'static> {
+    combo_look(egui::ComboBox::new(name, name.to_string()), text.into())
+}
+
+fn combo_look(c: egui::ComboBox<'static>, text: egui::RichText) -> egui::ComboBox<'static> {
+    use egui::AtomExt;
+    // the chevron's box is 16 high: with 5 px above and below the field is 26
+    let chevron = crate::ui::icons::img(crate::ui::icons::CHEVRON_DOWN, 15.0, TEXT).atom_size(egui::vec2(15.0, 16.0));
+    c.selected_text((chevron, text)).icon(|_, _, _, _| {})
+}
+
+/// A group of rows under a section title: no box, the full width.
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let r = egui::Frame::new()
-        .fill(BG2)
-        .stroke(Stroke::new(1.0, BG3))
-        .corner_radius(CornerRadius::same(R_MD as u8))
-        .inner_margin(egui::Margin::same(SP_3 as i8))
-        .show(ui, add)
-        .inner;
-    ui.add_space((SP_3 - ui.spacing().item_spacing.y).max(0.0));
-    r
+    egui::Frame::new().show(ui, add).inner
+}
+
+/// A box: BG2, radius 7, 8 px inside (a summary).
+pub fn boxed<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new().fill(BG2).corner_radius(CornerRadius::same(7)).inner_margin(egui::Margin::same(SP_3 as i8)).show(ui, add).inner
 }
 
 /// A value that a value label can reset, copy and paste.
@@ -629,11 +733,23 @@ fn label_button(ui: &mut egui::Ui, name: &str, width: f32, changed: bool) -> (eg
 
 /// Height of an action button.
 pub const ACTION_H: f32 = 26.0;
+/// The least size of egui's own buttons in panels: as high as the action buttons (egui makes
+/// them 25 with the 5 px padding).
+pub const BUTTON_MIN: egui::Vec2 = egui::Vec2::new(0.0, ACTION_H);
+
+/// egui's plain text button at the panels' 26 px (menus keep egui's own `ui.button`).
+pub fn button<'a>(ui: &mut egui::Ui, text: impl egui::IntoAtoms<'a>) -> egui::Response {
+    ui.add(egui::Button::new(text).min_size(BUTTON_MIN))
+}
 const ACTION_GAP: f32 = SP_2;
 
 /// A label cut to `max_w` with "…" (one line).
 fn action_galley(ui: &egui::Ui, text: &str, max_w: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(TEXT_MD), color);
+    action_galley_in(ui, egui::FontId::proportional(TEXT_MD), text, max_w, color)
+}
+
+fn action_galley_in(ui: &egui::Ui, font: egui::FontId, text: &str, max_w: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
     job.wrap.max_width = max_w.max(8.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -648,18 +764,19 @@ fn paint_action(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, icon: eg
     let hot = on && resp.hovered();
     let k = if on { 1.0 } else { DISABLED_ALPHA };
     let (fill, fg) = if key {
-        (if hot { KEY } else { KEY.linear_multiply(0.92) }, ON_KEY)
+        (if hot { KEY_HOVER } else { KEY }, ON_KEY)
     } else {
-        (if hot { BTN_HOVER } else { BG3 }, if hot { TEXT_HI } else { TEXT })
+        (if hot { BG3 } else { BG2 }, if hot { TEXT_HI } else { TEXT })
     };
     let p = ui.painter();
     p.rect_filled(rect, RADIUS, fill.linear_multiply(k));
-    let icon_r = egui::Rect::from_min_size(rect.min + egui::vec2(7.0, 0.0), egui::vec2(14.0, rect.height()));
-    crate::ui::icons::paint(ui, icon, icon_r, 14.0, fg.linear_multiply(k));
+    let icon_r = egui::Rect::from_min_size(rect.min + egui::vec2(9.0, 0.0), egui::vec2(15.0, rect.height()));
+    crate::ui::icons::paint(ui, icon, icon_r, 15.0, fg.linear_multiply(k));
     let hint_g = hint.map(|h| action_galley(ui, h, 60.0, if key { ON_KEY_HINT } else { TEXT_DIM }));
     let hint_w = hint_g.as_ref().map(|g| g.size().x + 10.0).unwrap_or(0.0);
-    let tx = rect.left() + 7.0 + 14.0 + 5.0;
-    let g = action_galley(ui, label, rect.right() - 6.0 - hint_w - tx, fg.linear_multiply(k));
+    let tx = rect.left() + 9.0 + 15.0 + 6.0;
+    let font = if key { semi(TEXT_MD) } else { egui::FontId::proportional(TEXT_MD) };
+    let g = action_galley_in(ui, font, label, rect.right() - 6.0 - hint_w - tx, fg.linear_multiply(k));
     p.galley(egui::pos2(tx, rect.center().y - g.size().y * 0.5), g, fg.linear_multiply(k));
     if let Some(h) = hint_g {
         p.galley(egui::pos2(rect.right() - 8.0 - h.size().x, rect.center().y - h.size().y * 0.5), h, ON_KEY);
@@ -670,7 +787,7 @@ fn paint_action(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, icon: eg
 /// An action button sized to its label (follows `ui.is_enabled()`).
 pub fn action_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str, tooltip: &str) -> egui::Response {
     let g = action_galley(ui, label, 400.0, TEXT_HI);
-    let w = 8.0 + 14.0 + 6.0 + g.size().x + 12.0;
+    let w = 9.0 + 15.0 + 6.0 + g.size().x + 9.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click());
     paint_action(ui, rect, &resp, icon, label, false, None);
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
@@ -679,15 +796,14 @@ pub fn action_button(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label:
 /// An on/off action button (e.g. Compare): the action look, lit in the accent while on.
 pub fn toggle_action(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, label: &str, tooltip: &str, on: bool) -> egui::Response {
     let g = action_galley(ui, label, 400.0, TEXT_HI);
-    let w = 8.0 + 14.0 + 6.0 + g.size().x + 12.0;
+    let w = 9.0 + 15.0 + 6.0 + g.size().x + 9.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ACTION_H), egui::Sense::click());
     if on {
         let p = ui.painter();
-        p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(0.25));
-        p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8)), egui::StrokeKind::Inside);
-        crate::ui::icons::paint(ui, icon, egui::Rect::from_min_size(rect.min + egui::vec2(7.0, 0.0), egui::vec2(14.0, rect.height())), 14.0, ACCENT_TEXT);
-        let g = action_galley(ui, label, rect.right() - 6.0 - (rect.left() + 26.0), ACCENT_TEXT);
-        p.galley(egui::pos2(rect.left() + 26.0, rect.center().y - g.size().y * 0.5), g, ACCENT_TEXT);
+        p.rect_filled(rect, RADIUS, ON_FILL);
+        crate::ui::icons::paint(ui, icon, egui::Rect::from_min_size(rect.min + egui::vec2(9.0, 0.0), egui::vec2(15.0, rect.height())), 15.0, TEXT_HI);
+        let g = action_galley(ui, label, rect.right() - 6.0 - (rect.left() + 30.0), TEXT_HI);
+        p.galley(egui::pos2(rect.left() + 30.0, rect.center().y - g.size().y * 0.5), g, TEXT_HI);
         focus_ring(ui, &resp);
     } else {
         paint_action(ui, rect, &resp, icon, label, false, None);
@@ -804,12 +920,11 @@ pub fn chips(ui: &mut egui::Ui, items: &[(&str, &str, bool)]) -> Option<usize> {
         let hot = resp.enabled() && resp.hovered();
         let p = ui.painter();
         if *on {
-            p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(if hot { 0.38 } else { 0.28 } * k));
-            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8 * k)), egui::StrokeKind::Inside);
+            p.rect_filled(rect, RADIUS, ON_FILL.linear_multiply(k));
         } else {
-            p.rect_filled(rect, RADIUS, (if hot { BTN_HOVER } else { BG3 }).linear_multiply(k));
+            p.rect_filled(rect, RADIUS, (if hot { BG3 } else { BG2 }).linear_multiply(k));
         }
-        let col = (if *on { TEXT_HI } else { TEXT_SOFT }).linear_multiply(k);
+        let col = (if *on { TEXT_HI } else { TEXT }).linear_multiply(k);
         let g = action_galley(ui, label, w - 12.0, col);
         ui.painter().galley(rect.center() - g.size() * 0.5, g, col);
         focus_ring(ui, &resp);
@@ -823,17 +938,32 @@ pub fn chips(ui: &mut egui::Ui, items: &[(&str, &str, bool)]) -> Option<usize> {
     out
 }
 
+/// A checkbox: 14 px, radius 4; pink with a dark tick when on.
+pub fn check(ui: &mut egui::Ui, on: &mut bool, label: &str, tip: &str) -> egui::Response {
+    let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(TEXT_MD), TEXT);
+    let (r, mut resp) = ui.allocate_exact_size(egui::vec2(14.0 + 7.0 + g.size().x, 22.0), egui::Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let b = egui::Rect::from_min_size(egui::pos2(r.left(), r.center().y - 7.0), egui::vec2(14.0, 14.0));
+    let k = if resp.enabled() { 1.0 } else { DISABLED_ALPHA };
+    ui.painter().rect_filled(b, 4.0, if *on { ACCENT } else if resp.hovered() { HOVER_FILL } else { BG3 }.linear_multiply(k));
+    if *on {
+        crate::ui::icons::paint(ui, crate::ui::icons::CHECK, b, 11.0, ON_ACCENT);
+    }
+    ui.painter().galley_with_override_text_color(egui::pos2(r.left() + 21.0, r.center().y - g.size().y * 0.5), g, TEXT.linear_multiply(k));
+    focus_ring(ui, &resp);
+    resp.on_hover_text(tip)
+}
+
 /// One toggle chip sized to its label (for rows that wrap, like a list of groups). `on`:
 /// Some(true) on, Some(false) off, None mixed (some of the picked parts).
 pub fn chip(ui: &mut egui::Ui, label: &str, on: Option<bool>, tip: &str) -> egui::Response {
-    let mark = match on {
-        Some(true) => "✓ ",
-        Some(false) => "",
-        None => "– ",
-    };
+    let mark = if on.is_none() { "– " } else { "" };
     let text = format!("{mark}{label}");
-    let g = action_galley(ui, &text, 300.0, TEXT_HI);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, ACTION_H - 4.0), egui::Sense::click());
+    let g = ui.painter().layout_no_wrap(text, egui::FontId::proportional(TEXT_SM), TEXT_HI);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 20.0, ACTION_H - 2.0), egui::Sense::click());
     let k = if resp.enabled() { 1.0 } else { DISABLED_ALPHA };
     let hot = resp.enabled() && resp.hovered();
     let p = ui.painter();
@@ -841,19 +971,18 @@ pub fn chip(ui: &mut egui::Ui, label: &str, on: Option<bool>, tip: &str) -> egui
         // on: the accent look of every selected option (fill and edge), so on/off reads at a
         // glance; mixed: a faint accent with the edge
         Some(true) => {
-            p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(if hot { 0.38 } else { 0.28 } * k));
-            p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.8 * k)), egui::StrokeKind::Inside);
+            p.rect_filled(rect, RADIUS, ON_FILL.linear_multiply(k));
         }
         None => {
             p.rect_filled(rect, RADIUS, ACCENT.linear_multiply(0.12 * k));
             p.rect_stroke(rect, RADIUS, Stroke::new(1.0, ACCENT.linear_multiply(0.5 * k)), egui::StrokeKind::Inside);
         }
         Some(false) => {
-            p.rect_filled(rect, RADIUS, (if hot { BTN_HOVER } else { BG3 }).linear_multiply(k));
+            p.rect_filled(rect, RADIUS, (if hot { BG3 } else { BG2 }).linear_multiply(k));
         }
     }
-    let col = (if on == Some(false) { TEXT_DIM } else { TEXT_HI }).linear_multiply(k);
-    ui.painter().galley(rect.center() - g.size() * 0.5, action_galley(ui, &text, 300.0, col), col);
+    let col = (if on == Some(false) { TEXT } else { TEXT_HI }).linear_multiply(k);
+    ui.painter().galley_with_override_text_color(rect.center() - g.size() * 0.5, g, col);
     focus_ring(ui, &resp);
     resp.on_hover_text(tip).on_disabled_hover_text(tip)
 }

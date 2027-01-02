@@ -59,7 +59,7 @@ impl App {
                 save = true;
             }
             ui.horizontal(|ui| {
-                save |= ui.button("Save").clicked();
+                save |= theme::button(ui, "Save").clicked();
             });
         });
         if save {
@@ -124,7 +124,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_sized([theme::LABEL_COL, 18.0], egui::Label::new(RichText::new("Model").size(theme::TEXT_SM).color(theme::TEXT_DIM)));
             let name = cur.and_then(|(mid, _)| models.iter().find(|m| m.0 == mid)).map(|m| m.1.clone()).unwrap_or_else(|| "Nothing (stays put)".into());
-            egui::ComboBox::from_id_salt(("light_follow", id)).selected_text(name).width(170.0).show_ui(ui, |ui| {
+            theme::combo(("light_follow", id), name).width(170.0).show_ui(ui, |ui| {
                 if ui.selectable_label(cur.is_none(), "Nothing (stays put)").clicked() && cur.is_some() {
                     set = Some(None);
                 }
@@ -197,7 +197,7 @@ impl App {
         ui.horizontal(|ui| {
             dia(ui, "light.kind", &mut clicks);
             ui.add_sized([w, 18.0], egui::Label::new(RichText::new("Kind").size(theme::TEXT_SM).color(theme::TEXT_DIM)));
-            egui::ComboBox::from_id_salt(("light_kind", k)).selected_text(l.kind.label()).show_ui(ui, |ui| {
+            theme::combo(("light_kind", k), l.kind.label()).show_ui(ui, |ui| {
                 for kind in LightKind::ALL {
                     ui.selectable_value(&mut l.kind, kind, kind.label());
                 }

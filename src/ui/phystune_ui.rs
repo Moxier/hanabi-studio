@@ -372,7 +372,7 @@ impl App {
                 });
                 theme::labelled_row(ui, "Time step", "Follow frame rate: sub-steps per frame · Fixed: equal steps at any frame rate", |ui| {
                     let label = |v: f32| if v <= 0.0 { "Follow frame rate".to_string() } else { format!("Fixed 1/{:.0} s", 1.0 / v) };
-                    egui::ComboBox::from_id_salt("phys_step").selected_text(label(c.fixed_step)).width(140.0).show_ui(ui, |ui| {
+                    theme::combo("phys_step", label(c.fixed_step)).width(140.0).show_ui(ui, |ui| {
                         for v in [0.0, 1.0 / 60.0, 1.0 / 120.0, 1.0 / 240.0] {
                             ui.selectable_value(&mut c.fixed_step, v, label(v));
                         }
@@ -385,7 +385,7 @@ impl App {
                         Some(LockedJoints::Rigid) => "Rigid (classic)",
                         None => "Custom",
                     };
-                    egui::ComboBox::from_id_salt("phys_locked").selected_text(label(now)).width(140.0).show_ui(ui, |ui| {
+                    theme::combo("phys_locked", label(now)).width(140.0).show_ui(ui, |ui| {
                         for v in [LockedJoints::Flexible, LockedJoints::Rigid] {
                             if ui.selectable_label(now == Some(v), label(Some(v))).clicked() {
                                 v.apply(&mut c.engine);
@@ -529,7 +529,7 @@ impl App {
         let Some(mi) = self.scene.model_by_id(cur_id) else { return };
         if !docked {
             theme::labelled_row(ui, "Model", "The model whose parts you tune (in the right panel it's the selected model)", |ui| {
-                egui::ComboBox::from_id_salt("phys_model").selected_text(self.scene.models[mi].data.name.clone()).width(160.0).show_ui(ui, |ui| {
+                theme::combo("phys_model", self.scene.models[mi].data.name.clone()).width(160.0).show_ui(ui, |ui| {
                     for (id, name) in &with_phys {
                         if ui.selectable_label(*id == cur_id, name).clicked() {
                             self.phys_sel = Some((*id, false, usize::MAX));
@@ -949,10 +949,7 @@ pub fn mode_segmented(ui: &mut egui::Ui, cur: Option<RigidMode>) -> Option<Rigid
         let fade = if resp.enabled() { 1.0 } else { theme::DISABLED_ALPHA };
         let hot = resp.enabled() && resp.hovered();
         let p = ui.painter();
-        p.rect_filled(rect, theme::RADIUS, (if on { theme::ACCENT.linear_multiply(0.28) } else if hot { theme::BTN_HOVER } else { theme::BG3 }).linear_multiply(fade));
-        if on {
-            p.rect_stroke(rect, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.8 * fade)), egui::StrokeKind::Inside);
-        }
+        p.rect_filled(rect, theme::RADIUS, (if on { theme::ON_FILL } else if hot { theme::BG3 } else { theme::BG2 }).linear_multiply(fade));
         p.circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 4.0, mode_color(m).linear_multiply(fade));
         let col = (if on { theme::TEXT_HI } else { theme::TEXT_SOFT }).linear_multiply(fade);
         // a label too long for its cell ends in "…" (the full name is in the tooltip)

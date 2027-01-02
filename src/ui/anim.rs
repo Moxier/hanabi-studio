@@ -635,6 +635,8 @@ impl App {
         let mods = ui.input(|i| i.modifiers);
         let mut clicked_bone = None;
         egui::ScrollArea::vertical().id_salt("bones").auto_shrink([false, false]).show(ui, |ui| {
+            // the list keeps its rows as dense as before the 5 px button padding (B2 redraws them)
+            ui.spacing_mut().button_padding.y = 3.0;
             let m = &self.scene.models[mi];
             let data = m.data.clone();
             for (fi, fr) in data.frames.iter().enumerate() {
@@ -2048,7 +2050,7 @@ fn channel_bar(ui: &mut egui::Ui, names: &[&str], sel: usize, enabled: bool, lin
         let resp = ui.interact(r, ui.scope_id().with(("curve_ch", i)), if enabled { Sense::click() } else { Sense::hover() });
         let on = enabled && i == sel;
         if on {
-            p.rect_filled(r.shrink(1.0), theme::RADIUS, theme::ACCENT.linear_multiply(0.35));
+            p.rect_filled(r.shrink(1.0), theme::RADIUS, theme::ON_FILL);
         } else if enabled && resp.hovered() {
             p.rect_filled(r.shrink(1.0), theme::RADIUS, theme::BG3);
         }
@@ -2213,9 +2215,8 @@ pub fn curve_icon(ui: &mut egui::Ui, curve: Curve, selected: bool, name: &str) -
     let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 22.0), Sense::click());
     let p = ui.painter_at(rect);
     let hot = resp.hovered();
-    let fill = if selected { theme::ACCENT.linear_multiply(0.45) } else if hot { theme::BG3 } else { theme::BG2 };
+    let fill = if selected { theme::ON_FILL } else if hot { theme::BG3 } else { theme::BG2 };
     p.rect_filled(rect, theme::R_SM, fill);
-    p.rect_stroke(rect, theme::R_SM, Stroke::new(1.0, if selected { theme::ACCENT } else { theme::BG3 }), egui::StrokeKind::Inside);
     let r = rect.shrink2(vec2(6.0, 4.0));
     let pts: Vec<egui::Pos2> = (0..=16)
         .map(|i| {
@@ -2234,11 +2235,8 @@ pub fn curve_choice(ui: &mut egui::Ui, curve: Curve, selected: bool, name: &str)
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click());
     let p = ui.painter_at(rect);
     let hot = resp.hovered();
-    let fill = if selected { theme::ACCENT.linear_multiply(0.55) } else if hot { theme::BG3 } else { Color32::TRANSPARENT };
+    let fill = if selected { theme::ON_FILL } else if hot { theme::BG3 } else { Color32::TRANSPARENT };
     p.rect_filled(rect, theme::R_MD, fill);
-    if selected || hot {
-        p.rect_stroke(rect, theme::R_MD, Stroke::new(1.0, if selected { theme::ACCENT } else { theme::BG3 }), egui::StrokeKind::Inside);
-    }
     // the curve's shape on the left
     let icon = Rect::from_min_size(rect.min + vec2(6.0, 4.0), vec2(26.0, 18.0));
     let r = icon.shrink2(vec2(3.0, 3.0));

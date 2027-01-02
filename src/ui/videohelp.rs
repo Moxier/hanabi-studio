@@ -82,7 +82,7 @@ impl App {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Check again").clicked() {
+                if theme::button(ui, "Check again").clicked() {
                     if recheck_ffmpeg() {
                         self.set_status("ffmpeg found: video export is ready");
                     } else {
@@ -90,7 +90,7 @@ impl App {
                     }
                 }
                 let pick_label = if cfg!(windows) { "Choose ffmpeg.exe…" } else { "Choose ffmpeg…" };
-                if ui.button(pick_label).clicked() {
+                if theme::button(ui, pick_label).clicked() {
                     if let Some(p) = rfd::FileDialog::new().set_title("Where is ffmpeg?").pick_file() {
                         if set_ffmpeg_path(&p) {
                             self.prefs.ffmpeg_path = Some(p.clone());
@@ -100,7 +100,7 @@ impl App {
                         }
                     }
                 }
-                if ui.button("Open the ffmpeg download page").clicked() {
+                if theme::button(ui, "Open the ffmpeg download page").clicked() {
                     open_url("https://ffmpeg.org/download.html");
                 }
             });

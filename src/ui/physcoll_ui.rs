@@ -33,7 +33,7 @@ impl App {
         let own = bodies.iter().all(|b| b.group == bodies[0].group).then_some(bodies[0].group);
         theme::labelled_row(ui, "In group", "The collision group these parts belong to", |ui| {
             let text = own.map(|g| names[g as usize].clone()).unwrap_or_else(|| "—".into());
-            egui::ComboBox::from_id_salt(("coll_group", mi)).selected_text(text).width(140.0).show_ui(ui, |ui| {
+            theme::combo(("coll_group", mi), text).width(140.0).show_ui(ui, |ui| {
                 for g in 0..16usize {
                     let label = if used.contains(&g) { names[g].clone() } else { format!("{} (empty)", names[g]) };
                     if ui.selectable_label(own == Some(g as u8), label).clicked() {

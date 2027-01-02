@@ -105,12 +105,18 @@ pub const WS_COLOR: ImageSource<'static> = egui::include_image!("../../assets/ic
 pub const WS_EFFECTS: ImageSource<'static> = egui::include_image!("../../assets/icons/ws-effects.svg");
 pub const WS_GRAPH: ImageSource<'static> = egui::include_image!("../../assets/icons/ws-graph.svg");
 pub const WS_RENDER: ImageSource<'static> = egui::include_image!("../../assets/icons/ws-render.svg");
+pub const HOME: ImageSource<'static> = egui::include_image!("../../assets/icons/home.svg");
+pub const SEARCH: ImageSource<'static> = egui::include_image!("../../assets/icons/search.svg");
+pub const STAR: ImageSource<'static> = egui::include_image!("../../assets/icons/star.svg");
+pub const PANEL_LEFT: ImageSource<'static> = egui::include_image!("../../assets/icons/panel-left.svg");
+pub const LIST: ImageSource<'static> = egui::include_image!("../../assets/icons/list.svg");
+pub const VOLUME: ImageSource<'static> = egui::include_image!("../../assets/icons/volume.svg");
 pub const ZOOM: ImageSource<'static> = egui::include_image!("../../assets/icons/zoom.svg");
 
 /// Side of an icon button.
 pub const BUTTON: f32 = 26.0;
 /// Icon size inside buttons.
-pub const ICON: f32 = 16.0;
+pub const ICON: f32 = 15.0;
 
 /// Button side and icon size here: 26 / 16, or bigger where a bar asks for bigger targets by
 /// raising `interact_size.y` (the viewport toolbar: 30 / 18).
@@ -124,9 +130,10 @@ pub fn icon(ui: &egui::Ui, src: ImageSource<'static>, size: f32) -> egui::Image<
     egui::Image::new(src).fit_to_exact_size(vec2(size, size)).tint(ui.visuals().text_color())
 }
 
-/// Paint an icon centred in `rect` with a colour.
+/// Paint an icon centred in `rect` with a colour, on whole pixels so its lines stay sharp.
 pub fn paint(ui: &egui::Ui, src: ImageSource<'static>, rect: Rect, size: f32, color: Color32) {
-    let r = Rect::from_center_size(rect.center(), vec2(size, size));
+    use egui::emath::GuiRounding;
+    let r = Rect::from_center_size(rect.center(), vec2(size, size)).round_to_pixels(ui.pixels_per_point());
     egui::Image::new(src).tint(color).paint_at(ui, r);
 }
 
@@ -134,7 +141,7 @@ fn icon_color(ui: &egui::Ui, selected: bool, hovered: bool) -> Color32 {
     if !ui.is_enabled() {
         theme::TEXT.linear_multiply(theme::DISABLED_ALPHA)
     } else if selected {
-        theme::ACCENT
+        theme::TEXT_HI
     } else if hovered {
         theme::TEXT_HI
     } else {
@@ -147,7 +154,7 @@ fn icon_color(ui: &egui::Ui, selected: bool, hovered: bool) -> Color32 {
 fn paint_bg(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool) {
     let p = ui.painter();
     if selected {
-        p.rect_filled(rect, theme::RADIUS, theme::ACCENT.linear_multiply(0.25));
+        p.rect_filled(rect, theme::RADIUS, theme::ON_FILL);
     } else if hovered && ui.is_enabled() {
         p.rect_filled(rect, theme::RADIUS, theme::BG3);
     }
@@ -160,6 +167,15 @@ pub fn icon_button(ui: &mut egui::Ui, src: ImageSource<'static>, tooltip: &str, 
     let hovered = resp.hovered();
     paint_bg(ui, rect, selected, hovered);
     paint(ui, src, rect, icon, icon_color(ui, selected, hovered));
+    theme::focus_ring(ui, &resp);
+    resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
+}
+
+/// An icon button `h` px high, for rows lower than 26 px (a section title: 22).
+pub fn icon_button_h(ui: &mut egui::Ui, h: f32, src: ImageSource<'static>, tooltip: &str, selected: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(h, h), Sense::click());
+    paint_bg(ui, rect, selected, resp.hovered());
+    paint(ui, src, rect, 14.0, icon_color(ui, selected, resp.hovered()));
     theme::focus_ring(ui, &resp);
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
 }
@@ -206,7 +222,7 @@ pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: 
     paint_bg(ui, rect, selected, hovered);
     let col = icon_color(ui, selected, hovered);
     paint(ui, src, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(icon, b)), icon, col);
-    let tc = if selected { theme::ACCENT_TEXT } else { col };
+    let tc = col;
     ui.painter().galley_with_override_text_color(pos2(rect.left() + 8.0 + icon + 6.0, rect.center().y - g.size().y * 0.5), g, tc);
     theme::focus_ring(ui, &resp);
     resp.on_hover_text(tooltip).on_disabled_hover_text(tooltip)
@@ -214,12 +230,13 @@ pub fn icon_text_button_sel(ui: &mut egui::Ui, src: ImageSource<'static>, text: 
 
 /// A search box with the zoom icon in front.
 pub fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) -> Response {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let (r, _) = ui.allocate_exact_size(vec2(16.0, 20.0), Sense::hover());
-        paint(ui, ZOOM, r, 14.0, theme::TEXT_DIM);
-        let w = if width.is_finite() { width } else { ui.available_width() };
-        ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(w))
+    let w = if width.is_finite() { width } else { ui.available_width() };
+    let (r, _) = ui.allocate_exact_size(vec2(w, BUTTON), Sense::hover());
+    ui.painter().rect_filled(r, theme::RADIUS, theme::BG2);
+    paint(ui, SEARCH, Rect::from_min_size(r.min + vec2(8.0, 0.0), vec2(13.0, BUTTON)), 13.0, theme::TEXT_DIM);
+    let inner = Rect::from_min_max(r.min + vec2(27.0, 0.0), r.max - vec2(8.0, 0.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        ui.add(egui::TextEdit::singleline(text).hint_text(hint).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(egui::FontId::proportional(theme::TEXT_SM)).align(egui::Align2::LEFT_CENTER).min_size(vec2(0.0, BUTTON)).desired_width(inner.width()))
     })
     .inner
 }
@@ -238,7 +255,7 @@ pub fn key_button(ui: &mut egui::Ui, text: &str, hint: Option<&str>, tooltip: &s
     let (rect, resp) = ui.allocate_exact_size(vec2(w, BUTTON), Sense::click());
     // disabled: 40 % opacity, like every other control
     let k = if resp.enabled() { 1.0 } else { theme::DISABLED_ALPHA };
-    let fill = if resp.enabled() && resp.hovered() { theme::KEY } else { theme::KEY.linear_multiply(0.92) };
+    let fill = if resp.enabled() && resp.hovered() { theme::KEY_HOVER } else { theme::KEY };
     ui.painter().rect_filled(rect, theme::RADIUS, fill.linear_multiply(k));
     paint(ui, KEY, Rect::from_min_size(rect.min + vec2(8.0, 0.0), vec2(14.0, BUTTON)), 13.0, theme::ON_KEY.linear_multiply(k));
     let tx = rect.left() + 8.0 + 14.0 + 6.0;

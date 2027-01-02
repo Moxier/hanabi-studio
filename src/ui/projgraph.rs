@@ -420,7 +420,7 @@ impl App {
             let w = (20.0 + label.chars().count() as f32 * 7.0).max(56.0);
             let r = Rect::from_min_size(pos2(bx - w, bar_y), vec2(w, 22.0));
             bx -= w + 4.0;
-            ui.put(r, egui::Button::new(RichText::new(label).size(11.5))).clicked()
+            ui.put(r, egui::Button::new(RichText::new(label).size(11.5)).min_size(theme::BUTTON_MIN)).clicked()
         };
         if tool(ui, "Fit view") {
             self.pg.fit_pending = true;
@@ -532,14 +532,14 @@ impl App {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.label(RichText::new("Add to the project").strong());
                     for (k, l) in [("model", "Model (.pmx / .pmd)…"), ("accessory", "Prop (.x)…"), ("motion", "Motion (.vmd)…"), ("audio", "Song (.wav)…")] {
-                        if ui.button(l).clicked() {
+                        if theme::button(ui, l).clicked() {
                             self.load_dialog(k);
                             close = true;
                         }
                     }
                     ui.separator();
                     for kind in LightKind::ALL {
-                        if ui.button(format!("{}", kind.label())).clicked() {
+                        if theme::button(ui, format!("{}", kind.label())).clicked() {
                             let id = self.add_light(kind);
                             self.pg.selected = Some(format!("light:{id}"));
                             close = true;
@@ -659,20 +659,20 @@ impl App {
                 ui.label(format!("{} keys on {} bones and {} expressions", m.motion.key_count(), m.motion.bones.len(), m.motion.morphs.len()));
                 ui.label(format!("Last key at frame {}", m.motion.max_frame()));
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Load motion…").clicked() {
+                    if theme::button(ui, "Load motion…").clicked() {
                         self.scene.selected = Some(i);
                         self.load_dialog("motion");
                     }
-                    if ui.button("Save as VMD / HMO…").clicked() {
+                    if theme::button(ui, "Save as VMD / HMO…").clicked() {
                         self.scene.selected = Some(i);
                         self.save_motion_dialog(false);
                     }
-                    if ui.button("Edit in Animation").clicked() {
+                    if theme::button(ui, "Edit in Animation").clicked() {
                         self.scene.selected = Some(i);
                         self.ws = crate::app::Workspace::Animation;
                     }
                 });
-                if self.scene.models[i].motion.key_count() > 0 && ui.button(RichText::new("Clear all keys…").color(Color32::from_rgb(255, 130, 120))).clicked() {
+                if self.scene.models[i].motion.key_count() > 0 && theme::button(ui, RichText::new("Clear all keys…").color(Color32::from_rgb(255, 130, 120))).clicked() {
                     self.ask("Clear this motion?", "All keyframes of this model will be deleted (Undo can bring them back).", "Clear keys", ConfirmAction::ClearMotion(id));
                 }
             }
@@ -680,14 +680,14 @@ impl App {
                 ui.label(format!("{} camera keys · {} light keys", self.scene.camera_motion.camera.len(), self.scene.camera_motion.light.len()));
                 ui.checkbox(&mut self.scene.camera_follows_motion, "Camera follows this motion");
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Load camera motion…").clicked() {
+                    if theme::button(ui, "Load camera motion…").clicked() {
                         self.load_dialog("motion");
                     }
-                    if ui.button("Save as VMD…").clicked() {
+                    if theme::button(ui, "Save as VMD…").clicked() {
                         self.save_motion_dialog(true);
                     }
                 });
-                if !self.scene.camera_motion.camera.is_empty() && ui.button(RichText::new("Clear camera keys…").color(Color32::from_rgb(255, 130, 120))).clicked() {
+                if !self.scene.camera_motion.camera.is_empty() && theme::button(ui, RichText::new("Clear camera keys…").color(Color32::from_rgb(255, 130, 120))).clicked() {
                     self.ask("Clear the camera motion?", "All camera and light keys will be deleted (Undo can bring them back).", "Clear keys", ConfirmAction::ClearCameraMotion);
                 }
             }
@@ -699,7 +699,7 @@ impl App {
                         ui.add(egui::DragValue::new(&mut a.offset_frames).suffix(" frames"));
                     });
                 }
-                if ui.button("Remove the song…").clicked() {
+                if theme::button(ui, "Remove the song…").clicked() {
                     self.pg_delete("song");
                 }
             }
@@ -727,7 +727,7 @@ impl App {
                 if !is_acc {
                     let name = self.scene.models[i].name().to_string();
                     let cur = self.graph.model_looks.get(&name).copied();
-                    egui::ComboBox::from_label("Look").selected_text(cur.map(|l| l.label()).unwrap_or("Same as scene")).show_ui(ui, |ui| {
+                    theme::combo_named("Look", cur.map(|l| l.label()).unwrap_or("Same as scene")).show_ui(ui, |ui| {
                         if ui.selectable_label(cur.is_none(), "Same as scene").clicked() {
                             self.graph.model_looks.remove(&name);
                         }
@@ -749,12 +749,12 @@ impl App {
                     self.accessory_inspector(ui, i);
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Pose in Animation").clicked() {
+                    if theme::button(ui, "Pose in Animation").clicked() {
                         self.scene.selected = Some(i);
                         self.sel_camera = false;
                         self.ws = crate::app::Workspace::Animation;
                     }
-                    if ui.button(RichText::new("Delete…").color(Color32::from_rgb(255, 130, 120))).clicked() {
+                    if theme::button(ui, RichText::new("Delete…").color(Color32::from_rgb(255, 130, 120))).clicked() {
                         self.pg_delete(&key);
                     }
                 });
@@ -763,7 +763,7 @@ impl App {
                 if let Some(i) = self.scene.model_by_id(id) {
                     self.mat_sel = Some((i, k));
                     self.material_editor(ui);
-                    if self.graph.mat_fx.get(&self.scene.models[i].data.materials[k].name).and_then(|f| f.graph.as_ref()).is_some() && ui.button("Open its node editor (Effects → Materials)").clicked() {
+                    if self.graph.mat_fx.get(&self.scene.models[i].data.materials[k].name).and_then(|f| f.graph.as_ref()).is_some() && theme::button(ui, "Open its node editor (Effects → Materials)").clicked() {
                         self.ws = crate::app::Workspace::Effects;
                         self.fx_simple = true;
                         self.fx_tab = crate::app::FxTab::Materials;
@@ -806,7 +806,7 @@ impl App {
                 });
                 self.light_settings(ui, i, &mut fixes);
                 pending.extend(fixes);
-                if ui.button("Remove light").clicked() {
+                if theme::button(ui, "Remove light").clicked() {
                     self.pg_delete(&key);
                 }
             }
@@ -822,7 +822,7 @@ impl App {
                 }
                 self.after_node_params(&nctx, id);
                 self.apply_key_clicks(&mut nctx, id);
-                if ui.button("Remove").clicked() {
+                if theme::button(ui, "Remove").clicked() {
                     self.pg_delete(&key);
                 }
             }
@@ -864,12 +864,12 @@ impl App {
                     vlabel!(ui, fixes, "Tint", 0.0, g.tint, gd.tint, [] |a| Some(&mut a.grade.tint));
                 });
                 pending.extend(fixes);
-                egui::ComboBox::from_label("Look").selected_text(crate::grade::LOOKS[g.look.min(crate::grade::LOOKS.len() - 1)]).show_ui(ui, |ui| {
+                theme::combo_named("Look", crate::grade::LOOKS[g.look.min(crate::grade::LOOKS.len() - 1)]).show_ui(ui, |ui| {
                     for (i, l) in crate::grade::LOOKS.iter().enumerate() {
                         ui.selectable_value(&mut g.look, i, *l);
                     }
                 });
-                if ui.button("Open the Color workspace (wheels, scopes)").clicked() {
+                if theme::button(ui, "Open the Color workspace (wheels, scopes)").clicked() {
                     self.ws = crate::app::Workspace::Color;
                 }
             }
@@ -881,7 +881,7 @@ impl App {
                     ui.add(egui::DragValue::new(&mut s.height).range(64..=7680).suffix(" px"));
                 });
                 ui.label(format!("{} fps · frames {}–{} · {}", s.fps, s.start, s.end, s.format.label()));
-                if ui.button("Open the Render workspace").clicked() {
+                if theme::button(ui, "Open the Render workspace").clicked() {
                     self.ws = crate::app::Workspace::Render;
                 }
             }

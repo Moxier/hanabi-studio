@@ -342,7 +342,7 @@ impl App {
                 }
                 ui.close();
             }
-            if ui.button("Hide this").on_hover_text(format!("Hide “{label}” (Show lists it to bring it back)")).clicked() {
+            if theme::button(ui, "Hide this").on_hover_text(format!("Hide “{label}” (Show lists it to bring it back)")).clicked() {
                 self.tl.hidden_groups.insert(key.clone());
                 self.tl.always_groups.remove(&key);
                 self.set_status(format!("Hid “{label}” · Show → Set by hand brings it back"));
@@ -357,17 +357,17 @@ impl App {
         let has_sel = !self.sel_keys.is_empty();
         let can_paste = !self.key_clip.is_empty();
         ui.label(RichText::new(keys_selected(self.sel_keys.len())).size(theme::TEXT_SM).color(theme::TEXT_DIM));
-        if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text("Ctrl+C")).on_hover_text("Copy the selected keys · Ctrl+C").clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new("Copy").min_size(theme::BUTTON_MIN).shortcut_text("Ctrl+C")).on_hover_text("Copy the selected keys · Ctrl+C").clicked() {
             *act = Some(MenuAct::Copy);
         }
         let cur = self.scene.frame.round() as u32;
-        if ui.add_enabled(can_paste, egui::Button::new("Paste at playhead").shortcut_text("Ctrl+V")).on_hover_text(format!("Paste the copied keys at frame {cur} · Ctrl+V")).clicked() {
+        if ui.add_enabled(can_paste, egui::Button::new("Paste at playhead").min_size(theme::BUTTON_MIN).shortcut_text("Ctrl+V")).on_hover_text(format!("Paste the copied keys at frame {cur} · Ctrl+V")).clicked() {
             *act = Some(MenuAct::Paste(false));
         }
-        if ui.add_enabled(can_paste, egui::Button::new("Paste mirrored").shortcut_text("Ctrl+Shift+V")).on_hover_text("Paste with left and right swapped · Ctrl+Shift+V").clicked() {
+        if ui.add_enabled(can_paste, egui::Button::new("Paste mirrored").min_size(theme::BUTTON_MIN).shortcut_text("Ctrl+Shift+V")).on_hover_text("Paste with left and right swapped · Ctrl+Shift+V").clicked() {
             *act = Some(MenuAct::Paste(true));
         }
-        if ui.add_enabled(has_sel, egui::Button::new("Delete").shortcut_text("Del")).on_hover_text("Delete the selected keys · Del").clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new("Delete").min_size(theme::BUTTON_MIN).shortcut_text("Del")).on_hover_text("Delete the selected keys · Del").clicked() {
             *act = Some(MenuAct::Delete);
         }
         // keys of the active layer to another layer of the selected model
@@ -446,10 +446,10 @@ impl App {
         }
         ui.separator();
         let what = if tracks.len() == 1 { "this track" } else { "this group" };
-        if ui.button(format!("Select all keys on {what}")).on_hover_text("Every key in this row · A selects all bones").clicked() {
+        if theme::button(ui, format!("Select all keys on {what}")).on_hover_text("Every key in this row · A selects all bones").clicked() {
             *act = Some(MenuAct::SelectTrack(tracks));
         }
-        if ui.button(format!("Select all keys at frame {frame}")).on_hover_text("Every track's key at this frame").clicked() {
+        if theme::button(ui, format!("Select all keys at frame {frame}")).on_hover_text("Every track's key at this frame").clicked() {
             *act = Some(MenuAct::SelectFrame(frame));
         }
     }
@@ -2212,9 +2212,8 @@ impl App {
         let slow = (speed - 1.0).abs() > 1e-3;
         let label = RichText::new(format!("{}×", crate::app::fmt_speed(speed)));
         let mut pick: Option<f32> = None;
-        egui::ComboBox::from_id_salt("speed")
+        theme::combo("speed", if slow { label.color(theme::KEY) } else { label })
             .width(48.0)
-            .selected_text(if slow { label.color(theme::KEY) } else { label })
             .show_ui(ui, |ui| {
                 for v in [0.25f32, 0.5, 1.0] {
                     if ui.selectable_label((speed - v).abs() < 1e-3, format!("{}×", crate::app::fmt_speed(v))).clicked() {
@@ -2249,9 +2248,8 @@ impl App {
         let cur_name = presets.iter().find(|(_, c)| *c == self.default_curve).map(|(n, _)| *n).unwrap_or("Custom");
         let tip = "Curve for new keys · existing keys: right-click → Set curve";
         let mut pick: Option<Curve> = None;
-        egui::ComboBox::from_id_salt("new_key_curve")
+        theme::combo("new_key_curve", cur_name)
             .width(96.0)
-            .selected_text(cur_name)
             .icon({
                 let c = self.default_curve;
                 move |ui: &egui::Ui, rect: Rect, _visuals: &egui::style::WidgetVisuals, _open: bool| {

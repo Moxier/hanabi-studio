@@ -211,7 +211,7 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Bones").size(theme::TEXT_SM));
                             let cur = m.target_summary();
-                            egui::ComboBox::from_id_salt("target").selected_text(cur).width(150.0).show_ui(ui, |ui| {
+                            theme::combo("target", cur).width(150.0).show_ui(ui, |ui| {
                                 if ui.selectable_label(m.target == ModTarget::AllBones, "All bones").clicked() {
                                     m.target = ModTarget::AllBones;
                                     changed = true;
@@ -340,7 +340,7 @@ fn noise_params(ui: &mut egui::Ui, p: &mut NoiseParams, camera: bool) -> bool {
     let mut ch = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Preset").size(theme::TEXT_SM));
-        egui::ComboBox::from_id_salt("noise_preset").selected_text("Choose…").width(130.0).show_ui(ui, |ui| {
+        theme::combo("noise_preset", "Choose…").width(130.0).show_ui(ui, |ui| {
             for (name, np, tip) in noise_presets(camera) {
                 if ui.selectable_label(false, name).on_hover_text(tip).clicked() {
                     *p = NoiseParams { seed: p.seed, restart_at_cuts: p.restart_at_cuts, ..np };

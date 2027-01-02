@@ -109,7 +109,7 @@ fn param_row(ui: &mut egui::Ui, node: &mut Node, pi: usize, fixes: &mut Vec<crat
                 changed |= vlabel!(ui, fixes, spec.name, 0.0, *c, *d, [] |a| param_c(a, id, pi));
             }
             (PKind::Choice(opts, _), PVal::I(i)) => {
-                egui::ComboBox::from_id_salt((id, pi)).selected_text(opts.get(*i).copied().unwrap_or("?")).show_ui(ui, |ui| {
+                theme::combo((id, pi), opts.get(*i).copied().unwrap_or("?")).show_ui(ui, |ui| {
                     for (k, o) in opts.iter().enumerate() {
                         changed |= ui.selectable_value(i, k, *o).changed();
                     }
@@ -142,7 +142,7 @@ fn model_bone_rows(ui: &mut egui::Ui, node: &mut Node, model_p: &str, bone_p: &s
         key_mark(ui, ctx, mi);
         if let Some(PVal::I(m)) = node.values.get_mut(mi) {
             let name = ctx.models.get(*m).or(ctx.models.first()).map(|x| x.0.clone()).unwrap_or_else(|| "No model".into());
-            egui::ComboBox::from_id_salt((id, model_p)).selected_text(name).width(150.0).show_ui(ui, |ui| {
+            theme::combo((id, model_p), name).width(150.0).show_ui(ui, |ui| {
                 for (k, (n, _)) in ctx.models.iter().enumerate() {
                     changed |= ui.selectable_value(m, k, n).changed();
                 }
@@ -196,7 +196,7 @@ fn dof_params(ui: &mut egui::Ui, node: &mut Node, fixes: &mut Vec<crate::app::Va
     ui.horizontal(|ui| {
         key_mark(ui, ctx, mode_i);
         if let Some(PVal::I(m)) = node.values.get_mut(mode_i) {
-            egui::ComboBox::from_id_salt((id, "focus_on")).selected_text(crate::effects::FOCUS_MODES.get(*m).copied().unwrap_or("?")).show_ui(ui, |ui| {
+            theme::combo((id, "focus_on"), crate::effects::FOCUS_MODES.get(*m).copied().unwrap_or("?")).show_ui(ui, |ui| {
                 for (k, o) in crate::effects::FOCUS_MODES.iter().enumerate() {
                     changed |= ui.selectable_value(m, k, *o).changed();
                 }
@@ -248,7 +248,7 @@ fn apply_to_rows(ui: &mut egui::Ui, node: &mut Node, ctx: &NodeCtx) -> bool {
     let mut changed = false;
     let a = &mut node.apply;
     ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt((node.id, "apply_to")).selected_text(ApplyTo::LABELS[a.mode.min(2)]).width(150.0).show_ui(ui, |ui| {
+        theme::combo((node.id, "apply_to"), ApplyTo::LABELS[a.mode.min(2)]).width(150.0).show_ui(ui, |ui| {
             for (i, l) in ApplyTo::LABELS.iter().enumerate() {
                 changed |= ui.selectable_value(&mut a.mode, i, *l).changed();
             }
@@ -370,7 +370,7 @@ impl App {
                 ] {
                     let sel = self.fx_tab == t;
                     let col = if sel { Color32::WHITE } else { theme::TEXT_DIM };
-                    let b = egui::Button::new((crate::ui::icons::img(icon, 14.0, col), RichText::new(l).size(12.5).color(col)))
+                    let b = egui::Button::new((crate::ui::icons::img(icon, 14.0, col), RichText::new(l).size(12.5).color(col))).min_size(theme::BUTTON_MIN)
                         .fill(if sel { theme::ACCENT.linear_multiply(0.4) } else { theme::BG2 });
                     if ui.add(b).on_hover_text(tip).clicked() {
                         self.fx_tab = t;
@@ -413,7 +413,7 @@ impl App {
 
     pub fn fx_view_switch(&mut self, ui: &mut egui::Ui) {
         ui.selectable_value(&mut self.fx_simple, true, "Simple panels");
-        if ui.button((crate::ui::icons::img(crate::ui::icons::WS_GRAPH, 14.0, ui.visuals().text_color()), "Project graph")).on_hover_text("See and edit the whole project as nodes · F5").clicked() {
+        if theme::button(ui, (crate::ui::icons::img(crate::ui::icons::WS_GRAPH, 14.0, ui.visuals().text_color()), "Project graph")).on_hover_text("See and edit the whole project as nodes · F5").clicked() {
             self.ws = crate::app::Workspace::Graph;
             self.fx_simple = true;
         }
@@ -477,7 +477,7 @@ impl App {
             }
             ui.add_space(2.0);
         }
-        if self.graph.fx_of(NodeKind::Sky).is_none() && ui.button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), "Sky gradient (background and sky light colour)")).clicked() {
+        if self.graph.fx_of(NodeKind::Sky).is_none() && theme::button(ui, (crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), "Sky gradient (background and sky light colour)")).clicked() {
             self.graph.append_before_output(NodeKind::Sky);
         }
         self.apply_fx_actions(actions, &[]);
@@ -505,7 +505,7 @@ impl App {
                 }
                 None => {
                     theme::hint(ui, "Sun, sky light and shadow strength / colour work with the Realistic lighting style");
-                    if ui.button("Use Realistic lighting").on_hover_text("Ray Lighting: physically based light and materials (Materials tab → Lighting style)").clicked() {
+                    if theme::button(ui, "Use Realistic lighting").on_hover_text("Ray Lighting: physically based light and materials (Materials tab → Lighting style)").clicked() {
                         self.set_scene_look(SceneLook::Realistic);
                     }
                     head(ui, "Shadows");
@@ -676,10 +676,10 @@ impl App {
                             action = Some(FxAction::Remove(id));
                         }
                         if let Some((i, n)) = pos {
-                            if ui.add_enabled(i + 1 < n, egui::Button::new("▼").small()).on_hover_text("Later in the chain").clicked() {
+                            if ui.add_enabled(i + 1 < n, egui::Button::new("▼").min_size(theme::BUTTON_MIN).small()).on_hover_text("Later in the chain").clicked() {
                                 action = Some(FxAction::Down(i));
                             }
-                            if ui.add_enabled(i > 0, egui::Button::new("▲").small()).on_hover_text("Earlier in the chain").clicked() {
+                            if ui.add_enabled(i > 0, egui::Button::new("▲").min_size(theme::BUTTON_MIN).small()).on_hover_text("Earlier in the chain").clicked() {
                                 action = Some(FxAction::Up(i));
                             }
                         }
@@ -726,7 +726,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 for k in stage_kinds {
                     let info = k.info();
-                    if ui.button((crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), info.title)).on_hover_text(theme::one_line(info.about)).clicked() {
+                    if theme::button(ui, (crate::ui::icons::img(crate::ui::icons::PLUS, 14.0, ui.visuals().text_color()), info.title)).on_hover_text(theme::one_line(info.about)).clicked() {
                         self.graph.append_before_output(k);
                         self.graph.preset_name = "Custom".into();
                     }
@@ -819,13 +819,13 @@ impl App {
                         }
                     }
                 });
-                if ui.button("Clear").on_hover_text("Remove all screen effects").clicked() && !chain.is_empty() {
+                if theme::button(ui, "Clear").on_hover_text("Remove all screen effects").clicked() && !chain.is_empty() {
                     self.ask("Clear screen effects?", &format!("All {} screen effects will be removed.", chain.len()), "Clear", crate::ui::home::ConfirmAction::ClearScreenFx);
                 }
             });
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.preset_name_buf).hint_text("preset name").desired_width(150.0));
-                if ui.button("💾 Save as my preset").on_hover_text("Reuse these screen effects in any project").clicked() {
+                if theme::button(ui, "💾 Save as my preset").on_hover_text("Reuse these screen effects in any project").clicked() {
                     let name = if self.preset_name_buf.trim().is_empty() { format!("My look {}", self.user_presets.screen_stacks.len() + 1) } else { self.preset_name_buf.trim().to_string() };
                     // Keep only the screen chain (scene looks belong to Lights / Stage).
                     let mut g = EffectGraph::empty();
@@ -886,7 +886,7 @@ impl App {
                 ui.label(RichText::new(name).strong());
                 let cur = self.graph.model_looks.get(name).copied();
                 let text = cur.map(|l| l.label()).unwrap_or("Same as scene");
-                egui::ComboBox::from_id_salt(("look", name)).width(200.0).selected_text(text).show_ui(ui, |ui| {
+                theme::combo(("look", name), text).width(200.0).show_ui(ui, |ui| {
                     if ui.selectable_label(cur.is_none(), "Same as scene").clicked() {
                         self.graph.model_looks.remove(name);
                     }

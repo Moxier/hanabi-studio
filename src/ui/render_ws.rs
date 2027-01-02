@@ -116,7 +116,7 @@ impl App {
             ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                 if let Some((p, w, h, k, n)) = self.still_job.clone() {
                     ui.add(egui::ProgressBar::new(k as f32 / n.max(1) as f32).text(format!("Picture {w}×{h} · sample {} / {} → {}", group_digits(k), group_digits(n), p.display())).fill(theme::ACCENT));
-                    if ui.button("Cancel").clicked() {
+                    if theme::button(ui, "Cancel").clicked() {
                         if let Some(m) = self.cancel_still_job() {
                             self.set_status(m);
                         }
@@ -137,7 +137,7 @@ impl App {
                         p * 100.0,
                         crate::export::fmt_rate(frames_done / elapsed.max(0.001)),
                     )).fill(theme::ACCENT));
-                    if ui.button("Cancel").clicked() {
+                    if theme::button(ui, "Cancel").clicked() {
                         self.cancel_render_job();
                     }
                 } else {
@@ -336,7 +336,7 @@ impl App {
             ui.label(RichText::new(if s.format == OutFormat::PngSequence { "Folder" } else { "File" }).size(11.0).color(theme::TEXT_DIM));
             ui.add(egui::Label::new(RichText::new(s.path.display().to_string()).size(11.0).monospace()).truncate().selectable(true)).on_hover_text(s.path.display().to_string());
             ui.horizontal(|ui| {
-                if ui.button("Choose where to save…").clicked() {
+                if theme::button(ui, "Choose where to save…").clicked() {
                     let picked = if s.format == OutFormat::PngSequence {
                         rfd::FileDialog::new().pick_folder()
                     } else {
@@ -349,7 +349,7 @@ impl App {
                 ui.checkbox(&mut s.open_when_done, "Open folder when done");
             });
         });
-        if !has_ff && ui.button("Set up video export…").clicked() {
+        if !has_ff && theme::button(ui, "Set up video export…").clicked() {
             self.show_video_help = true;
         }
 
@@ -501,8 +501,7 @@ pub fn view_quality_buttons(ui: &mut egui::Ui, t: &mut crate::quality::ViewQuali
 
 /// A small "View: High" drop-down (the "This computer" window).
 pub fn quality_combo(ui: &mut egui::Ui, id: &str, what: &str, t: &mut crate::quality::ViewQuality, tip: &str) {
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(RichText::new(format!("{what}: {}", t.label())).size(theme::TEXT_SM))
+    theme::combo(id, RichText::new(format!("{what}: {}", t.label())).size(theme::TEXT_SM))
         .width(150.0)
         .show_ui(ui, |ui| {
             for q in crate::quality::ViewQuality::ALL {
@@ -536,7 +535,7 @@ impl App {
             ui.label(RichText::new(head).size(theme::TEXT_SM).strong());
             ui.horizontal(|ui| {
                 ui.label("Quality");
-                egui::ComboBox::from_id_salt((salt, "shadow_q_mode")).selected_text(MODES[q.mode.min(MODES.len() - 1)]).show_ui(ui, |ui| {
+                theme::combo((salt, "shadow_q_mode"), MODES[q.mode.min(MODES.len() - 1)]).show_ui(ui, |ui| {
                     for (i, m) in MODES.iter().enumerate() {
                         let tip = match i {
                             0 => "The overall level: the view's in the view, the render's in renders",
@@ -550,7 +549,7 @@ impl App {
             if q.mode == 5 {
                 ui.horizontal(|ui| {
                     ui.label("Resolution");
-                    egui::ComboBox::from_id_salt((salt, "shadow_q_size")).selected_text(SHADOW_SIZE_LABELS[q.size.min(SHADOW_SIZES.len() - 1)]).show_ui(ui, |ui| {
+                    theme::combo((salt, "shadow_q_size"), SHADOW_SIZE_LABELS[q.size.min(SHADOW_SIZES.len() - 1)]).show_ui(ui, |ui| {
                         for (i, l) in SHADOW_SIZE_LABELS.iter().enumerate() {
                             let ok = SHADOW_SIZES[i] <= max_tex;
                             ui.add_enabled_ui(ok, |ui| ui.selectable_value(&mut q.size, i, *l)).inner.on_disabled_hover_text(format!("This graphics card takes at most {max_tex}"));
@@ -588,7 +587,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("Extra lights");
                 let label = |i: usize| if i == 0 { "Same as sun".to_string() } else { LIGHT_SIZES[i - 1].to_string() };
-                egui::ComboBox::from_id_salt((salt, "shadow_q_light")).selected_text(label(q.light_size.min(LIGHT_SIZES.len()))).show_ui(ui, |ui| {
+                theme::combo((salt, "shadow_q_light"), label(q.light_size.min(LIGHT_SIZES.len()))).show_ui(ui, |ui| {
                     for i in 0..=LIGHT_SIZES.len() {
                         let ok = i == 0 || LIGHT_SIZES[i - 1] * 4 <= max_tex;
                         ui.add_enabled_ui(ok, |ui| ui.selectable_value(&mut q.light_size, i, label(i))).inner.on_disabled_hover_text(format!("This graphics card takes at most {} per light", max_tex / 4));
@@ -640,7 +639,7 @@ impl App {
         let font = egui::FontId::proportional(theme::TEXT_SM);
         let longest = crate::quality::ViewQuality::ALL.iter().map(|q| ui.painter().layout_no_wrap(format!("Quality: {}", q.label()), font.clone(), theme::TEXT_HI).size().x).fold(0.0, f32::max);
         let bw = longest + ui.spacing().button_padding.x * 2.0 + 4.0;
-        let btn = ui.add_sized([bw, 22.0], egui::Button::new(RichText::new(label).size(theme::TEXT_SM))).on_hover_text("Picture quality: the view's and the render's level, samples, playback and shadows");
+        let btn = ui.add_sized([bw, 22.0], egui::Button::new(RichText::new(label).size(theme::TEXT_SM)).min_size(theme::BUTTON_MIN)).on_hover_text("Picture quality: the view's and the render's level, samples, playback and shadows");
         // like the timeline's ⋯ menu: the box's own open state, so a dropdown inside (which egui
         // keeps as its one open popup) doesn't close the box
         if btn.clicked() {

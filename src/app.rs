@@ -3310,7 +3310,7 @@ impl App {
                         let d = egui::vec2(a.cos(), a.sin());
                         p.line_segment([r.center() + d * 3.0, r.center() + d * 9.0], egui::Stroke::new(2.0, if k % 2 == 0 { theme::ACCENT } else { theme::KEY }));
                     }
-                    if ui.add(egui::Button::new(RichText::new("Hanabi Studio").strong().size(theme::TEXT_LG).color(theme::TEXT_HI)).frame(false)).on_hover_text("Welcome screen and recent projects").clicked() {
+                    if ui.add(egui::Button::new(RichText::new("Hanabi Studio").strong().size(theme::TEXT_LG).color(theme::TEXT_HI)).min_size(theme::BUTTON_MIN).frame(false)).on_hover_text("Welcome screen and recent projects").clicked() {
                         self.guard_unsaved(crate::ui::home::ConfirmAction::GoHome, "Leave this project");
                     }
                     let pname = self.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
@@ -3349,8 +3349,7 @@ impl App {
                         let hot = resp.hovered();
                         let p = ui.painter();
                         if sel {
-                            p.rect_filled(r, r.height() * 0.5, theme::ACCENT.linear_multiply(0.35));
-                            p.rect_stroke(r, r.height() * 0.5, egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+                            p.rect_filled(r, r.height() * 0.5, theme::ON_FILL);
                         } else if hot {
                             p.rect_filled(r, r.height() * 0.5, theme::BG3);
                         }
@@ -3649,7 +3648,7 @@ impl App {
                 let cfg = format!("{{\n  \"mcpServers\": {{\n    \"hanabi-studio\": {{\n      \"command\": \"{}\",\n      \"args\": [\"--mcp-stdio\"]\n    }}\n  }}\n}}", exe.replace('\\', "\\\\"));
                 let mut c = cfg.clone();
                 ui.add(egui::TextEdit::multiline(&mut c).code_editor().desired_rows(8).desired_width(f32::INFINITY));
-                if ui.button("Copy settings").clicked() {
+                if theme::button(ui, "Copy settings").clicked() {
                     ui.ctx().copy_text(cfg);
                 }
                 ui.label(RichText::new("Or connect to the running app over HTTP at the address above.").color(theme::TEXT_DIM));

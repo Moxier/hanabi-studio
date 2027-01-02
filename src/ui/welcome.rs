@@ -148,7 +148,7 @@ impl App {
                         h.list_view = false;
                     }
                     ui.add_space(8.0);
-                    egui::ComboBox::from_id_salt("home_sort").width(120.0).selected_text(if h.sort_by_name { "Sort: name" } else { "Sort: last opened" }).show_ui(ui, |ui| {
+                    theme::combo("home_sort", if h.sort_by_name { "Sort: name" } else { "Sort: last opened" }).width(120.0).show_ui(ui, |ui| {
                         ui.selectable_value(&mut h.sort_by_name, false, "Last opened");
                         ui.selectable_value(&mut h.sort_by_name, true, "Name");
                     });
@@ -176,7 +176,7 @@ impl App {
                         if ui.add(egui::Button::new((crate::ui::icons::img(crate::ui::icons::PLUS, 15.0, Color32::WHITE), RichText::new("New project").color(Color32::WHITE))).fill(theme::ACCENT).min_size(vec2(160.0, 30.0))).clicked() {
                             self.new_project();
                         }
-                        if ui.button("Try the sample project").clicked() {
+                        if theme::button(ui, "Try the sample project").clicked() {
                             self.open_sample();
                         }
                     });
@@ -312,7 +312,7 @@ impl App {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.menu_button("⋯", |ui| Self::recent_menu(ui, r, exists, acts));
                             let star = if r.pinned { RichText::new("★").color(theme::KEY) } else { RichText::new("☆").color(theme::TEXT_DIM) };
-                            if ui.add(egui::Button::new(star).frame(false)).on_hover_text(if r.pinned { "Unpin" } else { "Pin to the top" }).clicked() {
+                            if ui.add(egui::Button::new(star).min_size(theme::BUTTON_MIN).frame(false)).on_hover_text(if r.pinned { "Unpin" } else { "Pin to the top" }).clicked() {
                                 acts.push(Act::Pin(r.path.clone()));
                             }
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -363,7 +363,7 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.menu_button("⋯", |ui| Self::recent_menu(ui, r, exists, acts));
                         let star = if r.pinned { RichText::new("★").color(theme::KEY) } else { RichText::new("☆").color(theme::TEXT_DIM) };
-                        if ui.add(egui::Button::new(star).frame(false)).on_hover_text(if r.pinned { "Unpin" } else { "Pin to the top" }).clicked() {
+                        if ui.add(egui::Button::new(star).min_size(theme::BUTTON_MIN).frame(false)).on_hover_text(if r.pinned { "Unpin" } else { "Pin to the top" }).clicked() {
                             acts.push(Act::Pin(r.path.clone()));
                         }
                         ui.label(RichText::new(if exists { ago(r.opened_secs) } else { "file missing".into() }).size(11.0).color(theme::TEXT_DIM));

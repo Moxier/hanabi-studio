@@ -81,7 +81,7 @@ impl App {
                         self.prefs_section_ui(ui, i, "");
                         if i != 6 {
                             ui.add_space(12.0);
-                            if ui.button("Reset this section").on_hover_text(format!("Put every {} setting back to its default", SECTIONS[i])).clicked() {
+                            if theme::button(ui, "Reset this section").on_hover_text(format!("Put every {} setting back to its default", SECTIONS[i])).clicked() {
                                 self.reset_prefs_section(i);
                                 self.set_status(format!("{} preferences reset to their defaults", SECTIONS[i]));
                             }
@@ -167,7 +167,7 @@ impl App {
                         if theme::reset_name(ui, "Start screen", NAME_W, self.prefs.start_screen != d.start_screen, d.start_screen.label()) {
                             self.prefs.start_screen = d.start_screen;
                         }
-                        egui::ComboBox::from_id_salt("pref_start").selected_text(self.prefs.start_screen.label()).show_ui(ui, |ui| {
+                        theme::combo("pref_start", self.prefs.start_screen.label()).show_ui(ui, |ui| {
                             for s in StartScreen::ALL {
                                 ui.selectable_value(&mut self.prefs.start_screen, s, s.label());
                             }
@@ -199,7 +199,7 @@ impl App {
                         plain_name(ui, "Recent projects");
                         let (n, pinned) = (self.recent.len(), self.recent.iter().filter(|r| r.pinned).count());
                         ui.label(format!("{n} in the list ({pinned} pinned)"));
-                        if ui.add_enabled(n > pinned, egui::Button::new("Clear list")).on_hover_text("Forget the recent projects (pinned ones stay; the files aren't touched)").clicked() {
+                        if ui.add_enabled(n > pinned, egui::Button::new("Clear list").min_size(theme::BUTTON_MIN)).on_hover_text("Forget the recent projects (pinned ones stay; the files aren't touched)").clicked() {
                             let mut v = crate::ui::home::load_recent();
                             v.retain(|r| r.pinned);
                             crate::ui::home::save_recent(&v);
@@ -229,16 +229,16 @@ impl App {
                             Some([w, h]) => format!("Pick the size that suits this screen ({w:.0}×{h:.0}): {:.0} %", crate::prefs::auto_ui_scale([w, h]) * 100.0),
                             None => "The screen size isn't known".to_string(),
                         };
-                        if ui.add_enabled(screen.is_some(), egui::Button::new("Auto")).on_hover_text(auto_tip).on_disabled_hover_text("The system didn't tell the screen size").clicked() {
+                        if ui.add_enabled(screen.is_some(), egui::Button::new("Auto").min_size(theme::BUTTON_MIN)).on_hover_text(auto_tip).on_disabled_hover_text("The system didn't tell the screen size").clicked() {
                             if let Some(sc) = screen {
                                 want = crate::prefs::auto_ui_scale(sc);
                             }
                         }
                         let pending = ui_scale_pending(cur, want);
-                        if ui.add_enabled(pending.is_some(), egui::Button::new("Apply")).on_hover_text(format!("Change the size of everything to {:.0} %", want * 100.0)).on_disabled_hover_text("Pick a different size first").clicked() {
+                        if ui.add_enabled(pending.is_some(), egui::Button::new("Apply").min_size(theme::BUTTON_MIN)).on_hover_text(format!("Change the size of everything to {:.0} %", want * 100.0)).on_disabled_hover_text("Pick a different size first").clicked() {
                             self.prefs.ui_scale = want;
                         }
-                        if ui.add_enabled(pending.is_some(), egui::Button::new("Cancel")).on_hover_text(format!("Keep {:.0} %", cur * 100.0)).clicked() {
+                        if ui.add_enabled(pending.is_some(), egui::Button::new("Cancel").min_size(theme::BUTTON_MIN)).on_hover_text(format!("Keep {:.0} %", cur * 100.0)).clicked() {
                             want = self.prefs.ui_scale;
                         }
                         self.ui_scale_edit = ui_scale_pending(self.prefs.ui_scale, want);
@@ -260,7 +260,7 @@ impl App {
                         if theme::reset_name(ui, "Curve for new keys", NAME_W, self.prefs.new_key_curve != d.new_key_curve, &d.new_key_curve) {
                             self.prefs.new_key_curve = d.new_key_curve.clone();
                         }
-                        egui::ComboBox::from_id_salt("pref_curve").selected_text(&self.prefs.new_key_curve).width(130.0).show_ui(ui, |ui| {
+                        theme::combo("pref_curve", &self.prefs.new_key_curve).width(130.0).show_ui(ui, |ui| {
                             ui.set_min_width(150.0);
                             for (n, c) in Curve::presets() {
                                 if crate::ui::anim::curve_choice(ui, c, self.prefs.new_key_curve == n, n).clicked() {
@@ -296,7 +296,7 @@ impl App {
                         if let Some(v) = theme::value_label(ui, "Frame rate of new projects", NAME_W, self.prefs.new_project_fps, d.new_project_fps) {
                             self.prefs.new_project_fps = v;
                         }
-                        egui::ComboBox::from_id_salt("pref_fps").selected_text(format!("{} fps", self.prefs.new_project_fps)).show_ui(ui, |ui| {
+                        theme::combo("pref_fps", format!("{} fps", self.prefs.new_project_fps)).show_ui(ui, |ui| {
                             for v in [24.0, 30.0, 60.0] {
                                 let label = if v == 30.0 { "30 fps (VMD standard)".to_string() } else { format!("{v} fps") };
                                 ui.selectable_value(&mut self.prefs.new_project_fps, v, label);
@@ -475,7 +475,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.add_space(NAME_W + 6.0);
                         let pick = if cfg!(windows) { "Choose ffmpeg.exe…" } else { "Choose ffmpeg…" };
-                        if ui.button(pick).on_hover_text("Pick the ffmpeg program by hand").clicked() {
+                        if theme::button(ui, pick).on_hover_text("Pick the ffmpeg program by hand").clicked() {
                             if let Some(p) = rfd::FileDialog::new().set_title("Where is ffmpeg?").pick_file() {
                                 if crate::export::set_ffmpeg_path(&p) {
                                     self.prefs.ffmpeg_path = Some(p.clone());
@@ -485,7 +485,7 @@ impl App {
                                 }
                             }
                         }
-                        if ui.button("Help…").on_hover_text("How to install ffmpeg").clicked() {
+                        if theme::button(ui, "Help…").on_hover_text("How to install ffmpeg").clicked() {
                             self.show_video_help = true;
                         }
                     });
@@ -508,7 +508,7 @@ impl App {
                     });
                     ui.horizontal(|ui| {
                         ui.add_space(NAME_W + 6.0);
-                        if ui.button("Choose folder…").on_hover_text("Where a new project's video is saved (a project keeps its own place once saved)").clicked() {
+                        if theme::button(ui, "Choose folder…").on_hover_text("Where a new project's video is saved (a project keeps its own place once saved)").clicked() {
                             if let Some(p) = rfd::FileDialog::new().set_title("Render folder for new projects").pick_folder() {
                                 self.prefs.render_folder = Some(p);
                             }
@@ -552,7 +552,7 @@ impl App {
                     ui.horizontal(|ui| {
                         plain_name(ui, "Config folder");
                         let dir = crate::ui::home::config_dir();
-                        if ui.button("Open config folder").on_hover_text("Preferences, recent projects, presets and physics presets").clicked() {
+                        if theme::button(ui, "Open config folder").on_hover_text("Preferences, recent projects, presets and physics presets").clicked() {
                             let _ = std::fs::create_dir_all(&dir);
                             crate::ui::links::open_external(dir.as_os_str());
                         }
@@ -562,7 +562,7 @@ impl App {
                 if show("Export / import") {
                     ui.horizontal(|ui| {
                         plain_name(ui, "Export / import");
-                        if ui.button("Export preferences…").on_hover_text("Save these preferences to a file, e.g. for another computer").clicked() {
+                        if theme::button(ui, "Export preferences…").on_hover_text("Save these preferences to a file, e.g. for another computer").clicked() {
                             if let Some(p) = rfd::FileDialog::new().set_file_name("hanabi-preferences.json").add_filter("Preferences", &["json"]).save_file() {
                                 match crate::prefs::save_json(&p, &self.prefs) {
                                     Ok(()) => self.set_status(format!("Preferences exported to {}", p.display())),
@@ -570,7 +570,7 @@ impl App {
                                 }
                             }
                         }
-                        if ui.button("Import preferences…").on_hover_text("Use preferences from a file (settings it doesn't have keep their defaults)").clicked() {
+                        if theme::button(ui, "Import preferences…").on_hover_text("Use preferences from a file (settings it doesn't have keep their defaults)").clicked() {
                             if let Some(p) = rfd::FileDialog::new().add_filter("Preferences", &["json"]).pick_file() {
                                 match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|e| e.to_string())) {
                                     Ok(v) => {

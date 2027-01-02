@@ -260,13 +260,13 @@ impl App {
             let resp = ui.interact(r, ui.scope_id().with(("insp_tab", t.key())), egui::Sense::click());
             let sel = t == cur;
             if sel {
-                p.rect_filled(r, theme::RADIUS, theme::ACCENT.linear_multiply(0.3));
+                p.rect_filled(r, theme::RADIUS, theme::ON_FILL);
                 p.rect_filled(Rect::from_min_max(pos2(strip.left(), r.top() + 4.0), pos2(strip.left() + 2.0, r.bottom() - 4.0)), 1.0, theme::ACCENT);
             } else if resp.hovered() {
                 p.rect_filled(r, theme::RADIUS, theme::BG3);
             }
             let col = if sel {
-                theme::ACCENT
+                theme::TEXT_HI
             } else if resp.hovered() {
                 theme::TEXT_HI
             } else {
@@ -292,12 +292,12 @@ impl App {
         let y = r.top() - FULL_TOGGLE_GAP * 0.5;
         p.line_segment([pos2(r.left() + 6.0, y), pos2(r.right() - 6.0, y)], egui::Stroke::new(1.0, theme::BG3));
         if on {
-            p.rect_filled(r, theme::RADIUS, theme::ACCENT.linear_multiply(0.3));
+            p.rect_filled(r, theme::RADIUS, theme::ON_FILL);
         } else if resp.hovered() {
             p.rect_filled(r, theme::RADIUS, theme::BG3);
         }
         let col = if on {
-            theme::ACCENT
+            theme::TEXT_HI
         } else if resp.hovered() {
             theme::TEXT_HI
         } else {

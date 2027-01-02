@@ -121,13 +121,13 @@ impl App {
                 });
             }
             ui.separator();
-            if ui.button("+ Additive layer").on_hover_text("Its keys add to the motion below (offsets)").clicked() {
+            if theme::button(ui, "+ Additive layer").on_hover_text("Its keys add to the motion below (offsets)").clicked() {
                 act = Some(LayerAct::Add(Blend::Additive));
             }
-            if ui.button("+ Override layer").on_hover_text("Its keys replace the motion below on the bones it keys").clicked() {
+            if theme::button(ui, "+ Override layer").on_hover_text("Its keys replace the motion below on the bones it keys").clicked() {
                 act = Some(LayerAct::Add(Blend::Override));
             }
-            if ui.button("Import VMD as layer…").on_hover_text("A dance or pose file as an Override layer").clicked() {
+            if theme::button(ui, "Import VMD as layer…").on_hover_text("A dance or pose file as an Override layer").clicked() {
                 act = Some(LayerAct::Import);
             }
             self.layer_recipes(ui, mi, &mut act);
@@ -136,7 +136,7 @@ impl App {
             if ui.checkbox(&mut other, "Show other layers' keys").on_hover_text("Their keys as small dim diamonds in the timeline").changed() {
                 self.tl.show_other_layers = other;
             }
-            if ui.button("Manage layers…").on_hover_text("The Layers tab: order, names, blend, weight, merge, split").clicked() {
+            if theme::button(ui, "Manage layers…").on_hover_text("The Layers tab: order, names, blend, weight, merge, split").clicked() {
                 act = Some(LayerAct::Manage);
             }
         });
@@ -153,11 +153,11 @@ impl App {
             Some(b) => format!("A new Additive layer “{b}”: whatever you rotate now applies to the whole song"),
             None => "Select a bone first".to_string(),
         };
-        if ui.add_enabled(bone.is_some(), egui::Button::new("Fix this bone across the whole song")).on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+        if ui.add_enabled(bone.is_some(), egui::Button::new("Fix this bone across the whole song").min_size(theme::BUTTON_MIN)).on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
             *act = Some(LayerAct::RecipeFixBone);
         }
         let hands = crate::hands::HandRig::find(&self.scene.models[mi].data, true).is_some() || crate::hands::HandRig::find(&self.scene.models[mi].data, false).is_some();
-        if ui.add_enabled(hands, egui::Button::new("Hands on their own layer")).on_hover_text("Move every finger key (both hands) into a layer “Hands” and open the Hands tab").on_disabled_hover_text("No finger bones found on this model").clicked() {
+        if ui.add_enabled(hands, egui::Button::new("Hands on their own layer").min_size(theme::BUTTON_MIN)).on_hover_text("Move every finger key (both hands) into a layer “Hands” and open the Hands tab").on_disabled_hover_text("No finger bones found on this model").clicked() {
             *act = Some(LayerAct::RecipeHands);
         }
     }
