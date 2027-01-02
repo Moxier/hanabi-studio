@@ -462,3 +462,23 @@ fn the_fps_number_never_moves_the_buttons_beside_it() {
     assert!(at.iter().all(|r| (r.left() - at[0].left()).abs() < 0.1), "{at:?}");
 }
 
+#[test]
+fn a_hidden_left_panel_shows_the_button_that_brings_it_back() {
+    // If this fails, hiding the left panel leaves no visible way to get it back.
+    let ctx = egui::Context::default();
+    let (mut app, mut t) = (demo(&ctx), 0.0);
+    for ws in [Workspace::Animation, Workspace::Effects, Workspace::Color, Workspace::Render] {
+        app.go_mode(ws);
+        app.left_open = false;
+        draw(&mut app, &ctx, &mut t, 4, WIN, vec![]);
+        let b = ctx.memory(|m| m.area_rect(egui::Id::NULL.with("show_left_panel"))).unwrap_or_else(|| panic!("{ws:?}: no button"));
+        assert!(b.left() < 90.0 && b.top() < 80.0, "{ws:?}: beside the rail, at the top: {b:?}");
+        assert!(!b.intersects(app.view_bar_rect), "{ws:?}: clear of the bar");
+        for (s, r) in texts(&mut app, &ctx, &mut t) {
+            assert!(!r.intersects(b), "{ws:?}: \"{s}\" under the button");
+        }
+        press(&mut app, &ctx, &mut t, b.center());
+        assert!(app.left_open, "{ws:?}: a click brings the panel back");
+    }
+}
+

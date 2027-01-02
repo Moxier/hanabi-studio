@@ -209,6 +209,9 @@ impl App {
                     }
                 }
             }
+            if !self.left_open {
+                self.show_panel_button(ui, rect);
+            }
             if ws == Workspace::Color {
                 self.view_bar_rect = Rect::NOTHING;
             } else {
@@ -360,7 +363,8 @@ impl App {
         // its width last frame, to centre it
         let wid = egui::Id::NULL.with(("view_bar_w", render));
         let w: f32 = ui.ctx().data(|d| d.get_temp(wid)).unwrap_or(436.0);
-        let x = (view.center().x - w * 0.5).round().max(view.left() + 8.0);
+        let used = self.view_left_used();
+        let x = (view.center().x - w * 0.5).round().max(view.left() + used + 8.0);
         let fr = egui::Frame::new()
             .fill(theme::BG1.gamma_multiply(0.94))
             .stroke(Stroke::new(1.0, theme::BG3))
@@ -368,7 +372,7 @@ impl App {
             .inner_margin(egui::Margin::same(3))
             .shadow(egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(115) });
         // room for the buttons: the view less 8 px each side and the frame
-        let room = view.width() - 16.0 - 8.0;
+        let room = view.width() - used - 16.0 - 8.0;
         let out = egui::Area::new(egui::Id::NULL.with(("view_bar_area", render)))
             .fixed_pos(pos2(x, view.top() + BAR_TOP))
             .order(egui::Order::Middle)
@@ -571,9 +575,25 @@ impl App {
     }
 
     fn hide_button(&mut self, ui: &mut egui::Ui, mode: &str) {
-        if icons::icon_button(ui, icons::PANEL_LEFT, &format!("Hide this panel · click {mode} on the rail to bring it back"), false).clicked() {
+        if icons::icon_button(ui, icons::PANEL_LEFT, &format!("Hide this panel · the same button in the view, or {mode} on the rail, brings it back"), false).clicked() {
             self.left_open = false;
         }
+    }
+
+    /// The way back while the left panel is hidden: the same icon, at the view's top left.
+    fn show_panel_button(&mut self, ui: &mut egui::Ui, view: Rect) {
+        egui::Area::new(egui::Id::NULL.with("show_left_panel")).fixed_pos(view.left_top() + vec2(8.0, BAR_TOP)).order(egui::Order::Middle).show(ui.ctx(), |ui| {
+            egui::Frame::new().fill(theme::BG1.gamma_multiply(0.94)).stroke(Stroke::new(1.0, theme::BG3)).corner_radius(10.0).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
+                if icons::icon_button(ui, icons::PANEL_LEFT, "Show the left panel", false).clicked() {
+                    self.left_open = true;
+                }
+            });
+        });
+    }
+
+    /// The room the "show the left panel" button takes at the view's left edge.
+    pub fn view_left_used(&self) -> f32 {
+        if self.left_open || self.ws == Workspace::Graph { 0.0 } else { 8.0 + BAR_H }
     }
 
     /// One width for every mode: the same id, so a drag wider holds in all of them.

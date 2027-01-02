@@ -550,10 +550,10 @@ impl App {
         // the shown part of the picture (at 100 % on the Render page it may be bigger than the view)
         let seen = rect.intersect(full_rect);
         // under the floating bar when the bar starts near the view's left edge
-        let bar_near = self.view_bar_rect.is_positive() && !in_render_ws && self.view_bar_rect.left() - full_rect.left() < 70.0;
+        let bar_near = self.view_bar_rect.is_positive() && !in_render_ws && self.view_bar_rect.left() - full_rect.left() < 70.0 + self.view_left_used();
         let hud_y = if bar_near { crate::ui::shell::NOTES_TOP } else { 8.0 };
         let notes_top = crate::ui::shell::NOTES_TOP + if bar_near { 24.0 } else { 0.0 };
-        let hr = painter.text(seen.left_top() + vec2(10.0, hud_y), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(11.0), theme::HUD_TEXT_DIM);
+        let hr = painter.text(pos2((seen.left() + 10.0).max(full_rect.left() + self.view_left_used() + 10.0), seen.top() + hud_y), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(11.0), theme::HUD_TEXT_DIM);
         let mut x = hr.right() + 6.0;
         if self.scene.playing {
             let ir = Rect::from_min_size(pos2(x, hr.top()), vec2(14.0, hr.height()));
