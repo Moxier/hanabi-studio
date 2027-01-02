@@ -3399,7 +3399,10 @@ impl App {
                         self.show_mcp = true;
                     }
                     if !self.home {
-                        ui.allocate_ui_with_layout(egui::vec2(46.0, 26.0), egui::Layout::right_to_left(egui::Align::Center), |ui| self.fps_label(ui));
+                        // an exact slot: the number's width never moves the buttons beside it
+                        let (slot, _) = ui.allocate_exact_size(egui::vec2(46.0, 26.0), egui::Sense::hover());
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(slot).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| self.fps_label(ui));
+                        ui.advance_cursor_after_rect(slot);
                         self.quality_popover(ui);
                         self.top_render_button(ui);
                         // the GPU line only when it fits

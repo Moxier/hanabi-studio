@@ -444,3 +444,21 @@ fn the_follow_menu_keeps_one_size_and_stays_in_the_window() {
     assert!(!app.follow_model && app.follow_bone, "one at a time");
 }
 
+#[test]
+fn the_fps_number_never_moves_the_buttons_beside_it() {
+    // If this fails, Render and Quality jump sideways when the fps number gains or loses a digit.
+    let ctx = egui::Context::default();
+    let (mut app, mut t) = (demo(&ctx), 0.0);
+    app.ws = Workspace::Animation;
+    draw(&mut app, &ctx, &mut t, 3, WIN, vec![]);
+    let mut at = vec![];
+    for fps in [139.0, 82.0, 9.0] {
+        app.fps_shown = Some(fps);
+        let all = texts(&mut app, &ctx, &mut t);
+        // (the top bar's button, not the rail's item)
+        at.push(all.iter().find(|(s, r)| s == "Render" && r.top() < 40.0).expect("the Render button").1);
+        assert!(all.iter().any(|(s, _)| s.trim() == format!("{fps:.0} fps")), "the number is drawn");
+    }
+    assert!(at.iter().all(|r| (r.left() - at[0].left()).abs() < 0.1), "{at:?}");
+}
+
