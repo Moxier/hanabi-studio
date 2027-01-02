@@ -38,6 +38,7 @@ All notable changes to Hanabi Studio. Newest first.
 - The animation frame rate moved from the timeline to the Render page; Auto key moved next to the key-curve dropdown; the bar above the view has bigger 30 px buttons, a new order and a ⋯ menu when narrow.
 - The gizmo is easier to hit: 10 px around each ring and arrow, the part under the mouse lights up, and the front of a ring wins over its back half (drawn dimmed).
 ### Fixed
+- AI tools check their frame numbers: a huge length for generated motion no longer hangs the app and fills the memory.
 - Tools → Multiply (×0.5 and other factors) no longer turns some bones the long way round.
 - Typing `nan`, `inf` or a huge number into a number box (Rotation, Position, the camera, a prop) no longer makes the model or the whole view vanish: the box keeps its value. AI tools with such numbers are refused, and a broken pose is never stored as a key.
 - With Edge softness under 0.5, the model no longer throws dark spots on itself from its own facets (sleeves, cuffs, shoulders), from the sun and from extra lights. Small spots can remain at 0; 0.5 and above look the same as before.

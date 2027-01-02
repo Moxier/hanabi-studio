@@ -36,6 +36,16 @@ fn numbers_fit(v: &Value, in_list: bool) -> bool {
     }
 }
 
+/// A whole number from an AI tool's arguments (None: not given), refused outside `range`.
+pub(crate) fn whole(a: &Value, k: &str, range: std::ops::RangeInclusive<u32>) -> Result<Option<u32>, String> {
+    let Some(v) = a.get(k).filter(|v| !v.is_null()) else { return Ok(None) };
+    let x = v.as_f64().ok_or(format!("{k} must be a number"))?.round();
+    if x < *range.start() as f64 || x > *range.end() as f64 {
+        return Err(format!("{k} must be from {} to {}", range.start(), range.end()));
+    }
+    Ok(Some(x as u32))
+}
+
 impl App {
     pub fn process_mcp(&mut self, frame: &mut eframe::Frame) {
         let mut calls = Vec::new();
@@ -573,8 +583,8 @@ impl App {
             }
             "generate_motion" => {
                 let g = crate::tools::Generator::from_name(&s("kind").unwrap_or_default()).ok_or("kind must be idle, wave, nod or bounce")?;
-                let start = n("start").map(|v| v as u32).unwrap_or(self.scene.frame.round() as u32);
-                let len = n("length").map(|v| v as u32).unwrap_or(120);
+                let start = whole(a, "start", 0..=MAX_FRAME)?.unwrap_or(self.scene.frame.round() as u32);
+                let len = whole(a, "length", 1..=100_000)?.unwrap_or(120);
                 let bpm = n("bpm").unwrap_or(120.0);
                 let k = self.generate_motion(g, start, len, bpm);
                 if k == 0 {
