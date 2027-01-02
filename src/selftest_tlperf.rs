@@ -458,7 +458,7 @@ mod tests {
                 .filter(|(l, _)| l.order != egui::Order::Background && l.order != egui::Order::Middle)
                 .map(|(l, ws)| {
                     let mut r: Vec<Rect> = ws.iter().filter(|x| x.sense.senses_click() && x.rect.width() > 4.0 && x.rect.height() < 40.0).map(|x| x.rect).collect();
-                    r.sort_by(|a, b| ((a.top() / 8.0).round(), a.left()).partial_cmp(&((b.top() / 8.0).round(), b.left())).unwrap());
+                    r.sort_by(|a, b| ((a.center().y / 8.0).round(), a.left()).partial_cmp(&((b.center().y / 8.0).round(), b.left())).unwrap());
                     r.dedup();
                     (*l, r)
                 })

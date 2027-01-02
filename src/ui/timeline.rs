@@ -848,8 +848,9 @@ impl App {
 
     fn timeline_draw(&mut self, ui: &mut egui::Ui) {
         ui.set_min_size(ui.available_size());
+        // 36 px: the 26 px buttons in the middle
+        ui.add_space(5.0);
         self.transport(ui);
-        ui.add_space(theme::SP_1);
         let full = ui.available_rect_before_wrap();
         let keys_left = full.left() + LABEL_W;
         let ppf = self.tl.px_per_frame;
@@ -2101,7 +2102,7 @@ impl App {
         let compact = ui.available_width() < 1380.0;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = theme::SP_2;
-            ui.set_min_height(30.0);
+            ui.set_min_height(26.0);
             // 1. Playback
             if icons::icon_button(ui, icons::SKIP_START, "Go to start · Home", false).clicked() {
                 self.scene.user_set_frame(self.scene.play_start as f32);
