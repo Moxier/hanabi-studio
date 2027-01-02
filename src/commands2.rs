@@ -258,6 +258,9 @@ impl App {
                 Ok(json!(format!("workspace: {w}")))
             }
             "new_project" => {
+                if self.rendering() {
+                    return Some(Err(crate::ui::home::WAIT_FOR_RENDER.into()));
+                }
                 self.refresh_dirty(true);
                 if self.dirty && !b("discard_unsaved") {
                     return Some(Err("there are unsaved changes: save_project first, or pass discard_unsaved=true".into()));

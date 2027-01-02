@@ -118,13 +118,34 @@ pub struct Confirm {
     pub other: Option<(String, ConfirmAction)>,
 }
 
+pub const WAIT_FOR_RENDER: &str = "Wait for the render or cancel it first";
+
 impl App {
     pub fn ask(&mut self, title: &str, message: &str, ok: &str, action: ConfirmAction) {
         self.confirm = Some(Confirm { title: title.into(), message: message.into(), ok: ok.into(), action, other: None });
     }
 
+    /// A render works on the open project: nothing may replace it meanwhile (says so and
+    /// returns true).
+    pub fn render_blocks(&mut self, action: &ConfirmAction) -> bool {
+        use ConfirmAction as A;
+        let replaces = matches!(action, A::NewProject | A::NewWithModel(_) | A::OpenProject(_) | A::OpenProjectDialog | A::OpenSample);
+        if replaces && self.rendering() {
+            self.set_error(WAIT_FOR_RENDER);
+            return true;
+        }
+        false
+    }
+
+    pub fn rendering(&self) -> bool {
+        self.job.is_some() || self.still_job.is_some()
+    }
+
     /// Ask only when there are unsaved changes; otherwise do it straight away.
     pub fn guard_unsaved(&mut self, action: ConfirmAction, what: &str) {
+        if self.render_blocks(&action) {
+            return;
+        }
         self.refresh_dirty(true);
         if self.dirty {
             self.ask("Unsaved changes", &format!("Your project has changes that aren't saved. {what} anyway? The changes will be lost."), "Discard changes", action);
@@ -134,6 +155,10 @@ impl App {
     }
 
     pub fn run_confirmed(&mut self, action: ConfirmAction) {
+        // (a question asked before the render started)
+        if self.render_blocks(&action) {
+            return;
+        }
         match action {
             ConfirmAction::DeleteLayer(m, l) => self.delete_layer(m, l),
             ConfirmAction::DeletePose(p) => {

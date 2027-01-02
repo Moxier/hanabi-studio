@@ -3801,8 +3801,12 @@ impl eframe::App for App {
 
         // Dropped files
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        for p in dropped {
-            self.open_path(&p);
+        if !dropped.is_empty() && self.rendering() {
+            self.set_error(crate::ui::home::WAIT_FOR_RENDER);
+        } else {
+            for p in dropped {
+                self.open_path(&p);
+            }
         }
         self.label_pending = false;
         self.prefs_tick(&ctx);

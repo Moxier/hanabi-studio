@@ -500,3 +500,39 @@ fn the_node_graph_has_a_way_back_to_look() {
         assert!(app.ws == want);
     }
 }
+
+#[test]
+fn nothing_replaces_the_project_while_a_render_runs() {
+    // If this fails, a new or opened project during a render leaves the render running on
+    // another scene (or an empty one).
+    use crate::ui::home::{ConfirmAction as A, WAIT_FOR_RENDER};
+    let ctx = egui::Context::default();
+    let (mut app, mut t) = (demo(&ctx), 0.0);
+    let models = app.scene.models.len();
+    assert!(models > 0);
+    app.still_job = Some((std::env::temp_dir().join("hanabi_busy.png"), 64, 64, 0, 16));
+    let mut frame = eframe::Frame::_new_kittest();
+    for a in [A::NewProject, A::OpenSample, A::NewWithModel("x.pmx".into()), A::OpenProject("x.hproj".into())] {
+        app.guard_unsaved(a.clone(), "Go");
+        app.run_confirmed(a);
+        assert_eq!(app.scene.models.len(), models);
+        assert!(app.confirm.is_none(), "no question either");
+    }
+    assert_eq!(app.tool("new_project", &serde_json::json!({"discard_unsaved": true}), &mut frame).unwrap_err(), WAIT_FOR_RENDER);
+    #[derive(Debug)]
+    struct Dropped(std::path::PathBuf);
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Err("not read".into())
+        }
+    }
+    let raw = |t: f64| egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WIN)), time: Some(t), dropped_files: vec![std::sync::Arc::new(Dropped("x.hproj".into()))], ..Default::default() };
+    t += 1.0 / 60.0;
+    let _ = ctx.run_ui(raw(t), |ui| eframe::App::ui(&mut app, ui, &mut frame));
+    assert_eq!(app.scene.models.len(), models);
+    assert!(app.status_err && app.status == WAIT_FOR_RENDER, "{}", app.status);
+    assert!(app.still_job.is_some(), "the render goes on");
+}
