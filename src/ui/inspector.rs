@@ -1,5 +1,5 @@
-//! The right panel (inspector), laid out like a properties editor: a column of icon tabs on its
-//! left edge (between the view and the panel), and the chosen tab's sections beside it. Which tabs show depends on what is
+//! The right panel (inspector): a row of text tabs on top, and the chosen tab's sections under
+//! it. Which tabs show depends on what is
 //! selected (a model's bones, a prop, the camera, the song, or nothing); each kind of selection
 //! remembers its last tab, and every tab keeps its own scroll position.
 
@@ -7,9 +7,6 @@ use crate::app::App;
 use crate::ui::modifiers_ui::ModOwner;
 use crate::ui::{icons, theme};
 use egui::{pos2, vec2, Color32, Rect};
-
-/// Width of the tab column.
-pub const STRIP_W: f32 = 32.0;
 
 /// What the panel is showing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -122,42 +119,13 @@ impl InspTab {
             InspTab::Scene => "stage and physics",
         }
     }
-    fn icon(self) -> egui::ImageSource<'static> {
-        match self {
-            InspTab::Model => icons::MODEL,
-            InspTab::Pose => icons::BONE,
-            InspTab::Layers => icons::LAYER,
-            InspTab::Modifiers => icons::MODIFIERS,
-            InspTab::Hands => icons::HAND,
-            InspTab::PoseLib => icons::POSELIB,
-            InspTab::Expressions => icons::MORPH,
-            InspTab::Tools => icons::TOOLS,
-            InspTab::Physics => icons::PHYSICS,
-            InspTab::Placement => icons::MOVE,
-            InspTab::Camera => icons::CAMERA,
-            InspTab::Light => icons::LIGHT,
-            InspTab::Stage => icons::STAGE,
-            InspTab::Song => icons::AUDIO,
-            InspTab::Scene => icons::STAGE,
-        }
-    }
-}
 
-/// Space between the last tab and the full-height switch, at the least.
-pub const FULL_TOGGLE_GAP: f32 = 12.0;
-
-/// Where the full-height switch sits in the tab column `strip` holding `n` tabs: at the bottom,
-/// but never closer to the last tab than `FULL_TOGGLE_GAP`.
-pub fn full_toggle_rect(strip: Rect, n: usize) -> Rect {
-    let tabs_end = strip.top() + 8.0 + n as f32 * 32.0 - 4.0;
-    let top = (strip.bottom() - 8.0 - 28.0).max(tabs_end + FULL_TOGGLE_GAP);
-    Rect::from_min_size(pos2(strip.left() + 2.0, top), vec2(28.0, 28.0))
 }
 
 /// The tabs a kind of selection shows, in order.
 pub fn tabs_for(c: InspCtx) -> &'static [InspTab] {
     match c {
-        InspCtx::Bone => &[InspTab::Model, InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::PoseLib, InspTab::Expressions, InspTab::Tools, InspTab::Physics],
+        InspCtx::Bone => &[InspTab::Pose, InspTab::Layers, InspTab::Modifiers, InspTab::Hands, InspTab::Expressions, InspTab::Tools, InspTab::Physics, InspTab::PoseLib, InspTab::Model],
         InspCtx::Accessory => &[InspTab::Placement],
         InspCtx::Camera => &[InspTab::Camera, InspTab::Light, InspTab::Stage, InspTab::Modifiers, InspTab::Tools],
         InspCtx::Song => &[InspTab::Song],
@@ -214,98 +182,14 @@ impl App {
         }
         self.insp_seen_bone = self.sel_bone;
         let tab = self.insp_tab(c);
-        let full = ui.available_rect_before_wrap();
-        // the column sits flush against the panel's left edge (over the panel's own margin);
-        // the tab's sections, with their scroll bar on the right, fill the rest
-        let edge = ui.clip_rect();
-        let left = edge.left().max(full.left() - 12.0);
-        let strip = Rect::from_min_max(pos2(left, edge.top().max(full.top() - 12.0)), pos2(left + STRIP_W, edge.bottom().min(full.bottom() + 12.0)));
-        let body = Rect::from_min_max(pos2(strip.right() + 1.0 + 6.0, full.top()), full.max);
-        if let Some(t) = self.insp_tab_strip(ui, strip, c, tab) {
-            self.set_insp_tab(c, t);
-        }
-        if self.insp_full_toggle(ui, strip, tabs_for(c).len()) {
-            self.set_inspector_full(!self.inspector_full);
+        let tabs = tabs_for(c);
+        let row: Vec<(&str, bool)> = tabs.iter().map(|t| (t.name(), *t == tab)).collect();
+        let tips: Vec<String> = tabs.iter().map(|t| format!("{}: {} · Ctrl+Tab", t.name(), t.what(c))).collect();
+        if let Some(i) = crate::ui::shell::tab_row_tips(ui, &row, &tips) {
+            self.set_insp_tab(c, tabs[i]);
         }
         let tab = self.insp_tab(c);
-        let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("insp_body"));
-        // the tab column stays visible: nothing in the tab draws over it
-        b.set_clip_rect(body.intersect(ui.clip_rect()));
-        self.insp_body(&mut b, c, tab);
-        // wide contents widen the panel (as before the tab column), the column staying beside them
-        let need = (b.min_rect().right() - full.left()).max(full.width());
-        ui.advance_cursor_after_rect(Rect::from_min_size(full.min, vec2(need, full.height())));
-    }
-
-    fn insp_tab_strip(&mut self, ui: &mut egui::Ui, strip: Rect, c: InspCtx, cur: InspTab) -> Option<InspTab> {
-        let p = ui.painter().clone();
-        p.rect_filled(strip, 0.0, theme::BG1);
-        // 1 px divider between the column and the tab's sections
-        let x = strip.right() + 0.5;
-        p.line_segment([pos2(x, strip.top()), pos2(x, strip.bottom())], egui::Stroke::new(1.0, theme::BG3));
-        let mut out = None;
-        let tabs = tabs_for(c);
-        if tabs.len() == 1 {
-            // nothing to switch to: the lone icon just says what this is (the column keeps its
-            // width so the layout doesn't jump)
-            let t = tabs[0];
-            let r = Rect::from_min_size(pos2(strip.left() + 2.0, strip.top() + 8.0), vec2(28.0, 28.0));
-            let resp = ui.interact(r, ui.scope_id().with(("insp_tab", t.key())), egui::Sense::hover());
-            icons::paint(ui, t.icon(), r, 17.0, theme::TEXT_DIM.linear_multiply(0.55));
-            resp.on_hover_text(format!("{}: {}", t.name(), t.what(c)));
-            return None;
-        }
-        for (i, &t) in tabs.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(strip.left() + 2.0, strip.top() + 8.0 + i as f32 * 32.0), vec2(28.0, 28.0));
-            let resp = ui.interact(r, ui.scope_id().with(("insp_tab", t.key())), egui::Sense::click());
-            let sel = t == cur;
-            if sel {
-                p.rect_filled(r, theme::RADIUS, theme::ON_FILL);
-                p.rect_filled(Rect::from_min_max(pos2(strip.left(), r.top() + 4.0), pos2(strip.left() + 2.0, r.bottom() - 4.0)), 1.0, theme::ACCENT);
-            } else if resp.hovered() {
-                p.rect_filled(r, theme::RADIUS, theme::BG3);
-            }
-            let col = if sel {
-                theme::TEXT_HI
-            } else if resp.hovered() {
-                theme::TEXT_HI
-            } else {
-                theme::TEXT_DIM
-            };
-            icons::paint(ui, t.icon(), r, 17.0, col);
-            let resp = resp.on_hover_text(format!("{}: {} · Ctrl+Tab", t.name(), t.what(c)));
-            if resp.clicked() {
-                out = Some(t);
-            }
-        }
-        out
-    }
-
-    /// The "Right panel full height" switch, pinned at the bottom of the tab column (kept a small
-    /// gap below the `n` tabs when the column is short). True when clicked.
-    fn insp_full_toggle(&mut self, ui: &mut egui::Ui, strip: Rect, n: usize) -> bool {
-        let r = full_toggle_rect(strip, n);
-        let resp = ui.interact(r, ui.scope_id().with("insp_full_height"), egui::Sense::click());
-        let on = self.inspector_full;
-        let p = ui.painter();
-        // the gap's mark: a short line between the tabs and the switch
-        let y = r.top() - FULL_TOGGLE_GAP * 0.5;
-        p.line_segment([pos2(r.left() + 6.0, y), pos2(r.right() - 6.0, y)], egui::Stroke::new(1.0, theme::BG3));
-        if on {
-            p.rect_filled(r, theme::RADIUS, theme::ON_FILL);
-        } else if resp.hovered() {
-            p.rect_filled(r, theme::RADIUS, theme::BG3);
-        }
-        let col = if on {
-            theme::TEXT_HI
-        } else if resp.hovered() {
-            theme::TEXT_HI
-        } else {
-            theme::TEXT_DIM
-        };
-        icons::paint(ui, icons::FULL_HEIGHT, r, 17.0, col);
-        let state = if on { " (on)" } else { "" };
-        resp.on_hover_text(format!("Right panel full height · {}{state}", crate::ui::anim::FULL_HEIGHT_KEY)).clicked()
+        crate::ui::shell::body(ui, 10.0, |ui| self.insp_body(ui, c, tab));
     }
 
     /// A foldable section header in the right panel (`id` names it in ui-state.json). Returns
@@ -414,15 +298,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_model_has_a_model_tab_first_pose_stays_the_default_and_the_header_is_one_line() {
+    fn a_model_has_a_model_tab_last_pose_stays_the_default_and_the_header_is_one_line() {
         // If this fails, the model's info block is back above every tab, the Model tab is gone
-        // or not first, a model opens on it instead of Pose, or picking a bone leaves it there.
+        // or not last, a model opens on it instead of Pose, or picking a bone leaves it there.
         let me = include_str!("anim.rs");
         let header = &me[me.find("pub fn model_header").unwrap()..me.find("pub fn model_tab").unwrap()];
         for gone in ["object_summary(", "load_dialog(", "Model settings", "checkbox("] {
             assert!(!header.contains(gone), "the header still has {gone}");
         }
-        assert_eq!(tabs_for(InspCtx::Bone)[0], InspTab::Model);
+        assert_eq!(tabs_for(InspCtx::Bone).last(), Some(&InspTab::Model));
         let ctx = egui::Context::default();
         let mut app = crate::selftest_tlperf::headless_app(&ctx);
         let mut d = crate::model::ModelData::default();
@@ -442,21 +326,6 @@ mod tests {
         app.sel_bone = Some(0);
         draw(&mut app);
         assert_eq!(app.insp_tab(InspCtx::Bone), InspTab::Pose, "picking a bone shows its values");
-    }
-
-    #[test]
-    fn the_full_height_switch_sits_at_the_bottom_of_the_tab_column() {
-        // If this fails, the full-height switch is no longer pinned at the bottom of the right
-        // panel's tab column, or it runs into the tabs when the column is short.
-        let strip = Rect::from_min_max(pos2(0.0, 0.0), pos2(STRIP_W, 700.0));
-        let r = full_toggle_rect(strip, tabs_for(InspCtx::Bone).len());
-        assert_eq!(r.bottom(), 700.0 - 8.0);
-        assert!(strip.contains_rect(r));
-        // a short column: the switch stays a gap below the last tab
-        let short = Rect::from_min_max(pos2(0.0, 0.0), pos2(STRIP_W, 120.0));
-        let n = tabs_for(InspCtx::Bone).len();
-        let last_tab_bottom = 8.0 + (n - 1) as f32 * 32.0 + 28.0;
-        assert!(full_toggle_rect(short, n).top() >= last_tab_bottom + FULL_TOGGLE_GAP - 0.01);
     }
 
     #[test]

@@ -13,6 +13,73 @@ use egui::{pos2, vec2, Rect, Sense, Stroke};
 
 /// The mode rail's width (and a LINE at its right).
 pub const RAIL_W: f32 = 64.0;
+/// The left panel's width in every mode (and a LINE at its right); it can be dragged wider.
+pub const LEFT_W: f32 = 300.0;
+/// The right panel's width in Animate and Look (and a LINE at its left).
+pub const RIGHT_W: f32 = 320.0;
+/// A panel header's height (and a LINE under it).
+pub const HEAD_H: f32 = 34.0;
+
+fn bare() -> egui::Frame {
+    egui::Frame::new().fill(theme::BG1)
+}
+
+/// A panel's contents in a fixed rectangle, `pad` inside at the left, right and top (none at
+/// the bottom: lists run to the edge). Contents that are too wide are cut: they never widen the
+/// panel, which would move the view when the mode changes.
+pub fn body<R>(ui: &mut egui::Ui, pad: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let r = ui.available_rect_before_wrap();
+    let inner = Rect::from_min_max(r.min + vec2(pad, pad), pos2(r.right() - pad, r.bottom()));
+    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
+    c.set_clip_rect(r.intersect(ui.clip_rect()));
+    // the theme's spacing again (a header above may have set it to 0)
+    c.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
+    let out = add(&mut c);
+    ui.advance_cursor_after_rect(r);
+    out
+}
+
+/// Text tabs that wrap onto a second row, a LINE under them; the clicked tab's index.
+pub fn tab_row(ui: &mut egui::Ui, tabs: &[(&str, bool)]) -> Option<usize> {
+    tab_row_tips(ui, tabs, &[])
+}
+
+/// `tab_row` with a tooltip for each tab.
+pub fn tab_row_tips(ui: &mut egui::Ui, tabs: &[(&str, bool)], tips: &[String]) -> Option<usize> {
+    let mut out = None;
+    let r = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+            ui.horizontal_wrapped(|ui| {
+                for (i, (t, on)) in tabs.iter().enumerate() {
+                    let g = ui.painter().layout_no_wrap(t.to_string(), egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_HI);
+                    let (b, resp) = ui.allocate_exact_size(vec2(g.size().x + 16.0, 26.0), Sense::click());
+                    if *on {
+                        ui.painter().rect_filled(b, 6.0, theme::ON_FILL);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(b, 6.0, theme::BG3);
+                    }
+                    let col = if *on || resp.hovered() { theme::TEXT_HI } else { theme::TEXT_DIM };
+                    ui.painter().galley_with_override_text_color(b.center() - g.size() * 0.5, g, col);
+                    theme::focus_ring(ui, &resp);
+                    let resp = match tips.get(i) {
+                        Some(tip) => resp.on_hover_text(tip),
+                        None => resp,
+                    };
+                    if resp.clicked() {
+                        out = Some(i);
+                    }
+                }
+            });
+        })
+        .response
+        .rect;
+    ui.painter().line_segment([pos2(r.left(), r.bottom() + 0.5), pos2(r.right(), r.bottom() + 0.5)], Stroke::new(1.0, theme::LINE));
+    ui.add_space(1.0);
+    out
+}
 
 impl App {
     /// Go to a mode: leaves Home, switches, shows the left panel. (Hiding the panel is the rail's
@@ -21,6 +88,142 @@ impl App {
         self.home = false;
         self.ws = ws;
         self.left_open = true;
+    }
+
+    /// A panel's header: the title at x +10, icon buttons right to left from 10 px before the
+    /// right edge (the first one added sits at the right end), a LINE under it.
+    pub fn panel_head(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H + 1.0), Sense::hover());
+        let p = ui.painter();
+        p.line_segment([pos2(r.left(), r.bottom() - 0.5), pos2(r.right(), r.bottom() - 0.5)], Stroke::new(1.0, theme::LINE));
+        p.text(pos2(r.left() + 10.0, r.top() + HEAD_H * 0.5), egui::Align2::LEFT_CENTER, title, theme::semi(theme::TEXT_LG), theme::TEXT);
+        let inner = Rect::from_min_max(pos2(r.left() + 10.0, r.top() + 4.0), pos2(r.right() - 10.0, r.top() + 30.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            add(ui);
+        });
+        // (the scope leaves the cursor at its own bottom edge)
+        ui.advance_cursor_after_rect(r);
+    }
+
+    /// Every mode but the node graph: (right panel if full height), timeline, the mode's dock,
+    /// left panel, right panel, then the view in what is left. The view's left edge and top are
+    /// the same in every mode, its right edge the same in Animate and Look.
+    pub fn studio(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ws = self.ws;
+        let has_right = matches!(ws, Workspace::Animation | Workspace::Effects);
+        // read once: the switch may flip inside a panel, which would draw that panel twice
+        let full = self.inspector_full && has_right;
+        let mut insp = Rect::NOTHING;
+        if full {
+            insp = self.right_panel(ui);
+        }
+        let tl = self.timeline_dock(ui);
+        self.mode_dock(ui);
+        if self.left_open {
+            self.left_panel(ui, frame);
+        }
+        if has_right && !full {
+            insp = self.right_panel(ui);
+        }
+        // double-click on the line between the timeline and the right panel: full height on / off
+        let edge = ui.scope_id().with_salt(egui::IdSalt::new(if full { "inspector" } else { "timeline" })).with("__resize");
+        if let Some(r) = ui.ctx().read_response(edge).filter(|r| r.double_clicked()) {
+            if let Some(p) = r.interact_pointer_pos().or_else(|| ui.ctx().pointer_latest_pos()) {
+                if crate::ui::anim::on_timeline_panel_line(full, p, tl, insp) {
+                    self.set_inspector_full(!full);
+                }
+            }
+        }
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
+            let rect = ui.max_rect();
+            match ws {
+                Workspace::Render => self.render_view(ui, frame, rect),
+                _ => {
+                    self.viewport(ui, frame, rect, ws == Workspace::Animation);
+                    if ws == Workspace::Color {
+                        self.color_split(ui, rect);
+                    }
+                }
+            }
+            if ws == Workspace::Animation {
+                // over the top of the view (A6 makes it the floating bar)
+                egui::Area::new(ui.scope_id().with("view_bar")).fixed_pos(rect.min).order(egui::Order::Middle).show(ui.ctx(), |ui| self.viewport_toolbar(ui, rect));
+            }
+        });
+    }
+
+    fn timeline_dock(&mut self, ui: &mut egui::Ui) -> Rect {
+        let d = (ui.available_height() * 0.27).clamp(170.0, 330.0).round();
+        egui::Panel::bottom("timeline").resizable(true).default_size(d).size_range(120.0..=700.0).frame(bare()).show(ui, |ui| self.timeline(ui)).response.rect
+    }
+
+    /// Color's wheels and Look's material nodes: between the view and the timeline.
+    fn mode_dock(&mut self, ui: &mut egui::Ui) {
+        if self.ws == Workspace::Color {
+            egui::Panel::bottom("grade_wheels").resizable(false).exact_size(268.0).frame(bare()).show(ui, |ui| {
+                // shortcut: scrolls when the rows are taller than the dock; B6 places them to fit 200 px
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.grade_wheels(ui))
+            });
+        } else if self.ws == Workspace::Effects && self.fx_tab == crate::app::FxTab::Materials && self.mat_nodes_open && self.mat_sel.is_some() {
+            egui::Panel::bottom("mat_nodes").resizable(true).default_size(330.0).size_range(180.0..=800.0).frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| self.mat_node_canvas(ui));
+        }
+    }
+
+    fn hide_button(&mut self, ui: &mut egui::Ui, mode: &str) {
+        if icons::icon_button(ui, icons::PANEL_LEFT, &format!("Hide this panel · click {mode} on the rail to bring it back"), false).clicked() {
+            self.left_open = false;
+        }
+    }
+
+    /// One width for every mode: the same id, so a drag wider holds in all of them.
+    fn left_panel(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        egui::Panel::left("mode_left").resizable(true).default_size(LEFT_W + 1.0).size_range(LEFT_W + 1.0..=480.0).frame(bare()).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            match self.ws {
+                Workspace::Animation => {
+                    Self::panel_head(ui, "Scene", |ui| self.hide_button(ui, "Animate"));
+                    body(ui, 10.0, |ui| self.outliner(ui));
+                }
+                Workspace::Effects => {
+                    let preset = self.graph.preset_name.clone();
+                    Self::panel_head(ui, "Look", |ui| {
+                        self.hide_button(ui, "Look");
+                        if icons::icon_button(ui, icons::WS_GRAPH, "Node graph: see and edit the whole project as nodes · F5", false).clicked() {
+                            self.ws = Workspace::Graph;
+                        }
+                        ui.add_space(4.0);
+                        ui.add(egui::Label::new(egui::RichText::new(preset).size(theme::TEXT_XS).color(theme::TEXT_DIM)).truncate());
+                    });
+                    body(ui, 10.0, |ui| self.fx_left(ui, frame));
+                }
+                Workspace::Color => {
+                    Self::panel_head(ui, "Color", |ui| self.hide_button(ui, "Color"));
+                    body(ui, 10.0, |ui| egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.grade_side(ui)));
+                }
+                _ => {
+                    Self::panel_head(ui, "Render", |ui| self.hide_button(ui, "Render"));
+                    body(ui, 10.0, |ui| self.render_left(ui, frame));
+                }
+            }
+        });
+    }
+
+    fn right_panel(&mut self, ui: &mut egui::Ui) -> Rect {
+        egui::Panel::right("inspector").resizable(true).default_size(RIGHT_W + 1.0).size_range(RIGHT_W + 1.0..=516.0).frame(bare()).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // every row is one height (ACTION_H): buttons, fields, number boxes, checkboxes and
+            // drop-downs line up in mixed rows
+            ui.spacing_mut().interact_size.y = theme::ACTION_H;
+            if self.ws == Workspace::Effects {
+                tab_row(ui, &[("Material", true)]);
+                body(ui, 10.0, |ui| egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.material_editor(ui)));
+            } else {
+                self.inspector(ui);
+            }
+        })
+        .response
+        .rect
     }
 
     /// The lit item of the rail: Home, or the mode (the node graph belongs to Look).

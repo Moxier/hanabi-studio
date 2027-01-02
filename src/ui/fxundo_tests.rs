@@ -288,10 +288,8 @@ fn changes_nobody_made_add_no_step_and_leave_the_project_saved() {
             let _ = ctx.run_ui(raw, |ui| {
                 app.auto_key_objects(ui.ctx());
                 match ws {
-                    crate::app::Workspace::Effects => app.effects_ws(ui, &mut ef),
-                    crate::app::Workspace::Color => app.color_ws(ui, &mut ef),
                     crate::app::Workspace::Graph => app.graph_ws(ui, &mut ef),
-                    _ => {}
+                    _ => app.studio(ui, &mut ef),
                 }
             });
         }

@@ -183,10 +183,11 @@ impl App {
         theme::section(ui, "Model looks");
         let names: Vec<String> = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| m.name().to_string()).collect();
         for name in &names {
+            // the name on its own line: a long one would push the button out of the panel
+            ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(name).strong());
                 let cur = self.graph.model_looks.get(name).copied();
-                theme::combo(("look", name), cur.map(|l| l.label()).unwrap_or("Same as scene")).width(170.0).show_ui(ui, |ui| {
+                theme::combo(("look", name), cur.map(|l| l.label()).unwrap_or("Same as scene")).width((ui.available_width() - 110.0).max(80.0)).show_ui(ui, |ui| {
                     if ui.selectable_label(cur.is_none(), "Same as scene").clicked() {
                         self.graph.model_looks.remove(name);
                     }

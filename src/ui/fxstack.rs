@@ -355,70 +355,39 @@ pub fn lighting_style_name(g: &crate::effects::EffectGraph) -> &'static str {
 }
 
 impl App {
-    pub fn effects_ws(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    /// Look's left panel: the three tabs, then the chosen tab's settings.
+    pub(crate) fn fx_left(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         use crate::app::FxTab;
         if !self.fx_simple {
             self.fx_simple = true;
         }
-        egui::Panel::left("fx_side").resizable(true).default_size(360.0).size_range(290.0..=560.0).show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                for (t, icon, l, tip) in [
-                    (FxTab::Materials, crate::ui::icons::WS_COLOR, "Materials", "Lighting style and sky, then what each part of a model is made of · extra lights are in the Scene list (Animation page)"),
-                    (FxTab::Stage, crate::ui::icons::WS_EFFECTS, "Stage", "Particles, beams, water, mirror floor"),
-                    (FxTab::Screen, crate::ui::icons::CAMERA, "Camera & Screen", "Depth of field, bloom, colour and other effects on the picture"),
-                ] {
-                    let sel = self.fx_tab == t;
-                    let col = if sel { Color32::WHITE } else { theme::TEXT_DIM };
-                    let b = egui::Button::new((crate::ui::icons::img(icon, 14.0, col), RichText::new(l).size(12.5).color(col))).min_size(theme::BUTTON_MIN)
-                        .fill(if sel { theme::ACCENT.linear_multiply(0.4) } else { theme::BG2 });
-                    if ui.add(b).on_hover_text(tip).clicked() {
-                        self.fx_tab = t;
-                    }
+        ui.horizontal_wrapped(|ui| {
+            for (t, icon, l, tip) in [
+                (FxTab::Materials, crate::ui::icons::WS_COLOR, "Materials", "Lighting style and sky, then what each part of a model is made of · extra lights are in the Scene list (Animation page)"),
+                (FxTab::Stage, crate::ui::icons::WS_EFFECTS, "Stage", "Particles, beams, water, mirror floor"),
+                (FxTab::Screen, crate::ui::icons::CAMERA, "Camera & Screen", "Depth of field, bloom, colour and other effects on the picture"),
+            ] {
+                let sel = self.fx_tab == t;
+                let col = if sel { Color32::WHITE } else { theme::TEXT_DIM };
+                let b = egui::Button::new((crate::ui::icons::img(icon, 14.0, col), RichText::new(l).size(12.5).color(col))).min_size(theme::BUTTON_MIN)
+                    .fill(if sel { theme::ACCENT.linear_multiply(0.4) } else { theme::BG2 });
+                if ui.add(b).on_hover_text(tip).clicked() {
+                    self.fx_tab = t;
                 }
-            });
-            ui.separator();
-            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| match self.fx_tab {
-                FxTab::Materials => {
-                    self.lighting_style(ui);
-                    self.materials_list(ui, frame);
-                }
-                FxTab::Stage => {
-                    self.lighting_group(ui);
-                    self.fx_section(ui, FxTab::Stage);
-                }
-                FxTab::Screen => self.fx_section(ui, FxTab::Screen),
-            });
-        });
-        if self.fx_tab == FxTab::Materials {
-            egui::Panel::right("mat_editor").resizable(true).default_size(340.0).size_range(280.0..=520.0).show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.material_editor(ui));
-            });
-            if self.mat_nodes_open && self.mat_sel.is_some() {
-                egui::Panel::bottom("mat_nodes").resizable(true).default_size(330.0).size_range(180.0..=800.0).frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
-                    self.mat_node_canvas(ui);
-                });
             }
-        }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
-            let rect = ui.max_rect();
-            let bar = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 30.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(8.0, 3.0))), |ui| {
-                ui.horizontal_centered(|ui| self.fx_view_switch(ui));
-            });
-            let vr = egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 30.0), rect.max);
-            self.viewport(ui, frame, vr, false);
         });
-    }
-
-    pub fn fx_view_switch(&mut self, ui: &mut egui::Ui) {
-        ui.selectable_value(&mut self.fx_simple, true, "Simple panels");
-        if theme::button(ui, (crate::ui::icons::img(crate::ui::icons::WS_GRAPH, 14.0, ui.visuals().text_color()), "Project graph")).on_hover_text("See and edit the whole project as nodes · F5").clicked() {
-            self.ws = crate::app::Workspace::Graph;
-            self.fx_simple = true;
-        }
         ui.separator();
-        ui.label(RichText::new(format!("Look: {}", self.graph.preset_name)).size(11.5).color(theme::TEXT_DIM));
+        egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| match self.fx_tab {
+            FxTab::Materials => {
+                self.lighting_style(ui);
+                self.materials_list(ui, frame);
+            }
+            FxTab::Stage => {
+                self.lighting_group(ui);
+                self.fx_section(ui, FxTab::Stage);
+            }
+            FxTab::Screen => self.fx_section(ui, FxTab::Screen),
+        });
     }
 
     pub fn apply_fx_actions(&mut self, actions: Vec<FxAction>, chain: &[u32]) {

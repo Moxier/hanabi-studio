@@ -80,8 +80,11 @@ fn tile(ui: &mut egui::Ui, selected: bool, title: &str, sub: &str, w: f32) -> eg
         .inner_margin(egui::Margin::symmetric(8, 5))
         .show(ui, |ui| {
             ui.set_width(w - 16.0);
-            ui.label(RichText::new(title).size(12.5).strong().color(Color32::WHITE));
-            ui.label(RichText::new(sub).size(10.5).color(theme::TEXT_DIM));
+            // two lines, cut to the tile: a long line would widen every row under it
+            ui.vertical(|ui| {
+                ui.add(egui::Label::new(RichText::new(title).size(12.5).strong().color(Color32::WHITE)).truncate());
+                ui.add(egui::Label::new(RichText::new(sub).size(10.5).color(theme::TEXT_DIM)).truncate());
+            });
         })
         .response
         .interact(egui::Sense::click());
@@ -92,77 +95,87 @@ fn tile(ui: &mut egui::Ui, selected: bool, title: &str, sub: &str, w: f32) -> eg
 }
 
 impl App {
-    pub fn render_ws(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        egui::Panel::left("render_settings").resizable(true).default_size(360.0).size_range(300.0..=480.0).show(ui, |ui| {
-            // Summary and the Render button stay in view at the bottom; settings scroll above.
-            egui::Panel::bottom("render_go").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8))).show(ui, |ui| self.render_footer(ui, frame));
-            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.render_settings_ui(ui));
-        });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
-            let avail = ui.max_rect().shrink(18.0);
-            let aspect_r = self.render_settings.width as f32 / self.render_settings.height.max(1) as f32;
-            let (mut w, mut h) = (avail.width(), avail.width() / aspect_r);
-            if h > avail.height() - 70.0 {
-                h = avail.height() - 70.0;
-                w = h * aspect_r;
-            }
-            let fit = Rect::from_center_size(avail.center() - vec2(0.0, 30.0), vec2(w.max(32.0), h.max(32.0)));
-            // 100 %: the picture gets the whole room above the text, and is cut to it
-            // (Free view: the normal view, over the same room)
-            let preview = self.output_preview();
-            let rect = if self.render_100 || !preview { Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.max.y - 70.0)) } else { fit };
-            if preview {
-                ui.painter().rect_filled(rect.expand(3.0), 4.0, Color32::BLACK);
-            }
-            self.viewport(ui, frame, rect, false);
-            if preview {
-                self.render_zoom_buttons(ui, rect);
-            }
-            let below = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 12.0), vec2(rect.width(), 60.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
-                if let Some((p, w, h, k, n)) = self.still_job.clone() {
-                    ui.add(egui::ProgressBar::new(k as f32 / n.max(1) as f32).text(format!("Picture {w}×{h} · sample {} / {} → {}", group_digits(k), group_digits(n), p.display())).fill(theme::ACCENT));
-                    if theme::button(ui, "Cancel").clicked() {
-                        if let Some(m) = self.cancel_still_job() {
-                            self.set_status(m);
-                        }
-                    }
-                } else if let Some(job) = &self.job {
-                    // the share done counts the current frame's samples, so the time left shows
-                    // up during the first frame and the bar moves within a slow frame
-                    let p = job.progress();
-                    let elapsed = job.started.elapsed().as_secs_f32();
-                    let eta = if p > 0.0001 { elapsed / p - elapsed } else { 0.0 };
-                    let frames_done = p * job.total() as f32;
-                    let samples = if job.samples > 1 { format!("  ·  sample {} / {}", group_digits(job.sample), group_digits(job.samples)) } else { String::new() };
-                    let left = if p > 0.0001 { format!("about {} left", fmt_len(eta)) } else { "working out the time left".into() };
-                    ui.add(egui::ProgressBar::new(p).text(format!(
-                        "Video frame {} / {}{samples}  ·  {:.0}%  ·  {}  ·  {left}",
-                        (job.next + 1).min(job.total()),
-                        job.total(),
-                        p * 100.0,
-                        crate::export::fmt_rate(frames_done / elapsed.max(0.001)),
-                    )).fill(theme::ACCENT));
-                    if theme::button(ui, "Cancel").clicked() {
-                        self.cancel_render_job();
-                    }
-                } else {
-                    let mut s = self.render_settings.clone();
-                    s.anim_fps = self.scene.fps;
-                    ui.label(RichText::new(format!("What the render will write · {} · {} fps video · {} long", self.sar_summary(), s.fps, fmt_len(s.seconds()))).color(theme::TEXT_DIM));
-                    // the render's own picture on the camera keys, or the view of the other modes
-                    let pick = ui.allocate_ui_with_layout(vec2(240.0, theme::ACTION_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        theme::chips(ui, &[
-                            ("Output preview", "What the video will show: the render's picture on the camera keys", !self.render_free),
-                            ("Free view", "The view of the other modes, to look around · the video still uses the camera keys", self.render_free),
-                        ])
-                    });
-                    if let Some(i) = pick.inner {
-                        self.render_free = i == 1;
+    /// Render's left panel: the settings scroll, the summary and the Render button stay in view
+    /// at the bottom.
+    pub(crate) fn render_left(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        egui::Panel::bottom("render_go").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8))).show(ui, |ui| self.render_footer(ui, frame));
+        egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.render_settings_ui(ui));
+    }
+
+    /// Render's view: the output preview framed in the room there is, or the free view filling it.
+    pub(crate) fn render_view(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame, room: Rect) {
+        let preview = self.output_preview();
+        if !preview {
+            // Free view: the normal view, filling the room as in the other modes; the switch
+            // floats at its bottom left
+            self.viewport(ui, frame, room, false);
+            let at = room.left_bottom() + vec2(10.0, -10.0 - theme::ACTION_H - 8.0);
+            egui::Area::new(ui.scope_id().with("render_view_pick")).fixed_pos(at).order(egui::Order::Middle).show(ui.ctx(), |ui| {
+                egui::Frame::new().fill(theme::OVERLAY_BG).corner_radius(theme::RADIUS).inner_margin(4).show(ui, |ui| self.render_view_pick(ui));
+            });
+            return;
+        }
+        let avail = room.shrink(18.0);
+        let aspect_r = self.render_settings.width as f32 / self.render_settings.height.max(1) as f32;
+        let (mut w, mut h) = (avail.width(), avail.width() / aspect_r);
+        if h > avail.height() - 70.0 {
+            h = avail.height() - 70.0;
+            w = h * aspect_r;
+        }
+        let fit = Rect::from_center_size(avail.center() - vec2(0.0, 30.0), vec2(w.max(32.0), h.max(32.0)));
+        // 100 %: the picture gets the whole room above the text, and is cut to it
+        let rect = if self.render_100 { Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.max.y - 70.0)) } else { fit };
+        ui.painter().rect_filled(rect.expand(3.0), 4.0, Color32::BLACK);
+        self.viewport(ui, frame, rect, false);
+        self.render_zoom_buttons(ui, rect);
+        let below = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 12.0), vec2(rect.width(), 60.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
+            if let Some((p, w, h, k, n)) = self.still_job.clone() {
+                ui.add(egui::ProgressBar::new(k as f32 / n.max(1) as f32).text(format!("Picture {w}×{h} · sample {} / {} → {}", group_digits(k), group_digits(n), p.display())).fill(theme::ACCENT));
+                if theme::button(ui, "Cancel").clicked() {
+                    if let Some(m) = self.cancel_still_job() {
+                        self.set_status(m);
                     }
                 }
-            });
+            } else if let Some(job) = &self.job {
+                // the share done counts the current frame's samples, so the time left shows
+                // up during the first frame and the bar moves within a slow frame
+                let p = job.progress();
+                let elapsed = job.started.elapsed().as_secs_f32();
+                let eta = if p > 0.0001 { elapsed / p - elapsed } else { 0.0 };
+                let frames_done = p * job.total() as f32;
+                let samples = if job.samples > 1 { format!("  ·  sample {} / {}", group_digits(job.sample), group_digits(job.samples)) } else { String::new() };
+                let left = if p > 0.0001 { format!("about {} left", fmt_len(eta)) } else { "working out the time left".into() };
+                ui.add(egui::ProgressBar::new(p).text(format!(
+                    "Video frame {} / {}{samples}  ·  {:.0}%  ·  {}  ·  {left}",
+                    (job.next + 1).min(job.total()),
+                    job.total(),
+                    p * 100.0,
+                    crate::export::fmt_rate(frames_done / elapsed.max(0.001)),
+                )).fill(theme::ACCENT));
+                if theme::button(ui, "Cancel").clicked() {
+                    self.cancel_render_job();
+                }
+            } else {
+                let mut s = self.render_settings.clone();
+                s.anim_fps = self.scene.fps;
+                ui.label(RichText::new(format!("What the render will write · {} · {} fps video · {} long", self.sar_summary(), s.fps, fmt_len(s.seconds()))).color(theme::TEXT_DIM));
+                self.render_view_pick(ui);
+            }
         });
+    }
+
+    /// The render's own picture on the camera keys, or the view of the other modes.
+    fn render_view_pick(&mut self, ui: &mut egui::Ui) {
+        let pick = ui.allocate_ui_with_layout(vec2(240.0, theme::ACTION_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            theme::chips(ui, &[
+                ("Output preview", "What the video will show: the render's picture on the camera keys", !self.render_free),
+                ("Free view", "The view of the other modes, to look around · the video still uses the camera keys", self.render_free),
+            ])
+        });
+        if let Some(i) = pick.inner {
+            self.render_free = i == 1;
+        }
     }
 
     /// Fit / 100 % at the picture's bottom right corner (the top right keeps the "camera moved"
@@ -183,7 +196,7 @@ impl App {
         });
     }
 
-    fn render_settings_ui(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn render_settings_ui(&mut self, ui: &mut egui::Ui) {
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let _busy = self.job.is_some();
         let anim_fps = self.scene.fps;
@@ -365,7 +378,7 @@ impl App {
         self.apply_value_fixes(fixes);
     }
 
-    fn render_footer(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    pub(crate) fn render_footer(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let busy = self.job.is_some() || self.still_job.is_some();
         let has_ff = ffmpeg_available();
         let has_song = self.scene.audio.is_some();

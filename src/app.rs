@@ -3910,11 +3910,8 @@ impl eframe::App for App {
         self.status_bar(ui);
         self.mode_rail(ui);
         match self.ws {
-            Workspace::Animation => self.animation_ws(ui, frame),
-            Workspace::Effects => self.effects_ws(ui, frame),
-            Workspace::Color => self.color_ws(ui, frame),
-            Workspace::Render => self.render_ws(ui, frame),
             Workspace::Graph => self.graph_ws(ui, frame),
+            _ => self.studio(ui, frame),
         }
         self.dialogs(&ctx);
         self.confirm_window(&ctx);

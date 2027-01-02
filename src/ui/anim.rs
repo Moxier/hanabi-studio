@@ -361,48 +361,7 @@ impl App {
         self.auto_key_edits(mi, &poses, &[])
     }
 
-    pub fn animation_ws(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let target = (ui.available_height() * 0.27).clamp(170.0, 330.0);
-        let tl_panel = egui::Panel::bottom("timeline").resizable(true).default_size(target).size_range(120.0..=700.0);
-        // Full height: the right panel is laid out first, so the timeline stops at its edge.
-        // Read once: the switch inside the panel may flip it mid-frame, which would draw the
-        // panel a second time (a flash of "ID clash" warnings).
-        let full = self.inspector_full;
-        let mut insp = Rect::NOTHING;
-        if full {
-            insp = self.inspector_panel(ui);
-        }
-        let tl = tl_panel
-            .show(ui, |ui| {
-                self.timeline(ui);
-            })
-            .response
-            .rect;
-        egui::Panel::left("outliner").resizable(true).default_size(230.0).size_range(180.0..=420.0).show(ui, |ui| {
-            self.outliner(ui);
-        });
-        if !full {
-            insp = self.inspector_panel(ui);
-        }
-        // double-click on the line between the timeline and the right panel: full height on /
-        // off (that line is the right panel's left edge when full, the timeline's top edge when not)
-        let edge = ui.scope_id().with_salt(egui::IdSalt::new(if full { "inspector" } else { "timeline" })).with("__resize");
-        if let Some(r) = ui.ctx().read_response(edge).filter(|r| r.double_clicked()) {
-            if let Some(p) = r.interact_pointer_pos().or_else(|| ui.ctx().pointer_latest_pos()) {
-                if on_timeline_panel_line(full, p, tl, insp) {
-                    self.set_inspector_full(!full);
-                }
-            }
-        }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
-            let rect = ui.max_rect();
-            self.viewport_toolbar(ui, rect);
-            let vr = Rect::from_min_max(rect.min + vec2(0.0, TOOLBAR_H), rect.max);
-            self.viewport(ui, frame, vr, true);
-        });
-    }
-
-    fn viewport_toolbar(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    pub(crate) fn viewport_toolbar(&mut self, ui: &mut egui::Ui, rect: Rect) {
         use crate::ui::icons;
         // its own strip above the picture: panel colour, a line under it, 5 px top and bottom
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), TOOLBAR_H));
@@ -556,7 +515,7 @@ impl App {
         }
     }
 
-    fn outliner(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn outliner(&mut self, ui: &mut egui::Ui) {
         // The object list scrolls on its own; the bones and expressions sit below it (the
         // selection's properties, the song's too, are in the right panel).
         // The line under it can be dragged to share the height between the two.
@@ -751,21 +710,6 @@ impl App {
 
     /// The right panel (its full-height switch is at the bottom of its tab column, in View and
     /// on `FULL_HEIGHT_KEY`). Returns where it is.
-    fn inspector_panel(&mut self, ui: &mut egui::Ui) -> Rect {
-        egui::Panel::right("inspector")
-            .resizable(true)
-            .default_size(346.0)
-            .size_range(296.0..=516.0)
-            .show(ui, |ui| {
-                // every inspector row is one height (ACTION_H): buttons, fields, number boxes,
-                // checkboxes and drop-downs line up in mixed rows
-                ui.spacing_mut().interact_size.y = theme::ACTION_H;
-                self.inspector(ui);
-            })
-            .response
-            .rect
-    }
-
     /// The line above every tab: the model's name and how many bones are selected (and the
     /// layer edits go to, when it isn't the Base). The rest is on the Model tab.
     pub fn model_header(&mut self, ui: &mut egui::Ui, mi: usize) {

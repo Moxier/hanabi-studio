@@ -1,6 +1,6 @@
 //! The shared screen: modes, panels, Home, the timeline's states and what a click may do.
 
-use crate::app::{App, Workspace};
+use crate::app::{App, FxTab, Workspace};
 use crate::ui::shell::view_pointer;
 use egui::{pos2, vec2, Key, Modifiers, Pos2, Rect};
 
@@ -208,4 +208,28 @@ fn home_and_a_running_render_ignore_keys_that_change_the_scene() {
         assert!(!app.home && app.ws == Workspace::Color, "the mode keys always work");
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+#[test]
+fn changing_mode_never_moves_the_view_sideways() {
+    // If this fails, a panel grew with its contents (or a mode has its own widths), so the
+    // picture jumps when you change mode.
+    let ctx = egui::Context::default();
+    let mut app = demo(&ctx);
+    let mut t = 0.0;
+    app.graph.append_before_output(crate::effects::NodeKind::Particles);
+    app.graph.append_before_output(crate::effects::NodeKind::Bloom);
+    let mut seen = Vec::new();
+    for (ws, tab) in [(Workspace::Animation, FxTab::Materials), (Workspace::Effects, FxTab::Materials), (Workspace::Effects, FxTab::Stage), (Workspace::Effects, FxTab::Screen), (Workspace::Color, FxTab::Stage), (Workspace::Render, FxTab::Stage)] {
+        app.ws = ws;
+        app.fx_tab = tab;
+        app.render_free = true;
+        draw(&mut app, &ctx, &mut t, 4, WIN, vec![]);
+        seen.push((ws, tab, app.viewport_rect));
+    }
+    for (ws, _, r) in &seen {
+        assert_eq!((r.left(), r.top()), (366.0, 35.0), "{ws:?}: {r:?}");
+    }
+    assert_eq!(seen[0].2.right(), 1279.0);
+    assert_eq!(seen[1].2.right(), 1279.0);
 }
