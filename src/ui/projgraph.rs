@@ -272,6 +272,17 @@ impl App {
                 }
             }
         }
+        egui::Panel::top("pg_head").exact_size(crate::ui::shell::HEAD_H + 1.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(theme::BG1)).show(ui, |ui| {
+            let r = ui.max_rect();
+            ui.painter().line_segment([pos2(r.left(), r.bottom() - 0.5), pos2(r.right(), r.bottom() - 0.5)], Stroke::new(1.0, theme::LINE));
+            ui.horizontal_centered(|ui| {
+                ui.add_space(6.0);
+                if crate::ui::icons::icon_text_button(ui, crate::ui::icons::WS_EFFECTS, "Back to Look", "Close the node graph · F5").clicked() {
+                    self.go_mode(crate::app::Workspace::Effects);
+                }
+                ui.label(RichText::new("Node graph").font(theme::semi(theme::TEXT_LG)).color(theme::TEXT));
+            });
+        });
         egui::Panel::right("pg_inspector").resizable(true).default_size(340.0).size_range(280.0..=520.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.pg_inspector(ui));
         });

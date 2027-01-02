@@ -3335,7 +3335,7 @@ impl App {
                 Key::F2 => self.go_mode(Workspace::Effects),
                 Key::F3 => self.go_mode(Workspace::Color),
                 Key::F4 => self.go_mode(Workspace::Render),
-                Key::F5 => self.go_mode(Workspace::Graph),
+                Key::F5 => self.go_mode(if self.ws == Workspace::Graph && !self.home { Workspace::Effects } else { Workspace::Graph }),
                 _ => {}
             }
             let _ = Modifiers::NONE;

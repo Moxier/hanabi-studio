@@ -482,3 +482,21 @@ fn a_hidden_left_panel_shows_the_button_that_brings_it_back() {
     }
 }
 
+#[test]
+fn the_node_graph_has_a_way_back_to_look() {
+    // If this fails, the node graph is a dead end again: nothing on it says how to leave.
+    let ctx = egui::Context::default();
+    let (mut app, mut t) = (demo(&ctx), 0.0);
+    app.go_mode(Workspace::Graph);
+    draw(&mut app, &ctx, &mut t, 4, WIN, vec![]);
+    let all = texts(&mut app, &ctx, &mut t);
+    let b = text_rect(&all, "Back to Look").expect("the button");
+    assert!(b.top() < 90.0 && b.left() < 200.0, "at the top left: {b:?}");
+    press(&mut app, &ctx, &mut t, b.center());
+    assert!(app.ws == Workspace::Effects);
+    // F5 goes there and back
+    for want in [Workspace::Graph, Workspace::Effects] {
+        draw(&mut app, &ctx, &mut t, 1, WIN, key(Key::F5, Modifiers::NONE));
+        assert!(app.ws == want);
+    }
+}
