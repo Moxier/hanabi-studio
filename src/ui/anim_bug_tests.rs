@@ -99,3 +99,24 @@ fn bug_2_half_a_turn_is_the_same_for_both_signs_of_a_rotation() {
         assert!(got.dot(Quat::from_rotation_z(0.3)).abs() > 0.9999, "{got:?}");
     }
 }
+
+#[test]
+fn bug_3_and_10_generated_motion_has_a_limit_and_undo_gives_the_play_range_back() {
+    // If this fails, an AI tool can hang the app and fill the memory, or Undo leaves the play
+    // range longer than it was.
+    let ctx = egui::Context::default();
+    let mut app = pose_app(&ctx);
+    app.scene.play_end = 60;
+    ai(&mut app, "generate_motion", json!({"kind": "nod", "start": 0, "length": 200})).unwrap();
+    assert_eq!(app.scene.play_end, 200);
+    app.do_undo();
+    assert_eq!(app.scene.play_end, 60);
+    app.do_redo();
+    assert_eq!(app.scene.play_end, 200);
+    app.do_undo();
+    let n = app.undo.len();
+    for bad in [json!({"kind": "nod", "length": 4294967295u32}), json!({"kind": "nod", "start": 4294967290u32}), json!({"kind": "nod", "start": -5})] {
+        assert!(ai(&mut app, "generate_motion", bad.clone()).is_err(), "{bad}");
+    }
+    assert_eq!((app.undo.len(), app.scene.play_end), (n, 60));
+}

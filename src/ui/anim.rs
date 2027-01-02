@@ -1179,7 +1179,12 @@ impl App {
         let data = self.scene.models[mi].data.clone();
         let fps = self.scene.fps;
         let n = tools::generate(g, &data, &mut self.scene.models[mi].motion, start, len, bpm, fps);
-        self.scene.play_end = self.scene.play_end.max(start + len);
+        let mut end = self.scene.play_end;
+        self.scene.play_end = end.max(start + len);
+        // the play range isn't in a snapshot: this step swaps it, as value resets do
+        if let Some(s) = self.undo.last_mut() {
+            s.value = Some(Box::new(move |a| std::mem::swap(&mut a.scene.play_end, &mut end)));
+        }
         if n == 0 {
             self.set_error("Could not find matching bones on this model for that motion");
         } else {
