@@ -1,4 +1,4 @@
-//! Welcome screen: start actions and support links on the left, the project library on the
+//! Home: the four start buttons and the project library, help and support links at the
 //! right. The library is a grid that wraps to the window width and scrolls down (or a compact
 //! list), with search, sorting and pinned projects, so every project stays reachable.
 
@@ -13,8 +13,6 @@ pub struct HomeUi {
     pub sort_by_name: bool,
     pub list_view: bool,
 }
-
-const KOFI_COLOR: Color32 = Color32::from_rgb(255, 94, 91);
 
 fn ago(secs: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -36,31 +34,19 @@ enum Act {
     Folder(std::path::PathBuf),
 }
 
-/// A big clickable start card.
-fn start_card(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, text: &str, sub: &str) -> bool {
-    let resp = egui::Frame::new()
-        .fill(theme::BG2)
-        .stroke(Stroke::new(1.0, theme::BG3))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(12, 9))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.add(crate::ui::icons::img(icon, 20.0, theme::ACCENT));
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(text).size(14.0).strong().color(Color32::WHITE));
-                });
-            });
-        })
-        .response
-        .interact(Sense::click())
-        .on_hover_text(sub);
-    if resp.hovered() {
+/// One of Home's four start buttons: 36 high, BG2 with a BG3 edge, a pink icon and 12.5 text.
+fn start_button(ui: &mut egui::Ui, w: f32, icon: egui::ImageSource<'static>, text: &str, tip: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+    let hot = resp.hovered();
+    ui.painter().rect_filled(r, 8.0, if hot { theme::BG3 } else { theme::BG2 });
+    ui.painter().rect_stroke(r, 8.0, Stroke::new(1.0, theme::BG3), egui::StrokeKind::Inside);
+    crate::ui::icons::paint(ui, icon, egui::Rect::from_min_size(r.min + vec2(13.0, 0.0), vec2(15.0, r.height())), 15.0, theme::ACCENT_TEXT);
+    ui.painter().text(egui::pos2(r.left() + 36.0, r.center().y), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(12.5), if hot { theme::TEXT_HI } else { theme::TEXT });
+    theme::focus_ring(ui, &resp);
+    if hot {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        ui.painter().rect_stroke(resp.rect, 8.0, Stroke::new(1.0, theme::ACCENT.linear_multiply(0.7)), egui::StrokeKind::Inside);
     }
-    ui.add_space(6.0);
-    resp.clicked()
+    resp.on_hover_text(tip).clicked()
 }
 
 fn link_button(ui: &mut egui::Ui, text: &str, url: Option<String>, tip: &str) {
@@ -77,68 +63,66 @@ fn link_button(ui: &mut egui::Ui, text: &str, url: Option<String>, tip: &str) {
 
 impl App {
     pub fn welcome_ui(&mut self, ui: &mut egui::Ui) {
-        // ── Left: start and links
-        egui::Panel::left("home_side")
+        // ── Right: help and support (the version at the bottom)
+        egui::Panel::right("home_side")
             .resizable(false)
-            .exact_size(320.0)
-            .frame(egui::Frame::new().fill(theme::BG1).inner_margin(egui::Margin::symmetric(22, 24)))
+            .exact_size(281.0)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(theme::BG1).inner_margin(egui::Margin { left: 11, right: 10, top: 0, bottom: 10 }))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                    let p = ui.painter();
-                    for k in 0..12 {
-                        let a = k as f32 / 12.0 * std::f32::consts::TAU;
-                        let d = vec2(a.cos(), a.sin());
-                        p.line_segment([r.center() + d * 7.0, r.center() + d * 21.0], Stroke::new(3.0, if k % 2 == 0 { theme::ACCENT } else { theme::KEY }));
-                    }
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Hanabi Studio").size(24.0).strong().color(Color32::WHITE));
-                        ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(theme::TEXT_DIM));
-                    });
-                });
-                ui.label(RichText::new("3D dance animation, effects and rendering").size(12.0).color(theme::TEXT_DIM));
-                ui.add_space(18.0);
-                theme::section(ui, "Start");
-                if start_card(ui, crate::ui::icons::PLUS, "New project", "An empty stage for your model, motion and song") {
-                    self.new_project();
-                }
-                if start_card(ui, crate::ui::icons::FOLDER_OPEN, "Open project…", "Continue a saved .hproj project") {
-                    self.run_confirmed(ConfirmAction::OpenProjectDialog);
-                }
-                if start_card(ui, crate::ui::icons::MODEL, "Start from a model…", "New project, then pick a .pmx / .pmd model") {
-                    self.new_project();
-                    self.load_dialog("model");
-                }
-                if start_card(ui, crate::ui::icons::WS_EFFECTS, "Sample project", "The demo mannequin with a short dance") {
-                    self.open_sample();
-                }
-                theme::hint(ui, "Tip: drop model, motion, pose and song files onto the window to open them.");
-
-                // Links at the bottom of the panel
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.label(RichText::new("Free and open source · MIT licence").size(10.5).color(theme::TEXT_DIM));
-                    ui.add_space(8.0);
-                    if ui.add(egui::Button::new(RichText::new("Help & shortcuts").size(12.5)).min_size(vec2(ui.available_width(), 28.0))).clicked() {
+                let r = ui.max_rect();
+                ui.painter().line_segment([egui::pos2(r.left() - 10.5, r.top()), egui::pos2(r.left() - 10.5, r.bottom() + 10.0)], Stroke::new(1.0, theme::LINE));
+                let (h, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+                ui.painter().text(egui::pos2(h.left(), h.center().y), egui::Align2::LEFT_CENTER, "Help", theme::semi(theme::TEXT_LG), theme::TEXT_HI);
+                ui.painter().line_segment([egui::pos2(h.left() - 10.0, h.bottom() + 0.5), egui::pos2(h.right() + 10.0, h.bottom() + 0.5)], Stroke::new(1.0, theme::LINE));
+                ui.add_space(10.0);
+                theme::action_grid(ui, 1, |g| {
+                    if g.wide(true, crate::ui::icons::HELP, "Keyboard shortcuts", "Keys and mouse, for every mode").clicked() {
                         self.show_help = true;
                     }
-                    link_button(ui, "Report a problem", links::github_issues(), "Tell us about a bug or ask for a feature");
-                    link_button(ui, "GitHub", (!links::GITHUB.is_empty()).then(|| links::GITHUB.to_string()), "Source code, releases and updates");
-                    let kofi = egui::Button::new(RichText::new("☕  Support on Ko-fi").size(13.5).strong().color(Color32::WHITE)).fill(KOFI_COLOR).min_size(vec2(ui.available_width(), 34.0));
-                    if ui.add(kofi).on_hover_text("Hanabi Studio is free. If it helps you, you can buy the developer a coffee.").clicked() {
+                });
+                ui.add_space(4.0);
+                link_button(ui, "Report a problem", links::github_issues(), "Tell us about a bug or ask for a feature");
+                link_button(ui, "GitHub", (!links::GITHUB.is_empty()).then(|| links::GITHUB.to_string()), "Source code, releases and updates");
+                theme::section(ui, "Support");
+                theme::action_grid(ui, 1, |g| {
+                    if g.wide(true, crate::ui::icons::STAR, "Support on Ko-fi", "Hanabi Studio is free. If it helps you, you can buy the developer a coffee.").clicked() {
                         links::open_url(links::KOFI);
                     }
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("SUPPORT & LINKS").size(10.5).color(theme::TEXT_DIM).strong());
+                });
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.label(RichText::new("Free and open source · MIT licence").size(theme::TEXT_XS).color(theme::TEXT_DIM));
+                    ui.label(RichText::new(format!("Hanabi Studio {}", env!("CARGO_PKG_VERSION"))).size(theme::TEXT_XS).color(theme::TEXT_DIM));
                 });
             });
 
         // ── Right: the project library
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0).inner_margin(egui::Margin::symmetric(28, 24))).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0).inner_margin(egui::Margin { left: 24, right: 24, top: 18, bottom: 0 })).show(ui, |ui| {
             let mut acts: Vec<Act> = Vec::new();
             let missing = self.recent.iter().filter(|r| !r.path.exists()).count();
+            // the four start buttons; each asks about unsaved work first (the project is open)
+            let w = ((ui.available_width() - 30.0) / 4.0).floor();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Projects").size(20.0).strong().color(Color32::WHITE));
-                ui.label(RichText::new(format!("{}", self.recent.len())).size(12.0).color(theme::TEXT_DIM));
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if start_button(ui, w, crate::ui::icons::PLUS, "New project", "An empty stage for your model, motion and song") {
+                    self.guard_unsaved(ConfirmAction::NewProject, "Start a new project");
+                }
+                if start_button(ui, w, crate::ui::icons::FOLDER_OPEN, "Open project…", "Continue a saved .hproj project") {
+                    self.guard_unsaved(ConfirmAction::OpenProjectDialog, "Open another project");
+                }
+                if start_button(ui, w, crate::ui::icons::MODEL, "Start from a model…", "New project with a .pmx / .pmd model") {
+                    // the file first: Cancel in the dialog changes nothing
+                    if let Some(p) = rfd::FileDialog::new().set_title("Start from a model").add_filter("Models (PMX / PMD)", &["pmx", "pmd"]).pick_file() {
+                        self.guard_unsaved(ConfirmAction::NewWithModel(p), "Start a new project");
+                    }
+                }
+                if start_button(ui, w, crate::ui::icons::WS_EFFECTS, "Sample project", "The demo mannequin with a short dance") {
+                    self.guard_unsaved(ConfirmAction::OpenSample, "Open the sample");
+                }
+            });
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Recent projects").font(theme::semi(17.0)).color(theme::TEXT_HI));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let h = &mut self.home_ui;
                     if ui.selectable_label(h.list_view, "☰ List").on_hover_text("Compact list").clicked() {
@@ -148,11 +132,13 @@ impl App {
                         h.list_view = false;
                     }
                     ui.add_space(8.0);
-                    egui::ComboBox::from_id_salt("home_sort").width(120.0).selected_text(if h.sort_by_name { "Sort: name" } else { "Sort: last opened" }).show_ui(ui, |ui| {
+                    theme::combo("home_sort", if h.sort_by_name { "Sort: name" } else { "Sort: last opened" }).width(120.0).show_ui(ui, |ui| {
                         ui.selectable_value(&mut h.sort_by_name, false, "Last opened");
                         ui.selectable_value(&mut h.sort_by_name, true, "Name");
                     });
-                    crate::ui::icons::search_field(ui, &mut h.search, "Search projects", 200.0);
+                    // narrower in a small window, so it never covers the title
+                    let w = (ui.available_width() - 8.0).clamp(90.0, 200.0);
+                    crate::ui::icons::search_field(ui, &mut h.search, "Search projects", w);
                 });
             });
             if missing > 0 {
@@ -174,10 +160,10 @@ impl App {
                         theme::hint(ui, "Projects you save or open appear here with a picture of the scene.");
                         ui.add_space(10.0);
                         if ui.add(egui::Button::new((crate::ui::icons::img(crate::ui::icons::PLUS, 15.0, Color32::WHITE), RichText::new("New project").color(Color32::WHITE))).fill(theme::ACCENT).min_size(vec2(160.0, 30.0))).clicked() {
-                            self.new_project();
+                            self.guard_unsaved(ConfirmAction::NewProject, "Start a new project");
                         }
-                        if ui.button("Try the sample project").clicked() {
-                            self.open_sample();
+                        if theme::button(ui, "Try the sample project").clicked() {
+                            self.guard_unsaved(ConfirmAction::OpenSample, "Open the sample");
                         }
                     });
                 });
@@ -233,7 +219,9 @@ impl App {
 
             for a in acts {
                 match a {
-                    Act::Open(p) => self.run_confirmed(ConfirmAction::OpenProject(p)),
+                    // the open project's card just goes back to it (loading it again would lose the edits)
+                    Act::Open(p) if self.project_path.as_deref() == Some(p.as_path()) => self.home = false,
+                    Act::Open(p) => self.guard_unsaved(ConfirmAction::OpenProject(p), "Open another project"),
                     Act::Forget(p) => {
                         self.recent.retain(|r| r.path != p);
                         save_recent(&self.recent);
@@ -288,7 +276,7 @@ impl App {
         let inner_w = w - 16.0;
         let resp = egui::Frame::new()
             .fill(if hovered { theme::BG3 } else { theme::BG2 })
-            .stroke(Stroke::new(1.0, if hovered { theme::ACCENT.linear_multiply(0.7) } else { theme::BG3 }))
+            .stroke(Stroke::new(1.0, if self.project_path.as_deref() == Some(r.path.as_path()) { theme::ACCENT } else if hovered { theme::ACCENT.linear_multiply(0.7) } else { theme::BG3 }))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
@@ -312,7 +300,7 @@ impl App {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.menu_button("⋯", |ui| Self::recent_menu(ui, r, exists, acts));
                             let star = if r.pinned { RichText::new("★").color(theme::KEY) } else { RichText::new("☆").color(theme::TEXT_DIM) };
-                            if ui.add(egui::Button::new(star).frame(false)).on_hover_text(if r.pinned { "Unpin" } else { "Pin to the top" }).clicked() {
+                            if ui.add(egui::Button::new(star).min_size(theme::BUTTON_MIN).frame(false)).on_hover_text(if r.pinned { "Unpin" } else { "Pin to the top" }).clicked() {
                                 acts.push(Act::Pin(r.path.clone()));
                             }
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -363,7 +351,7 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.menu_button("⋯", |ui| Self::recent_menu(ui, r, exists, acts));
                         let star = if r.pinned { RichText::new("★").color(theme::KEY) } else { RichText::new("☆").color(theme::TEXT_DIM) };
-                        if ui.add(egui::Button::new(star).frame(false)).on_hover_text(if r.pinned { "Unpin" } else { "Pin to the top" }).clicked() {
+                        if ui.add(egui::Button::new(star).min_size(theme::BUTTON_MIN).frame(false)).on_hover_text(if r.pinned { "Unpin" } else { "Pin to the top" }).clicked() {
                             acts.push(Act::Pin(r.path.clone()));
                         }
                         ui.label(RichText::new(if exists { ago(r.opened_secs) } else { "file missing".into() }).size(11.0).color(theme::TEXT_DIM));

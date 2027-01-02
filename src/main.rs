@@ -5,7 +5,7 @@
 //!   hanabi-studio --mcp-stdio              let an AI client drive the studio over stdio (MCP)
 //!   hanabi-studio --mcp-port 7860          change the local MCP HTTP port (0 turns it off)
 //!   hanabi-studio --screenshot out.png     draw ~120 frames, save the window and exit
-//!   hanabi-studio --workspace effects      start in a workspace (animation/effects/color/render)
+//!   hanabi-studio --workspace look         start in a mode (animate/look/color/render/graph)
 //!   hanabi-studio --preset "Water Stage"   start with an effect preset
 //!   hanabi-studio --empty                  start without the demo mannequin
 

@@ -143,6 +143,8 @@ pub struct ModelInstance {
     /// here holds an empty placeholder (see layers.rs).
     pub layers: Vec<crate::layers::MotionLayer>,
     pub active_layer: usize,
+    /// Why the last key wasn't written (shown once, by `lock_guard_tick`).
+    pub key_refused: Option<String>,
     /// Modifier results of the layers that aren't active (the active one uses `mod_cache`).
     pub layer_caches: Vec<crate::modifiers::ModCache>,
 }
@@ -253,6 +255,7 @@ impl ModelInstance {
             mod_frame: 0.0,
             layers: vec![crate::layers::MotionLayer::base()],
             active_layer: 0,
+            key_refused: None,
             layer_caches: vec![Default::default()],
         }
     }
@@ -744,10 +747,60 @@ impl ModelInstance {
         (if li == 0 { crate::layers::Blend::Override } else { l.blend }, l.weight)
     }
 
+    /// Can a key on the active layer be seen? Not while it is muted (or another one is solo), and
+    /// below 10 % a key would have to hold more than ten times the move.
+    pub fn layer_takes_keys(&self) -> Result<(), String> {
+        let l = &self.layers[self.active_layer.min(self.layers.len() - 1)];
+        if !self.layered() {
+            Ok(())
+        } else if !self.layer_plays(self.active_layer) {
+            Err(format!("Not keyed: layer “{}” is {}", l.name, if l.mute { "muted" } else { "off while another layer is solo" }))
+        } else if l.weight < 0.0999 {
+            Err(format!("Not keyed: layer “{}” is at {:.0} % · keys need 10 % or more", l.name, l.weight * 100.0))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Can a key on the active layer give bone `bi` the final pose `fin`? A layer at 40 % turns
+    /// a bone by 72° at most (40 % of half a turn).
+    pub fn layer_takes_pose(&self, bi: usize, frame: f32, fin: (Vec3, Quat)) -> Result<(), String> {
+        self.layer_takes_keys()?;
+        if !self.layered() {
+            return Ok(());
+        }
+        let l = &self.layers[self.active_layer];
+        let (pose, below) = self.layer_goal(bi, frame, fin);
+        let most = 180.0 * l.weight;
+        if below.1.angle_between(pose.1).to_degrees() > most + 0.5 {
+            return Err(format!("Not keyed: at {:.0} % layer “{}” turns {} by {most:.0}° at most", l.weight * 100.0, l.name, self.data.bones[bi].name));
+        }
+        Ok(())
+    }
+
+    /// `layer_takes_pose` for the current pose of these bones.
+    pub fn layer_takes_poses(&self, bones: &[usize], frame: f32) -> Result<(), String> {
+        self.layer_takes_keys()?;
+        bones.iter().try_for_each(|&b| self.layer_takes_pose(b, frame, self.bone_pose(b)))
+    }
+
     /// The key the active layer needs at `frame` so that the final pose (all layers) of bone
     /// `bi` becomes `fin`: the layers above are taken off, then the active layer's blend is
     /// undone against the layers below, and its modifiers are taken off.
     pub fn layer_key_for(&self, bi: usize, frame: f32, fin: (Vec3, Quat)) -> (Vec3, Quat) {
+        let (pose, below) = self.layer_goal(bi, frame, fin);
+        let (b, w) = self.layer_blend(self.active_layer);
+        let (mut p, mut r) = crate::layers::invert_blend(pose, below, b, w);
+        if let Some((dp, dq)) = self.mod_cache.bone_delta(bi, frame) {
+            p -= dp;
+            r = (dq.inverse() * r).normalize();
+        }
+        (p, r)
+    }
+
+    /// For a key on the active layer: the pose right after that layer (the layers above taken
+    /// off `fin`), and the pose below it.
+    fn layer_goal(&self, bi: usize, frame: f32, fin: (Vec3, Quat)) -> ((Vec3, Quat), (Vec3, Quat)) {
         let name = self.data.bones[bi].name.clone();
         let a = self.active_layer;
         let mut pose = fin;
@@ -761,14 +814,7 @@ impl ModelInstance {
                 _ => {}
             }
         }
-        let below = self.eval_bone_below(bi, &name, frame, a);
-        let (b, w) = self.layer_blend(a);
-        let (mut p, mut r) = crate::layers::invert_blend(pose, below, b, w);
-        if let Some((dp, dq)) = self.mod_cache.bone_delta(bi, frame) {
-            p -= dp;
-            r = (dq.inverse() * r).normalize();
-        }
-        (p, r)
+        (pose, self.eval_bone_below(bi, &name, frame, a))
     }
 
     /// The expression key the active layer needs so the final weight becomes `fin`.
@@ -905,6 +951,10 @@ impl ModelInstance {
     /// curves (hand-made interpolation); a new key gets `curves`.
     pub fn register_bone_key(&mut self, i: usize, frame: u32, curves: [Curve; 4]) {
         let (mut p, mut r) = self.bone_pose(i);
+        if let Err(e) = self.layer_takes_pose(i, frame as f32, (p, r)) {
+            self.key_refused = Some(e);
+            return;
+        }
         if self.layered() {
             (p, r) = self.layer_key_for(i, frame as f32, (p, r));
         }
@@ -915,6 +965,10 @@ impl ModelInstance {
     }
 
     pub fn register_morph_key(&mut self, i: usize, frame: u32) {
+        if let Err(e) = self.layer_takes_keys() {
+            self.key_refused = Some(e);
+            return;
+        }
         let name = self.data.morphs[i].name.clone();
         // the value just set by hand wins over the last evaluated one
         let now = self.morph_edit.get(&i).copied().unwrap_or(self.morph_weights[i]);
@@ -1303,6 +1357,27 @@ impl Scene {
             return Err(if tid == me { format!("{a} can't follow its own bones") } else { format!("Can't attach {a} to {b}: {b} already follows {a} (they'd follow each other in a loop)") });
         }
         Ok(())
+    }
+
+    /// Take the attachments off objects that follow each other in a loop (a project written by
+    /// hand or by an older AI tool). Returns their names.
+    pub fn drop_attach_loops(&mut self) -> Vec<String> {
+        let mut names = Vec::new();
+        for i in 0..self.models.len() {
+            // only a loop: an attachment to a bone the model file no longer has stays as saved
+            let looped = {
+                let objs: Vec<(u64, &[crate::attach::AttachTrack])> = self.models.iter().map(|m| (m.id, m.attach_tracks.as_slice())).collect();
+                let edges = crate::attach::edges(&objs);
+                let me = self.models[i].id;
+                self.models[i].attach_tracks.iter().flat_map(|t| t.keys.iter().filter_map(|k| k.to)).any(|(to, _)| crate::attach::makes_cycle(&edges, me, to))
+            };
+            if looped {
+                self.models[i].attach = None;
+                self.models[i].attach_tracks.clear();
+                names.push(self.models[i].name().to_string());
+            }
+        }
+        names
     }
 
     /// Make object `mi` (`which` None) or its bone follow `to` (None: the world). With no keys
@@ -2074,6 +2149,20 @@ pub enum Bypass {
 #[cfg(test)]
 mod scrub_tests {
     use super::{Bypass, Scene};
+
+    #[test]
+    fn opening_a_project_keeps_an_attachment_to_a_bone_the_model_no_longer_has() {
+        // If this fails, a prop attached to a bone of a model whose file has fewer bones now is
+        // let go when the project opens, and saving loses where it was attached.
+        let mut s = Scene::new();
+        s.models.clear();
+        let a = s.add_model(crate::model::ModelData::default());
+        let b = s.add_model(crate::model::ModelData::default());
+        let ida = s.models[a].id;
+        s.models[b].set_attach(Some((ida, 40)));
+        assert!(s.drop_attach_loops().is_empty());
+        assert_eq!(s.models[b].attach, Some((ida, 40)));
+    }
 
     #[test]
     fn compare_switches_off_only_the_owner_it_is_on() {

@@ -16,6 +16,11 @@ pub struct UiState {
     /// Size of the monitor the window was on (to notice a changed screen setup).
     pub monitor_size: Option<[f32; 2]>,
     pub inspector_full: bool,
+    /// The left panel is showing (missing in older files: yes).
+    pub left_open: bool,
+    /// Each mode's timeline state where it differs from the mode's first one ("animate" →
+    /// "short"); a word it doesn't know counts as the first state.
+    pub tl_views: std::collections::BTreeMap<String, String>,
     pub outliner_split: f32,
     /// The divider under the Scene list was dragged: `outliner_split` is its place. Until then
     /// (and after a double-click on it) the list is as tall as its rows, at most 35 %.
@@ -87,6 +92,8 @@ impl Default for UiState {
             maximized: false,
             monitor_size: None,
             inspector_full: false,
+            left_open: true,
+            tl_views: Default::default(),
             outliner_split: 0.55,
             outliner_split_set: false,
             insp_tabs: Default::default(),

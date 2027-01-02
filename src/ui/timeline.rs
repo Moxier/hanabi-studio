@@ -342,7 +342,7 @@ impl App {
                 }
                 ui.close();
             }
-            if ui.button("Hide this").on_hover_text(format!("Hide “{label}” (Show lists it to bring it back)")).clicked() {
+            if theme::button(ui, "Hide this").on_hover_text(format!("Hide “{label}” (Show lists it to bring it back)")).clicked() {
                 self.tl.hidden_groups.insert(key.clone());
                 self.tl.always_groups.remove(&key);
                 self.set_status(format!("Hid “{label}” · Show → Set by hand brings it back"));
@@ -357,17 +357,17 @@ impl App {
         let has_sel = !self.sel_keys.is_empty();
         let can_paste = !self.key_clip.is_empty();
         ui.label(RichText::new(keys_selected(self.sel_keys.len())).size(theme::TEXT_SM).color(theme::TEXT_DIM));
-        if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text("Ctrl+C")).on_hover_text("Copy the selected keys · Ctrl+C").clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new("Copy").min_size(theme::BUTTON_MIN).shortcut_text("Ctrl+C")).on_hover_text("Copy the selected keys · Ctrl+C").clicked() {
             *act = Some(MenuAct::Copy);
         }
         let cur = self.scene.frame.round() as u32;
-        if ui.add_enabled(can_paste, egui::Button::new("Paste at playhead").shortcut_text("Ctrl+V")).on_hover_text(format!("Paste the copied keys at frame {cur} · Ctrl+V")).clicked() {
+        if ui.add_enabled(can_paste, egui::Button::new("Paste at playhead").min_size(theme::BUTTON_MIN).shortcut_text("Ctrl+V")).on_hover_text(format!("Paste the copied keys at frame {cur} · Ctrl+V")).clicked() {
             *act = Some(MenuAct::Paste(false));
         }
-        if ui.add_enabled(can_paste, egui::Button::new("Paste mirrored").shortcut_text("Ctrl+Shift+V")).on_hover_text("Paste with left and right swapped · Ctrl+Shift+V").clicked() {
+        if ui.add_enabled(can_paste, egui::Button::new("Paste mirrored").min_size(theme::BUTTON_MIN).shortcut_text("Ctrl+Shift+V")).on_hover_text("Paste with left and right swapped · Ctrl+Shift+V").clicked() {
             *act = Some(MenuAct::Paste(true));
         }
-        if ui.add_enabled(has_sel, egui::Button::new("Delete").shortcut_text("Del")).on_hover_text("Delete the selected keys · Del").clicked() {
+        if ui.add_enabled(has_sel, egui::Button::new("Delete").min_size(theme::BUTTON_MIN).shortcut_text("Del")).on_hover_text("Delete the selected keys · Del").clicked() {
             *act = Some(MenuAct::Delete);
         }
         // keys of the active layer to another layer of the selected model
@@ -446,10 +446,10 @@ impl App {
         }
         ui.separator();
         let what = if tracks.len() == 1 { "this track" } else { "this group" };
-        if ui.button(format!("Select all keys on {what}")).on_hover_text("Every key in this row · A selects all bones").clicked() {
+        if theme::button(ui, format!("Select all keys on {what}")).on_hover_text("Every key in this row · A selects all bones").clicked() {
             *act = Some(MenuAct::SelectTrack(tracks));
         }
-        if ui.button(format!("Select all keys at frame {frame}")).on_hover_text("Every track's key at this frame").clicked() {
+        if theme::button(ui, format!("Select all keys at frame {frame}")).on_hover_text("Every track's key at this frame").clicked() {
             *act = Some(MenuAct::SelectFrame(frame));
         }
     }
@@ -530,7 +530,34 @@ impl App {
     /// The bone and other tracks the timeline lists now (for tests).
     #[cfg(test)]
     pub(crate) fn timeline_tracks(&self) -> Vec<TrackId> {
-        self.build_rows().into_iter().filter_map(|r| if let Row::Track { id, .. } = r { Some(id) } else { None }).collect()
+        self.shown_rows().into_iter().filter_map(|r| if let Row::Track { id, .. } = r { Some(id) } else { None }).collect()
+    }
+
+    /// The rows the timeline shows now (the short timeline has fewer).
+    fn shown_rows(&self) -> Vec<Row> {
+        if self.tl_state() == crate::ui::shell::TlView::Short {
+            self.short_rows()
+        } else {
+            self.build_rows()
+        }
+    }
+
+    /// The short timeline's rows: the camera, then every keyed light or effect setting, flat.
+    fn short_rows(&self) -> Vec<Row> {
+        let cm = &self.scene.camera_motion;
+        let mut rows = vec![Row::Track { id: TrackId::Camera, label: "Camera".into() }];
+        if !cm.light.is_empty() {
+            rows.push(Row::Track { id: TrackId::Light, label: "Light".into() });
+        }
+        if !cm.shadow.is_empty() {
+            rows.push(Row::Track { id: TrackId::Shadow, label: "Self shadow".into() });
+        }
+        let (fx, lights) = self.param_rows();
+        for t in fx.into_iter().chain(lights) {
+            let label = self.param_track_label(&t);
+            rows.push(Row::Track { id: t, label });
+        }
+        rows
     }
 
     fn build_rows(&self) -> Vec<Row> {
@@ -821,8 +848,9 @@ impl App {
 
     fn timeline_draw(&mut self, ui: &mut egui::Ui) {
         ui.set_min_size(ui.available_size());
+        // 36 px: the 26 px buttons in the middle
+        ui.add_space(5.0);
         self.transport(ui);
-        ui.add_space(theme::SP_1);
         let full = ui.available_rect_before_wrap();
         let keys_left = full.left() + LABEL_W;
         let ppf = self.tl.px_per_frame;
@@ -887,7 +915,8 @@ impl App {
             let show_beats = len * ppf >= 5.0;
             let show_bars = len * 4.0 * ppf >= 6.0;
             if show_bars {
-                let off = self.scene.beat_offset;
+                // the same lines from the first bar on: a far-away first beat never ends the loop
+                let off = self.scene.beat_offset.rem_euclid(len * 4.0);
                 let mut k = ((scroll - off) / len).floor() as i64 - 1;
                 loop {
                     let fr = off + k as f32 * len;
@@ -972,7 +1001,7 @@ impl App {
             }
         }
         // The rows, worked out once per frame (the Show dot uses them too).
-        let rows = self.build_rows();
+        let rows = self.shown_rows();
         // Corner above the track names: Show, Curves and the layer chip on the left; ⋯ (markers,
         // beat grid) at the right end, laid out first so nothing overlaps it.
         {
@@ -1159,7 +1188,7 @@ impl App {
         if self.tl.curves {
             self.curves_view(ui, rows_h, full, keys_left, ppf, scroll, &grid, &marker_lines);
         } else {
-        egui::ScrollArea::vertical().id_salt("tl_rows").max_height(rows_h).auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("tl_rows").max_height(rows_h).min_scrolled_height(0.0).auto_shrink([false, false]).show(ui, |ui| {
             if rows.is_empty() {
                 theme::empty_state(ui, crate::ui::icons::BONE, "Nothing to show · pick a bone, or change what Show shows", None);
             }
@@ -1779,8 +1808,13 @@ impl App {
             Some(MenuAct::SelectFrame(f)) => {
                 let mut seen = std::collections::HashSet::new();
                 let mut keys = Vec::new();
-                for r in self.build_rows() {
-                    if let Row::Group { tracks, .. } = r {
+                for r in self.shown_rows() {
+                    // (the short timeline has only flat rows)
+                    let tracks = match r {
+                        Row::Group { tracks, .. } => tracks,
+                        Row::Track { id, .. } => vec![id],
+                    };
+                    {
                         for t in tracks {
                             if seen.insert(t.clone()) && self.track_frames_in(&t, f, f).contains(&f) {
                                 keys.push((t, f));
@@ -1796,65 +1830,78 @@ impl App {
         if let Some(delta) = drag_end {
             self.tl.drag_from = None;
             self.tl.drag_delta = 0;
-            let delta = delta.max(-(self.sel_keys.iter().map(|k| k.1).min().unwrap_or(0) as i32));
-            if delta != 0 && !self.sel_keys.is_empty() {
-                self.checkpoint();
-                let mut keys = self.sel_keys.clone();
-                keys.sort_by_key(|k| k.1);
-                // Work from the far end so no key is overwritten before it has been handled.
-                if delta > 0 {
-                    keys.reverse();
-                }
-                let mut moved = Vec::new();
-                for (t, f) in keys {
-                    let to = (f as i64 + delta as i64).max(0) as u32;
-                    if to == f {
-                        moved.push((t, f));
-                        continue;
-                    }
-                    match &t {
-                        TrackId::Camera | TrackId::Light | TrackId::Shadow => {
-                            if dup_drag {
-                                self.scene.camera_motion.copy_key(&t, f, to);
-                            } else {
-                                self.scene.camera_motion.move_key(&t, f, to)
-                            }
-                        }
-                        TrackId::Attach(..) | TrackId::Prop(_) => {
-                            self.scene.obj_key_op(&t, f, Some(to), dup_drag);
-                        }
-                        TrackId::FxParam(..) | TrackId::LightParam(..) => {
-                            self.param_key_op(&t, f, Some(to), dup_drag);
-                        }
-                        _ => {
-                            if let Some(mi) = self.scene.selected {
-                                if dup_drag {
-                                    self.scene.models[mi].motion.copy_key(&t, f, to);
-                                } else {
-                                    self.scene.models[mi].motion.move_key(&t, f, to);
-                                }
-                            }
-                        }
-                    }
-                    moved.push((t, to));
-                }
-                let n = moved.len();
-                if let Some((at, af)) = self.active_key.clone() {
-                    let to = (af as i64 + delta as i64).max(0) as u32;
-                    if moved.contains(&(at.clone(), to)) {
-                        self.active_key = Some((at, to));
-                    }
-                }
-                self.sel_keys = moved;
-                if dup_drag {
-                    self.set_status(format!("Duplicated {n} key(s), {delta:+} frame(s) away"));
-                } else {
-                    self.set_status(format!("Moved keys by {delta} frame(s)"));
-                }
-            }
+            self.move_selected_keys(delta, dup_drag);
         }
         self.scale_keys_window(&ui.ctx().clone(), pos2(full.center().x, full.top() - 34.0));
         self.marker_windows(&ui.ctx().clone(), pos2(full.center().x, full.top() - 34.0));
+    }
+
+    /// Move (or with `dup` copy) the selected keys by `delta` frames, one undo step; says how many
+    /// other keys they replaced.
+    pub fn move_selected_keys(&mut self, delta: i32, dup: bool) {
+        let delta = delta.max(-(self.sel_keys.iter().map(|k| k.1).min().unwrap_or(0) as i32));
+        if delta != 0 && !self.sel_keys.is_empty() {
+            self.checkpoint();
+            let mut keys = self.sel_keys.clone();
+            let picked: std::collections::HashSet<_> = keys.iter().collect();
+            let over = keys.iter().filter(|(t, f)| {
+                let to = (t.clone(), (*f as i64 + delta as i64) as u32);
+                self.key_exists(&to) && (dup || !picked.contains(&to))
+            }).count();
+            drop(picked);
+            keys.sort_by_key(|k| k.1);
+            // Work from the far end so no key is overwritten before it has been handled.
+            if delta > 0 {
+                keys.reverse();
+            }
+            let mut moved = Vec::new();
+            for (t, f) in keys {
+                let to = (f as i64 + delta as i64).max(0) as u32;
+                if to == f {
+                    moved.push((t, f));
+                    continue;
+                }
+                match &t {
+                    TrackId::Camera | TrackId::Light | TrackId::Shadow => {
+                        if dup {
+                            self.scene.camera_motion.copy_key(&t, f, to);
+                        } else {
+                            self.scene.camera_motion.move_key(&t, f, to)
+                        }
+                    }
+                    TrackId::Attach(..) | TrackId::Prop(_) => {
+                        self.scene.obj_key_op(&t, f, Some(to), dup);
+                    }
+                    TrackId::FxParam(..) | TrackId::LightParam(..) => {
+                        self.param_key_op(&t, f, Some(to), dup);
+                    }
+                    _ => {
+                        if let Some(mi) = self.scene.selected {
+                            if dup {
+                                self.scene.models[mi].motion.copy_key(&t, f, to);
+                            } else {
+                                self.scene.models[mi].motion.move_key(&t, f, to);
+                            }
+                        }
+                    }
+                }
+                moved.push((t, to));
+            }
+            let n = moved.len();
+            if let Some((at, af)) = self.active_key.clone() {
+                let to = (af as i64 + delta as i64).max(0) as u32;
+                if moved.contains(&(at.clone(), to)) {
+                    self.active_key = Some((at, to));
+                }
+            }
+            self.sel_keys = moved;
+            let extra = if over > 0 { format!(" ({over} key(s) there were replaced)") } else { String::new() };
+            if dup {
+                self.set_status(format!("Duplicated {n} key(s), {delta:+} frame(s) away{extra}"));
+            } else {
+                self.set_status(format!("Moved keys by {delta} frame(s){extra}"));
+            }
+        }
     }
 
     /// M: add a marker at the playhead (or rename the one already there).
@@ -2055,7 +2102,7 @@ impl App {
         let compact = ui.available_width() < 1380.0;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = theme::SP_2;
-            ui.set_min_height(30.0);
+            ui.set_min_height(26.0);
             // 1. Playback
             if icons::icon_button(ui, icons::SKIP_START, "Go to start · Home", false).clicked() {
                 self.scene.user_set_frame(self.scene.play_start as f32);
@@ -2102,6 +2149,14 @@ impl App {
             if icons::icon_button(ui, icons::FIT_RANGE, "Fit: range = whole animation", false).clicked() {
                 self.scene.play_start = 0;
                 self.scene.play_end = self.scene.end_frame().max(30);
+            }
+            if self.tl_state() == crate::ui::shell::TlView::Short {
+                theme::toolbar_sep(ui);
+                if theme::button(ui, "Show all tracks").on_hover_text("The whole timeline: groups, bones and expressions").clicked() {
+                    self.set_tl_state(crate::ui::shell::TlView::Full);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.fold_button(ui));
+                return;
             }
             theme::toolbar_sep(ui);
             // 4. Play options (folded into ⋯ when narrow)
@@ -2153,6 +2208,7 @@ impl App {
             // 7. Right side: snap, zoom (or the ⋯ menu when narrow); the animation fps is on the Render page
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = theme::SP_2;
+                self.fold_button(ui);
                 if compact {
                     let more = icons::icon_button(ui, icons::MORE, "More: loop, follow, speed, play WAV with frame, snapping and zoom", false);
                     // Settings, not commands: clicks inside keep it open. egui keeps one open popup
@@ -2189,6 +2245,13 @@ impl App {
         });
     }
 
+    /// The chevron at the transport's right end: fold the timeline to one line.
+    fn fold_button(&mut self, ui: &mut egui::Ui) {
+        if crate::ui::icons::icon_button(ui, crate::ui::icons::CHEVRON_DOWN, "Fold the timeline to one line", false).clicked() {
+            self.set_tl_state(crate::ui::shell::TlView::Folded);
+        }
+    }
+
     /// Loop, follow, speed and "play WAV with frame".
     fn play_options(&mut self, ui: &mut egui::Ui) {
         use crate::ui::icons;
@@ -2198,9 +2261,8 @@ impl App {
         let slow = (speed - 1.0).abs() > 1e-3;
         let label = RichText::new(format!("{}×", crate::app::fmt_speed(speed)));
         let mut pick: Option<f32> = None;
-        egui::ComboBox::from_id_salt("speed")
+        theme::combo("speed", if slow { label.color(theme::KEY) } else { label })
             .width(48.0)
-            .selected_text(if slow { label.color(theme::KEY) } else { label })
             .show_ui(ui, |ui| {
                 for v in [0.25f32, 0.5, 1.0] {
                     if ui.selectable_label((speed - v).abs() < 1e-3, format!("{}×", crate::app::fmt_speed(v))).clicked() {
@@ -2235,9 +2297,8 @@ impl App {
         let cur_name = presets.iter().find(|(_, c)| *c == self.default_curve).map(|(n, _)| *n).unwrap_or("Custom");
         let tip = "Curve for new keys · existing keys: right-click → Set curve";
         let mut pick: Option<Curve> = None;
-        egui::ComboBox::from_id_salt("new_key_curve")
+        theme::combo("new_key_curve", cur_name)
             .width(96.0)
-            .selected_text(cur_name)
             .icon({
                 let c = self.default_curve;
                 move |ui: &egui::Ui, rect: Rect, _visuals: &egui::style::WidgetVisuals, _open: bool| {

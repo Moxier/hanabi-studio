@@ -697,22 +697,26 @@ impl ModelData {
     }
 }
 
-/// Tell whether a bone name refers to a left/right side and give its mirror name.
+/// The bone's name on the other side, if its name says a side: 左 / 右 anywhere, or Left / Right /
+/// L / R as a word of their own (arm_L, J_L_Arm, LeftHand, leftArm; not Upright, Hair Long).
 pub fn mirror_name(name: &str) -> Option<String> {
-    let pairs: [(&str, &str); 6] = [
-        ("左", "右"),
-        ("_L", "_R"),
-        (".L", ".R"),
-        ("Left", "Right"),
-        ("left", "right"),
-        (" L", " R"),
-    ];
-    for (a, b) in pairs {
+    for (a, b) in [("左", "右"), ("右", "左")] {
         if name.contains(a) {
             return Some(name.replacen(a, b, 1));
         }
-        if name.contains(b) {
-            return Some(name.replacen(b, a, 1));
+    }
+    for (a, b) in [("L", "R"), ("R", "L"), ("Left", "Right"), ("Right", "Left"), ("left", "right"), ("right", "left")] {
+        for (i, _) in name.match_indices(a) {
+            let (head, tail) = (&name[..i], &name[i + a.len()..]);
+            let mut t = tail.chars();
+            let (t1, t2) = (t.next().unwrap_or(' '), t.next().unwrap_or(' '));
+            // "Left" may follow a small letter (UpperLeft), "left" and "L" no letter at all
+            let starts = a.len() > 1 && a.starts_with(char::is_uppercase) || !head.ends_with(|c: char| c.is_ascii_alphanumeric());
+            // after it: no letter, or the next word's capital (LeftHand, LHand; not LONG)
+            let ends = !t1.is_ascii_alphabetic() || t1.is_ascii_uppercase() && (a.len() > 1 || t2.is_ascii_lowercase());
+            if starts && ends {
+                return Some(format!("{head}{b}{tail}"));
+            }
         }
     }
     None

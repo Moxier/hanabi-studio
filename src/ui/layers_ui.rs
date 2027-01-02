@@ -51,6 +51,12 @@ enum LayerAct {
     SplitBones,
 }
 
+/// A layer's weight from a percentage somebody picked, typed or pasted: 10 %, 20 %, … 100 %.
+/// (A weight from an older project stays as it is until it is changed.)
+fn weight_in_tens(pct: f32) -> f32 {
+    (pct / 10.0).round().clamp(1.0, 10.0) / 10.0
+}
+
 impl App {
     /// The model whose layers the panel shows (the selected model, not a prop).
     /// The model whose layers apply: the timeline's model (none while the camera or the song is
@@ -115,13 +121,13 @@ impl App {
                 });
             }
             ui.separator();
-            if ui.button("+ Additive layer").on_hover_text("Its keys add to the motion below (offsets)").clicked() {
+            if theme::button(ui, "+ Additive layer").on_hover_text("Its keys add to the motion below (offsets)").clicked() {
                 act = Some(LayerAct::Add(Blend::Additive));
             }
-            if ui.button("+ Override layer").on_hover_text("Its keys replace the motion below on the bones it keys").clicked() {
+            if theme::button(ui, "+ Override layer").on_hover_text("Its keys replace the motion below on the bones it keys").clicked() {
                 act = Some(LayerAct::Add(Blend::Override));
             }
-            if ui.button("Import VMD as layer…").on_hover_text("A dance or pose file as an Override layer").clicked() {
+            if theme::button(ui, "Import VMD as layer…").on_hover_text("A dance or pose file as an Override layer").clicked() {
                 act = Some(LayerAct::Import);
             }
             self.layer_recipes(ui, mi, &mut act);
@@ -130,7 +136,7 @@ impl App {
             if ui.checkbox(&mut other, "Show other layers' keys").on_hover_text("Their keys as small dim diamonds in the timeline").changed() {
                 self.tl.show_other_layers = other;
             }
-            if ui.button("Manage layers…").on_hover_text("The Layers tab: order, names, blend, weight, merge, split").clicked() {
+            if theme::button(ui, "Manage layers…").on_hover_text("The Layers tab: order, names, blend, weight, merge, split").clicked() {
                 act = Some(LayerAct::Manage);
             }
         });
@@ -147,11 +153,11 @@ impl App {
             Some(b) => format!("A new Additive layer “{b}”: whatever you rotate now applies to the whole song"),
             None => "Select a bone first".to_string(),
         };
-        if ui.add_enabled(bone.is_some(), egui::Button::new("Fix this bone across the whole song")).on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+        if ui.add_enabled(bone.is_some(), egui::Button::new("Fix this bone across the whole song").min_size(theme::BUTTON_MIN)).on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
             *act = Some(LayerAct::RecipeFixBone);
         }
         let hands = crate::hands::HandRig::find(&self.scene.models[mi].data, true).is_some() || crate::hands::HandRig::find(&self.scene.models[mi].data, false).is_some();
-        if ui.add_enabled(hands, egui::Button::new("Hands on their own layer")).on_hover_text("Move every finger key (both hands) into a layer “Hands” and open the Hands tab").on_disabled_hover_text("No finger bones found on this model").clicked() {
+        if ui.add_enabled(hands, egui::Button::new("Hands on their own layer").min_size(theme::BUTTON_MIN)).on_hover_text("Move every finger key (both hands) into a layer “Hands” and open the Hands tab").on_disabled_hover_text("No finger bones found on this model").clicked() {
             *act = Some(LayerAct::RecipeHands);
         }
     }
@@ -350,16 +356,16 @@ impl App {
                                 l.blend = b;
                             }
                             let mut w = weight * 100.0;
-                            let s = ui.add(crate::ui::theme::slider(&mut w, 0.0..=100.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of this layer plays");
+                            let s = ui.add(crate::ui::theme::slider(&mut w, 10.0..=100.0).step_by(10.0).suffix(" %").fixed_decimals(0)).on_hover_text("How much of this layer plays, in steps of 10 %. Mute switches it off");
                             if crate::ui::theme::edit_begins(ui, &s) {
                                 edit_begin = true;
                             }
                             if s.changed() {
-                                l.weight = w / 100.0;
+                                l.weight = weight_in_tens(w);
                             }
                             if let Some(v) = theme::value_label(ui, "Weight", 0.0, weight * 100.0, 100.0) {
                                 edit_begin = true;
-                                l.weight = v / 100.0;
+                                l.weight = weight_in_tens(v);
                             }
                         });
                     }
@@ -469,7 +475,7 @@ impl App {
         self.scene.mods_check = true;
     }
 
-    fn layer_locked(&mut self, mi: usize, layers: &[usize]) -> bool {
+    pub(crate) fn layer_locked(&mut self, mi: usize, layers: &[usize]) -> bool {
         let m = &self.scene.models[mi];
         if let Some(l) = layers.iter().filter_map(|&i| m.layers.get(i)).find(|l| l.lock) {
             let msg = format!("Layer “{}” is locked · unlock it in the Layers panel first", l.name);
@@ -617,9 +623,23 @@ impl App {
             }
         }
         self.lock_copies = keep;
+        if let Some(e) = self.scene.models.iter_mut().find_map(|m| m.key_refused.take()) {
+            self.set_error(e);
+        }
         if let Some(name) = blocked {
-            if changed_rev && self.undo.len() > 0 {
-                // the edit's undo step would undo nothing
+            // the edit's undo step would undo nothing, unless it changed other keys too
+            let now = self.current_snapshot();
+            let text = |m: &crate::motion::Motion| serde_json::to_string(m).unwrap_or_default();
+            let fp = crate::motion::fingerprint;
+            let only = self.undo.last().is_some_and(|s| {
+                text(&s.camera) == text(&now.camera)
+                    && s.objects == now.objects
+                    && s.lights == now.lights
+                    && std::sync::Arc::ptr_eq(&s.look, &now.look)
+                    && s.motions.len() == now.motions.len()
+                    && s.motions.iter().zip(&now.motions).all(|(a, b)| a.0 == b.0 && fp(&a.1) == fp(&b.1))
+            });
+            if changed_rev && only {
                 self.undo.pop();
             }
             self.scene.mods_check = true;

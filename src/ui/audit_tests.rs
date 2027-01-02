@@ -160,6 +160,63 @@ fn every_whole_percent_of_layer_weight_and_breakdown_stays_put() {
 }
 
 #[test]
+fn a_layers_weight_moves_in_steps_of_ten_percent() {
+    // If this fails, a layer can be set to 37 % or to 0 %, where keys can't be set.
+    let ctx = egui::Context::default();
+    let mut app = odd_app(&ctx);
+    let mut t = 0.0;
+    app.set_insp_tab(InspCtx::Bone, crate::ui::inspector::InspTab::Layers);
+    show_tab(&mut app, &ctx, &mut t);
+    assert_eq!(app.scene.models[0].layers[1].weight, 0.53, "an older project's weight stays until it is changed");
+    let press = |p: Pos2, d: bool| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: d, modifiers: egui::Modifiers::NONE };
+    let pct = |app: &App| (app.scene.models[0].layers[1].weight * 1000.0).round() as i32;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut slider = Rect::NOTHING;
+    let boxes: Vec<Rect> = ctx.viewport(|v| v.this_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.sense.senses_drag() && w.rect.width() < 300.0).map(|w| w.rect).collect());
+    for &r in &boxes {
+        for s in 0..=42 {
+            let p = Pos2::new(r.left() - 5.0 + (r.width() + 10.0) * (s as f32 / 40.0).min(1.0), r.center().y);
+            let start = Pos2::new(r.left() + 2.0, p.y);
+            t += 1.0 / 60.0;
+            let ev = match s {
+                0 => vec![egui::Event::PointerMoved(start)],
+                1 => vec![press(start, true)],
+                42 => vec![press(p, false)],
+                _ => vec![egui::Event::PointerMoved(p)],
+            };
+            let before = pct(&app);
+            draw_inspector_with(&mut app, &ctx, t, ev);
+            if pct(&app) != before {
+                seen.insert(pct(&app));
+                slider = r;
+            }
+        }
+    }
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), (1..=10).map(|i| i * 100).collect::<Vec<_>>());
+    // the number behind it: dragged, then typed
+    let p = boxes.iter().find(|b| (b.center().y - slider.center().y).abs() < 8.0 && b.left() > slider.center().x).unwrap().center();
+    for s in 0..=62 {
+        t += 1.0 / 60.0;
+        let at = Pos2::new(p.x - 2.0 * (s as f32).min(60.0), p.y);
+        draw_inspector_with(&mut app, &ctx, t, match s {
+            1 => vec![press(at, true)],
+            62 => vec![press(at, false)],
+            _ => vec![egui::Event::PointerMoved(at)],
+        });
+        assert_eq!(pct(&app) % 100, 0);
+    }
+    assert!((100..900).contains(&pct(&app)), "dragging the number did nothing: {}", pct(&app));
+    let key = |k: egui::Key, m: egui::Modifiers| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m };
+    for (text, want) in [("37", 400), ("0", 100), ("250", 1000), ("64", 600)] {
+        for ev in [vec![egui::Event::PointerMoved(p)], vec![press(p, true)], vec![press(p, false)], vec![key(egui::Key::A, egui::Modifiers::COMMAND)], vec![egui::Event::Text(text.into())], vec![key(egui::Key::Enter, egui::Modifiers::NONE)], vec![]] {
+            t += 0.5;
+            draw_inspector_with(&mut app, &ctx, t, ev);
+        }
+        assert_eq!(pct(&app), want, "typed {text}");
+    }
+}
+
+#[test]
 fn opening_a_panel_with_a_colour_button_leaves_the_colour_alone() {
     // If this fails, a colour button writes its colour back (moved by ~1e-7 through HSV) on
     // every draw, marking the project unsaved just from opening the panel; or a raw egui
@@ -753,4 +810,27 @@ fn view_check_cost_on_a_real_project() {
     }
     let fp = t1.elapsed().as_secs_f64() * 1e6 / n as f64;
     println!("view check {per:.0} µs per update (of which the saved-settings fingerprint {fp:.0} µs), {} bone points", sig(&app).points.len());
+}
+
+#[test]
+fn an_edit_of_only_a_locked_layer_is_put_back_and_leaves_no_undo_step() {
+    // If this fails, Delete on a locked layer's keys leaves an undo step that undoes nothing
+    // (Ctrl+Z seems to do nothing), or the locked keys are gone.
+    use crate::motion::{BoneKey, Curve, TrackId};
+    let ctx = egui::Context::default();
+    let mut app = crate::ui::autokey_tests::pose_app(&ctx);
+    app.scene.models[0].with_layers(|layers, active| {
+        layers.push(crate::layers::MotionLayer::new("L2", crate::layers::Blend::Override));
+        *active = 1;
+    });
+    let k = BoneKey { frame: 50, pos: glam::Vec3::ZERO, rot: glam::Quat::from_rotation_z(0.3), curves: [Curve::LINEAR; 4] };
+    app.scene.models[0].motion.set_bone_key("左腕", k);
+    app.scene.models[0].layers[1].lock = true;
+    app.lock_guard_tick(&ctx);
+    let before = app.undo.len();
+    app.sel_keys = vec![(TrackId::Bone("左腕".into()), 50)];
+    app.delete_selected_keys();
+    app.lock_guard_tick(&ctx);
+    assert_eq!(app.scene.models[0].motion.bones["左腕"].len(), 1, "the locked key is back");
+    assert_eq!(app.undo.len(), before, "an undo step that undoes nothing");
 }

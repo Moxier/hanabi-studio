@@ -181,8 +181,12 @@ pub fn fingerprint(m: &Motion) -> u64 {
     h
 }
 
+/// The last frame a key or the playhead can be on (the number boxes' limit).
+pub const MAX_FRAME: u32 = 1_000_000;
+
 fn find_span<T>(keys: &[T], frame: f32, f: impl Fn(&T) -> u32) -> (usize, usize, f32) {
-    if keys.len() == 1 || frame <= f(&keys[0]) as f32 {
+    // a frame that isn't a number gives the first key (i - 1 below would run under 0)
+    if keys.len() == 1 || frame.is_nan() || frame <= f(&keys[0]) as f32 {
         return (0, 0, 0.0);
     }
     let last = keys.len() - 1;
@@ -372,6 +376,9 @@ impl Motion {
     }
 
     pub fn set_bone_key(&mut self, name: &str, key: BoneKey) {
+        if !(key.pos.is_finite() && key.rot.is_finite()) {
+            return;
+        }
         let v = self.bones.entry(name.to_string()).or_default();
         match v.binary_search_by_key(&key.frame, |k| k.frame) {
             Ok(i) => v[i] = key,

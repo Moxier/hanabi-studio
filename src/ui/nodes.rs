@@ -33,7 +33,7 @@ impl App {
                             Some(p) => p.label().to_string(),
                             None => format!("Auto ({})", guess.label()),
                         };
-                        egui::ComboBox::from_id_salt(("mat", mi, name)).width(140.0).selected_text(text).show_ui(ui, |ui| {
+                        theme::combo(("mat", mi, name), text).width(140.0).show_ui(ui, |ui| {
                             if ui.selectable_label(cur.is_none(), format!("Auto ({})", guess.label())).clicked() {
                                 self.graph.materials.remove(name);
                             }

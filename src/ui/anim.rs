@@ -1,6 +1,6 @@
 //! Animation workspace: outliner, bone list, inspector (pose, curves, morphs, tools) and editing actions.
 
-use crate::app::{App, GizmoMode, KeyClip};
+use crate::app::{App, KeyClip};
 use crate::motion::*;
 use crate::tools::{self, PoseClip};
 use crate::ui::theme;
@@ -10,9 +10,6 @@ use glam::{Quat, Vec3};
 /// Height of the viewport toolbar strip above the 3D picture.
 /// The bar above the view: 30 px buttons (bigger targets than the panels' 26 px), 5 px above
 /// and below.
-const TOOLBAR_H: f32 = 40.0;
-const TB_BUTTON: f32 = 30.0;
-const TOOLBAR_GROUPS: usize = 5;
 
 impl App {
     pub fn edit_bone(&mut self, mi: usize, bi: usize, p: Vec3, r: Quat) {
@@ -103,6 +100,13 @@ impl App {
             self.key_prop(mi);
             return;
         }
+        // refused with the reason before there is an undo step; the pose stays on screen
+        let m = &self.scene.models[mi];
+        let bones: Vec<usize> = m.pose_edit.keys().copied().chain(self.selected_bones()).collect();
+        if let Err(e) = m.layer_takes_poses(&bones, frame as f32) {
+            self.set_error(e);
+            return;
+        }
         self.checkpoint();
         let n = self.key_selected_now(mi);
         self.set_status(format!("Registered {n} key(s) at frame {frame}"));
@@ -144,11 +148,16 @@ impl App {
 
     pub fn key_all_bones(&mut self) {
         let Some(mi) = self.scene.selected else { return };
-        self.checkpoint();
         let frame = self.scene.frame.round() as u32;
         let curves = [self.default_curve; 4];
-        let m = &mut self.scene.models[mi];
+        let m = &self.scene.models[mi];
         let ops: Vec<usize> = (0..m.data.bones.len()).filter(|&i| m.data.bones[i].operable && (m.data.bones[i].rotatable || m.data.bones[i].movable)).collect();
+        if let Err(e) = m.layer_takes_poses(&ops, frame as f32) {
+            self.set_error(e);
+            return;
+        }
+        self.checkpoint();
+        let m = &mut self.scene.models[mi];
         for &i in &ops {
             m.register_bone_key(i, frame, curves);
         }
@@ -208,16 +217,16 @@ impl App {
     /// Copy the selected keys; with none, the selected bones' pose (none selected or `whole`:
     /// every bone's).
     pub fn copy_keys_or(&mut self, whole: bool) {
-        let Some(mi) = self.scene.selected else { return };
+        // camera and light keys need no model
+        let model = self.scene.selected.and_then(|i| self.scene.models.get(i));
         if !self.sel_keys.is_empty() {
             let base = self.sel_keys.iter().map(|k| k.1).min().unwrap_or(0) as i64;
-            let m = &self.scene.models[mi];
             let mut clip = Vec::new();
             for (t, f) in &self.sel_keys {
                 let rel = *f as i64 - base;
                 let item = match t {
-                    TrackId::Bone(n) => m.motion.bones.get(n).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Bone),
-                    TrackId::Morph(n) => m.motion.morphs.get(n).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Morph),
+                    TrackId::Bone(n) => model.and_then(|m| m.motion.bones.get(n)).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Bone),
+                    TrackId::Morph(n) => model.and_then(|m| m.motion.morphs.get(n)).and_then(|v| v.iter().find(|k| k.frame == *f)).cloned().map(KeyClip::Morph),
                     TrackId::Camera => self.scene.camera_motion.camera.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Camera),
                     TrackId::Light => self.scene.camera_motion.light.iter().find(|k| k.frame == *f).cloned().map(KeyClip::Light),
                     // attach, prop and self-shadow keys move with the timeline but aren't copied
@@ -230,9 +239,8 @@ impl App {
             self.set_status(format!("Copied {} key(s)", clip.len()));
             self.key_clip = clip;
             self.pose_clip = None;
-        } else {
+        } else if let Some(m) = model {
             let sel = if whole { Vec::new() } else { self.selected_bones() };
-            let m = &self.scene.models[mi];
             let bones: Vec<(String, Vec3, Quat)> = m
                 .data
                 .bones
@@ -256,9 +264,13 @@ impl App {
     }
 
     pub fn paste_keys_or_pose(&mut self, mirrored: bool) {
-        let Some(mi) = self.scene.selected else { return };
+        let model = self.scene.selected.filter(|&i| i < self.scene.models.len());
         let frame = self.scene.frame.round() as i64;
         if !self.key_clip.is_empty() {
+            if model.is_none() && !self.key_clip.iter().any(|c| matches!(c.2, KeyClip::Camera(_) | KeyClip::Light(_))) {
+                self.set_status("Nothing pasted: select a model first");
+                return;
+            }
             self.checkpoint();
             let clip: Vec<(TrackId, i64, KeyClip)> = self.key_clip.iter().map(|(t, r, k)| (t.clone(), *r, clone_clip(k))).collect();
             let mut n = 0;
@@ -266,6 +278,7 @@ impl App {
                 let f = (frame + rel).max(0) as u32;
                 match (t, k) {
                     (TrackId::Bone(name), KeyClip::Bone(mut k)) => {
+                        let Some(mi) = model else { continue };
                         k.frame = f;
                         let mut name = name;
                         if mirrored {
@@ -277,6 +290,7 @@ impl App {
                         self.scene.models[mi].motion.set_bone_key(&name, k);
                     }
                     (TrackId::Morph(name), KeyClip::Morph(mut k)) => {
+                        let Some(mi) = model else { continue };
                         k.frame = f;
                         self.scene.models[mi].motion.set_morph_key(&name, k);
                     }
@@ -293,7 +307,7 @@ impl App {
                 n += 1;
             }
             self.set_status(format!("Pasted {n} key(s) at frame {frame}"));
-        } else if let Some(clip) = self.pose_clip.clone() {
+        } else if let (Some(mi), Some(clip)) = (model, self.pose_clip.clone()) {
             // mirrored: each copied bone onto the other side (a middle bone onto itself); the side
             // it came from stays, unless the whole pose was copied (then both swap)
             let clip = if mirrored { tools::mirror_pose(&clip) } else { clip };
@@ -344,202 +358,7 @@ impl App {
         self.auto_key_edits(mi, &poses, &[])
     }
 
-    pub fn animation_ws(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let target = (ui.available_height() * 0.27).clamp(170.0, 330.0);
-        let tl_panel = egui::Panel::bottom("timeline").resizable(true).default_size(target).size_range(120.0..=700.0);
-        // Full height: the right panel is laid out first, so the timeline stops at its edge.
-        // Read once: the switch inside the panel may flip it mid-frame, which would draw the
-        // panel a second time (a flash of "ID clash" warnings).
-        let full = self.inspector_full;
-        let mut insp = Rect::NOTHING;
-        if full {
-            insp = self.inspector_panel(ui);
-        }
-        let tl = tl_panel
-            .show(ui, |ui| {
-                self.timeline(ui);
-            })
-            .response
-            .rect;
-        egui::Panel::left("outliner").resizable(true).default_size(230.0).size_range(180.0..=420.0).show(ui, |ui| {
-            self.outliner(ui);
-        });
-        if !full {
-            insp = self.inspector_panel(ui);
-        }
-        // double-click on the line between the timeline and the right panel: full height on /
-        // off (that line is the right panel's left edge when full, the timeline's top edge when not)
-        let edge = ui.scope_id().with_salt(egui::IdSalt::new(if full { "inspector" } else { "timeline" })).with("__resize");
-        if let Some(r) = ui.ctx().read_response(edge).filter(|r| r.double_clicked()) {
-            if let Some(p) = r.interact_pointer_pos().or_else(|| ui.ctx().pointer_latest_pos()) {
-                if on_timeline_panel_line(full, p, tl, insp) {
-                    self.set_inspector_full(!full);
-                }
-            }
-        }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
-            let rect = ui.max_rect();
-            self.viewport_toolbar(ui, rect);
-            let vr = Rect::from_min_max(rect.min + vec2(0.0, TOOLBAR_H), rect.max);
-            self.viewport(ui, frame, vr, true);
-        });
-    }
-
-    fn viewport_toolbar(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        use crate::ui::icons;
-        // its own strip above the picture: panel colour, a line under it, 5 px top and bottom
-        let bar = Rect::from_min_size(rect.min, vec2(rect.width(), TOOLBAR_H));
-        ui.painter().rect_filled(bar, 0.0, theme::BG1);
-        ui.painter().line_segment([pos2(bar.left(), bar.bottom() - 0.5), pos2(bar.right(), bar.bottom() - 0.5)], Stroke::new(1.0, theme::BG3));
-        let inner = bar.shrink2(vec2(8.0, 5.0));
-        // right side, right to left: Reset view, frame mode, the view's controls (go to camera,
-        // follow model / bone, track = the camera follows its motion)
-        let right = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-                ui.spacing_mut().interact_size.y = TB_BUTTON;
-                ui.spacing_mut().item_spacing.x = theme::SP_2;
-                if icons::icon_button(ui, icons::RESET_VIEW, "Reset view: target 0, 10, 0 · angle 0, 0, 0", false).clicked() {
-                    self.scene.camera = crate::scene::CameraState::default();
-                    self.scene.camera_edited = !self.scene.camera_motion.camera.is_empty();
-                }
-                if let Some(i) = self.frame_mode_buttons(ui) {
-                    self.frame_mode = crate::ui::viewport::FRAME_MODES[i];
-                }
-                theme::toolbar_sep(ui);
-                self.view_bar(ui);
-            })
-            .response
-            .rect;
-        let left = inner.with_max_x(right.left() - 8.0);
-        // the left groups in order; what doesn't fit goes into a ⋯ menu at the end
-        let gap = theme::SP_2;
-        let sep = 13.0 + 2.0 * gap;
-        let phys_text = ui.painter().layout_no_wrap("Physics…".into(), egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_HI).size().x;
-        let widths = |text: bool| -> [f32; TOOLBAR_GROUPS] {
-            let b = TB_BUTTON;
-            let phys = if text { 8.0 + 18.0 + 6.0 + phys_text + 10.0 } else { b };
-            [2.0 * b + 4.0 + gap + b, 3.0 * b + 4.0, 2.0 * b + gap, phys + 2.0 * (gap + b), 3.0 * b + 2.0 * gap]
-        };
-        let total = |w: &[f32]| w.iter().sum::<f32>() + sep * (w.len() as f32 - 1.0);
-        let text = total(&widths(true)) <= left.width();
-        let w = widths(text);
-        let mut shown = TOOLBAR_GROUPS;
-        while shown > 1 && total(&w[..shown]) + sep + TB_BUTTON > left.width() && total(&w) > left.width() {
-            shown -= 1;
-        }
-        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.spacing_mut().interact_size.y = TB_BUTTON;
-                ui.spacing_mut().item_spacing.x = gap;
-                for g in 0..shown {
-                    if g > 0 {
-                        theme::toolbar_sep(ui);
-                    }
-                    self.toolbar_group(ui, g, text);
-                }
-                if shown < TOOLBAR_GROUPS {
-                    theme::toolbar_sep(ui);
-                    let more = icons::icon_button(ui, icons::MORE, "More view tools (the bar is too narrow for all of them)", false);
-                    egui::Popup::menu(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                        for g in shown..TOOLBAR_GROUPS {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().interact_size.y = TB_BUTTON;
-                                ui.spacing_mut().item_spacing.x = gap;
-                                self.toolbar_group(ui, g, true);
-                            });
-                        }
-                    });
-                } else {
-                    let n = self.selected_bones().len();
-                    if !self.sel_camera && n > 1 && ui.available_width() > 110.0 {
-                        ui.label(RichText::new(format!("{n} bones selected")).size(theme::TEXT_SM).color(theme::KEY));
-                    }
-                }
-            });
-        });
-    }
-
-    /// One group of the viewport toolbar (or its ⋯ menu): 0 gizmo, 1 selection method,
-    /// 2 onion skin and motion path, 3 physics, 4 effects / bones / floor.
-    fn toolbar_group(&mut self, ui: &mut egui::Ui, g: usize, physics_text: bool) {
-        use crate::ui::icons;
-        match g {
-            0 => {
-                let cur = if self.gizmo == GizmoMode::Move { 1 } else { 0 };
-                match icons::segmented(ui, &[(icons::ROTATE, "Rotate · R"), (icons::MOVE, "Move · T")], cur) {
-                    Some(0) => self.gizmo = GizmoMode::Rotate,
-                    Some(1) => self.gizmo = GizmoMode::Move,
-                    _ => {}
-                }
-                icons::icon_toggle(ui, &mut self.gizmo_local, icons::LOCAL_AXES, "Local axes: the gizmo follows the bone's own axes");
-            }
-            1 => {
-                // bone dots, the model's surface, or both
-                use crate::meshpick::SelectMethod;
-                let items = [
-                    (icons::PICK_BONES, "Select by bones: only the bone dots are clickable · Q cycles"),
-                    (icons::PICK_MESH, "Select by mesh: click the model's surface to pick the bone that moves it · Q cycles"),
-                    (icons::PICK_BOTH, "Select by both: a bone dot wins, anywhere else on the model picks by surface · Q cycles"),
-                ];
-                if let Some(i) = icons::segmented(ui, &items, self.select_method.index()) {
-                    self.select_method = SelectMethod::from_index(i);
-                    self.mesh_tint = None;
-                }
-            }
-            2 => {
-                if icons::icon_toggle(ui, &mut self.onion, icons::ONION_SKIN, "Onion skin: ghosts at the previous (blue) and next (orange) keys · O").changed() {
-                    self.onion_cache = None;
-                }
-                if icons::icon_toggle(ui, &mut self.motion_path, icons::MOTION_PATH, "Motion path: where the selected bone travels, a dot per key · P").changed() {
-                    self.path_cache = None;
-                }
-            }
-            3 => {
-                let phys_open = self.physics_tool_open();
-                let phys_tip = "Physics tool (a tab in the right panel): pick hair and skirt parts in the view, tune them, gravity, wind";
-                let phys_btn = if physics_text { icons::icon_text_button_sel(ui, icons::PHYSICS, "Physics…", phys_tip, phys_open) } else { icons::icon_button(ui, icons::PHYSICS, phys_tip, phys_open) };
-                if phys_btn.clicked() {
-                    if self.show_physics {
-                        self.show_physics = false;
-                    } else if phys_open {
-                        // back to the tab before
-                        self.set_insp_tab(crate::ui::inspector::InspCtx::Bone, crate::ui::inspector::InspTab::Pose);
-                    } else {
-                        self.open_physics_tab();
-                    }
-                }
-                if icons::icon_button(ui, icons::PHYS_OVERLAY, "Physics overlay: show/hide rigid-body shapes and joints in the view · Shift+P", self.phys_overlay_on()).clicked() {
-                    self.toggle_phys_overlay();
-                }
-                if icons::icon_button(ui, icons::PHYSICS_RESET, "Reset physics to the animation pose · Alt+P", false).clicked() {
-                    self.reset_physics_now();
-                }
-            }
-            _ => {
-                // Effects in the view: lit while on; while off it keeps a dim accent (and the
-                // status bar says "effects off"), so a flat picture never looks like a fault
-                let on = self.effects_preview;
-                let tip = if on { "Effects in the view: on · E\nOff draws only the basic lighting and shadows (faster, a clear look at the pose); renders always use the effects" } else { "Effects in the view: OFF · E\nThe view shows only the basic lighting and shadows; renders still use the effects" };
-                let r = icons::icon_button(ui, icons::FX, tip, on);
-                if !on {
-                    let icon = icons::sizes(ui).1;
-                    ui.painter().rect_filled(r.rect, theme::RADIUS, theme::ACCENT.linear_multiply(0.12));
-                    ui.painter().rect_stroke(r.rect, theme::RADIUS, egui::Stroke::new(1.0, theme::ACCENT.linear_multiply(0.45)), egui::StrokeKind::Inside);
-                    icons::paint(ui, icons::FX, r.rect, icon, theme::ACCENT.linear_multiply(0.6));
-                }
-                if r.clicked() {
-                    self.toggle_effects_preview();
-                }
-                // the most-used view toggles (everything else is in the View menu)
-                icons::icon_toggle(ui, &mut self.scene.stage.show_bones, icons::BONE, "Bones: show/hide the bone dots in the view · H");
-                if icons::icon_button(ui, icons::FLOOR_GRID, "Floor & grid: show/hide the floor and its grid · Shift+G", self.floor_grid_on()).clicked() {
-                    self.toggle_floor_grid();
-                }
-            }
-        }
-    }
-
-    fn outliner(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn outliner(&mut self, ui: &mut egui::Ui) {
         // The object list scrolls on its own; the bones and expressions sit below it (the
         // selection's properties, the song's too, are in the right panel).
         // The line under it can be dragged to share the height between the two.
@@ -618,6 +437,8 @@ impl App {
         let mods = ui.input(|i| i.modifiers);
         let mut clicked_bone = None;
         egui::ScrollArea::vertical().id_salt("bones").auto_shrink([false, false]).show(ui, |ui| {
+            // the list keeps its rows as dense as before the 5 px button padding (B2 redraws them)
+            ui.spacing_mut().button_padding.y = 3.0;
             let m = &self.scene.models[mi];
             let data = m.data.clone();
             for (fi, fr) in data.frames.iter().enumerate() {
@@ -732,21 +553,6 @@ impl App {
 
     /// The right panel (its full-height switch is at the bottom of its tab column, in View and
     /// on `FULL_HEIGHT_KEY`). Returns where it is.
-    fn inspector_panel(&mut self, ui: &mut egui::Ui) -> Rect {
-        egui::Panel::right("inspector")
-            .resizable(true)
-            .default_size(346.0)
-            .size_range(296.0..=516.0)
-            .show(ui, |ui| {
-                // every inspector row is one height (ACTION_H): buttons, fields, number boxes,
-                // checkboxes and drop-downs line up in mixed rows
-                ui.spacing_mut().interact_size.y = theme::ACTION_H;
-                self.inspector(ui);
-            })
-            .response
-            .rect
-    }
-
     /// The line above every tab: the model's name and how many bones are selected (and the
     /// layer edits go to, when it isn't the Base). The rest is on the Model tab.
     pub fn model_header(&mut self, ui: &mut egui::Ui, mi: usize) {
@@ -1179,7 +985,12 @@ impl App {
         let data = self.scene.models[mi].data.clone();
         let fps = self.scene.fps;
         let n = tools::generate(g, &data, &mut self.scene.models[mi].motion, start, len, bpm, fps);
-        self.scene.play_end = self.scene.play_end.max(start + len);
+        let mut end = self.scene.play_end;
+        self.scene.play_end = end.max(start + len);
+        // the play range isn't in a snapshot: this step swaps it, as value resets do
+        if let Some(s) = self.undo.last_mut() {
+            s.value = Some(Box::new(move |a| std::mem::swap(&mut a.scene.play_end, &mut end)));
+        }
         if n == 0 {
             self.set_error("Could not find matching bones on this model for that motion");
         } else {
@@ -1770,7 +1581,7 @@ impl App {
                 if theme::reset_name(ui, "Starts at frame", theme::LABEL_COL, b.video_offset != d.video_offset, "0") {
                     b.video_offset = d.video_offset;
                 }
-                ui.add(egui::DragValue::new(&mut b.video_offset).speed(0.25)).on_hover_text("The timeline frame where the video's first frame shows");
+                ui.add(egui::DragValue::new(&mut b.video_offset).range(-1_000_000..=1_000_000).speed(0.25)).on_hover_text("The timeline frame where the video's first frame shows");
                 if theme::action_button(ui, crate::ui::icons::MARKER, "At playhead", "Start the video at the current frame").clicked() {
                     b.video_offset = playhead;
                 }
@@ -2026,7 +1837,7 @@ fn channel_bar(ui: &mut egui::Ui, names: &[&str], sel: usize, enabled: bool, lin
         let resp = ui.interact(r, ui.scope_id().with(("curve_ch", i)), if enabled { Sense::click() } else { Sense::hover() });
         let on = enabled && i == sel;
         if on {
-            p.rect_filled(r.shrink(1.0), theme::RADIUS, theme::ACCENT.linear_multiply(0.35));
+            p.rect_filled(r.shrink(1.0), theme::RADIUS, theme::ON_FILL);
         } else if enabled && resp.hovered() {
             p.rect_filled(r.shrink(1.0), theme::RADIUS, theme::BG3);
         }
@@ -2191,9 +2002,8 @@ pub fn curve_icon(ui: &mut egui::Ui, curve: Curve, selected: bool, name: &str) -
     let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 22.0), Sense::click());
     let p = ui.painter_at(rect);
     let hot = resp.hovered();
-    let fill = if selected { theme::ACCENT.linear_multiply(0.45) } else if hot { theme::BG3 } else { theme::BG2 };
+    let fill = if selected { theme::ON_FILL } else if hot { theme::BG3 } else { theme::BG2 };
     p.rect_filled(rect, theme::R_SM, fill);
-    p.rect_stroke(rect, theme::R_SM, Stroke::new(1.0, if selected { theme::ACCENT } else { theme::BG3 }), egui::StrokeKind::Inside);
     let r = rect.shrink2(vec2(6.0, 4.0));
     let pts: Vec<egui::Pos2> = (0..=16)
         .map(|i| {
@@ -2212,11 +2022,8 @@ pub fn curve_choice(ui: &mut egui::Ui, curve: Curve, selected: bool, name: &str)
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click());
     let p = ui.painter_at(rect);
     let hot = resp.hovered();
-    let fill = if selected { theme::ACCENT.linear_multiply(0.55) } else if hot { theme::BG3 } else { Color32::TRANSPARENT };
+    let fill = if selected { theme::ON_FILL } else if hot { theme::BG3 } else { Color32::TRANSPARENT };
     p.rect_filled(rect, theme::R_MD, fill);
-    if selected || hot {
-        p.rect_stroke(rect, theme::R_MD, Stroke::new(1.0, if selected { theme::ACCENT } else { theme::BG3 }), egui::StrokeKind::Inside);
-    }
     // the curve's shape on the left
     let icon = Rect::from_min_size(rect.min + vec2(6.0, 4.0), vec2(26.0, 18.0));
     let r = icon.shrink2(vec2(3.0, 3.0));
@@ -2275,10 +2082,10 @@ fn fit_row(ui: &mut egui::Ui, fit: &mut crate::backdrop::BgFit, default: crate::
 #[cfg(test)]
 mod pose_tab_tests {
     #[test]
-    fn every_former_display_item_is_in_the_view_menu_and_the_toolbar_keeps_three_toggles() {
+    fn every_former_display_item_is_in_the_view_menu_and_the_display_popover() {
         // If this fails, something the old Display… menu showed can't be reached any more
-        // (it moved to View), the Display… button came back, or a toolbar toggle and its View
-        // item / shortcut went out of step.
+        // (it moved to View), or a Display popover toggle and its View item / shortcut went
+        // out of step.
         let app = include_str!("../app.rs");
         let view = &app[app.find("ui.menu_button(\"View\"").unwrap()..app.find("ui.menu_button(\"Help\"").unwrap()];
         for (field, what) in [
@@ -2298,10 +2105,12 @@ mod pose_tab_tests {
         for item in ["Bones  (H)", "Floor & grid  (Shift+G)", "(Shift+P)", "Effects in viewport  (E)"] {
             assert!(view.contains(item), "View menu item {item}");
         }
-        let me = include_str!("anim.rs");
-        assert!(!me.contains("\"Display…\""), "the Display… button is back");
-        assert!(me.contains("icons::BONE, \"Bones: show/hide the bone dots in the view · H\""));
-        assert!(me.contains("Shift+G\", self.floor_grid_on())") && me.contains("Shift+P\", self.phys_overlay_on())"));
+        // the floating bar's Display popover has the four toggles with their shortcuts
+        let shell = include_str!("shell.rs");
+        let display = &shell[shell.find("icons::DISPLAY").unwrap()..shell.find("let open = self.physics_tool_open()").unwrap()];
+        for item in ["\"Effects  (E)\"", "\"Bones  (H)\"", "\"Floor & grid  (Shift+G)\"", "\"Physics shapes + joints  (Shift+P)\""] {
+            assert!(display.contains(item), "Display popover item {item}");
+        }
         for k in ["H", "Shift+G", "Shift+P", "E"] {
             assert!(crate::app::SHORTCUTS.iter().any(|(s, _)| *s == k), "shortcut {k} not listed");
         }
@@ -2317,58 +2126,6 @@ mod pose_tab_tests {
         let pose = &me[me.find("pub fn pose_tab").unwrap()..me.find("fn pose_actions").unwrap()];
         let (h, a, c, at) = (pose.find("theme::section(ui, \"Pose\")").unwrap(), pose.find("self.pose_actions(").unwrap(), pose.find("self.curve_editor(").unwrap(), pose.rfind("self.attach_section(").unwrap());
         assert!(h < a && a < c && c < at);
-    }
-
-    /// The viewport toolbar drawn alone `width` points wide: the clickable rects on it, and
-    /// (when there is a ⋯ button) the ones in its menu once opened.
-    fn toolbar_widgets(width: f32) -> (Vec<egui::Rect>, Vec<egui::Rect>) {
-        let ctx = egui::Context::default();
-        let mut app = crate::selftest_tlperf::headless_app(&ctx);
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0));
-        let mut run = |app: &mut crate::app::App, events: Vec<egui::Event>, t: f64| {
-            let raw = egui::RawInput { screen_rect: Some(screen), events, time: Some(t), ..Default::default() };
-            let _ = ctx.run_ui(raw, |ui| {
-                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| app.viewport_toolbar(ui, screen));
-            });
-            ctx.viewport(|v| v.prev_pass.widgets.layers().map(|(l, w)| (l.order, w.iter().filter(|x| x.sense.senses_click()).map(|x| x.rect).collect::<Vec<_>>())).collect::<Vec<_>>())
-        };
-        run(&mut app, vec![], 0.0);
-        let layers = run(&mut app, vec![], 0.1);
-        let bar: Vec<egui::Rect> = layers.iter().filter(|(o, _)| *o == egui::Order::Background).flat_map(|(_, w)| w.clone()).filter(|r| r.top() < super::TOOLBAR_H).collect();
-        // the ⋯ button: the right-most of the left part, if the bar is narrow
-        let more = bar.iter().filter(|r| r.width() <= super::TB_BUTTON + 0.5).copied().collect::<Vec<_>>();
-        let menu = if width < 1000.0 {
-            let m = more.iter().copied().filter(|r| r.center().x < width * 0.6).max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
-            let p = m.center();
-            run(&mut app, vec![egui::Event::PointerMoved(p)], 0.2);
-            run(&mut app, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], 0.3);
-            run(&mut app, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }], 0.4);
-            let l = run(&mut app, vec![], 0.5);
-            // the buttons in it (not the menu's own area)
-            l.iter().filter(|(o, _)| *o != egui::Order::Background).flat_map(|(_, w)| w.clone()).filter(|r| r.height() <= super::TB_BUTTON + 0.5).collect()
-        } else {
-            Vec::new()
-        };
-        (bar, menu)
-    }
-
-    #[test]
-    fn the_viewport_toolbar_has_30px_buttons_and_loses_nothing_when_narrow() {
-        // If this fails, the bar above the view went back to small buttons, or a narrow bar
-        // (a 1280 px window) hides a tool instead of putting it in its ⋯ menu.
-        // 14 tools on the left (gizmo 3, selection 3, onion + path 2, physics 3, effects /
-        // bones / floor 3) and 8 on the right (4 view controls, 3 frame modes, Reset view)
-        let (wide, menu) = toolbar_widgets(1500.0);
-        assert!(menu.is_empty());
-        assert_eq!(wide.len(), 22, "every tool on a wide bar: {wide:?}");
-        for r in &wide {
-            assert!(r.height() >= super::TB_BUTTON - 2.0, "a {}-px target", r.height());
-            assert!(r.right() <= 1500.0 && r.bottom() <= super::TOOLBAR_H, "inside the bar: {r:?}");
-        }
-        let (narrow, menu) = toolbar_widgets(700.0);
-        assert!(!menu.is_empty(), "a 700 px bar has a ⋯ menu");
-        assert_eq!(narrow.len() - 1 + menu.len(), 22, "what doesn't fit is in the ⋯ menu ({} on the bar + ⋯, {} in the menu)", narrow.len() - 1, menu.len());
-        assert!(narrow.iter().all(|r| r.right() <= 700.0), "nothing runs off the bar");
     }
 }
 

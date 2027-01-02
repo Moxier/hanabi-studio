@@ -458,7 +458,7 @@ mod tests {
                 .filter(|(l, _)| l.order != egui::Order::Background && l.order != egui::Order::Middle)
                 .map(|(l, ws)| {
                     let mut r: Vec<Rect> = ws.iter().filter(|x| x.sense.senses_click() && x.rect.width() > 4.0 && x.rect.height() < 40.0).map(|x| x.rect).collect();
-                    r.sort_by(|a, b| ((a.top() / 8.0).round(), a.left()).partial_cmp(&((b.top() / 8.0).round(), b.left())).unwrap());
+                    r.sort_by(|a, b| ((a.center().y / 8.0).round(), a.left()).partial_cmp(&((b.center().y / 8.0).round(), b.left())).unwrap());
                     r.dedup();
                     (*l, r)
                 })
@@ -476,9 +476,11 @@ mod tests {
         let (mut d, mut app) = small();
         d.size = vec2(1100.0, 360.0);
         d.idle(&mut app, 3);
-        // the ⋯ button: the right-most button of the top bar
+        // the ⋯ button: left of the fold chevron, the right-most button of the top bar
         let more = d.ctx.viewport(|v| {
-            v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Background).flat_map(|(_, ws)| ws.iter()).filter(|x| x.sense.senses_click() && x.rect.top() < 30.0).map(|x| x.rect).max_by(|a, b| a.right().partial_cmp(&b.right()).unwrap())
+            let mut bar: Vec<egui::Rect> = v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Background).flat_map(|(_, ws)| ws.iter()).filter(|x| x.sense.senses_click() && x.rect.top() < 30.0).map(|x| x.rect).collect();
+            bar.sort_by(|a, b| b.right().total_cmp(&a.right()));
+            bar.get(1).copied()
         });
         d.click(&mut app, more.expect("the ⋯ button").center(), Modifiers::NONE);
         let menu = popup_widgets(&d);

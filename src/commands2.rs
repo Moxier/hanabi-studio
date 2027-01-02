@@ -4,6 +4,7 @@
 //! Each tool does what the matching button or slider in the app does.
 
 use crate::app::{App, Workspace};
+use crate::motion::MAX_FRAME;
 use crate::model::{RigidMode, Shape};
 use crate::ui::animtools::{Scope, SelOp};
 use serde_json::{json, Value};
@@ -39,7 +40,7 @@ pub fn tools_more() -> Vec<Value> {
     let mut v = vec![
         // ── App and project
         tool("get_status", "What the app is doing: workspace, status message, unsaved changes, project file, undo steps (animation and physics), ffmpeg (video export), sound output, and performance (view fps, GPU ms per frame, quality levels: view_quality as chosen, view_level / view_samples as drawn, same_as_render, CPU / GPU % and memory, the struggling note if any).", json!({}), &[]),
-        tool("set_workspace", "Switch workspace: animation | effects | color | render | graph | home (welcome screen).", json!({"name": s("workspace")}), &["name"]),
+        tool("set_workspace", "Switch mode: animation (animate) | effects (look) | color | render | graph (node graph) | home (projects and help).", json!({"name": s("workspace")}), &["name"]),
         tool("new_project", "Start an empty project. Refuses when there are unsaved changes unless discard_unsaved=true.", json!({"discard_unsaved": b("throw away unsaved changes")}), &[]),
         tool("get_credits", "Credits list of every loaded model, stage, motion and song (text for a video description), plus the readme / terms files found next to each.", json!({}), &[]),
         // ── Scene objects and groups
@@ -154,6 +155,11 @@ impl App {
         self.anim_model().ok_or_else(|| "Select a model first (select_model)".to_string())
     }
 
+    /// The status line as an AI tool's answer.
+    fn said(&self) -> Result<Value, String> {
+        if self.status_err { Err(self.status.clone()) } else { Ok(json!(self.status)) }
+    }
+
     pub fn tool_more(&mut self, name: &str, a: &Value) -> Option<Result<Value, String>> {
         let s = |k: &str| a.get(k).and_then(|v| v.as_str()).map(str::to_string);
         let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
@@ -238,20 +244,23 @@ impl App {
                 let w = s("name").unwrap_or_default().to_lowercase();
                 if w == "home" {
                     self.home = true;
-                    return Some(Ok(json!("welcome screen")));
+                    return Some(Ok(json!("home")));
                 }
-                self.home = false;
-                self.ws = match w.as_str() {
+                let ws = match w.as_str() {
                     x if x.starts_with("ani") => Workspace::Animation,
-                    x if x.starts_with("eff") => Workspace::Effects,
+                    x if x.starts_with("eff") || x.starts_with("look") => Workspace::Effects,
                     x if x.starts_with("col") => Workspace::Color,
                     x if x.starts_with("ren") => Workspace::Render,
                     x if x.starts_with("gra") => Workspace::Graph,
-                    _ => return Some(Err("workspace must be animation, effects, color, render, graph or home".into())),
+                    _ => return Some(Err("workspace must be animation (animate), effects (look), color, render, graph or home".into())),
                 };
+                self.go_mode(ws);
                 Ok(json!(format!("workspace: {w}")))
             }
             "new_project" => {
+                if self.rendering() {
+                    return Some(Err(crate::ui::home::WAIT_FOR_RENDER.into()));
+                }
                 self.refresh_dirty(true);
                 if self.dirty && !b("discard_unsaved") {
                     return Some(Err("there are unsaved changes: save_project first, or pass discard_unsaved=true".into()));
@@ -319,6 +328,10 @@ impl App {
                     }
                     None => None,
                 };
+                // before anything in the call is changed: a refused call changes nothing
+                if let Some(at) = attach {
+                    self.scene.attach_check(i, at)?;
+                }
                 if let Some(v) = ob("casts_shadow") {
                     let id = self.scene.models[i].id;
                     self.set_casts_shadow(id, v);
@@ -448,10 +461,10 @@ impl App {
             })(),
             "set_timeline" => {
                 if let Some(v) = n("start") {
-                    self.scene.play_start = v.max(0.0) as u32;
+                    self.scene.play_start = (v.max(0.0) as u32).min(MAX_FRAME);
                 }
                 if let Some(v) = n("end") {
-                    self.scene.play_end = (v.max(0.0) as u32).max(self.scene.play_start);
+                    self.scene.play_end = (v.max(0.0) as u32).min(MAX_FRAME).max(self.scene.play_start);
                 }
                 if let Some(v) = n("fps") {
                     self.scene.fps = v.clamp(1.0, 240.0);
@@ -469,7 +482,7 @@ impl App {
                     self.scene.bpm = v.clamp(0.0, 400.0);
                 }
                 if let Some(v) = n("beat_offset").filter(|v| v.is_finite()) {
-                    self.scene.beat_offset = v;
+                    self.scene.beat_offset = v.clamp(-100_000.0, 100_000.0);
                 }
                 if let Some(v) = ob("snap") {
                     self.tl.snap = v;
@@ -494,7 +507,7 @@ impl App {
             }
             "markers" => (|| {
                 let act = s("action").unwrap_or_default();
-                let at = n("frame").map(|v| v.max(0.0).round() as u32);
+                let at = crate::commands::whole(a, "frame", 0..=MAX_FRAME)?;
                 let find = |me: &Self, f: Option<u32>| -> Result<usize, String> {
                     let f = f.ok_or("give the marker's frame")?;
                     me.scene.markers.iter().position(|m| m.frame == f).ok_or_else(|| format!("no marker at frame {f}"))
@@ -572,15 +585,23 @@ impl App {
                 let names: Vec<String> = self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect();
                 Ok(json!({"selected": names, "not_found": missing}))
             })(),
-            "key_bones" => {
+            "key_bones" => (|| {
                 if b("all_bones") {
+                    self.sel_model()?;
                     self.key_all_bones();
                 } else {
+                    // the camera and a prop are keyed here too
+                    if !self.sel_camera && self.scene.selected.is_none() {
+                        self.sel_model()?;
+                    }
                     self.register_selected();
                 }
-                Ok(json!(self.status.clone()))
-            }
+                self.said()
+            })(),
             "reset_bones" => {
+                if let Err(e) = self.sel_model() {
+                    return Some(Err(e));
+                }
                 if b("whole_pose") {
                     self.reset_pose(false);
                     Ok(json!("whole pose reset (press key_bones to key it)"))
@@ -594,6 +615,9 @@ impl App {
                 }
             }
             "transform_bones" => {
+                if let Err(e) = self.sel_model() {
+                    return Some(Err(e));
+                }
                 let mut t = crate::ui::animtools::ToolParams::default();
                 t.scope = match s("scope").as_deref() {
                     Some("range") => Scope::Range,
@@ -622,13 +646,15 @@ impl App {
                     Ok(json!(msg.0))
                 }
             }
-            "retime" => {
+            "retime" => (|| {
+                self.sel_model()?;
+                // 1 to 10 000 frames, like the box in Tools: f + nfr can't run over
+                let nfr = crate::commands::whole(a, "frames", 1..=10_000)?.unwrap_or(10);
                 let ph = self.scene.frame.round() as u32;
                 let (a0, b0) = (self.scene.play_start, self.scene.play_end);
                 let keep = (self.tool.only_selected, self.tool.with_camera);
                 self.tool.only_selected = b("selected_only");
                 self.tool.with_camera = b("include_camera");
-                let nfr = n("frames").map(|v| v.max(1.0) as u32).unwrap_or(10);
                 let r = match s("action").as_deref() {
                     Some("insert") => {
                         self.retime(&format!("Inserted {nfr} frames at {ph}"), move |f| Some(if f >= ph { f + nfr } else { f }));
@@ -655,8 +681,10 @@ impl App {
                 };
                 self.tool.only_selected = keep.0;
                 self.tool.with_camera = keep.1;
-                r.map(|_| json!(self.status.clone()))
-            }
+                r.and_then(|_| self.said())
+            })(),
+            // pasting copied camera keys and switching Auto key need no model
+            "pose_tools" if self.sel_model().is_err() && !(s("action").as_deref() == Some("paste") && !self.key_clip.is_empty()) && !s("action").is_some_and(|x| x.starts_with("auto_key")) => self.sel_model().map(Value::from),
             "pose_tools" => match s("action").as_deref() {
                 Some("mirror") => {
                     self.mirror_current_pose();
@@ -1198,8 +1226,8 @@ impl App {
                 if let Some(v) = n("width") { r.width = (v as u32).clamp(64, 7680); }
                 if let Some(v) = n("height") { r.height = (v as u32).clamp(64, 7680); }
                 if let Some(v) = n("fps") { r.fps = v.clamp(1.0, 240.0); }
-                if let Some(v) = n("start") { r.start = v.max(0.0) as u32; }
-                if let Some(v) = n("end") { r.end = (v.max(0.0) as u32).max(r.start); }
+                if let Some(v) = n("start") { r.start = (v.max(0.0) as u32).min(MAX_FRAME); }
+                if let Some(v) = n("end") { r.end = (v.max(0.0) as u32).min(MAX_FRAME).max(r.start); }
                 if let Some(v) = n("quality") { r.quality = (v as u32).clamp(12, 32); }
                 if let Some(v) = ob("include_audio") { r.include_audio = v; }
                 if let Some(v) = ob("msaa") { r.msaa = v; }

@@ -183,10 +183,11 @@ impl App {
         theme::section(ui, "Model looks");
         let names: Vec<String> = self.scene.models.iter().filter(|m| !m.is_accessory()).map(|m| m.name().to_string()).collect();
         for name in &names {
+            // the name on its own line: a long one would push the button out of the panel
+            ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(name).strong());
                 let cur = self.graph.model_looks.get(name).copied();
-                egui::ComboBox::from_id_salt(("look", name)).width(170.0).selected_text(cur.map(|l| l.label()).unwrap_or("Same as scene")).show_ui(ui, |ui| {
+                theme::combo(("look", name), cur.map(|l| l.label()).unwrap_or("Same as scene")).width((ui.available_width() - 110.0).max(80.0)).show_ui(ui, |ui| {
                     if ui.selectable_label(cur.is_none(), "Same as scene").clicked() {
                         self.graph.model_looks.remove(name);
                     }
@@ -211,7 +212,7 @@ impl App {
         theme::hint(ui, "Materials matter most with the Realistic look; special kinds (glass, water, fur…) work in every look.");
         theme::section_tip(ui, "Parts (materials)", "What each part is made of · matters most with the Realistic look. Point at a part in the view to see its name; click to choose it");
         if self.scene.models.is_empty() {
-            ui.label(RichText::new("No model loaded · add one in Animation").color(theme::TEXT_DIM));
+            ui.label(RichText::new("No model loaded · add one in Animate").color(theme::TEXT_DIM));
             return;
         }
         ui.horizontal(|ui| {
@@ -223,13 +224,13 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if !self.mat_hidden.is_empty() {
                 let n = self.mat_hidden.len();
-                if ui.button(format!("Show all ({n} hidden in the view)")).on_hover_text("Show the parts hidden in the view only (parts hidden everywhere stay hidden)").clicked() {
+                if theme::button(ui, format!("Show all ({n} hidden in the view)")).on_hover_text("Show the parts hidden in the view only (parts hidden everywhere stay hidden)").clicked() {
                     self.mat_hidden.clear();
                 }
             }
             let everywhere = self.hidden_everywhere();
             if !everywhere.is_empty() {
-                if ui.button(format!("Show in renders again ({} hidden everywhere)", everywhere.len())).on_hover_text("Show the parts hidden everywhere again, in the view and in renders (one undo step)").clicked() {
+                if theme::button(ui, format!("Show in renders again ({} hidden everywhere)", everywhere.len())).on_hover_text("Show the parts hidden everywhere again, in the view and in renders (one undo step)").clicked() {
                     self.change_parts(&everywhere, "shown again", |f| f.hidden = false);
                 }
             }
@@ -448,7 +449,7 @@ impl App {
                 PartShadow::On => "On".into(),
                 PartShadow::Off => "Off".into(),
             };
-            egui::ComboBox::from_id_salt(("part_shadow", mi, k)).selected_text(shown).show_ui(ui, |ui| {
+            theme::combo(("part_shadow", mi, k), shown).show_ui(ui, |ui| {
                 ui.selectable_value(&mut pick, PartShadow::File, file_label.as_str());
                 ui.selectable_value(&mut pick, PartShadow::On, "On");
                 ui.selectable_value(&mut pick, PartShadow::Off, "Off");
@@ -531,7 +532,7 @@ impl App {
         let guess = self.auto_guess(&name);
         if !self.graph.mat_fx.contains_key(&name) {
             ui.label(RichText::new(format!("Automatic: {}", guess.label())).color(theme::TEXT_DIM));
-            if ui.button("Customise this material").clicked() {
+            if theme::button(ui, "Customise this material").clicked() {
                 self.graph.mat_fx.insert(name.clone(), MaterialFx::from_preset(guess, 0.55));
             }
             self.material_presets_menu(ui, &name);
@@ -551,7 +552,7 @@ impl App {
         fold(ui, "look", "Look", "How this part is drawn: its own look, what it's made of, colour and surface", true, |ui| {
             let model_look = self.mat_sel.and_then(|(mi, _)| self.scene.models.get(mi)).and_then(|m| self.graph.model_looks.get(m.name()).copied());
             let same = format!("Same as the model ({})", model_look.map(|l| l.label()).unwrap_or("scene look"));
-            egui::ComboBox::from_label("Look").selected_text(fx.look.map(|l| l.label().to_string()).unwrap_or(same.clone())).show_ui(ui, |ui| {
+            theme::combo_named("Look", fx.look.map(|l| l.label().to_string()).unwrap_or(same.clone())).show_ui(ui, |ui| {
                 ui.selectable_value(&mut fx.look, None, same);
                 for l in ModelLook::ALL {
                     ui.selectable_value(&mut fx.look, Some(l), l.label());
@@ -559,7 +560,7 @@ impl App {
             })
             .response
             .on_hover_text("This part's own look: e.g. realistic skin on a model dressed in toon, or a toon face on a realistic one");
-            egui::ComboBox::from_label("Made of").selected_text(fx.base.label()).show_ui(ui, |ui| {
+            theme::combo_named("Made of", fx.base.label()).show_ui(ui, |ui| {
                 for p in MatPreset::ALL {
                     if ui.selectable_label(fx.base == p, p.label()).clicked() && fx.base != p {
                         let keep = fx.clone();
@@ -590,7 +591,7 @@ impl App {
         });
         fold(ui, "toon", "Toon & shadow", "Toon shading from light to shadow, face and hair shadows, and the sphere map / matcap shine", true, |ui| {
             self.part_shadow_row(ui);
-            egui::ComboBox::from_label("Toon ramp").selected_text(if fx.ramp_mode == 1 { "This part's ramp" } else { "The model's own" }).show_ui(ui, |ui| {
+            theme::combo_named("Toon ramp", if fx.ramp_mode == 1 { "This part's ramp" } else { "The model's own" }).show_ui(ui, |ui| {
                 ui.selectable_value(&mut fx.ramp_mode, 0, "The model's own").on_hover_text("The toon texture that came with the model");
                 ui.selectable_value(&mut fx.ramp_mode, 1, "This part's ramp").on_hover_text("Draw how light turns to shadow on this part");
             })
@@ -599,14 +600,14 @@ impl App {
             if fx.ramp_mode == 1 {
                 ramp_editor(ui, ui.make_persistent_id(("ramp", &name)), &mut fx.ramp);
             }
-            egui::ComboBox::from_label("Face shading").selected_text(["Like any part", "Flat", "Follows the head"][fx.face_shadow.min(2)]).show_ui(ui, |ui| {
+            theme::combo_named("Face shading", ["Like any part", "Flat", "Follows the head"][fx.face_shadow.min(2)]).show_ui(ui, |ui| {
                 ui.selectable_value(&mut fx.face_shadow, 0, "Like any part").on_hover_text("Shaded from the surface's shape, like everything else");
                 ui.selectable_value(&mut fx.face_shadow, 1, "Flat").on_hover_text("No shading at all: the clean, evenly lit face of game and anime toon looks");
                 ui.selectable_value(&mut fx.face_shadow, 2, "Follows the head").on_hover_text("Light on the side of the face the light is on, with a clean edge that turns with the head (no blotches from the nose and cheeks)");
             })
             .response
             .on_hover_text("For face parts in toon looks");
-            egui::ComboBox::from_label("Hair shadow").selected_text(["Neither", "This is hair", "This is the face"][fx.hair_role.min(2)]).show_ui(ui, |ui| {
+            theme::combo_named("Hair shadow", ["Neither", "This is hair", "This is the face"][fx.hair_role.min(2)]).show_ui(ui, |ui| {
                 ui.selectable_value(&mut fx.hair_role, 0, "Neither");
                 ui.selectable_value(&mut fx.hair_role, 1, "This is hair").on_hover_text("Throws a shadow on parts marked as the face, and eyes can show through it");
                 ui.selectable_value(&mut fx.hair_role, 2, "This is the face").on_hover_text("Gets the shadow of the fringe (parts marked as hair), falling away from the light");
@@ -623,7 +624,7 @@ impl App {
                 .on_hover_text("Toon looks don't add their shadow tint, warm skin glow, rim light or colour boost here: the shadow colour comes from the model's own toon picture");
             ui.separator();
             ui.label(RichText::new("Sphere map / matcap").strong()).on_hover_text("A picture of a lit ball that gives the part its shine (toon looks): the model's own, none, or your own picture");
-            egui::ComboBox::from_label("Sphere map").selected_text(["As the model says", "None", "Multiply", "Add"][fx.sphere_mode.min(3)]).show_ui(ui, |ui| {
+            theme::combo_named("Sphere map", ["As the model says", "None", "Multiply", "Add"][fx.sphere_mode.min(3)]).show_ui(ui, |ui| {
                 for (i, l) in ["As the model says", "None", "Multiply", "Add"].iter().enumerate() {
                     ui.selectable_value(&mut fx.sphere_mode, i, *l);
                 }
@@ -661,7 +662,7 @@ impl App {
             }
         });
         fold(ui, "outline", "Outline", "This part's outline (the line round the model in toon looks) · the model's own settings unless you change them", true, |ui| {
-            egui::ComboBox::from_label("Outline").selected_text(["As the model says", "On", "Off"][fx.edge_mode.min(2)]).show_ui(ui, |ui| {
+            theme::combo_named("Outline", ["As the model says", "On", "Off"][fx.edge_mode.min(2)]).show_ui(ui, |ui| {
                 for (i, l) in ["As the model says", "On", "Off"].iter().enumerate() {
                     ui.selectable_value(&mut fx.edge_mode, i, *l);
                 }
@@ -706,7 +707,7 @@ impl App {
             theme::hint(ui, "Bright glow spreads with a Bloom effect in Camera & Screen.");
         });
         fold(ui, "special", "Special", "Glass, water, wet, fur, grass or glow: special surfaces that work in every look", tip_special, |ui| {
-            egui::ComboBox::from_label("Special kind").selected_text(fx.special.label()).show_ui(ui, |ui| {
+            theme::combo_named("Special kind", fx.special.label()).show_ui(ui, |ui| {
                 for s in Special::ALL {
                     ui.selectable_value(&mut fx.special, s, s.label());
                 }
@@ -816,16 +817,16 @@ impl App {
             ui.label(RichText::new("Build it yourself").strong());
             if fx.graph.is_none() {
                 theme::hint(ui, "Open a node editor to wire textures, colours, noise and maths into this material.");
-                if ui.button("Open in node editor").on_hover_text("Wire textures, colours, noise and maths into this material").clicked() {
+                if theme::button(ui, "Open in node editor").on_hover_text("Wire textures, colours, noise and maths into this material").clicked() {
                     fx.graph = Some(MatGraph::starter());
                     self.mat_nodes_open = true;
                 }
             } else {
                 ui.horizontal(|ui| {
-                    if ui.button(if self.mat_nodes_open { "Hide node editor" } else { "Show node editor" }).clicked() {
+                    if theme::button(ui, if self.mat_nodes_open { "Hide node editor" } else { "Show node editor" }).clicked() {
                         self.mat_nodes_open = !self.mat_nodes_open;
                     }
-                    if ui.button("Remove node graph").clicked() {
+                    if theme::button(ui, "Remove node graph").clicked() {
                         fx.graph = None;
                     }
                 });
@@ -863,7 +864,7 @@ impl App {
                         if n.kind == MatNodeKind::Texture {
                             ui.horizontal(|ui| {
                                 ui.label(n.path.as_deref().map(short).unwrap_or_else(|| "no picture".into()));
-                                if ui.button("Pick…").clicked() {
+                                if theme::button(ui, "Pick…").clicked() {
                                     if let Some(p) = pick_image() {
                                         n.path = Some(p);
                                     }
@@ -871,7 +872,7 @@ impl App {
                             });
                         }
                         if n.kind != MatNodeKind::Output {
-                            del = ui.button("Delete node").clicked();
+                            del = theme::button(ui, "Delete node").clicked();
                         }
                     }
                     if del {
@@ -885,7 +886,7 @@ impl App {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.preset_name_buf).hint_text("preset name").desired_width(140.0));
-            if ui.button("💾 Save as my preset").on_hover_text("Reuse this material in any project").clicked() {
+            if theme::button(ui, "💾 Save as my preset").on_hover_text("Reuse this material in any project").clicked() {
                 let pname = if self.preset_name_buf.trim().is_empty() { name.clone() } else { self.preset_name_buf.trim().to_string() };
                 self.user_presets.materials.retain(|(n, _)| *n != pname);
                 self.user_presets.materials.push((pname.clone(), fx.clone()));
@@ -895,7 +896,7 @@ impl App {
                 }
             }
         });
-        if ui.button("Back to automatic").clicked() {
+        if theme::button(ui, "Back to automatic").clicked() {
             self.ask(
                 "Back to automatic?",
                 &format!("Your settings, texture maps and node graph for “{name}” will be thrown away."),
@@ -1108,7 +1109,7 @@ impl App {
                     ui.label(RichText::new("Add node").strong());
                     for k in MatNodeKind::ADDABLE {
                         let info = k.info();
-                        if ui.button(info.title).on_hover_text(theme::one_line(info.about)).clicked() {
+                        if theme::button(ui, info.title).on_hover_text(theme::one_line(info.about)).clicked() {
                             let wp = (at.to_vec2() - rect.min.to_vec2() - self.mnodes.pan) / z;
                             let id = g.add(*k, [wp.x, wp.y]);
                             self.mnodes.selected = Some(id);

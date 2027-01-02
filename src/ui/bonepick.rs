@@ -146,7 +146,7 @@ pub fn bone_picker(ui: &mut egui::Ui, id: Id, data: &ModelData, model_id: u64, b
     };
     let popup_id = id.with("bone_popup");
     let resp = ui
-        .add_sized([width, 22.0], egui::Button::new(RichText::new(format!("{text}  ⏷")).color(if dropping { theme::ACCENT } else { theme::TEXT_HI })).truncate())
+        .add_sized([width, 22.0], egui::Button::new(RichText::new(format!("{text}  ⏷")).color(if dropping { theme::ACCENT } else { theme::TEXT_HI })).min_size(theme::BUTTON_MIN).truncate())
         .on_hover_text(match bone {
             Some(b) => format!("{} · click to choose another bone (search, common bones, or pick it in the view)", bone_label(data, b)),
             None => "Choose a bone: search, common bones, or pick it in the view".into(),
@@ -188,7 +188,7 @@ pub fn bone_picker(ui: &mut egui::Ui, id: Id, data: &ModelData, model_id: u64, b
                 let k = nav.len();
                 nav.push(b);
                 let on = b == bone;
-                let r = ui.add(egui::Button::selectable(on || k == hl, RichText::new(label).color(if on { theme::ACCENT } else { theme::TEXT_HI })));
+                let r = ui.add(egui::Button::selectable(on || k == hl, RichText::new(label).color(theme::TEXT_HI)));
                 if k == hl && (up || down) {
                     r.scroll_to_me(None);
                 }
@@ -236,7 +236,7 @@ pub fn bone_picker(ui: &mut egui::Ui, id: Id, data: &ModelData, model_id: u64, b
                 egui::CollapsingHeader::new(format!("{name} ({})", bones.len())).id_salt(id.with(("bone_group", gi))).default_open(false).show(ui, |ui| {
                     for i in bones {
                         let on = Some(i) == bone;
-                        if ui.add(egui::Button::selectable(on, RichText::new(bone_label(data, i)).color(if on { theme::ACCENT } else { theme::TEXT_HI }))).clicked() {
+                        if ui.add(egui::Button::selectable(on, RichText::new(bone_label(data, i)).color(theme::TEXT_HI))).clicked() {
                             out = Some(Some(i));
                         }
                     }

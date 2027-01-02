@@ -483,7 +483,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 more_button(ui, more_id("song", 0), "More: replace or remove the song", |ui| Self::song_menu(ui, &mut act));
                 let icon = if muted || vol <= 0.0 { "🔇" } else { "🔊" };
-                if ui.add(egui::Button::new(icon).frame(false)).on_hover_text(if muted { "Unmute" } else { "Mute (also leaves the song out of video exports)" }).clicked() {
+                if ui.add(egui::Button::new(icon).min_size(theme::BUTTON_MIN).frame(false)).on_hover_text(if muted { "Unmute" } else { "Mute (also leaves the song out of video exports)" }).clicked() {
                     act = Some("mute");
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -530,7 +530,7 @@ impl App {
             ui.add_space(theme::SP_2);
             ui.horizontal(|ui| {
                 let icon = if t.muted || t.volume <= 0.0 { "🔇" } else { "🔊" };
-                if ui.add(egui::Button::new(icon).frame(false)).on_hover_text(if t.muted { "Unmute" } else { "Mute (also leaves the song out of video exports)" }).clicked() {
+                if ui.add(egui::Button::new(icon).min_size(theme::BUTTON_MIN).frame(false)).on_hover_text(if t.muted { "Unmute" } else { "Mute (also leaves the song out of video exports)" }).clicked() {
                     t.muted = !t.muted;
                 }
                 let mut pct = t.volume * 100.0;
@@ -564,10 +564,10 @@ impl App {
         ui.checkbox(&mut self.scene.audio_scrub, RichText::new("Play WAV with frame").size(theme::TEXT_SM))
             .on_hover_text("While stopped, moving to a frame plays that bit of the song");
         ui.horizontal(|ui| {
-            if ui.button("Replace song…").clicked() {
+            if theme::button(ui, "Replace song…").clicked() {
                 self.load_dialog("audio");
             }
-            if ui.button(RichText::new("Remove…").color(theme::ERROR)).clicked() {
+            if theme::button(ui, RichText::new("Remove…").color(theme::ERROR)).clicked() {
                 self.ask("Remove the song?", &format!("“{name}” will be taken out of the project (the file stays on disk)."), "Remove", ConfirmAction::RemoveAudio);
             }
         });
@@ -1292,11 +1292,11 @@ mod tests {
         let insp = include_str!("inspector.rs").replace("\r\n", "\n");
         assert!(insp.contains("if self.sel_light.is_some() {\n            return InspCtx::Light;"));
         assert!(insp.contains("(InspCtx::Light, _, _) => self.light_inspector(ui)"));
-        // the Effects page has no Lights tab (nor its main-light card): the lighting style
-        // sits on top of Materials
+        // Look has no Lights tab (nor its main-light card): the lighting style sits on top of
+        // Materials
         let fx = include_str!("fxstack.rs").replace("\r\n", "\n");
         assert!(!fx.contains("FxTab::Lights") && !fx.contains("lights_section") && !fx.contains("light_overlay"));
-        assert!(fx.contains("FxTab::Materials => {\n                    self.lighting_style(ui);"));
+        assert!(fx.contains("FxTab::Materials => {\n                self.lighting_style(ui);"));
     }
 
     #[test]
@@ -1328,10 +1328,10 @@ mod tests {
             scene_row(ui, Some(MODEL_COLOR), false, Some((did, Drag::Object(7))), |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let more = more_button(ui, more_id("obj", 7), "More", |ui| {
-                        let _ = ui.button("Rename");
+                        let _ = theme::button(ui, "Rename");
                     });
                     out = (more.rect, more.id);
-                    let _ = ui.button("eye");
+                    let _ = theme::button(ui, "eye");
                 });
             });
         });

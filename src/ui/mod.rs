@@ -36,6 +36,10 @@ pub mod anim;
 #[cfg(test)]
 mod autokey_tests;
 #[cfg(test)]
+mod anim_bug_tests;
+#[cfg(test)]
+mod shell_tests;
+#[cfg(test)]
 mod audit_tests;
 #[cfg(test)]
 mod picking_tests;
@@ -78,6 +82,7 @@ pub mod physcoll_ui;
 pub mod phystest_ui;
 pub mod projgraph;
 pub mod render_ws;
+pub mod shell;
 pub mod resources;
 pub mod theme;
 pub mod timeline;

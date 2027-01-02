@@ -268,6 +268,8 @@ impl App {
         let t = &self.tool;
         let (pm, rm, pa, ra, scope) = (t.pos_mul, t.rot_mul, t.pos_add, t.rot_add, t.scope);
         let f = |p: Vec3, r: Quat| -> (Vec3, Quat) {
+            // the same turn written the short way (w < 0 would scale the long way round)
+            let r = if r.w < 0.0 { -r } else { r };
             let (axis, angle) = r.normalize().to_axis_angle();
             let r2 = if axis.is_finite() && angle.abs() > 1e-6 { Quat::from_axis_angle(axis, angle * rm) } else { r };
             (p * pm + pa, (r2 * quat_from_euler_deg(ra)).normalize())
@@ -623,14 +625,31 @@ impl App {
     /// `rev`: the frames being reversed, whose keys' curves move to the reversed moves.
     fn retime_keys(&mut self, label: &str, f: impl Fn(u32) -> Option<u32>, rev: Option<(u32, u32)>) {
         let Some(mi) = self.anim_model() else { return };
-        self.checkpoint();
+        // a locked active layer stops it at once: moving only the other layers would pull them apart
+        if self.layer_locked(mi, &[self.scene.models[mi].active_layer]) {
+            return;
+        }
         let only: Option<Vec<String>> = self.tool.only_selected.then(|| self.selected_bones().iter().map(|&b| self.scene.models[mi].data.bones[b].name.clone()).collect());
-        let m = &mut self.scene.models[mi];
+        let m = &self.scene.models[mi];
         // "Selected bones" off: every unlocked layer, so they stay in step with each other
         let layers: Vec<usize> = match only {
             Some(_) => vec![m.active_layer],
             None => (0..m.layers.len().max(1)).filter(|&li| li == m.active_layer || !m.layers.get(li).is_some_and(|l| l.lock)).collect(),
         };
+        // look first: a change that moves no key makes no undo step
+        let moves = |k: u32| f(k) != Some(k);
+        let cam = &self.scene.camera_motion;
+        let any = layers.iter().any(|&li| {
+            let mo = m.layer_motion(li);
+            mo.bones.iter().filter(|(n, _)| only.as_ref().is_none_or(|o| o.contains(n))).any(|(_, v)| v.iter().any(|k| moves(k.frame)))
+                || only.is_none() && (mo.morphs.values().flatten().any(|k| moves(k.frame)) || mo.show_ik.iter().any(|k| moves(k.frame)))
+        }) || self.tool.with_camera && (cam.camera.iter().any(|k| moves(k.frame)) || cam.light.iter().any(|k| moves(k.frame)) || cam.shadow.iter().any(|k| moves(k.frame)));
+        if !any {
+            self.set_status("No keys to move there");
+            return;
+        }
+        self.checkpoint();
+        let m = &mut self.scene.models[mi];
         for &li in &layers {
             let mo = m.layer_motion_mut(li);
             for (name, v) in mo.bones.iter_mut() {

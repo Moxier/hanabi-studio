@@ -93,36 +93,27 @@ fn wheel(ui: &mut egui::Ui, label: &str, value: &mut [f32; 3], range: f32, fixes
 }
 
 impl App {
-    pub fn color_ws(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        egui::Panel::right("grade_side").resizable(true).default_size(290.0).size_range(240.0..=420.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| self.grade_side(ui));
-        });
-        egui::Panel::bottom("grade_wheels").resizable(false).exact_size(268.0).show(ui, |ui| {
-            self.grade_wheels(ui);
-        });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG0)).show(ui, |ui| {
-            let rect = ui.max_rect();
-            self.viewport(ui, frame, rect, false);
-            if self.grade.split_compare {
-                let x = rect.left() + rect.width() * self.grade.split_pos;
-                let p = ui.painter_at(rect);
-                p.text(pos2(x - 8.0, rect.top() + 10.0), egui::Align2::RIGHT_TOP, "Before", egui::FontId::proportional(12.0), Color32::WHITE);
-                p.text(pos2(x + 8.0, rect.top() + 10.0), egui::Align2::LEFT_TOP, "After", egui::FontId::proportional(12.0), Color32::WHITE);
-                let handle = Rect::from_center_size(pos2(x, rect.center().y), vec2(14.0, rect.height()));
-                let r = ui.interact(handle, ui.scope_id().with("split"), Sense::drag());
-                if r.dragged() {
-                    if let Some(mp) = r.interact_pointer_pos() {
-                        self.grade.split_pos = ((mp.x - rect.left()) / rect.width()).clamp(0.02, 0.98);
-                    }
-                }
-                if r.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    /// Before / after: the split line's labels and its handle, over the view.
+    pub(crate) fn color_split(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        if self.grade.split_compare {
+            let x = rect.left() + rect.width() * self.grade.split_pos;
+            let p = ui.painter_at(rect);
+            p.text(pos2(x - 8.0, rect.top() + 10.0), egui::Align2::RIGHT_TOP, "Before", egui::FontId::proportional(12.0), Color32::WHITE);
+            p.text(pos2(x + 8.0, rect.top() + 10.0), egui::Align2::LEFT_TOP, "After", egui::FontId::proportional(12.0), Color32::WHITE);
+            let handle = Rect::from_center_size(pos2(x, rect.center().y), vec2(14.0, rect.height()));
+            let r = ui.interact(handle, ui.scope_id().with("split"), Sense::drag());
+            if r.dragged() {
+                if let Some(mp) = r.interact_pointer_pos() {
+                    self.grade.split_pos = ((mp.x - rect.left()) / rect.width()).clamp(0.02, 0.98);
                 }
             }
-        });
+            if r.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+        }
     }
 
-    fn grade_wheels(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn grade_wheels(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         let mut fixes: Vec<crate::app::ValueFix> = Vec::new();
         let d = ColorGrade::default();
@@ -176,13 +167,13 @@ impl App {
         self.apply_value_fixes(fixes);
     }
 
-    fn grade_side(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn grade_side(&mut self, ui: &mut egui::Ui) {
         theme::section_tip(ui, "Grading", "The last step for every frame, in the view and in final renders");
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.grade.enabled, "Enabled");
             ui.checkbox(&mut self.grade.split_compare, "Before / after split");
         });
-        if ui.button("Reset all").clicked() {
+        if theme::button(ui, "Reset all").clicked() {
             self.grade = ColorGrade { split_compare: self.grade.split_compare, ..Default::default() };
         }
         theme::section_tip(ui, "Scopes", "RGB histogram of the graded picture");
@@ -208,7 +199,7 @@ impl App {
         });
         theme::section(ui, "Look");
         theme::card(ui, |ui| {
-            egui::ComboBox::from_id_salt("look").selected_text(LOOKS[self.grade.look.min(LOOKS.len() - 1)]).width(200.0).show_ui(ui, |ui| {
+            theme::combo("look", LOOKS[self.grade.look.min(LOOKS.len() - 1)]).width(200.0).show_ui(ui, |ui| {
                 for (i, l) in LOOKS.iter().enumerate() {
                     ui.selectable_value(&mut self.grade.look, i, *l);
                 }
@@ -256,7 +247,7 @@ impl App {
                         vlabel!(ui, fixes, "LUT strength", 0.0, self.grade.lut_strength, 1.0, [] |a| Some(&mut a.grade.lut_strength));
                     });
                     self.apply_value_fixes(fixes);
-                    if ui.button("Choose another LUT…").clicked() {
+                    if theme::button(ui, "Choose another LUT…").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Colour LUT", &["cube", "CUBE"]).pick_file() {
                             self.grade.lut = Some(p);
                         }
@@ -264,7 +255,7 @@ impl App {
                 }
                 None => {
                     theme::hint(ui, "Apply a colour look-up table from a grading app or LUT pack. It's applied after the controls above, in the view and in renders.");
-                    if ui.button("Load LUT (.cube)…").on_hover_text("A colour table from a grading app, applied after the controls above").clicked() {
+                    if theme::button(ui, "Load LUT (.cube)…").on_hover_text("A colour table from a grading app, applied after the controls above").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("Colour LUT", &["cube", "CUBE"]).pick_file() {
                             self.grade.lut = Some(p);
                             self.grade.lut_strength = 1.0;
@@ -276,7 +267,7 @@ impl App {
         theme::section(ui, "Grade presets");
         ui.horizontal_wrapped(|ui| {
             for (name, g) in ColorGrade::presets() {
-                if ui.button(name).clicked() {
+                if theme::button(ui, name).clicked() {
                     // Presets change the grade but keep the compare split and the LUT.
                     let keep = (self.grade.split_compare, self.grade.split_pos, self.grade.lut.clone(), self.grade.lut_strength);
                     self.grade = g;

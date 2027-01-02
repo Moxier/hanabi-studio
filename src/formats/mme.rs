@@ -108,10 +108,10 @@ pub fn controller_message(path: &Path, points: Option<usize>) -> Option<String> 
                 NodeKind::ShadingStyle | NodeKind::RayLighting | NodeKind::Sky => "Materials",
                 _ => "Camera & Screen",
             };
-            format!("The built-in “{}” effect does a similar job: Effects page → {tab}.", k.info().title)
+            format!("The built-in “{}” effect does a similar job: Look → {tab}.", k.info().title)
         }
-        Some(Suggest::Preset(p)) => format!("The built-in “{p}” look does a similar job: Effects page → Camera & Screen → Presets…"),
-        None => "Try the built-in effects instead: Effects page → Stage or Camera & Screen.".to_string(),
+        Some(Suggest::Preset(p)) => format!("The built-in “{p}” look does a similar job: Look → Camera & Screen → Presets…"),
+        None => "Try the built-in effects instead: Look → Stage or Camera & Screen.".to_string(),
     };
     Some(format!("“{fname}” is an MME effect controller, not a stage or prop. Hanabi Studio doesn't run MME effects, so it wasn't loaded. {tip}"))
 }

@@ -122,7 +122,7 @@ impl App {
                                 ui.add(egui::Label::new(RichText::new(&last).size(10.5).color(theme::TEXT_DIM)).truncate()).on_hover_text(format!("Last location: {last}"));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.button("Locate…").on_hover_text("Pick this file where it is now").clicked() {
+                                if theme::button(ui, "Locate…").on_hover_text("Pick this file where it is now").clicked() {
                                     locate = Some((r.what, r.kind, r.path.clone()));
                                 }
                                 if let Some((_, k)) = self.missing.hits.iter().find(|h| h.0 == r.what).filter(|h| h.1 > 1) {
@@ -135,10 +135,10 @@ impl App {
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Search folder…").on_hover_text("Look for all missing files in a folder and its sub-folders. A file is taken only when exactly one matches.").clicked() {
+                if theme::button(ui, "Search folder…").on_hover_text("Look for all missing files in a folder and its sub-folders. A file is taken only when exactly one matches.").clicked() {
                     search = true;
                 }
-                if ui.button("Open anyway").on_hover_text("Work without them for now; they stay in the Scene list as “missing”").clicked() {
+                if theme::button(ui, "Open anyway").on_hover_text("Work without them for now; they stay in the Scene list as “missing”").clicked() {
                     close = true;
                 }
             });

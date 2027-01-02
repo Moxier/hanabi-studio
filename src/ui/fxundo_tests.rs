@@ -275,7 +275,7 @@ fn changes_nobody_made_add_no_step_and_leave_the_project_saved() {
     assert!(!app.scene.models[0].data.materials.is_empty());
     app.mat_sel = Some((0, 0));
     app.mat_nodes_open = true;
-    let pages = crate::app::Workspace::ALL.iter().flat_map(|&ws| {
+    let pages = { use crate::app::Workspace as W; [W::Animation, W::Effects, W::Color, W::Render, W::Graph] }.iter().flat_map(|&ws| {
         let tabs = if ws == crate::app::Workspace::Effects { vec![crate::app::FxTab::Materials, crate::app::FxTab::Stage, crate::app::FxTab::Screen] } else { vec![crate::app::FxTab::Stage] };
         tabs.into_iter().map(move |tab| (ws, tab))
     });
@@ -288,10 +288,8 @@ fn changes_nobody_made_add_no_step_and_leave_the_project_saved() {
             let _ = ctx.run_ui(raw, |ui| {
                 app.auto_key_objects(ui.ctx());
                 match ws {
-                    crate::app::Workspace::Effects => app.effects_ws(ui, &mut ef),
-                    crate::app::Workspace::Color => app.color_ws(ui, &mut ef),
                     crate::app::Workspace::Graph => app.graph_ws(ui, &mut ef),
-                    _ => {}
+                    _ => app.studio(ui, &mut ef),
                 }
             });
         }
@@ -519,7 +517,7 @@ fn graph_page_node_moves_links_and_groups_are_one_step_each() {
     }
     idle(&mut app, &ctx, &mut t, 2);
     assert_eq!(app.undo.len(), 1);
-    assert_eq!(app.undo[0].label, "Moved a node on the Graph page");
+    assert_eq!(app.undo[0].label, "Moved a node in the node graph");
     app.do_undo();
     assert_eq!(app.pg.pos[&key], was);
     app.do_redo();

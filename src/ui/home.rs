@@ -6,6 +6,7 @@ use crate::effects::EffectGraph;
 use crate::grade::ColorGrade;
 use crate::material::SceneLight;
 use crate::scene::Scene;
+use crate::ui::theme;
 use egui::{Color32, RichText};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,10 @@ pub struct RecentProject {
 /// macOS Application Support). Portable mode: with a `portable.txt` next to the program, a
 /// `config` folder beside it is used instead.
 pub fn config_dir() -> PathBuf {
+    // tests never read or write the person's own settings, recent list or presets
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("hanabi-test-config-{}", std::process::id()));
+    }
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
         if dir.join("portable.txt").is_file() {
             return dir.join("config");
@@ -83,6 +88,8 @@ pub enum ConfirmAction {
     OpenSample,
     GoHome,
     Quit,
+    /// "Start from a model…": a new project with this model (the file was picked first).
+    NewWithModel(PathBuf),
     ClearScreenFx,
     ClearGraph,
     ReplaceGraph(String),
@@ -95,6 +102,10 @@ pub enum ConfirmAction {
     ClearCameraMotion,
     SetLights(Vec<SceneLight>, String),
     DeleteLight(u64),
+    /// Render, replacing the last render's file.
+    RenderReplace,
+    /// Render to the next free name ("dance 2.mp4"), which becomes the output path.
+    RenderKeepBoth,
 }
 
 #[derive(Clone)]
@@ -103,15 +114,38 @@ pub struct Confirm {
     pub message: String,
     pub ok: String,
     pub action: ConfirmAction,
+    /// A second way to go on ("Keep both"), between the first and Cancel.
+    pub other: Option<(String, ConfirmAction)>,
 }
+
+pub const WAIT_FOR_RENDER: &str = "Wait for the render or cancel it first";
 
 impl App {
     pub fn ask(&mut self, title: &str, message: &str, ok: &str, action: ConfirmAction) {
-        self.confirm = Some(Confirm { title: title.into(), message: message.into(), ok: ok.into(), action });
+        self.confirm = Some(Confirm { title: title.into(), message: message.into(), ok: ok.into(), action, other: None });
+    }
+
+    /// A render works on the open project: nothing may replace it meanwhile (says so and
+    /// returns true).
+    pub fn render_blocks(&mut self, action: &ConfirmAction) -> bool {
+        use ConfirmAction as A;
+        let replaces = matches!(action, A::NewProject | A::NewWithModel(_) | A::OpenProject(_) | A::OpenProjectDialog | A::OpenSample);
+        if replaces && self.rendering() {
+            self.set_error(WAIT_FOR_RENDER);
+            return true;
+        }
+        false
+    }
+
+    pub fn rendering(&self) -> bool {
+        self.job.is_some() || self.still_job.is_some()
     }
 
     /// Ask only when there are unsaved changes; otherwise do it straight away.
     pub fn guard_unsaved(&mut self, action: ConfirmAction, what: &str) {
+        if self.render_blocks(&action) {
+            return;
+        }
         self.refresh_dirty(true);
         if self.dirty {
             self.ask("Unsaved changes", &format!("Your project has changes that aren't saved. {what} anyway? The changes will be lost."), "Discard changes", action);
@@ -121,6 +155,10 @@ impl App {
     }
 
     pub fn run_confirmed(&mut self, action: ConfirmAction) {
+        // (a question asked before the render started)
+        if self.render_blocks(&action) {
+            return;
+        }
         match action {
             ConfirmAction::DeleteLayer(m, l) => self.delete_layer(m, l),
             ConfirmAction::DeletePose(p) => {
@@ -159,6 +197,15 @@ impl App {
                 self.set_status(format!("Deleted group “{name}” and everything in it"));
             }
             ConfirmAction::NewProject => self.new_project(),
+            ConfirmAction::RenderReplace => self.start_render_job(),
+            ConfirmAction::RenderKeepBoth => {
+                self.render_settings.path = crate::export::next_free(&self.render_settings.path);
+                self.start_render_job();
+            }
+            ConfirmAction::NewWithModel(p) => {
+                self.new_project();
+                self.open_path(&p);
+            }
             ConfirmAction::OpenProject(p) => {
                 match self.load_project(&p) {
                     Ok(m) => self.set_status(m),
@@ -230,6 +277,7 @@ impl App {
     pub fn confirm_window(&mut self, ctx: &egui::Context) {
         let Some(c) = self.confirm.clone() else { return };
         let mut result = None;
+        let mut other = None;
         egui::Modal::new(egui::Id::new("confirm")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(RichText::new(&c.title).strong().size(16.0));
@@ -237,14 +285,24 @@ impl App {
             ui.label(&c.message);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new(&c.ok).color(Color32::WHITE)).fill(Color32::from_rgb(190, 60, 70))).clicked() {
+                if ui.add(egui::Button::new(RichText::new(&c.ok).color(Color32::WHITE)).min_size(theme::BUTTON_MIN).fill(Color32::from_rgb(190, 60, 70))).clicked() {
                     result = Some(true);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if let Some((label, a)) = &c.other {
+                    if theme::button(ui, label).clicked() {
+                        other = Some(a.clone());
+                    }
+                }
+                if theme::button(ui, "Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     result = Some(false);
                 }
             });
         });
+        if let Some(a) = other {
+            self.confirm = None;
+            self.run_confirmed(a);
+            return;
+        }
         match result {
             Some(true) => {
                 self.confirm = None;
@@ -276,6 +334,7 @@ impl App {
         self.audio.stop();
         let view = self.capture_ui_state();
         self.scene = Scene::new();
+        self.free_view = None;
         self.scene.fps = self.prefs.new_project_fps;
         self.graph = EffectGraph::empty();
         self.grade = ColorGrade::default();
@@ -286,6 +345,8 @@ impl App {
         self.redo.clear();
         self.pose_clip = None;
         self.sel_bone = None;
+        self.sel_keys.clear();
+        (self.active_key, self.sel_of) = (None, None);
         self.reset_material_view();
         self.home = false;
         self.ws = Workspace::Animation;

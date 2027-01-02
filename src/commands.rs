@@ -1,6 +1,7 @@
 //! Executes MCP tool calls on the UI thread.
 
 use crate::app::App;
+use crate::motion::MAX_FRAME;
 use crate::effects::{presets, NodeKind, PVal};
 use crate::grade::LOOKS;
 use crate::motion::{quat_from_euler_deg, Curve, TrackId};
@@ -22,6 +23,27 @@ fn curve_named(s: &str) -> Result<Curve, String> {
         "" | "smooth" | "ease_in_out" => Curve::EASE_IN_OUT,
         other => return Err(format!("unknown curve “{other}”; use linear, smooth, ease_in, ease_out, snappy or hold")),
     })
+}
+
+/// Can the scene hold every number in an AI tool's arguments? In a list (a position, a turn, a
+/// colour) up to a million, elsewhere whatever an f32 holds.
+fn numbers_fit(v: &Value, in_list: bool) -> bool {
+    match v {
+        Value::Number(x) => x.as_f64().is_some_and(|x| (x as f32).is_finite() && (!in_list || x.abs() <= MAX_FRAME as f64)),
+        Value::Array(l) => l.iter().all(|v| numbers_fit(v, true)),
+        Value::Object(o) => o.values().all(|v| numbers_fit(v, false)),
+        _ => true,
+    }
+}
+
+/// A whole number from an AI tool's arguments (None: not given), refused outside `range`.
+pub(crate) fn whole(a: &Value, k: &str, range: std::ops::RangeInclusive<u32>) -> Result<Option<u32>, String> {
+    let Some(v) = a.get(k).filter(|v| !v.is_null()) else { return Ok(None) };
+    let x = v.as_f64().ok_or(format!("{k} must be a number"))?.round();
+    if x < *range.start() as f64 || x > *range.end() as f64 {
+        return Err(format!("{k} must be from {} to {}", range.start(), range.end()));
+    }
+    Ok(Some(x as u32))
 }
 
 impl App {
@@ -68,6 +90,10 @@ impl App {
         let s = |k: &str| a.get(k).and_then(|v| v.as_str()).map(str::to_string);
         let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
         let b = |k: &str| a.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+        if !numbers_fit(a, false) {
+            return Err("a number is too big to use".into());
+        }
+        self.selection_follows_model();
         match name {
             "get_scene" => Ok(json!({
                 "frame": self.scene.frame.round(),
@@ -99,6 +125,9 @@ impl App {
                     return Err(format!("file not found: {}", p.display()));
                 }
                 self.open_path(&p);
+                if self.import_ask.is_some() || self.confirm.is_some() {
+                    return Ok(json!("not loaded yet: the app is waiting for the person to answer its question in the window"));
+                }
                 if self.status_err {
                     Err(self.status.clone())
                 } else {
@@ -139,11 +168,8 @@ impl App {
                 Ok(json!(m.data.morphs.iter().enumerate().filter(|(_, mo)| f.is_empty() || mo.name.contains(&f)).map(|(i, mo)| json!({"name": mo.name, "english": mo.name_en, "weight": m.morph_weights[i]})).collect::<Vec<_>>()))
             }
             "set_frame" => {
-                let f = match a.get("frame") {
-                    None => return Err("frame is required".into()),
-                    Some(v) => v.as_f64().ok_or("frame must be a number")? as f32,
-                };
-                self.scene.set_frame(f.max(0.0).round());
+                let f = whole(a, "frame", 0..=MAX_FRAME)?.ok_or("frame is required")?;
+                self.scene.set_frame(f as f32);
                 Ok(json!(format!("Frame {}", self.scene.frame)))
             }
             "playback" => {
@@ -180,6 +206,7 @@ impl App {
                 }
                 let curve = curve_named(&s("curve").unwrap_or_default())?;
                 if b("key") {
+                    self.scene.models[mi].layer_takes_pose(bi, self.scene.frame.round(), (p, r))?;
                     self.checkpoint();
                 }
                 self.scene.models[mi].pose_edit.insert(bi, (p, r));
@@ -206,6 +233,9 @@ impl App {
                 let name = s("morph").ok_or("morph is required")?;
                 let i = self.scene.models[mi].data.morph_index(&name).ok_or(format!("no morph named {name}"))?;
                 let w = n("weight").unwrap_or(0.0).clamp(0.0, 1.0);
+                if b("key") {
+                    self.scene.models[mi].layer_takes_keys()?;
+                }
                 self.scene.models[mi].morph_edit.insert(i, w);
                 self.scene.models[mi].morph_weights[i] = w;
                 if b("key") {
@@ -217,7 +247,19 @@ impl App {
             }
             "delete_keys" => {
                 let t = s("track").ok_or("track is required")?;
-                let f = n("frame").ok_or("frame is required")? as u32;
+                let f = whole(a, "frame", 0..=MAX_FRAME)?.ok_or("frame is required")?;
+                // look first: deleting nothing makes no undo step
+                let there = match t.as_str() {
+                    "camera" => self.key_exists(&(TrackId::Camera, f)),
+                    "light" => self.key_exists(&(TrackId::Light, f)),
+                    _ => {
+                        self.model_index()?;
+                        self.key_exists(&(TrackId::Bone(t.clone()), f)) || self.key_exists(&(TrackId::Morph(t.clone()), f))
+                    }
+                };
+                if !there {
+                    return Ok(json!("no key there"));
+                }
                 self.checkpoint();
                 let ok = match t.as_str() {
                     "camera" => self.scene.camera_motion.delete_key(&TrackId::Camera, f),
@@ -510,8 +552,8 @@ impl App {
                     Some("mov") => crate::export::OutFormat::Mov,
                     _ => crate::export::OutFormat::PngSequence,
                 };
-                rs.start = n("start").map(|v| v as u32).unwrap_or(self.scene.play_start);
-                rs.end = n("end").map(|v| v as u32).unwrap_or(self.scene.play_end).max(rs.start);
+                rs.start = whole(a, "start", 0..=MAX_FRAME)?.unwrap_or(self.scene.play_start);
+                rs.end = whole(a, "end", 0..=MAX_FRAME)?.unwrap_or(self.scene.play_end).max(rs.start);
                 if let Some(w) = n("width") { rs.width = w as u32; }
                 if let Some(h) = n("height") { rs.height = h as u32; }
                 if let Some(f) = n("fps") { rs.fps = f; }
@@ -558,8 +600,8 @@ impl App {
             }
             "generate_motion" => {
                 let g = crate::tools::Generator::from_name(&s("kind").unwrap_or_default()).ok_or("kind must be idle, wave, nod or bounce")?;
-                let start = n("start").map(|v| v as u32).unwrap_or(self.scene.frame.round() as u32);
-                let len = n("length").map(|v| v as u32).unwrap_or(120);
+                let start = whole(a, "start", 0..=MAX_FRAME)?.unwrap_or(self.scene.frame.round() as u32);
+                let len = whole(a, "length", 1..=100_000)?.unwrap_or(120);
                 let bpm = n("bpm").unwrap_or(120.0);
                 let k = self.generate_motion(g, start, len, bpm);
                 if k == 0 {

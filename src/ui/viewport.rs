@@ -110,7 +110,7 @@ impl App {
     fn draw_motion_path(&mut self, proj: &Projector, painter: &egui::Painter) {
         let Some(mi) = self.anim_model() else { return };
         let Some(b) = self.sel_bone.filter(|&b| b < self.scene.models[mi].data.bones.len()) else {
-            painter.text(proj.rect.left_top() + vec2(10.0, 40.0), egui::Align2::LEFT_TOP, "Motion path: select a bone", egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_DIM);
+            painter.text(proj.rect.left_top() + vec2(10.0, crate::ui::shell::NOTES_TOP), egui::Align2::LEFT_TOP, "Motion path: select a bone", egui::FontId::proportional(theme::TEXT_SM), theme::TEXT_DIM);
             return;
         };
         let m = &self.scene.models[mi];
@@ -167,14 +167,17 @@ impl App {
         // Output framing: where the final render's picture sits inside the viewport.
         let out_aspect = self.render_settings.width as f32 / self.render_settings.height.max(1) as f32;
         let frame_rect = {
-            let (mut w, mut h) = (full_rect.width(), full_rect.width() / out_aspect);
-            if h > full_rect.height() {
-                h = full_rect.height();
+            // the render area keeps 24 px left and right and 46 above and below: clear of the
+            // floating bar
+            let room = (full_rect.size() - vec2(48.0, 92.0)).max(vec2(32.0, 32.0));
+            let (mut w, mut h) = (room.x, room.x / out_aspect);
+            if h > room.y {
+                h = room.y;
                 w = h * out_aspect;
             }
             Rect::from_center_size(full_rect.center(), vec2(w.max(8.0), h.max(8.0)))
         };
-        let in_render_ws = self.ws == crate::app::Workspace::Render;
+        let in_render_ws = self.output_preview();
         let mode = if in_render_ws { crate::app::FrameMode::Only } else { self.frame_mode };
         let mut rect = if mode == crate::app::FrameMode::Only { frame_rect } else { full_rect };
         let ppp = ui.ctx().pixels_per_point();
@@ -301,6 +304,12 @@ impl App {
             }
         }
         if cam_changed && !self.scene.camera_motion.camera.is_empty() {
+            // turning the output preview: the keyed camera on screen becomes the free view, so
+            // the picture doesn't jump and the turn isn't lost
+            if self.output_preview() && self.job.is_none() && self.still_job.is_none() {
+                self.render_free = true;
+                self.free_view = None;
+            }
             self.scene.camera_edited = true;
         }
 
@@ -322,7 +331,7 @@ impl App {
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
                     }
-                    let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+                    let pointer = crate::ui::shell::view_pointer(ui).filter(|p| rect.contains(*p));
                     let mut pts: Vec<(usize, Pos2)> = Vec::new();
                     let mut best: Option<(usize, f32)> = None;
                     {
@@ -355,7 +364,7 @@ impl App {
                     if let (Some(l), Some(p)) = (&label, pointer) {
                         painter.text(p + vec2(14.0, -14.0), egui::Align2::LEFT_BOTTOM, l, egui::FontId::proportional(theme::TEXT_MD), theme::TEXT_HI);
                     }
-                    painter.text(rect.left_top() + vec2(10.0, 40.0), egui::Align2::LEFT_TOP, format!("Click a bone of {name} · Esc cancels"), egui::FontId::proportional(theme::TEXT_MD), theme::ACCENT);
+                    painter.text(rect.left_top() + vec2(10.0, crate::ui::shell::NOTES_TOP), egui::Align2::LEFT_TOP, format!("Click a bone of {name} · Esc cancels"), egui::FontId::proportional(theme::TEXT_MD), theme::ACCENT);
                     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         self.bone_pick.request = None;
                         self.set_status("Bone pick cancelled");
@@ -372,39 +381,14 @@ impl App {
                 }
             }
         }
-        // Render-area guide
+        // Render-area guide: one thin line, nothing dimmed
         if mode == crate::app::FrameMode::Guide {
-            let dim = theme::VIEW_OUTSIDE;
-            for r in [
-                Rect::from_min_max(full_rect.min, pos2(full_rect.right(), frame_rect.top())),
-                Rect::from_min_max(pos2(full_rect.left(), frame_rect.bottom()), full_rect.max),
-                Rect::from_min_max(pos2(full_rect.left(), frame_rect.top()), pos2(frame_rect.left(), frame_rect.bottom())),
-                Rect::from_min_max(pos2(frame_rect.right(), frame_rect.top()), pos2(full_rect.right(), frame_rect.bottom())),
-            ] {
-                if r.width() > 0.5 && r.height() > 0.5 {
-                    painter.rect_filled(r, 0.0, dim);
-                }
-            }
             painter.rect_stroke(frame_rect, 0.0, Stroke::new(1.0, theme::VIEW_FRAME), egui::StrokeKind::Inside);
-            // title-safe guide (90%)
-            painter.rect_stroke(frame_rect.shrink2(frame_rect.size() * 0.05), 0.0, Stroke::new(1.0, theme::VIEW_SAFE), egui::StrokeKind::Inside);
         }
         let corners = crate::ui::navgizmo::corners(full_rect, self.prefs.nav_gizmo, crate::ui::navgizmo::scale(self.prefs.nav_gizmo_size));
         if !in_render_ws {
-            // on the Animation page the frame-mode buttons are on the bar above the view, so
-            // "Output" takes their corner
-            let end = if tools { egui::pos2(corners.frame_mode.right(), corners.output_at.y) } else { corners.output_at };
-            self.output_size_button(ui, end, corners.frame_mode, full_rect);
-        }
-        if !in_render_ws && !tools {
-            // one segmented control of three icons, bottom right
-            let modes = FRAME_MODES;
-            let r = corners.frame_mode;
-            ui.painter().rect_filled(r, theme::RADIUS, theme::OVERLAY_BG);
-            let picked = ui.scope_builder(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| self.frame_mode_buttons(ui)).inner;
-            if let Some(i) = picked {
-                self.frame_mode = modes[i];
-            }
+            // under the render area's bottom right corner
+            self.output_size_button(ui, frame_rect, full_rect);
         }
         if !in_render_ws {
             // navigation gizmo, bottom left
@@ -436,7 +420,7 @@ impl App {
                 // (with Alt the gizmo is inert: Alt+click picks the parent bone even over a handle)
                 let busy = b_down || self.gizmo_drag.is_some() || (self.gizmo_hover.is_some_and(|h| h != G_BALL) && !alt) || resp.dragged() || self.sel_camera || self.nav_hovered;
                 let mesh = if self.select_method.mesh() && !busy && (resp.hovered() || resp.clicked()) {
-                    let p = if resp.clicked() { resp.interact_pointer_pos() } else { ui.input(|i| i.pointer.hover_pos()) };
+                    let p = if resp.clicked() { resp.interact_pointer_pos() } else { crate::ui::shell::view_pointer(ui) };
                     self.mesh_pick_frame(frame, rect, ppp, proj.vp, p, resp.clicked())
                 } else {
                     None
@@ -565,7 +549,11 @@ impl App {
         let hud = format!("Frame {:.0}", self.scene.frame);
         // the shown part of the picture (at 100 % on the Render page it may be bigger than the view)
         let seen = rect.intersect(full_rect);
-        let hr = painter.text(seen.left_top() + vec2(10.0, 8.0), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(theme::TEXT_MD), theme::HUD_TEXT);
+        // under the floating bar when the bar starts near the view's left edge
+        let bar_near = self.view_bar_rect.is_positive() && !in_render_ws && self.view_bar_rect.left() - full_rect.left() < 70.0 + self.view_left_used();
+        let hud_y = if bar_near { crate::ui::shell::NOTES_TOP } else { 8.0 };
+        let notes_top = crate::ui::shell::NOTES_TOP + if bar_near { 24.0 } else { 0.0 };
+        let hr = painter.text(pos2((seen.left() + 10.0).max(full_rect.left() + self.view_left_used() + 10.0), seen.top() + hud_y), egui::Align2::LEFT_TOP, hud, egui::FontId::proportional(11.0), theme::HUD_TEXT_DIM);
         let mut x = hr.right() + 6.0;
         if self.scene.playing {
             let ir = Rect::from_min_size(pos2(x, hr.top()), vec2(14.0, hr.height()));
@@ -574,10 +562,10 @@ impl App {
         }
         // parts hidden on the Materials page: say so on every page, with a way back
         if !in_render_ws {
-            let mut at = rect.left_top() + vec2(10.0, 30.0);
+            let mut at = full_rect.left_top() + vec2(10.0, notes_top);
             if !self.mat_hidden.is_empty() {
                 let n = self.mat_hidden.len();
-                let r = ui.put(Rect::from_min_size(at, vec2(240.0, 20.0)), egui::Button::new(RichText::new(format!("{n} parts hidden in the view · Show all")).size(theme::TEXT_SM)).small());
+                let r = ui.put(Rect::from_min_size(at, vec2(240.0, 20.0)), egui::Button::new(RichText::new(format!("{n} parts hidden in the view · Show all")).size(theme::TEXT_SM)).min_size(theme::BUTTON_MIN).small());
                 if r.on_hover_text("Hidden in the view only, to see what's what: renders keep them · parts hidden everywhere stay hidden").clicked() {
                     self.mat_hidden.clear();
                 }
@@ -585,7 +573,7 @@ impl App {
             }
             let everywhere = self.hidden_everywhere();
             if !everywhere.is_empty() {
-                let r = ui.put(Rect::from_min_size(at, vec2(280.0, 20.0)), egui::Button::new(RichText::new(format!("{} parts hidden everywhere · Show in renders again", everywhere.len())).size(theme::TEXT_SM)).small());
+                let r = ui.put(Rect::from_min_size(at, vec2(280.0, 20.0)), egui::Button::new(RichText::new(format!("{} parts hidden everywhere · Show in renders again", everywhere.len())).size(theme::TEXT_SM)).min_size(theme::BUTTON_MIN).small());
                 if r.on_hover_text("Hidden in the view and in renders (saved with the project) · click to show them again (one undo step)").clicked() {
                     self.change_parts(&everywhere, "shown again", |f| f.hidden = false);
                 }
@@ -625,7 +613,7 @@ impl App {
             // render area, so this uses the whole view)
             let fp = ui.painter_at(full_rect);
             let g = fp.layout_no_wrap("camera moved (not keyed)".to_string(), egui::FontId::proportional(theme::TEXT_SM), theme::KEY);
-            let top = corners.note_top;
+            let top = full_rect.top() + crate::ui::shell::NOTES_TOP;
             let x = (full_rect.right() - 10.0 - g.size().x).max(full_rect.left() + 10.0);
             let tr = Rect::from_min_size(pos2(x, top), g.size());
             fp.rect_filled(tr.expand2(vec2(theme::SP_2, theme::SP_1)), theme::RADIUS, theme::OVERLAY_BG);
@@ -707,7 +695,7 @@ impl App {
         if mi >= self.scene.models.len() || self.scene.models[mi].is_accessory() {
             return;
         }
-        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let pointer = crate::ui::shell::view_pointer(ui);
         let model = &self.scene.models[mi];
         let nb = model.data.bones.len();
         let show_phys = self.scene.stage.show_physics_bones;
@@ -1517,36 +1505,24 @@ fn phys_part_shown(mine: bool, tool_on: bool, stage_on: bool, is_sel: bool) -> b
 }
 
 impl App {
-    /// "Output W×H" at the bottom right of the view, beside the frame-mode buttons and in their
-    /// HUD style (`end` is where it ends on their line). A click opens the same size controls as
-    /// the Render page's Picture card, upward and right-aligned so it stays inside the view.
-    /// Full view / show render area / render area only, as one segmented control; the index
-    /// clicked (in `FRAME_MODES` order).
-    pub fn frame_mode_buttons(&self, ui: &mut egui::Ui) -> Option<usize> {
-        use crate::ui::icons;
-        let cur = FRAME_MODES.iter().position(|m| *m == self.frame_mode).unwrap_or(0);
-        icons::segmented(
-            ui,
-            &[
-                (icons::FRAME_FULL, "Full view · the render size is set on the Render page"),
-                (icons::FRAME_GUIDE, "Show render area"),
-                (icons::FRAME_ONLY, "Render area only"),
-            ],
-            cur,
-        )
-    }
-
-    fn output_size_button(&mut self, ui: &mut egui::Ui, end: egui::Pos2, line: egui::Rect, view: egui::Rect) {
+    /// "Output W×H" under the render area's bottom right corner. A click opens the same size
+    /// controls as Render's Picture section, upward and right-aligned so it stays in the view.
+    fn output_size_button(&mut self, ui: &mut egui::Ui, area: egui::Rect, view: egui::Rect) {
         let text = format!("Output {}×{}", self.render_settings.width, self.render_settings.height);
-        let font = egui::FontId::proportional(theme::TEXT_SM);
-        let galley = ui.painter().layout_no_wrap(text, font, theme::HUD_TEXT_DIM);
-        let r = egui::Rect::from_min_max(egui::pos2(end.x - galley.size().x - 16.0, line.top()), egui::pos2(end.x, line.bottom()));
-        let resp = ui.interact(r, ui.id().with("output_size"), egui::Sense::click()).on_hover_text("Output picture size · click to change");
+        let font = egui::FontId::proportional(theme::TEXT_XS);
+        let galley = ui.painter().layout_no_wrap(text, font, theme::TEXT_DIM);
+        // the text right-aligned to the area's edge, 8 px under it; a dark round background only
+        // under the mouse or while open
+        let size = galley.size() + egui::vec2(12.0, 8.0);
+        let r = egui::Rect::from_min_size(egui::pos2(area.right() + 6.0 - size.x, area.bottom() + 4.0), size);
+        let resp = ui.interact(r, ui.scope_id().with("output_size"), egui::Sense::click()).on_hover_text("Output picture size · click to change");
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
         let p = ui.painter_at(view);
-        p.rect_filled(r, theme::RADIUS, if resp.hovered() || open { theme::OVERLAY_BG.gamma_multiply(1.25) } else { theme::OVERLAY_BG });
+        if resp.hovered() || open {
+            p.rect_filled(r, theme::RADIUS, theme::OVERLAY_BG);
+        }
         let col = if resp.hovered() || open { theme::HUD_TEXT } else { theme::HUD_TEXT_DIM };
-        p.galley_with_override_text_color(egui::pos2(r.left() + 8.0, r.center().y - galley.size().y / 2.0), galley, col);
+        p.galley_with_override_text_color(egui::pos2(r.left() + 6.0, r.center().y - galley.size().y / 2.0), galley, col);
         let width = (view.width() - 16.0).clamp(160.0, 300.0);
         let mut changed = false;
         egui::Popup::menu(&resp)
@@ -1559,8 +1535,8 @@ impl App {
                 ui.label(RichText::new("Output size").size(theme::TEXT_SM).color(theme::TEXT_DIM));
                 changed = crate::ui::render_ws::size_controls(ui, &mut self.render_settings);
                 ui.separator();
-                if ui.button("More output settings…").on_hover_text("Frame rate, length, file type: the Render page").clicked() {
-                    self.ws = crate::app::Workspace::Render;
+                if ui.button("More output settings…").on_hover_text("Frame rate, length, file type: in Render").clicked() {
+                    self.go_mode(crate::app::Workspace::Render);
                     ui.close();
                 }
             });
@@ -1768,6 +1744,3 @@ mod tests {
         assert!(phys_part_shown(false, false, true, false));
     }
 }
-
-/// The frame modes in the order of their buttons.
-pub const FRAME_MODES: [crate::app::FrameMode; 3] = [crate::app::FrameMode::Full, crate::app::FrameMode::Guide, crate::app::FrameMode::Only];

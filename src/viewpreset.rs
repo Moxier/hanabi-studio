@@ -108,8 +108,6 @@ pub fn shortcut(p: ViewPreset) -> &'static str {
 /// The view controls on the bar above the view, left to right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ViewBarItem {
-    /// Go to the animation camera at the playhead.
-    Camera,
     /// The view's centre follows the selected model.
     FollowModel,
     /// The view's centre follows the bone selected last.
@@ -119,12 +117,11 @@ pub enum ViewBarItem {
 }
 
 impl ViewBarItem {
-    pub const ALL: [ViewBarItem; 4] = [ViewBarItem::Camera, ViewBarItem::FollowModel, ViewBarItem::FollowBone, ViewBarItem::Track];
+    pub const ALL: [ViewBarItem; 3] = [ViewBarItem::FollowModel, ViewBarItem::FollowBone, ViewBarItem::Track];
 
     /// The tooltip: the full name, what it does, and the shortcut.
     pub fn tip(self) -> &'static str {
         match self {
-            ViewBarItem::Camera => "Go to camera · 0: the view goes to the animation camera at this frame",
             ViewBarItem::FollowModel => "Follow model: the view's centre follows the selected model (one of model / bone at a time)",
             ViewBarItem::FollowBone => "Follow bone: the view's centre follows the bone you selected last (one of model / bone at a time)",
             ViewBarItem::Track => "Track · C: while a model is selected, the view follows the camera keys",
@@ -133,7 +130,7 @@ impl ViewBarItem {
 }
 
 /// Why follow model / follow bone are greyed.
-const FOLLOW_WHY: &str = "Works on the Animation page while the view isn't following the camera keys (track off, or no camera keys)";
+const FOLLOW_WHY: &str = "Works while the view isn't following the camera keys (track off, or no camera keys), and not on Render's output preview";
 
 impl Scene {
     /// A view preset: like a mouse orbit, a camera that has keys is then "moved, not keyed"
@@ -360,30 +357,20 @@ pub fn set_view_cmd(scene: &mut Scene, flags: &mut ViewFlags, a: &serde_json::Va
 }
 
 impl crate::app::App {
-    /// The view controls on the bar above the view (right side, next to Reset view): go to the
-    /// animation camera, follow the model, follow the bone (one at a time) and track. Drawn in
-    /// a right-to-left layout, so the last item comes first.
-    pub fn view_bar(&mut self, ui: &mut egui::Ui) {
-        use crate::ui::{icons, theme};
+    /// The Follow menu's rows: the model or the bone (one at a time), and the camera keys.
+    pub fn follow_menu(&mut self, ui: &mut egui::Ui) {
         let mut act = None;
-        for item in ViewBarItem::ALL.into_iter().rev() {
-            let (icon, enabled, on, why) = match item {
-                ViewBarItem::Camera => (icons::CAMERA, !self.scene.camera_motion.camera.is_empty(), false, "There is no camera motion to go to yet · 0"),
-                ViewBarItem::FollowModel => (icons::MODEL, self.follow_available(), self.follow_model, FOLLOW_WHY),
-                ViewBarItem::FollowBone => (icons::BONE, self.follow_available(), self.follow_bone, FOLLOW_WHY),
-                ViewBarItem::Track => (icons::CAMERA_FOLLOW, self.track_applies(), self.track && self.track_applies(), "Track works while a model is selected (with the camera selected, the view always follows its keys)"),
+        for item in ViewBarItem::ALL {
+            let (text, enabled, mut on, why) = match item {
+                ViewBarItem::FollowModel => ("Follow the model", self.follow_available(), self.follow_model, FOLLOW_WHY),
+                ViewBarItem::FollowBone => ("Follow the bone", self.follow_available(), self.follow_bone, FOLLOW_WHY),
+                ViewBarItem::Track => ("Follow the camera keys  (C)", self.track_applies(), self.track && self.track_applies(), "Works while a model is selected (with the camera selected, the view always follows its keys)"),
             };
-            let r = ui.add_enabled_ui(enabled, |ui| icons::icon_button(ui, icon, item.tip(), on)).inner.on_disabled_hover_text(why);
-            // track while it's really following keys: the icon lights up
-            if item == ViewBarItem::Track && on && !self.scene.camera_motion.camera.is_empty() {
-                icons::paint(ui, icons::CAMERA_FOLLOW, r.rect, icons::sizes(ui).1, theme::ACCENT);
-            }
-            if r.clicked() {
+            if ui.add_enabled(enabled, egui::Checkbox::new(&mut on, text)).on_hover_text(item.tip()).on_disabled_hover_text(why).clicked() {
                 act = Some(item);
             }
         }
         match act {
-            Some(ViewBarItem::Camera) => self.view_to_camera(),
             Some(ViewBarItem::Track) => self.toggle_track(),
             Some(ViewBarItem::FollowModel) => {
                 self.follow_anchor = FollowAnchor::default();
@@ -416,11 +403,11 @@ impl crate::app::App {
         follow_step(&mut self.scene.camera.target, &mut self.follow_anchor, now);
     }
 
-    /// model / bone follow works on the Animation page while the view isn't following the
-    /// camera keys (track on, or the camera selected with camera keys): then they're greyed.
+    /// model / bone follow works in every mode but the output preview while the view isn't
+    /// following the camera keys (track on, or the camera selected with camera keys): then they're greyed.
     pub fn follow_available(&self) -> bool {
         let follows_keys = self.scene.camera_follows_motion && !self.scene.camera_motion.camera.is_empty() && !self.scene.view_free;
-        !self.home && self.ws == crate::app::Workspace::Animation && !follows_keys
+        !self.home && !self.output_preview() && !follows_keys
     }
 
     /// A view button, shortcut or AI call: look from a side.

@@ -34,7 +34,7 @@ impl App {
         if self.scene.lights.is_empty() || self.sel_camera {
             return false;
         }
-        let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| proj.rect.contains(*p));
+        let pointer = crate::ui::shell::view_pointer(ui).filter(|p| proj.rect.contains(*p));
         // handles
         let mut hovered: Option<(u64, f32)> = None;
         let mut screen: Vec<(u64, Pos2)> = Vec::new();

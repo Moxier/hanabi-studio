@@ -75,7 +75,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Attached to").size(theme::TEXT_SM).color(theme::TEXT_DIM));
             let name = cur.and_then(|(pid, _)| parents.iter().find(|p| p.0 == pid)).map(|p| p.1.clone()).unwrap_or_else(|| "Ground".into());
-            egui::ComboBox::from_id_salt(("attach_model", me, which)).selected_text(name).width(140.0).show_ui(ui, |ui| {
+            theme::combo(("attach_model", me, which), name).width(140.0).show_ui(ui, |ui| {
                 if ui.selectable_label(cur.is_none(), "Ground").on_hover_text("Not attached: stays where it is").clicked() && cur.is_some() {
                     set = Some(None);
                 }
